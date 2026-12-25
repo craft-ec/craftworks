@@ -453,7 +453,8 @@ export async function mount(ctx, el) {
       if (circles.length) all = [...all, ...(await items.inPlaces({ spaces: circles }, "form", { withVotes: false }))];
     }
     const seen = new Set();
-    all = all.filter(f => f.kind === "form" && !seen.has(f.ref) && seen.add(f.ref)).sort((a, b) => b.at - a.at);
+    all = all.filter(f => f.kind === "form" && !seen.has(f.ref) && seen.add(f.ref));
+    if (!at.saved) all.sort((a, b) => b.at - a.at);
     const none = at.saved ? "Nothing saved." : at.who === "discover" ? "No public forms yet." : at.who === "mine" || at.who === "space" ? "No forms yet. Make one with New form." : "No forms.";
     list.replaceChildren(
       ...(all.length

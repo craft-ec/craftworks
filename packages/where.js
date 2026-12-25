@@ -83,7 +83,7 @@ export async function start(ctx) {
     const following = !!me && who === "mine" && /^following(\/|$)/.test(sub);
     const friends = !!me && who === "mine" && /^friends(\/|$)/.test(sub);
     // THE READ: the place's items — a list's window, or (whole) every one; your Saved: what you saved of its kinds.
-    const read = ctx.total("where.read", () => [], ({ kinds: ks = kinds, sort = "new", window = "all", whole = false, ...options } = {}) => {
+    const total = ctx.total("where.read", () => [], ({ kinds: ks = kinds, sort = "new", window = "all", whole = false, ...options } = {}) => {
       // THE ONE FEED (`items.feed`): each page its source — Saved, Shared, Following, Friends, Home (the public).
       const src = saved ? { saved: true } : shared ? { shared: true } : following ? { following: true } : friends ? { friends: true } : who === "discover" ? { home: true } : null;
       if (src) return items.feed.strict(src, { kinds: ks, sort, window, ...options });
@@ -91,6 +91,8 @@ export async function start(ctx) {
       // YOURS (owner 10-20): your items — your personal space's and what you wrote in the spaces you are in.
       return items.feed.strict(sp?.outside ? { space: sp, outside: true } : sp ? { space: sp.id } : person ? { person } : { yours: true }, { kinds: ks, sort, window, ...options });
     });
+    // (SAVED is read strictly: not read yet, the view says so and reads again — never "nothing saved".)
+    const read = saved ? Object.assign((...a) => total.strict(...a), { strict: total.strict }) : total;
     // THE TABS, in the same order in every app: in your space, the app's own page ("Your …"), then the app's extras,
     // then Discover (an app with a public side); elsewhere the extras alone.
     // THE APP's PLACES (You, each space with the app, Discover) are the SIDE PANEL's (`places.side`, owner 10-15) —

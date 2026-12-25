@@ -178,19 +178,24 @@ export async function start(ctx) {
     }
   }
 
-  async function make(file, { space = null, public: pub = false, app = "book", onProgress = () => {} } = {}) {
+  // READ, before it is put: the file with its type, and what its reference says beside (its format, its pages, its cover,
+  // its tags) — where the book is OPENED: an app's frame, never the page (`publishing` puts what this gives).
+  async function prepare(file) {
     const format = formatOf(file);
     if (!format) throw new Error(`${file.name}: not a book read here (a PDF, an EPUB or a CBZ)`);
-    onProgress({ stage: "reading", p: 0 });
     const book = await open(file, format);
     const [preview, tags] = await Promise.all([cover(book), ctx.optional("book-studio: book.meta", book.meta(), () => ({}))]);
     const pages = book.pages ?? null;
     book.close();
-    const typed = new File([file], file.name, { type: TYPES[format] });
-    const up = await files.put(typed, { space, public: !!pub, app, onProgress: p => onProgress({ stage: "uploading", p: p.done / Math.max(1, p.size) }) });
     const t = Object.fromEntries(Object.entries(tags ?? {}).filter(([, v]) => v));
-    return { ...up, name: file.name, book: true, format, ...(pages ? { pages } : {}), ...(preview ? { preview } : {}), ...(Object.keys(t).length ? { tags: t } : {}) };
+    return { file: new File([file], file.name, { type: TYPES[format] }), about: { book: true, format, ...(pages ? { pages } : {}), ...(preview ? { preview } : {}), ...(Object.keys(t).length ? { tags: t } : {}) } };
+  }
+  async function make(file, { space = null, public: pub = false, app = "book", onProgress = () => {} } = {}) {
+    onProgress({ stage: "reading", p: 0 });
+    const r = await prepare(file);
+    const up = await files.put(r.file, { space, public: !!pub, app, onProgress: p => onProgress({ stage: "uploading", p: p.done / Math.max(1, p.size) }) });
+    return { ...up, name: file.name, ...r.about };
   }
 
-  return { formatOf, make, open, cover, TYPES };
+  return { formatOf, prepare, make, open, cover, TYPES };
 }

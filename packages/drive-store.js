@@ -51,7 +51,8 @@ export async function start(ctx) {
   }
   const hex = (await ctx.require("node")).hex;
   // A FILE's id: its own (its first index root; an inline file's own hash) — the same file listed twice is one entry.
-  const fidOf = async ref => ref.id ?? ref.root ?? hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ref.inline ?? ""))).slice(0, 32);
+  // (`hex` is the page's: over the bridge it gives a promise, in the page the words. Not awaited, no small file was listed.)
+  const fidOf = async ref => ref.id ?? ref.root ?? (await hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ref.inline ?? "")))).slice(0, 32);
   const clean = f => `/${String(f ?? "").split("/").map(x => x.trim()).filter(Boolean).join("/")}`;
   // WHERE A FILE GOES with no folder named — uploaded through another app (a photo in a post, audio in a message, a
   // video): the folder of WHAT IT IS (`kinds`: /Videos, /Audio, /Images, /Documents, /Files), whichever app it came
@@ -135,7 +136,12 @@ export async function start(ctx) {
     // Uploaded where its entry will live (`items.uploadPlace`: a narrower audience your own first, adopted where it goes).
     const up = audience ? await items.uploadPlace({ board: shared(sp) ? sp.id : null, audience }) : { space: sp, public: pub };
     const ref = await files.put(file, { space: up.space, public: up.public, app: from?.app ?? "drive", onProgress });
-    await add(ref, { space: sp, from, folder, public: pub, audience, write }).catch(e => ctx.failed("drive", e, `listing ${file.name}: ${e.message}`));
+    // (Uploaded IN Drive its entry is all there is of it: not listed is not uploaded, and is said. Elsewhere — in a
+    // message, a post — the file is there without it.)
+    await add(ref, { space: sp, from, folder, public: pub, audience, write }).catch(e => {
+      ctx.failed("drive", e, `listing ${file.name}: ${e.message}`);
+      if (from?.app === "drive") throw e;
+    });
     return ref;
   }
 

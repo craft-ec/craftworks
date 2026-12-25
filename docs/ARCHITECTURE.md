@@ -246,6 +246,10 @@ formatted as it reads, media shown as itself — with Markdown as the alternativ
 Markdown. 🖼 media inline (this device or Drive), 📎 files; posts, comments and messages (Chat, Messages: compact,
 Enter sends, "@" mentions) are written and edited in it.
 
+**Uploading.** One form (`publisher`), in an app's frame or over an editor; the work is the page's (`publishing`), so it goes on
+when the app is left, each file a task in the header's list (`tasks`). A book is opened in the app's frame and only stored by
+the page. A closed tab stops it.
+
 **Access.** A file belongs to a SPACE (the account: the personal space), and its current key has ONE owner: the row
 `k/<id>` of the space's table `files` — `{ key, root, b (its burn hash), x (its burn secret), h (the content's
 hash), pub, app, n (the salt it is keyed under; -1: public) }`, sealed like every row with the space's newest epoch. A reference names the file by `id` (its
@@ -298,6 +302,13 @@ decide what loads, and nothing else is asked. The post's own captions come first
   language this person chose last (`caption-store.prefs`, on every device), else their browser's.
 - DRAWN by the player (`media-view`, in `player-chrome`): over the picture and above its controls, with a menu for the
   language, the size and Off; the same lines as a transcript under it, where a click plays from a line.
+- AN AUDIO plays as a video does (12-25): the same controls (`player-chrome`), on its cover, in one square size wherever
+  it is — its page, a post, the editor — before and while it plays; no cover: its icon there. Its speed is on the bar.
+- AN AUDIO's are something to READ (`read-along`, 12-24), beside its cover on its page: LYRICS, each line large, the one
+  sung now standing out; or a TRANSCRIPT, in paragraphs by who speaks and where they pause, each with its time, with a
+  search. Both follow what plays until the reader scrolls, and a press on any words plays from there. WITH NO TIMES
+  (typed, pasted, or in the file's own tags) they are plain text, kept verse by verse under a `NOTE no times`, never lit
+  by a guess; the editor sets the times as it plays, one press a line. Over a picture there is no text without times.
 - MANAGED in the CAPTION app: yours by what each is for, one whose video is gone moved to another; an editor with the
   player beside the lines. What is not saved is kept as the account's own draft (`caption-store.keepDraft`).
 `caption-store` owns the data and the text formats (WebVTT, SRT, LRC or plain lines in; WebVTT or SRT out).

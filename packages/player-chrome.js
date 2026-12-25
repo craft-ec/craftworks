@@ -1,4 +1,4 @@
-// PLAYER CHROME, a component: a video's controls ON the picture — play/pause, the TIMELINE (what is buffered, what is
+// PLAYER CHROME, a component: a video's controls ON the picture, and an audio's on its cover — play/pause, the TIMELINE (what is buffered, what is
 // played, a frame from the scrub strip where the pointer or finger is; a click or a drag seeks), the time, QUALITY
 // (Auto or one rendition), CAPTIONS (their words over the picture, above the controls while those show; which language,
 // their size), sound and full screen. Shown while paused; while playing, hidden 3 s after the
@@ -6,6 +6,8 @@
 //
 //   const chrome = await ctx.require("player-chrome");
 //   const c = chrome.attach(stage, video)      // stage: the element around the <video> (it goes full screen)
+//   chrome.attach(stage, audio, { cover })    // an AUDIO: the same controls on its cover (the element a click plays or
+//                                              // pauses), always shown, with its speed; no full screen, no captions menu
 //   c.strip({ url, w, h, n, cols, every })     // the frames sprite, once read
 //   c.levels(labels, pick)                     // the renditions (`video-player`'s onLevels); pick(i | null)
 //   c.level(label)                             // the one playing (`video-player`'s onLevel)
@@ -71,6 +73,7 @@ export async function start(ctx) {
     .cw-pc.cw-pc .cw-pc-row button { display: inline-grid; place-items: center; width: 34px; height: 30px; padding: 0; }
     .cw-pc .cw-pc-row button svg { width: 22px; height: 22px; fill: currentColor; }
     .cw-pc.cw-pc .cw-pc-row button.cc { width: auto; padding: 0 6px; font-weight: 700; font-size: 12px; letter-spacing: 0.5px; }
+    .cw-pc.cw-pc .cw-pc-row button.rate { width: auto; min-width: 34px; padding: 0 6px; font-weight: 700; font-variant-numeric: tabular-nums; }
     .cw-pc .cw-pc-row .sound { display: inline-flex; align-items: center; }
     .cw-pc.cw-pc .cw-pc-row input[type=range] { -webkit-appearance: none; appearance: none; box-sizing: content-box; width: 64px; height: 4px; min-height: 0; padding: 0; border: 0; box-shadow: none; outline: 0; margin: 0 6px 0 2px; border-radius: 2px; cursor: pointer;
       background: linear-gradient(#fff, #fff) 0 / var(--v, 100%) 100% no-repeat, rgba(255, 255, 255, 0.3); }
@@ -104,7 +107,7 @@ export async function start(ctx) {
     return stage;
   }
 
-  function attach(stage, video, { duration = 0, width, height } = {}) {
+  function attach(stage, video, { duration = 0, width, height, cover = null } = {}) {
     if (width && height) frame(stage, { width, height });
     else stage.classList.add("cw-pc");
     video.controls = false;
@@ -121,6 +124,15 @@ export async function start(ctx) {
     const cc = h("button", { type: "button", className: "cc", title: "Captions (c)", textContent: "CC", hidden: true, "aria-haspopup": "true" });
     const gear = h("button", { type: "button", title: "Settings: quality, speed", innerHTML: ICON.gear, "aria-haspopup": "true" });
     const full = h("button", { type: "button", title: "Full screen (f)", innerHTML: ICON.full });
+    // AN AUDIO: its speed said in its button (a podcast's is changed often).
+    const rate = () => (gear.textContent = `${video.playbackRate}×`);
+    if (cover) {
+      full.hidden = true;
+      gear.className = "rate";
+      gear.title = "Speed";
+      video.addEventListener("ratechange", rate);
+      rate();
+    }
     const bar = h("div", { className: "cw-pc-bar" }, line, h("div", { className: "cw-pc-row" }, play, h("span", { className: "sound" }, mute, vol), time, h("span", { className: "fill" }), cc, gear, full));
     // SETTINGS: quality (Auto, and what Auto plays now; or one rendition) and playback speed.
     const menu = h("div", { className: "cw-pc-menu", hidden: true, role: "menu" });
@@ -181,6 +193,7 @@ export async function start(ctx) {
     const wake = () => {
       stage.classList.remove("idle");
       clearTimeout(idle);
+      if (cover) return; // (a cover hides nothing worth seeing: its controls stay)
       idle = setTimeout(() => !video.paused && !line.dragging && menu.hidden && ccMenu.hidden && stage.classList.add("idle"), 3000);
     };
     for (const ev of ["pointermove", "pointerdown", "keydown", "focusin"]) stage.addEventListener(ev, wake);
@@ -190,7 +203,7 @@ export async function start(ctx) {
     const toggle = () => (video.paused ? ctx.background("player-chrome: play", video.play()) : video.pause());
     play.onclick = toggle;
     // A tap on the picture: when the controls are hidden it only shows them (a phone's first tap); else play/pause.
-    video.addEventListener("click", () => (stage.classList.contains("idle") ? wake() : toggle()));
+    (cover ?? video).addEventListener("click", () => (stage.classList.contains("idle") ? wake() : toggle()));
     mute.onclick = () => (video.muted = !video.muted);
     vol.oninput = () => ((video.volume = Number(vol.value)), (video.muted = video.volume === 0));
     full.onclick = () => ctx.background("player-chrome: fullscreen", document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen?.());
@@ -202,7 +215,7 @@ export async function start(ctx) {
       else if (k === "arrowright") video.currentTime = Math.min(len(), video.currentTime + 5);
       else if (k === "arrowleft") video.currentTime = Math.max(0, video.currentTime - 5);
       else if (k === "m") mute.onclick();
-      else if (k === "f") full.onclick();
+      else if (k === "f" && !cover) full.onclick();
       else if (k === "c" && !cc.hidden) flip();
       else if (k === "escape" && !(menu.hidden && ccMenu.hidden)) menu.hidden = ccMenu.hidden = true;
       else return;

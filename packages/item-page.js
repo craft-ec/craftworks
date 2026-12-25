@@ -18,7 +18,7 @@ export async function start(ctx) {
     .cw-page.wide { max-width: 1100px; }
     /* A TRACK: its cover and controls beside what it is and what is said about it. */
     @media (min-width: 800px) {
-      .cw-page.audio { grid-template-columns: 320px minmax(0, 1fr); column-gap: var(--cw-space-5); align-items: start; }
+      .cw-page.audio { grid-template-columns: 360px minmax(0, 1fr); column-gap: var(--cw-space-5); align-items: start; }
       .cw-page.audio > * { grid-column: 2; }
       .cw-page.audio > .cw-media { grid-column: 1; grid-row: 1 / span 30; }
       .cw-page.audio .line { justify-content: flex-start; }
@@ -43,8 +43,9 @@ export async function start(ctx) {
   const directory = await ctx.require("directory");
 
   // WHAT SOMEONE WROTE, whole (`markdown`): its media and embedded items where they were written, its other files below.
-  const written = it =>
-    h("div", { className: "text" }, it.body ? markdown.render(it.body, it.files ?? [], { item: it.ref }) : null, attachments.show((it.files ?? []).filter(f => !markdown.inlined(it.body).has(markdown.keyOf(f)))));
+  // (`own`: the file the page itself plays or shows, not listed again under its description.)
+  const written = (it, own = null) =>
+    h("div", { className: "text" }, it.body ? markdown.render(it.body, it.files ?? [], { item: it.ref }) : null, attachments.show((it.files ?? []).filter(f => f !== own && !markdown.inlined(it.body).has(markdown.keyOf(f)))));
 
   // EDIT one's own in place: its text and its files (kept where it is — its space's, public as it is; or the profile's),
   // saved as a new version (shown "(edited)").
@@ -156,7 +157,8 @@ export async function start(ctx) {
           h("div", { className: "line" }, h("span", { className: "who" }, directory.faceEl(it.by, 36), h("span", {}, cards.author(it.by, items.appOf(it.kind)), h("span", { className: "s", textContent: `${cards.ago(it.at)}${k ? ` · ${k.label}` : ""}${cards.counted(it)}${it.private ? " · only you" : ""}` }))), bar),
           fields.length ? h("div", { className: "fields" }, ...fields) : null,
           cards.marks(it),
-          parts.about && it.body ? h("div", { className: "about" }, written(it)) : null,
+          m.said ?? null,
+          parts.about && it.body ? h("div", { className: "about" }, written(it, m.file)) : null,
         ].filter(Boolean),
       );
       queueMicrotask(() => m.start());

@@ -12,6 +12,7 @@
 //   const life = await ctx.require("lifecycle");
 //   life.transition("account", "me", "walk", { channel: "present", info: true })
 //   life.state("account", "me").s                       // "WALKING"
+//   life.procs()  life.putAway(ids)                     // what is running and how it ended (`tasks` says it)
 //   life.on("account", (key, to, from, event) => …)
 export async function start(ctx) {
   const fault = await ctx.require("fault");
@@ -21,7 +22,8 @@ export async function start(ctx) {
   // PROGRESS, the ONE way a running process shows on the page (owner 10-13: "can the progress bar become one
   // implementation and standard for all lifecycle?"): `progress: { STATE: text | (key, detail) => text }` — said while
   // the process is in that state; `after` (ms): only once it has lasted that long (a quick step never flickers);
-  // `ended: { STATE: { text, ms } }` — how it finished, said for `ms`. The page's pill lists every process in progress.
+  // `ended: { STATE: { text } }` — it FAILED, with this said until it is put away; `{ text, ms, then }` — still working for
+  // `ms` more, then done with `then` said; `kept`: a finished one stays on the list. The list: `procs()`, said by `tasks`.
   // A BUILD's accounts as its state says them (`build` machine): the list, or null when it cannot say whom it holds.
 const accountsOf = at => (at.s === "LISTS" || at.s === "UNREGISTERED" || at.s === "RETIRED" ? at.detail?.accounts ?? null : null);
 const names = (at, did) => !!did && Array.isArray(accountsOf(at)) && accountsOf(at).includes(did);
@@ -58,9 +60,10 @@ const MACHINES = {
         CREATING: "Setting up your account's keys…",
       },
       ended: {
-        MEMBER: { from: ["WALKING", "JOINING", "CREATING"], text: "Recovering your account (4 of 4): opening your spaces and tables — keep this page open a minute", ms: 90000 },
-        JOIN_FAILED: { text: "Recovery stopped — try the recovery words again (the trace says why)", ms: 30000 },
+        MEMBER: { from: ["WALKING", "JOINING", "CREATING"], text: "Recovering your account (4 of 4): opening your spaces and tables — keep this page open a minute", ms: 90000, then: "Your account is ready on this device" },
+        JOIN_FAILED: { text: "Recovery stopped — try the recovery words again (the trace says why)" },
       },
+      kept: true,
       events: {
         login: { from: "*", to: "CONFIRMING_CHANNEL" },
         walk: {
@@ -137,7 +140,8 @@ const MACHINES = {
       initial: "NONE",
       journal: true,
       progress: { REQUESTED: (_, d) => `Deleting${d?.what ? ` ${String(d.what).slice(0, 40)}` : ""}…` },
-      ended: { REFUSED: { text: "Not deleted (the trace says why)", ms: 15000 } },
+      ended: { REFUSED: { text: (_, d) => `Not deleted${d?.what ? `: ${String(d.what).slice(0, 40)}` : ""}` } },
+      kept: true,
       events: {
         request: { from: "*", to: "REQUESTED" },
         hidden: { from: ["REQUESTED"], to: "HIDDEN" },
@@ -146,15 +150,16 @@ const MACHINES = {
       },
     },
     // A SAVE (FOUNDATION §3 `save`, one per change): OWED while it is on its way, HELD once the network took it, REFUSED
-    // with its fault. THE ONE PLACE "Saving…" and "Not saved" are said (the pill) — for the person's own saves (`user`);
+    // with its fault. THE ONE PLACE "Saving…" and "Not saved" are said (the header's tasks) — for the person's own saves (`user`);
     // background writes (drafts, records, upkeep) move it quietly. A refusal is reported; a save held is forgotten.
     // `owed()`: what an update waits for (page `UPDATING`).
     save: {
       initial: "NONE",
       quiet: ["owe", "held"],
       after: 600,
+      kept: true,
       progress: { OWED: (_, d) => (d?.user ? "Saving…" : null) },
-      ended: { REFUSED: { text: (_, d) => (d?.user ? `Not saved: ${String(d.why ?? "").slice(0, 100)}` : null), ms: 8000 } },
+      ended: { REFUSED: { text: (_, d) => (d?.user ? `Not saved: ${String(d.why ?? "").slice(0, 100)}` : null) } },
       forget: ["HELD"],
       events: {
         owe: { from: "*", to: "OWED" },
@@ -406,11 +411,13 @@ const MACHINES = {
       .require("index")
       .then(ix => ix.health({ k: `lifecycle-${machine}`, s: String(key).slice(0, 12), to: `${from}>${to}`, why: `${event}: ${from} → ${to}${detail?.why ? ` — ${String(detail.why).slice(0, 160)}` : ""}`, d: detail })));
 
-  // THE PILL'S LINES: one per process in progress (`machine|key` → text), sent whole on every change
-  // (`craftworks:progress` { lines }: the loader draws them).
-  const lines = new Map();
+  // THE PROCESSES SHOWN: one per process in progress, and how the last ones ended (`machine|key` → { id, machine, s:
+  // "doing" | "done" | "failed", text, why, at, after, detail, href }). `craftworks:progress` on every change; the `tasks`
+  // service says them in words and the header lists them (owner 12-24: the floating bubble covered the page and named
+  // nothing). `href`: the page it was started on. Kept: what failed, until it is put away; of the others the newest 40.
+  const procs = new Map();
   const timers = new Map();
-  const say = () => dispatchEvent(new CustomEvent("craftworks:progress", { detail: { lines: [...lines.values()] } }));
+  const say = () => dispatchEvent(new CustomEvent("craftworks:progress"));
   const textOf = (t, key, detail) => (typeof t === "function" ? t(key, detail) : t);
   function progressOf(machine, key, from, to, detail) {
     const m = MACHINES[machine];
@@ -418,27 +425,29 @@ const MACHINES = {
     const id = `${machine}|${key}`;
     clearTimeout(timers.get(id));
     timers.delete(id);
-    const was = lines.delete(id);
-    const now = m.progress?.[to];
+    const was = procs.get(id);
+    const put = p => (procs.delete(id), procs.set(id, { id, machine, href: globalThis.location?.hash ?? "", after: 0, detail, ...was, at: Date.now(), ...p }), prune(), say());
+    const now = textOf(m.progress?.[to], key, detail);
+    // (A text function may say nothing for this one: a background save.)
+    if (now) return put({ s: "doing", text: now, after: m.after ?? 0 });
     const end = m.ended?.[to];
-    if (now) {
-      // (A text function may say nothing for this one: a background save.)
-      const show = () => {
-        const t = textOf(now, key, detail);
-        if (t) lines.set(id, t), say();
-      };
-      if (m.after) timers.set(id, setTimeout(show, m.after));
-      else show();
-      if (was) say();
-      return;
-    }
-    const endText = end && (!end.from || end.from.includes(from)) ? textOf(end.text, key, detail) : null;
-    if (endText) {
-      lines.set(id, endText);
-      timers.set(id, setTimeout(() => (lines.delete(id), say()), end.ms ?? 10000));
-    }
-    say();
+    const text = end && (!end.from || end.from.includes(from)) ? textOf(end.text, key, detail) : null;
+    if (text && end.then) {
+      put({ s: "doing", text });
+      timers.set(id, setTimeout(() => procs.has(id) && put({ s: "done", text: end.then }), end.ms));
+    } else if (text) put({ s: "failed", text, why: String(detail.why ?? "") });
+    else if (was?.s === "doing" && m.kept) put({ s: "done" });
+    else if (procs.delete(id)) say();
   }
+  function prune() {
+    const over = [...procs.values()].filter(p => p.s === "done");
+    for (const p of over.slice(0, Math.max(0, over.length - 40))) procs.delete(p.id);
+  }
+  // Put away (a failure the person has read).
+  const putAway = ids => {
+    for (const id of ids) procs.delete(id);
+    say();
+  };
 
   // ONCE PER CHANGE: `last(machine, key, event, why, move)` — true when this STEP (nothing moved) repeats the last one of
   // the SAME step recorded for its key with the same reason, whatever other steps came between (a check that says three
@@ -613,5 +622,5 @@ const MACHINES = {
   job("journal: old moves cleared", { every: 600e3, delay: 90e3, needs: async () => !!(await (await ctx.require("space")).account()) || "nobody is logged in", run: () => clearOldMoves() });
 
   // (`accountsOf`: whom a build's state says it holds — the one reading, its guards' too; `names`: whether it names one.)
-  return { MACHINES, accountsOf, names, state, count, transition, become, on, logOnce, snapshot, job, jobs, deleting, journal, keepNow };
+  return { MACHINES, accountsOf, names, state, count, transition, become, on, logOnce, snapshot, procs: () => [...procs.values()], putAway, job, jobs, deleting, journal, keepNow };
 }

@@ -78,6 +78,11 @@ export async function mount(ctx, el) {
       .sb .line textarea { width: 100%; box-sizing: border-box; min-height: 62px; resize: vertical; line-height: 1.45; padding: 7px 9px; font-family: inherit; field-sizing: content; }
       .sb .line .beside { margin: 0 0 4px; color: var(--cw-muted); font-size: var(--cw-text-sm); white-space: pre-line; }
       .sb .line .act { padding: 7px; align-self: start; }
+      .sb .line.plain { grid-template-columns: minmax(0, 1fr) 34px; padding-block: 3px; }
+      .sb .line.plain textarea { min-height: 38px; }
+      .sb .line.verse { margin-top: var(--cw-space-4); }
+      .sb .press { flex: 1 1 100%; display: grid; gap: 2px; justify-items: start; text-align: left; padding: var(--cw-space-3) var(--cw-space-4); }
+      .sb .press span { font-size: 1.125rem; font-weight: 500; white-space: pre-line; overflow-wrap: anywhere; }
       .sb textarea.raw { font-family: var(--cw-font-mono); font-size: 13px; line-height: 1.6; min-height: 480px; padding: var(--cw-space-3); width: 100%; box-sizing: border-box; }
       @media (max-width: 760px) {
         .sb .of { grid-template-columns: 84px minmax(0, 1fr); }
@@ -90,6 +95,10 @@ export async function mount(ctx, el) {
         .sb .line .times { grid-column: 2; grid-template-columns: 1fr 1fr; }
         .sb .line .what { grid-column: 1 / -1; grid-row: 2; }
         .sb .line .x { grid-column: 3; grid-row: 1; }
+        .sb .line.plain { grid-template-columns: minmax(0, 1fr) 34px; }
+        .sb .line.plain .what { grid-column: 1; grid-row: 1; }
+        .sb .line.plain .x { grid-column: 2; }
+        .sb .line.plain textarea { min-height: 42px; }
         .sb .line textarea { min-height: 52px; font-size: 16px; }
         .sb .line .times input { font-size: 16px; }
       }
@@ -118,6 +127,9 @@ export async function mount(ctx, el) {
     return { page: "list", via: at.saved || at.shared || at.following || at.friends };
   };
   const pageOf = it => items.pageOf(it.ref, it.kind);
+  // Its captions COUNTED and offered, by what they are called: 2 captions, 1 transcript, 2 sets of lyrics.
+  const howMany = (n, it) => (nameFor(it) === "Lyrics" ? (n === 1 ? "Lyrics" : `${n} sets of lyrics`) : plural(n, nameFor(it).replace(/s$/, "").toLowerCase()));
+  const addOf = it => `Add ${nameFor(it) === "Transcript" ? "a " : ""}${nameFor(it).toLowerCase()}`;
   const nameFor = it => kinds.attachLabel("caption", it?.kind ?? "video");
   // An item this person may read, wherever it is; null: gone, or not theirs to read.
   const itemOf = ref => ctx.optional("caption: its video", async () => items.get(ref, { outside: await items.outsideOf(ref) }), () => null);
@@ -184,7 +196,7 @@ export async function mount(ctx, el) {
     return h("span", { className: "still" }, f?.preview ? h("img", { src: f.preview, alt: "" }) : icon(it && kinds.domain(it.kind) === "audio" ? "audio" : "video"));
   };
   const of = (it, { sub = null, end = null, title = "h2" } = {}) =>
-    h("div", { className: "of" }, still(it), h("div", {}, h(title, {}, it ? h("a", { className: "t", href: pageOf(it), textContent: it.title || "Untitled" }) : "Its video is no longer here"), sub ? h("p", { className: "s" }, sub) : null), end ? h("span", { className: "end" }, end) : null);
+    h("div", { className: "of" }, still(it), h("div", {}, h(title, {}, it ? h("a", { className: "t", href: pageOf(it), textContent: it.title || "Untitled" }) : "What it was for is no longer here"), sub ? h("p", { className: "s" }, sub) : null), end ? h("span", { className: "end" }, end) : null);
 
   // ONE TITLE of a list: a row that opens its page (`…/for/<item>`), and its captions at a glance — how many and in which
   // languages, whose, when one last changed, who can see this person's.
@@ -206,8 +218,8 @@ export async function mount(ctx, el) {
     ];
     const waiting = all.some(t => ["e", "c", "t"].some(mode => unsaved?.slot.startsWith(`${mode}|${t.ref}|`))) || unsaved?.slot.startsWith(`n|${ref}|`);
     return h("a", { className: "of title", href: link("for", ref) }, mark, h("div", {},
-      h("h2", { textContent: it ? it.title || "Untitled" : "Its video is no longer here" }),
-      h("p", { className: "s" }, h("b", { textContent: plural(all.length, "caption") }), ` · ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`),
+      h("h2", { textContent: it ? it.title || "Untitled" : "What it was for is no longer here" }),
+      h("p", { className: "s" }, h("b", { textContent: howMany(all.length, it) }), ` · ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`),
       h("p", { className: "s facts" }, ...facts.map(f => h("span", { textContent: f }))),
       waiting ? h("p", { className: "s waiting", textContent: "Changes not saved yet" }) : null));
   }
@@ -218,7 +230,8 @@ export async function mount(ctx, el) {
     const host = h("div");
     listView = ctx.view(host, {
       read: async () => {
-        const ts = via ? (await at.read({ sort: bar.sort(), ...bar.options() })).map(subs.shape) : bar.reorder(await subs.mine({ sort: bar.sort(), ...bar.options(), ...(person ? { person } : {}) }));
+        const got = via ? await at.read(at.saved ? {} : { sort: bar.sort(), ...bar.options() }) : null;
+        const ts = got ? ctx.stated(got.map(subs.shape), got.state) : bar.reorder(await subs.mine({ sort: bar.sort(), ...bar.options(), ...(person ? { person } : {}) }));
         // BY WHAT THEY ARE FOR, in the order they came.
         const groups = new Map();
         for (const t of ts) (groups.get(t.in) ?? groups.set(t.in, []).get(t.in)).push(t);
@@ -235,7 +248,7 @@ export async function mount(ctx, el) {
         h("div", {}, h("div", { className: "titles" }, ...groups.map(g =>
           g.it || g.tracks.every(t => t.by === me) ? titled(g) : h("section", { className: "group" }, of(null), h("div", { className: "cw-rows" }, ...g.tracks.map(t => row(t)))),
         )), at.saved ? null : bar.older("Older", groups.length)),
-      looks: { empty: () => h("div", {}, theme.state(at.saved ? "Nothing saved yet." : person || via ? `No captions ${bar.span()}.` : `You made no captions ${bar.span()}. Open a video or a track and choose Add captions.`), at.saved ? null : bar.older("Older", 0)) },
+      looks: { empty: () => h("div", {}, theme.state(at.saved ? "Nothing saved yet." : person || via ? `No captions ${bar.span()}.` : `You made no captions ${bar.span()}. Open a video, a song or a podcast and add them there.`), at.saved ? null : bar.older("Older", 0)) },
     });
     return h("div", {}, head(at.title, { sub: person || via ? null : "Subtitles, lyrics and transcripts you made, by what they are for." }), at.saved ? null : bar.el(), host);
   }
@@ -253,7 +266,7 @@ export async function mount(ctx, el) {
         h("div", {}, ...vs.map(({ it, tracks }) =>
           h("section", { className: "group" }, of(it, {
             sub: tracks.length ? [...new Set(tracks.map(t => t.name))].join(", ") : `No ${nameFor(it).toLowerCase()} yet`,
-            end: h("a", { className: "cw-btn", href: link("for", it.ref), textContent: tracks.length ? "Open" : "Add captions" }),
+            end: h("a", { className: "cw-btn", href: link("for", it.ref), textContent: tracks.length ? "Open" : addOf(it) }),
           })))),
       looks: { empty: id ? "No videos or audio in this space yet. Captions go with them." : "No public videos or audio yet." },
     });
@@ -295,7 +308,7 @@ export async function mount(ctx, el) {
     const mine = me && !key ? (await subs.mine({ sort: "new", window: "all" })).filter(t => t.in === ref) : [];
     if (!it)
       return mine.length
-        ? h("div", {}, theme.back("#/caption", "Your captions"), h("div", { className: "group" }, of(null, { title: "h1", sub: "Move its captions to another video, or download them." })), h("div", { className: "cw-rows" }, ...mine.map(t => row(t))))
+        ? h("div", {}, theme.back("#/caption", "Your captions"), h("div", { className: "group" }, of(null, { title: "h1", sub: "Move them to another video or audio, or download them." })), h("div", { className: "cw-rows" }, ...mine.map(t => row(t))))
         : theme.state("That video or audio is not here any more.");
     const file = key ? fileOf(it, key) : undefined;
     if (key && !file) return theme.state("That file is not in this post any more.");
@@ -318,7 +331,7 @@ export async function mount(ctx, el) {
       const n = subs.parse(text, { duration: fileOf(it, key)?.duration });
       if (!n.cues.length) return void (said.textContent = `${f.name} has no lines in it. Choose a .vtt, .srt or .lrc file.`);
       chosen = f;
-      what.textContent = `${f.name}: ${n.cues.length} ${n.cues.length === 1 ? "line" : "lines"}${n.untimed ? ", with no times. They are spread evenly: set them in the editor after." : ""}`;
+      what.textContent = `${f.name}: ${n.cues.length} ${n.cues.length === 1 ? "line" : "lines"}${!n.untimed ? "" : subs.heard(it, file) ? ", with no times. They are shown as plain text: you can set the times after, as it plays." : ", with no times. They are spread evenly: set them in the editor after."}`;
       lang.put(subs.languageOf(f.name));
       picked.hidden = false;
     };
@@ -343,7 +356,7 @@ export async function mount(ctx, el) {
       h("div", { className: "group" }, of(it, { title: "h1", sub: file ? `${NAME} for ${file.name}` : NAME })),
       tracks.length ? h("div", { className: "cw-rows" }, ...tracks.map(t => row(t, { it }))) : theme.state(`No ${NAME.toLowerCase()} yet.`),
       me
-        ? h("section", { className: "adds", style: "margin-top:var(--cw-space-5)" }, h("h2", { textContent: tracks.length ? "Add another language" : `Add ${NAME.toLowerCase()}` }),
+        ? h("section", { className: "adds", style: "margin-top:var(--cw-space-5)" }, h("h2", { textContent: tracks.length ? "Add another language" : addOf(it) }),
             h("div", { className: "ways" }, drop, h("a", { className: "way", href: newHref }, icon("edit"), h("b", { textContent: isUnsaved("n", it.ref, key) ? "Go on writing" : "Write them here" }), h("span", { textContent: isUnsaved("n", it.ref, key) ? "What you wrote is not saved yet" : "Type or paste while it plays" }))),
             input, said, picked)
         : null,
@@ -385,8 +398,13 @@ export async function mount(ctx, el) {
     const mySlot = slot(mode, ref, key);
     const left = isUnsaved(mode, ref, key) ? unsaved : null;
     let headOf = left?.head ?? was?.head ?? "";
-    let cues = left?.cues ?? (was?.cues ?? []).map(c => ({ ...c, text: mode === "t" ? "" : c.text }));
-    let beside = mode === "t" ? was.cues : null;
+    // HEARD, not seen: a song's or a talk's words may have no times, and are then plain lines here too.
+    const audio = subs.heard(it, file);
+    const read = was ? subs.asHeard(was, audio) : null;
+    let untimed = !!(left ? left.untimed : read?.untimed);
+    let timing = null; // the times being set as it plays
+    let cues = left?.cues ?? (read?.cues ?? []).map(c => ({ ...c, text: mode === "t" ? "" : c.text }));
+    let beside = mode === "t" ? read.cues : null;
     let sel = 0;
     let raw = null; // the text, while it is edited as one
     const said = h("p", { className: "said", role: "alert" });
@@ -397,7 +415,7 @@ export async function mount(ctx, el) {
       if (!owed) return;
       clearTimeout(owed);
       owed = null;
-      ctx.background("caption: unsaved work", subs.keepDraft({ slot: mySlot, head: headOf, cues, lang: lang.value, label: label.value }));
+      ctx.background("caption: unsaved work", subs.keepDraft({ slot: mySlot, head: headOf, cues, untimed, lang: lang.value, label: label.value }));
     };
     const touched = () => {
       clearTimeout(owed);
@@ -428,9 +446,9 @@ export async function mount(ctx, el) {
       rows.forEach((r, k) => r.classList.toggle("sel", k === i));
     };
     // The words of the one beside that are said during a line.
-    const besideOf = c => (beside ?? []).filter(b => b.start < c.end && b.end > c.start && Math.min(b.end, c.end) - Math.max(b.start, c.start) > 0.3 * Math.min(b.end - b.start, c.end - c.start)).map(b => b.text).join("\n");
+    const besideOf = (c, i) => untimed ? (beside?.[i]?.text ?? "") : (beside ?? []).filter(b => b.start < c.end && b.end > c.start && Math.min(b.end, c.end) - Math.max(b.start, c.start) > 0.3 * Math.min(b.end - b.start, c.end - c.start)).map(b => b.text).join("\n");
     const lineOf = (c, i) => {
-      const r = h("div", { className: "line" });
+      const r = h("div", { className: `line${untimed ? " plain" : ""}${c.gap ? " verse" : ""}` });
       const timeBox = which => {
         const box = h("input", { value: subs.time(c[which]), ariaLabel: `Line ${i + 1} ${which === "start" ? "starts" : "ends"}`, inputMode: "decimal", autocomplete: "off" });
         box.onchange = () => {
@@ -444,29 +462,30 @@ export async function mount(ctx, el) {
         r[which] = box;
         return box;
       };
-      const words = h("textarea", { value: c.text, rows: 2, ariaLabel: `Line ${i + 1}`, placeholder: beside ? "Your translation" : "What is said" });
+      const words = h("textarea", { value: c.text, rows: 2, ariaLabel: `Line ${i + 1}`, placeholder: beside ? "Your translation" : nameFor(it) === "Lyrics" ? "What is sung" : "What is said" });
       words.oninput = () => ((c.text = words.value), touched());
       // (Never `false` back: that stops the key, so nothing could be typed.)
       words.onkeydown = e => {
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.preventDefault(), insert();
       };
       r.words = words;
-      const under = besideOf(c);
-      r.append(
-        h("button", { type: "button", className: "cw-btn icon act", title: "Play from this line", ariaLabel: `Play from line ${i + 1}`, disabled: !m, onclick: () => (select(i), (m.currentTime = c.start), ctx.background("caption: play", m.play())) }, icon("play")),
-        h("div", { className: "times" }, timeBox("start"), timeBox("end")),
+      const under = besideOf(c, i);
+      r.append(...[
+        untimed ? null : h("button", { type: "button", className: "cw-btn icon act", title: "Play from this line", ariaLabel: `Play from line ${i + 1}`, disabled: !m, onclick: () => (select(i), (m.currentTime = c.start), ctx.background("caption: play", m.play())) }, icon("play")),
+        untimed ? null : h("div", { className: "times" }, timeBox("start"), timeBox("end")),
         h("div", { className: "what" }, under ? h("p", { className: "beside", textContent: under }) : null, words),
-        h("button", { type: "button", className: "cw-btn icon act x", title: "Remove this line", ariaLabel: `Remove line ${i + 1}`, onclick: () => (cues.splice(i, 1), (sel = Math.min(sel, cues.length - 1)), drawLines(), touched()) }, icon("close")),
-      );
+        h("button", { type: "button", className: "cw-btn icon act x", title: "Remove this line", ariaLabel: `Remove line ${i + 1}`, onclick: () => (c.gap && cues[i + 1] && (cues[i + 1].gap = true), cues.splice(i, 1), (sel = Math.min(sel, cues.length - 1)), drawLines(), touched()) }, icon("close")),
+      ].filter(Boolean));
       r.addEventListener("focusin", () => {
         select(i);
-        if (m?.paused && Number.isFinite(m.duration)) m.currentTime = c.start + 0.01;
+        if (!untimed && m?.paused && Number.isFinite(m.duration)) m.currentTime = c.start + 0.01;
       });
       return r;
     };
     // WHAT IS WRONG with the times: the first line that ends before it starts.
     const check = () => {
       let bad = -1;
+      if (untimed) return bad;
       cues.forEach((c, i) => {
         const wrong = !(c.end > c.start);
         rows[i]?.end.classList.toggle("bad", wrong);
@@ -476,12 +495,19 @@ export async function mount(ctx, el) {
     };
     const drawLines = () => {
       rows = cues.map(lineOf);
-      lines.replaceChildren(...(rows.length ? rows : [theme.state("No lines yet. Play it, and press Add a line where someone speaks. Or paste a whole text with ⋯, Edit as text.")]));
+      drawTools();
+      lines.replaceChildren(...(rows.length ? rows : [theme.state(`No lines yet. Play it, and press Add a line where someone ${nameFor(it) === "Lyrics" ? "sings" : "speaks"}. Or paste a whole text with ⋯, Edit as text.`)]));
       select(sel);
       check();
     };
     // A NEW LINE where the player is (nothing playing: after the last one), up to the next line at most.
     const insert = () => {
+      if (untimed) {
+        cues.splice((sel = Math.min(sel + 1, cues.length)), 0, { start: 0, end: 0, text: "", settings: "" });
+        drawLines();
+        touched();
+        return rows[sel].words.focus();
+      }
       const t = m ? T() : (cues.at(-1)?.end ?? 0);
       const start = !m || cues.some(c => c.start <= t && t < c.end) ? (cues.find(c => c.start <= t && t < c.end)?.end ?? t) : t;
       const next = cues.find(c => c.start > start)?.start ?? Infinity;
@@ -506,10 +532,59 @@ export async function mount(ctx, el) {
       touched();
     };
     const tool = (textContent, run, title, name = null) => h("button", { type: "button", className: "cw-btn tool", title, onclick: run }, name ? icon(name) : null, textContent);
-    const tools = h("div", { className: "tools" }, tool("Add a line", insert, "Where the player is (Ctrl+Enter)", "plus"), m ? tool("Starts now", () => stamp("start"), "The chosen line starts where the player is") : null, m ? tool("Ends now", () => stamp("end"), "The chosen line ends where the player is") : null, m ? clockNow : null);
+    const tools = h("div", { className: "tools" });
+    const drawTools = () => ((lines.inert = !!timing), tools.replaceChildren(...(timing ? timingTools() : untimed ? [tool("Add a line", insert, "After the chosen one (Ctrl+Enter)", "plus"), m ? tool("Set the times as it plays", startTiming, "Play it, and press once as each line starts", "play") : null] : [tool("Add a line", insert, "Where the player is (Ctrl+Enter)", "plus"), m ? tool("Starts now", () => stamp("start"), "The chosen line starts where the player is") : null, m ? tool("Ends now", () => stamp("end"), "The chosen line ends where the player is") : null, m ? clockNow : null]).filter(Boolean)));
+    // THE TIMES SET AS IT PLAYS: from the top, one press as each line starts (the button keeps the keyboard: Space is a
+    // press). Nothing changes until the last line; stopped before, the lines stay without times.
+    const press = h("button", { type: "button", className: "cw-btn primary press", onclick: () => mark() });
+    const timingTools = () => {
+      const n = timing.length;
+      press.replaceChildren(h("b", { textContent: `Line ${n + 1} of ${cues.length} starts now` }), h("span", { textContent: cues[n].text }));
+      return [press, n ? tool("Back one line", unmark, "Hear the last one again", "back") : null, tool("Stop", () => stopTiming(), "Leave the lines without times"), clockNow];
+    };
+    const follow = () => {
+      drawTools();
+      select(timing.length);
+      rows[sel]?.scrollIntoView({ block: "nearest" });
+      press.focus({ preventScroll: true });
+    };
+    const startTiming = () => {
+      cues = cues.filter(c => c.text.trim());
+      if (!cues.length) return void (said.textContent = "Write or paste its lines first.");
+      timing = [];
+      drawLines();
+      m.currentTime = 0;
+      ctx.background("caption: play", m.play());
+      follow();
+    };
+    const stopTiming = () => ((timing = null), m.pause(), drawLines());
+    const unmark = () => {
+      m.currentTime = Math.max(0, timing.pop() - 2);
+      ctx.background("caption: play", m.play());
+      follow();
+    };
+    const mark = () => {
+      timing.push(T());
+      if (timing.length < cues.length) return follow();
+      // (A line lasts until the next; before a new verse, no longer than it takes to sing: the music between shows none.)
+      const starts = timing;
+      cues.forEach((c, i) => {
+        const next = starts[i + 1] ?? (Number.isFinite(m.duration) ? m.duration : Infinity);
+        c.start = starts[i];
+        c.end = Math.max(c.start + 0.1, i + 1 < cues.length && !cues[i + 1].gap ? next : Math.min(next, c.start + 6));
+        delete c.gap;
+      });
+      timing = null;
+      untimed = false;
+      sel = 0;
+      drawLines();
+      touched();
+      state.textContent = "All lines have their times. Not saved";
+    };
     let onNow = "";
     const lightNow = () => {
       clockNow.textContent = subs.time(m.currentTime);
+      if (untimed) return;
       const on = cues.flatMap((c, i) => (c.start <= m.currentTime && m.currentTime < c.end ? [i] : [])).join();
       if (on === onNow) return;
       onNow = on;
@@ -520,17 +595,19 @@ export async function mount(ctx, el) {
 
     // AS TEXT: the whole of it, WebVTT (or SRT, LRC, plain lines pasted), read back into lines.
     const place = h("div", {}, lines);
+    const plainText = () => cues.map((c, i) => `${c.gap && i ? "\n" : ""}${c.text}`).join("\n");
     const asText = () => {
+      if (timing) stopTiming();
       if (raw) {
         const p = subs.parse(raw.value, { duration: file?.duration ?? m?.duration });
         if (raw.value.replace(/^WEBVTT\s*/, "").trim() && !p.cues.length) return void (said.textContent = "No lines were found in that text.");
-        if (raw.value !== raw.was) (cues = p.cues), (headOf = p.head), (sel = 0), touched();
+        if (raw.value !== raw.was) (cues = p.cues), (headOf = p.head), (untimed = audio && !!p.untimed), (sel = 0), touched();
         raw = null;
         tools.hidden = false;
         drawLines();
         return place.replaceChildren(lines);
       }
-      const text = cues.length ? subs.write({ head: headOf, cues }) : "";
+      const text = !cues.length ? "" : untimed ? plainText() : subs.write({ head: headOf, cues });
       raw = Object.assign(h("textarea", { className: "raw", value: text, ariaLabel: "The captions as text", placeholder: "Paste WebVTT, SRT, LRC, or plain lines: one for each line said" }), { was: text });
       tools.hidden = true;
       place.replaceChildren(raw, h("div", { className: "tools", style: "margin-top:var(--cw-space-2)" }, tool("Back to lines", asText, "")));
@@ -546,7 +623,7 @@ export async function mount(ctx, el) {
 
     // WHAT IT IS: its language, its name where the language does not say enough, and (a new one) where it is kept.
     const lang = language(left ? left.lang : mode === "e" || mode === "c" ? from.lang : "");
-    const label = h("input", { value: left ? left.label : mode === "e" && from.name !== subs.languageName(from.lang) ? from.name : "", placeholder: "Optional, such as “With sound effects”", maxLength: 60, autocomplete: "off" });
+    const label = h("input", { value: left ? left.label : mode === "e" && from.name !== subs.languageName(from.lang) ? from.name : "", placeholder: `Optional, such as “${nameFor(it) === "Captions" ? "With sound effects" : nameFor(it) === "Lyrics" ? "Live version" : "Shortened"}”`, maxLength: 60, autocomplete: "off" });
     lang.addEventListener("change", touched);
     label.oninput = touched;
     const kept = mode === "e" ? null : await keeps(it);
@@ -554,11 +631,20 @@ export async function mount(ctx, el) {
     const besideSel = compare.length ? h("select", {}, h("option", { value: "", textContent: "Nothing" }), ...compare.map(t => h("option", { value: t.ref, textContent: t.name, selected: mode === "t" && t.ref === ref }))) : null;
     if (besideSel) besideSel.onchange = async () => {
       const t = compare.find(x => x.ref === besideSel.value);
-      beside = t ? ((await subs.lines(t))?.cues ?? null) : null;
+      const got = t && (await subs.lines(t));
+      beside = got ? subs.asHeard(got, audio).cues : null;
       drawLines();
+    };
+    // (The times taken off again: a pause becomes a new verse.)
+    const noTimes = async () => {
+      cues.forEach((c, i) => i && c.start - cues[i - 1].end >= 3 && (c.gap = true));
+      untimed = true;
+      drawLines();
+      touched();
     };
     const save = h("button", { type: "button", className: "cw-btn primary", textContent: "Save" });
     const run = theme.action(save, async () => {
+      if (timing) stopTiming();
       if (raw) asText();
       if (raw) throw new Error("No lines were found in that text.");
       const bad = check();
@@ -570,7 +656,7 @@ export async function mount(ctx, el) {
       if (rows.some(r => r.querySelector(".times .bad"))) throw new Error("One of the times is not a time. Write it as 01:02.500.");
       if (!cues.some(c => c.text.trim())) throw new Error("There is nothing in it yet.");
       if (!lang.value) throw new Error("Choose its language, so people can find it.");
-      const text = subs.write({ head: headOf, cues: [...cues].sort((a, b) => a.start - b.start) });
+      const text = subs.write(untimed ? { head: headOf, ...evenly() } : { head: headOf, cues: [...cues].sort((a, b) => a.start - b.start) });
       if (mode === "e") {
         const now = await subs.update(ref, { lang: lang.value, label: label.value.trim(), text });
         await settled();
@@ -585,18 +671,24 @@ export async function mount(ctx, el) {
 
     const back = it ? `${link("for", it.ref)}${file && !["video", "audio"].includes(kinds.domain(it.kind)) ? `~${markdown.keyOf(file)}` : ""}` : "#/caption";
         const name = () => label.value.trim() || subs.languageName(lang.value) || "captions";
-    const now = () => ({ head: headOf, cues });
+    // (Kept with no times, spread evenly all the same: an older version reads them so.)
+    const evenly = () => {
+      const kept = cues.filter(c => c.text.trim());
+      const each = (file?.duration || kept.length * 3) / Math.max(1, kept.length);
+      return { cues: kept.map((c, i) => ({ ...c, start: i * each, end: (i + 1) * each })), untimed: true };
+    };
+    const now = () => ({ head: headOf, ...(untimed ? evenly() : { cues }) });
     drawLines();
     // (Loaded once it stands on the page, nothing played.)
     if (v) requestAnimationFrame(() => ctx.background("caption: its video", v.play()));
     const page = h("div", { className: "ed" },
       theme.back(back, it?.title || "Your captions"),
       head({ e: `Edit ${nameFor(it).toLowerCase()}`, n: `Write ${nameFor(it).toLowerCase()}`, c: `Your version of ${from?.name}`, t: `Translate ${from?.name}` }[mode], {
-        acts: [state, save, more([entry("Edit as text", async () => raw || asText()), entry("Shift every line…", shift), entry("Download .vtt", async () => saveAs(now(), name(), "vtt")), entry("Download .srt", async () => saveAs(now(), name(), "srt")), entry("Undo everything not saved", async () => (await settled(), await draw())), mode === "e" ? entry("Delete", e => erase(from, e.target, () => ctx.background("caption: deleted", settled().then(() => (location.hash = back)))), true) : null])],
+        acts: [state, save, more([entry("Edit as text", async () => raw || asText()), entry("Shift every line…", async e => untimed || (await shift(e))), audio ? entry("Take the times off", async () => untimed || raw || timing || (await noTimes())) : null, entry("Download .vtt", async () => saveAs(now(), name(), "vtt")), entry("Download .srt", async () => saveAs(now(), name(), "srt")), entry("Undo everything not saved", async () => (await settled(), await draw())), mode === "e" ? entry("Delete", e => erase(from, e.target, () => ctx.background("caption: deleted", settled().then(() => (location.hash = back)))), true) : null])],
       }),
       said,
       h("div", { className: "fields" }, h("label", {}, "Language", lang), h("label", {}, "Name", label), kept ? h("label", {}, "Who gets it", kept.sel) : null, besideSel ? h("label", {}, "Show beside it", besideSel) : null),
-      h("div", { className: "desk" }, h("div", { className: "play" }, v?.el ?? theme.state("Its video is no longer here. You can still edit its lines."), tools), place),
+      h("div", { className: "desk" }, h("div", { className: "play" }, v?.el ?? theme.state("What it was for is no longer here. You can still edit its lines."), tools), place),
     );
     page.addEventListener("focusout", keep);
     return page;

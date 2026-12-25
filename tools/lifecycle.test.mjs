@@ -144,30 +144,40 @@ test("two ticks at once (a timer and now()) never move the job from a state they
   assert.equal(healths.filter(h => /bug|refused/.test(h.k)).length, 0);
 });
 
-test("progress is the lifecycle's: one line per process in progress, its end said, then gone", async () => {
-  const seen = [];
+test("progress is the lifecycle's: one process each, how it ended kept, a failure until it is put away", async () => {
+  let told = 0;
   const was = globalThis.dispatchEvent;
-  globalThis.dispatchEvent = e => (e.type === "craftworks:progress" && seen.push(e.detail.lines), true);
-  const has = re => seen.at(-1).some(l => re.test(l));
+  globalThis.dispatchEvent = e => (e.type === "craftworks:progress" && (told += 1), true);
+  const of = id => L.procs().find(p => p.id === id);
   try {
-    // (Other tests' processes may still show an end line: counted from here.)
     L.transition("account", "p", "login", {});
-    const base = seen.at(-1).length - 1;
-    assert.ok(has(/1 of 4/), "the first stage is said");
+    assert.match(of("account|p").text, /1 of 4/);
     L.transition("account", "p", "walk", { channel: "present", info: true });
-    assert.ok(has(/2 of 4/) && !has(/1 of 4/), "the next stage replaces it");
+    assert.match(of("account|p").text, /2 of 4/, "the next stage replaces it");
     L.transition("delete", "x", "request", { what: "a post" });
-    assert.equal(seen.at(-1).length, base + 2, "two processes in progress: two lines");
-    assert.ok(has(/Deleting a post/));
+    assert.match(of("delete|x").text, /Deleting a post/);
     L.transition("delete", "x", "gone", {});
-    assert.equal(seen.at(-1).length, base + 1, "a process done leaves the pill");
+    assert.equal(of("delete|x").s, "done");
     L.transition("account", "p", "join", {});
     L.transition("account", "p", "joined", { epoch: 1 });
-    assert.ok(has(/4 of 4/), "how it ended is said");
-    // A machine with no progress (a space's membership) never touches the pill.
-    const n = seen.length;
+    assert.match(of("account|p").text, /4 of 4/);
+    assert.equal(of("account|p").s, "doing", "its last stage is still under way");
+    // A SAVE of the person's: its rows kept for the words, through its end; a background one is no process shown.
+    L.transition("save", "t#1", "owe", { user: true, what: "t", rows: [{ key: "k", title: "Boat" }] });
+    L.transition("save", "t#1", "refuse", { user: true, what: "t", why: "no answer" });
+    assert.deepEqual([of("save|t#1").s, of("save|t#1").why, of("save|t#1").detail.rows[0].title], ["failed", "no answer", "Boat"]);
+    L.transition("save", "t#2", "owe", { user: false, what: "t" });
+    L.transition("save", "t#2", "refuse", { user: false, what: "t", why: "no answer" });
+    assert.equal(of("save|t#2"), undefined);
+    for (let i = 0; i < 60; i++) L.transition("save", `d#${i}`, "owe", { user: true, what: "t", rows: [] }), L.transition("save", `d#${i}`, "held", {});
+    assert.ok(L.procs().length < 50, "the finished ones are not kept without end");
+    assert.equal(of("save|t#1").s, "failed", "a failure stays");
+    L.putAway(["save|t#1"]);
+    assert.equal(of("save|t#1"), undefined);
+    // A machine with no progress (a space's membership) says nothing.
+    const n = told;
     L.transition("group", "s", "held", {});
-    assert.equal(seen.length, n);
+    assert.equal(told, n);
   } finally {
     globalThis.dispatchEvent = was;
   }

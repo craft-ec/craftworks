@@ -21,7 +21,18 @@
 // EACH KIND OVER ITS TABLE (`t`: the account's table — { rows(), put(k, v), remove(k), onChange(fn), settled }).
 function pinsOver(t) {
   const has = ref => t.rows().some(r => r.key === ref);
-  const refs = prefix => t.rows().map(r => r.key).filter(k => !k.startsWith("pref:") && (!prefix || k.startsWith(prefix)));
+  const madeAt = v => {
+    try {
+      return Number(JSON.parse(v).at) || 0;
+    } catch {
+      return 0;
+    }
+  };
+  // (`newest`: in the order they were pinned, the latest first.)
+  const refs = (prefix, { newest = false } = {}) => {
+    const rows = t.rows().filter(r => !r.key.startsWith("pref:") && (!prefix || r.key.startsWith(prefix)));
+    return (newest ? rows.map(r => [r.key, madeAt(r.value)]).sort((a, b) => b[1] - a[1]).map(([k]) => k) : rows.map(r => r.key));
+  };
   const set = (ref, on) => (on ? t.put(ref, JSON.stringify({ at: Date.now() })) : t.remove(ref));
   return { has, refs, set, onChange: t.onChange };
 }
@@ -117,54 +128,51 @@ export async function start(ctx) {
   const storage = await ctx.require("storage");
   const { newHex } = await ctx.require("node");
 
-  let pinsOpen = null;
-  function pins() {
-    // (R4: a table that did not open is asked for again next time — never kept as a failure.)
-    return (pinsOpen ??= storage.table("pins").catch(e => ((pinsOpen = null), Promise.reject(e))).then(pinsOver));
-  }
+  // EACH TABLE OPENED ONCE, and kept only while it is the account's: one that did not open is asked for again next time
+  // (R4), and so is a GUEST's (empty, refusing every write). (12-24: the dock asks for the pins before the login of a
+  // page that asks for one; kept, every Save there was refused, "nobody is logged in", until the page was loaded again.)
+  const opened = (name, over) => {
+    let open = null;
+    return () => {
+      if (open) return open;
+      const drop = () => open === mine && (open = null);
+      const mine = (open = storage.table(name).then(t => (t.guest && drop(), over(t)), e => (drop(), Promise.reject(e))));
+      return mine;
+    };
+  };
+  const pins = opened("pins", pinsOver);
+  const labels = opened("tags", t => labelsOver(t, newHex));
 
-  let labelsOpen = null;
-  function labels() {
-    return (labelsOpen ??= storage.table("tags").catch(e => ((labelsOpen = null), Promise.reject(e))).then(t => labelsOver(t, newHex)));
-  }
-
-  let peopleOpen = null;
   // `follower`: someone who follows this person (from their notice: `circles`).
   // `cred-friends` / `cred-followers`: a write credential this person issued (its token in `about`); `credin-…`: one
   // they hold from someone (`circles`).
   const RELATIONS = new Set(["follow", "follower", "friend", "asked", "answered", "hide", "block", "modlist", "cred-friends", "cred-followers", "credin-friends", "credin-followers"]);
-  function people() {
-    return (peopleOpen ??= storage.table("people").catch(e => ((peopleOpen = null), Promise.reject(e))).then(t => {
-      // `at`: when the link holds from (default now; what it answers may be older). `about`: what is needed to read
-      // the thing it points at — a followed SHARED space's public description (a person needs none: their DID is their
-      // personal space, found by it).
-      const set = async (rel, did, on, at = Date.now(), about = null) => {
-        if (!RELATIONS.has(rel)) throw new Error(`no relation “${rel}”`);
-        // A FOLLOW of a person by their rule (`roles.followable`): where only their friends may, it cites the
-        // credential they handed (a friend's); where nobody may, it is not made.
-        let cred = null;
-        if (rel === "follow" && on && String(did).startsWith("did:craftec:")) {
-          const roles = await ctx.require("roles");
-          const item = await roles.followable(did);
-          if (item.meta.write.follow === "author") throw new Error(`${(await ctx.require("directory")).shown(did)} is not taking followers`);
-          cred = await roles.credToCite(item, "follow");
-        }
-        await (on ? t.put(`${rel}/${did}`, JSON.stringify({ at, ...(about ? { about } : {}) })) : t.remove(`${rel}/${did}`));
-        // A FOLLOW of a person tells them (a notice in their inbox): they count the follower (`circles`), unasked.
-        if (rel === "follow" && String(did).startsWith("did:craftec:"))
-          ctx
-            .require("index")
-            .then(async index => index.send(did, { kind: on ? "follow" : "unfollow", from: (await (await ctx.require("space")).account()).id, at, ...(cred ? { cred } : {}) }))
-            .catch(e => ctx.failed("edge", e, `telling ${String(did).slice(12, 20)}… of the follow: ${e?.message ?? e}`));
-      };
-      return peopleOver(t, set);
-    }));
-  }
-
-  let prefsOpen = null;
-  function prefs() {
-    return (prefsOpen ??= storage.table("pins").catch(e => ((prefsOpen = null), Promise.reject(e))).then(prefsOver));
-  }
+  const people = opened("people", t => {
+    // `at`: when the link holds from (default now; what it answers may be older). `about`: what is needed to read
+    // the thing it points at — a followed SHARED space's public description (a person needs none: their DID is their
+    // personal space, found by it).
+    const set = async (rel, did, on, at = Date.now(), about = null) => {
+      if (!RELATIONS.has(rel)) throw new Error(`no relation “${rel}”`);
+      // A FOLLOW of a person by their rule (`roles.followable`): where only their friends may, it cites the
+      // credential they handed (a friend's); where nobody may, it is not made.
+      let cred = null;
+      if (rel === "follow" && on && String(did).startsWith("did:craftec:")) {
+        const roles = await ctx.require("roles");
+        const item = await roles.followable(did);
+        if (item.meta.write.follow === "author") throw new Error(`${(await ctx.require("directory")).shown(did)} is not taking followers`);
+        cred = await roles.credToCite(item, "follow");
+      }
+      await (on ? t.put(`${rel}/${did}`, JSON.stringify({ at, ...(about ? { about } : {}) })) : t.remove(`${rel}/${did}`));
+      // A FOLLOW of a person tells them (a notice in their inbox): they count the follower (`circles`), unasked.
+      if (rel === "follow" && String(did).startsWith("did:craftec:"))
+        ctx
+          .require("index")
+          .then(async index => index.send(did, { kind: on ? "follow" : "unfollow", from: (await (await ctx.require("space")).account()).id, at, ...(cred ? { cred } : {}) }))
+          .catch(e => ctx.failed("edge", e, `telling ${String(did).slice(12, 20)}… of the follow: ${e?.message ?? e}`));
+    };
+    return peopleOver(t, set);
+  });
+  const prefs = opened("pins", prefsOver);
 
   return { pins, labels, people, prefs };
 }

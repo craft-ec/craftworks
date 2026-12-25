@@ -19,6 +19,20 @@ const HISTORY = { days: 7, roots: 200 };
 // A SPACE's own retention (its setting, `roles` hands it here): at most the plan's (HISTORY.days); 0: no history kept.
 const retention = new Map(); // space id → days
 const daysFor = sp => Math.min(HISTORY.days, retention.get(sp?.id ?? sp) ?? HISTORY.days);
+// WHAT A SAVED ROW IS, in a few facts: its key, and of a row that is an object its kind, title, first words, emoji and act.
+export function rowFacts(rows = []) {
+  return rows.slice(0, 8).map(([key, value]) => {
+    if (value === null || value === "") return { key, gone: true };
+    if (typeof value !== "string" || value[0] !== "{" || value.length > 200_000) return { key };
+    try {
+      const v = JSON.parse(value);
+      const s = (x, n) => (typeof x === "string" ? x.slice(0, n) : undefined);
+      return { key, kind: s(v.kind, 24), title: s(v.title ?? v.name ?? v.subject, 80), text: s(v.body, 300), emoji: s(v.emoji, 24), act: s(v.act, 24) };
+    } catch {
+      return { key };
+    }
+  });
+}
 export async function start(ctx) {
   const fault = await ctx.require("fault");
   const { Fault } = fault;
@@ -537,10 +551,11 @@ export async function start(ctx) {
       // `value`: bytes, text, or a function giving the bytes at the moment of writing (a version names the feed's
       // next sequence, so it is made in the write's own turn).
       // (`user`: asked by the person — a click or key just now — so said on the save line; background writes are not.)
-      put: (key, value, user = !!navigator.userActivation?.isActive) => (queue = ctx.background("storage: queue", queue).then(() => saving(write([[key, value]]), user))),
+      put: (key, value, user = !!navigator.userActivation?.isActive) => (queue = ctx.background("storage: queue", queue).then(() => saving(write([[key, value]]), user, [[key, value]]))),
       // MANY ROWS in as few steps as the tail takes (`write`): `[[key, value]]`, each as `put` takes it.
-      putRows: (rows, user = !!navigator.userActivation?.isActive) => (queue = ctx.background("storage: queue", queue).then(() => saving(write(rows), user))),
-      remove: (key, user = !!navigator.userActivation?.isActive) => (queue = ctx.background("storage: queue", queue).then(() => saving(write([[key, ""]]), user))),
+      // (`plain`: the rows as they read, where `rows` are versions made at the moment of writing.)
+      putRows: (rows, user = !!navigator.userActivation?.isActive, plain = rows) => (queue = ctx.background("storage: queue", queue).then(() => saving(write(rows), user, plain))),
+      remove: (key, user = !!navigator.userActivation?.isActive) => (queue = ctx.background("storage: queue", queue).then(() => saving(write([[key, ""]]), user, [[key, ""]]))),
       tailNext: () => core.tail_next(id),
       // Ask again (a tail that was not there: its writer may have made it since).
       reread: () => read(),
@@ -718,14 +733,16 @@ export async function start(ctx) {
 
     const allowed = () => (catalogKey || spaceId ? Promise.resolve(true) : access.allowed(app));
     // EVERY WRITE IS A SAVE (FOUNDATION §3 `save`): OWED, then HELD or REFUSED with its fault's words — the lifecycle
-    // says it in ONE place (the pill) and reports a refusal; an update waits for nothing to be owed.
+    // says it in ONE place (`tasks`) and reports a refusal; an update waits for nothing to be owed.
     // (`said`: the fault's OWN words, for the report — `why` is what a person reads, one wording a kind. 12-24, v467: a
     // save refused ×12 was reported as "Your node did not answer in time", and nothing said which step or why.)
     const saidOf = e => [e?.message ?? e, e?.cause?.message ?? e?.cause].filter(Boolean).map(String).join(" ← ").slice(0, 200);
-    const saving = (p, user) => {
+    // `rows`: what is written, for the person's own save — WHAT it is (a kind, a title, the first words: `rowFacts`), which
+    // `tasks` names in the header. On the page only: a refusal's report never carries it.
+    const saving = (p, user, rows) => {
       const key = `${app}#${++saves}`;
       const lc = ctx.require("lifecycle");
-      ctx.background("storage: save owed", lc.then(l => l.transition("save", key, "owe", { user, what: app })));
+      ctx.background("storage: save owed", lc.then(l => l.transition("save", key, "owe", { user, what: app, ...(user ? { rows: rowFacts(rows) } : {}) })));
       return p.then(
         v => (ctx.background("storage: save held", lc.then(l => l.transition("save", key, "held"))), v),
         e => (ctx.background("storage: save refused", lc.then(l => l.transition("save", key, "refuse", { user, what: app, kind: e?.kind ?? "bug", why: ctx.say(e), said: saidOf(e) }))), Promise.reject(e)),
@@ -1297,7 +1314,7 @@ export async function start(ctx) {
   const versioned = (t, key, value, after, user) => versionedRows(t, [[key, value, after]], user);
   // MANY VERSIONS in as few steps as the tail takes (`putRows`): `[[key, value, after]]`.
   const versionedRows = (t, rows, user) =>
-    t.putRows(rows.map(([key, value, after]) => [key, () => feed.version(bytes(t.owner), t.tailNext(), after ?? "", value === null ? undefined : enc.encode(value))]), user);
+    t.putRows(rows.map(([key, value, after]) => [key, () => feed.version(bytes(t.owner), t.tailNext(), after ?? "", value === null ? undefined : enc.encode(value))]), user, rows);
 
   // THE DIRECTORY: the account's shared catalog (its data key). Its rows: its channels and public tables found by name,
   // and `node:<key>` for every node that has feeds; its `CATALOG` row keeps upkeep's marks. Made with the account.

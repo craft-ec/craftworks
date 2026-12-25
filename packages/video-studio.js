@@ -221,8 +221,7 @@ export async function start(ctx) {
     if (!at) throw new Error("no audio or video in this file");
     const duration = await input.computeDuration();
     const tags = await ctx.optional("video-studio: input.getMetadataTags", input.getMetadataTags(), () => ({}));
-    const img = tags.images?.find(i => i.kind === "coverFront") ?? tags.images?.[0];
-    const cover = img ? await ctx.optional("video-studio: shrink", shrink(new Blob([img.data], { type: img.mimeType }), 320), () => null) : null;
+    const cover = await coverOf(tags);
     const source = keepOriginal ? await files.put(file, { space, public: pub, app: "audio", inline: false, onProgress: e => say("keeping the original", e.done / Math.max(1, e.size)) }) : null;
     // Its ID by the files' rule (public: the content alone; private: salted by its space) — kept or not.
     const vid = await videoId(source?.key ?? (await files.keyOf(file, { space, public: pub })));
@@ -246,6 +245,11 @@ export async function start(ctx) {
     say("done", 1);
     return { ...ref, ...(cover ? { preview: cover } : {}), duration, audio: true };
   }
+  // The COVER a file's tags carry, small (or null).
+  async function coverOf(tags) {
+    const img = tags.images?.find(i => i.kind === "coverFront") ?? tags.images?.[0];
+    return img ? await ctx.optional("video-studio: shrink", shrink(new Blob([img.data], { type: img.mimeType }), 320), () => null) : null;
+  }
   async function shrink(blob, w) {
     const bmp = await createImageBitmap(blob);
     const c = new OffscreenCanvas(w, Math.round((w * bmp.height) / bmp.width));
@@ -257,12 +261,12 @@ export async function start(ctx) {
       fr.readAsDataURL(b);
     });
   }
-  // The TAGS a file carries (title, artist, album, genre, year; embedded lyrics), to fill the upload form.
+  // The TAGS a file carries (title, artist, album, genre, year; embedded lyrics; its cover), to fill the upload form.
   async function probe(file) {
     const M = await mb();
     const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
     const t = await ctx.optional("video-studio: input.getMetadataTags", input.getMetadataTags(), () => ({}));
-    return { title: t.title ?? null, artist: t.artist ?? null, album: t.album ?? null, genre: t.genre ?? null, year: t.date ? new Date(t.date).getFullYear() : null, lyrics: t.lyrics ?? null, video: !!(await ctx.optional("video-studio: input.getPrimaryVideoTrack", input.getPrimaryVideoTrack(), () => null)) };
+    return { title: t.title ?? null, artist: t.artist ?? null, album: t.album ?? null, genre: t.genre ?? null, year: t.date ? new Date(t.date).getFullYear() : null, lyrics: t.lyrics ?? null, cover: await coverOf(t), video: !!(await ctx.optional("video-studio: input.getPrimaryVideoTrack", input.getPrimaryVideoTrack(), () => null)) };
   }
   const widthFor = (w, h, hh) => Math.max(2, Math.round((hh * w) / h / 2) * 2);
   // ONE RENDITION made and stored: its manifest entry (null: this browser's encoder refused it).
