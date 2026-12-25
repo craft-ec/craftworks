@@ -320,13 +320,20 @@ export async function start(ctx) {
       while (k < LAST && full(await at(k, o))) k += 1;
       return k;
     }
-    return { at, last, below };
+    // Bags AT THE VERY TOP filled and marked by whoever would end the list there: it goes on where it stood, at the end of
+    // the bags filled one after the other from the first. (Read from the top, a bag not begun leads down to them: `below`.)
+    async function lowest(o) {
+      let k = 1;
+      while (k < LAST && (await begun(k, o))) k *= 2;
+      return below(Math.min(k, LAST - 1), o);
+    }
+    return { at, last, below, lowest };
   };
   // ADDED: `items` (JSON), each once in the bag it lands in. `fresh`: nobody made this list yet, as far as is known — it
   // is written without being looked for first (a bag that is not there costs the network a whole search). Answers with the
   // bag each is in.
   async function longAdd(name, items, { fresh = false } = {}) {
-    const { at, last } = bagsOf(name);
+    const { at, last, lowest } = bagsOf(name);
     const texts = items.map(x => enc.encode(JSON.stringify(x)));
     const where = new Map(); // an item's bytes → its bag
     const settle = (is, k) => (left = left.filter(i => !(is.has(i.join(",")) && where.set(i.join(","), k))));
@@ -337,7 +344,7 @@ export async function start(ctx) {
       if (tries > 64 + items.length) throw new Error(`${name}: not kept`);
       const there = blind ? [] : await at(k, { strict: true });
       if (!blind && full(there)) {
-        k += 1;
+        k = k < LAST ? k + 1 : await lowest({ strict: true });
         continue;
       }
       settle(new Set(there.map(i => i.join(","))), k);
@@ -348,7 +355,7 @@ export async function start(ctx) {
       await Promise.all(now.map(i => drop(address, i, name)));
       const kept = await at(k, { strict: true });
       settle(new Set(kept.map(i => i.join(","))), k);
-      if (now.length && full(kept)) {
+      if (now.length && k < LAST && full(kept)) {
         await drop(await longAt(name, k + 1), new Uint8Array(0), name);
         await drop(await longAt(name, "last"), enc.encode(JSON.stringify({ k: k + 1 })), name);
       }

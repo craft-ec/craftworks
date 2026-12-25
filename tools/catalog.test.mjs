@@ -30,7 +30,7 @@ function network() {
   };
   return { lists, items, log, long, all: name => of(name).flat() };
 }
-async function person(net, did) {
+async function person(net, did, { follows = [], fault = false } = {}) {
   const rows = new Map();
   const keeps = [];
   let job = null;
@@ -40,9 +40,9 @@ async function person(net, did) {
     kinds,
     "media-catalog": M,
     index: { bag: { long: net.long }, monthOf: () => "2026-12", monthBefore: () => "2026-12", discoverPointers: async d => [...net.items.values()].filter(it => pub(it) && kinds.policyDomain(it.kind) === d).map(({ ref, kind, at }) => ({ ref, kind, at })) },
-    space: { me: async () => did, account: async () => ({}) },
+    space: { me: async () => did, account: async () => ({}), mine: async () => [] },
     storage: { table: async () => ({ decided: async () => ({ s: "present" }), rows: () => [...rows].map(([key, value]) => ({ key, value })), putRows: async xs => xs.forEach(([k, v]) => rows.set(k, v)) }) },
-    items: { yoursWhole: async () => [...net.items.values()].filter(it => it.by === did).map(({ by, ...it }) => it), feed: { strict: async ({ refs }) => refs.map(r => net.items.get(r)).filter(it => it && pub(it)) } },
+    items: { following: async () => follows, yoursWhole: async () => [...net.items.values()].filter(it => it.by === did).map(({ by, ...it }) => it), feed: { strict: async ({ refs }) => fault ? Promise.reject(Object.assign(new Error("still arriving"), { kind: "not-yet" })) : refs.map(r => net.items.get(r)).filter(it => it && pub(it)) } },
     identity: { keepOnNode: async (name, ids) => (keeps.push(ids), { kept: true, all: ids.length, most: 4096 }) },
     lifecycle: { job: (_n, o) => (job = o) },
   };
@@ -167,4 +167,25 @@ test("this node is told what to keep: the names' lists and this person's", async
   publish(net, "did:a", "music", "Song", { artist: "Ada", genre: "Folk" });
   await a.run();
   for (const x of ["catalog/1/artist/ada/0", "catalog/1/names/artist/0", "catalog/1/names/artist\naudio/a/0", "catalog/1/genre/folk/0", "catalog/1/genre/folk\nmusic/0"]) assert.ok(a.keeps[0].includes(x), x);
+});
+test("a list flooded with entries of nothing: what is real is still found, what those followed made at once", async () => {
+  const net = network();
+  const [a, b, reader] = [await person(net, "did:a"), await person(net, "did:b"), await person(net, "did:r", { follows: ["did:b"] })];
+  const one = publish(net, "did:a", "music", "One", { artist: "Ada" });
+  const two = publish(net, "did:b", "music", "Two", { artist: "Ada" });
+  await a.run();
+  await b.run();
+  await net.long.add("catalog/1/artist/ada", Array.from({ length: 12 }, (_, i) => ({ ref: `did:nobody${i}/x`, kind: "music", at: Date.now() + (i % 2) * 1e12 })));
+  const got = (await a.catalog.read.strict("artist", ["Ada"], { kinds: ["music"], n: 8 })).items.map(x => x.ref);
+  assert.deepEqual(got.sort(), [one.ref, two.ref].sort());
+  net.lists.set("catalog/1/artist/ada", [net.all("catalog/1/artist/ada")]); // (one bag)
+  assert.deepEqual((await reader.catalog.read.strict("artist", ["Ada"], { kinds: ["music"], n: 2 })).items.map(x => x.ref), [two.ref]);
+});
+test("made-up items in the month's list: one's own are listed all the same", async () => {
+  const net = network();
+  const a = await person(net, "did:a", { fault: true });
+  const it = publish(net, "did:a", "music", "One", { artist: "Ada" });
+  publish(net, "did:nobody", "music", "Two", { artist: "Eve" });
+  await a.run();
+  assert.deepEqual(missing(net, a, [it]), []);
 });

@@ -309,7 +309,12 @@ export async function start(ctx) {
       }
       if (one) {
         await (next === undefined ? more() : arrived());
-        while (next && !arriving && (WHOLE.has(one.by) || !got.size) && got.size < MOST) await more();
+        // (Some still arriving end nothing: a made-up entry is one that never comes. Three reads in a row with nothing: Show more.)
+        for (let none = 0; next && none < 3 && (WHOLE.has(one.by) || !got.size) && got.size < MOST; ) {
+          const had = got.size;
+          await more();
+          none = got.size > had ? 0 : none + 1;
+        }
         const its = [...got.values(), ...own.filter(i => !got.has(i.ref))];
         if (its.length) return its;
         // (Looked for a few times, then drawn as it is: its place may be closed for good. What comes later is still drawn.)
