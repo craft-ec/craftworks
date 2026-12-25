@@ -14,7 +14,7 @@
 //                                                  // month added items (`shown`: how many are listed), its end in view
 //                                                  // reaches further on its own; an empty or stalled list waits for a click
 //   bar.span()                                     // words for the window ("this week", "in the last 30 days")
-export async function start() {
+export async function start(ctx) {
   const { h, icon } = await ctx.require("theme");
   const style = document.createElement("style");
   style.textContent = `@layer components {
