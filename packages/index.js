@@ -27,7 +27,7 @@
 export async function start(ctx) {
   const auth = await ctx.require("auth");
   const space = await ctx.require("space");
-  const { core, glue, listen, onContract } = await ctx.require("node");
+  const { core, glue, onContract } = await ctx.require("node");
   // (The one bag read and write: `bags`, which `health` shares.)
   const { drop, read, chained, chain, refAddress, onChange } = await ctx.require("bags");
   const bagCode = await ctx.require("bag-wasm");
@@ -117,14 +117,12 @@ export async function start(ctx) {
   const point = async (ref, item) => drop(await refAddress(ref), enc.encode(JSON.stringify(item)), "pointing");
   const pointers = async (ref, { show = false, strict = false } = {}) => parse(await read(await refAddress(ref), `the bag of ${ref}`, { show, strict }));
   // A THING's BAG WATCHED: followed (this node subscribed: its copy kept current), `fn` run each time the node says it
-  // changed (its `changed`: what a followed contract that is not a tail pushes) — never read again on a timer.
-  const watchers = new Map(); // the bag's address as the node names it → [fn]
-  listen(said => said.kind === "changed" && watchers.get(said.key)?.forEach(f => f()));
+  // changed, and when one NOT THERE yet appears (the door asks again on its backoff: `node.onContract`). 12-25, k112: a
+  // space's list read before anybody had used the space was never looked at again — its open page showed no view from
+  // outside until a reload.
   async function watch(ref, fn) {
     const address = await refAddress(ref);
-    const key = (await ctx.require("blocks")).address(Core.bag_id(bagCode, address));
-    if (!watchers.has(key)) watchers.set(key, []);
-    watchers.get(key).push(fn);
+    onContract(Core.bag_id(bagCode, address), fn);
     await ctx.background("index: read", read(address, `the bag of ${ref}`, { follow: true }));
   }
 
@@ -230,7 +228,7 @@ export async function start(ctx) {
   // CONTINUED past a full bag, as a month's list is (12-25: past 1,024 spaces the one bag kept the most-worked items and
   // the rest were in no Discover): the first where it always was, the next `… #1`, `… #2` (the node's too:
   // `acts::listing_address`). A page from before reads the first.
-  const spacesAddress = (_, k) => partAddress(SPACES, k);
+  const spacesAddress = (_, k) => refAddress(k ? `${SPACES} #${k}` : SPACES);
   // (Strict: the list of public spaces never read as empty when the node has not answered — 10-22, Board's panel drew 0
   // and kept it while Discover, drawn again, showed 2.)
   const spaces = async () => parse(await chain(spacesAddress, 0, "the public spaces", { strict: true }));
