@@ -999,7 +999,19 @@ export async function start(ctx) {
         // "saving to pins: no answer from the node in 60 s".)
         if (copy) ctx.background("storage: a step's copy", ctx.optional("storage: a step's copy put", ask(Array.from(copy[1]), x => x.kind === "put" && x.key === copy[0], `${app}: its copy at seq ${p.seq}`, 60000), () => null));
         const ok = k === "put" ? "put" : "updated";
-        const said = await ask(frames, x => (x.kind === ok && x.key === name) || x.kind === "refused", `${doing} ${app}`, 60000);
+        const send = () => ask(frames, x => (x.kind === ok && x.key === name) || x.kind === "refused", `${doing} ${app}`, 60000);
+        let said = await send();
+        // A TABLE THE NODE MADE A MOMENT AGO (a new space's `files`, made with its salt): a node with no peer connected
+        // refuses a client's UPDATE of what only its delegate put ("not hosted"), until this page has carried it
+        // (`identity.carryForNode`, freenet #6409). So: carried now, and THE SAME SIGNED STEP sent again — never dropped,
+        // which left the next write waiting FORK_WAIT for a step that was never sent (12-25: a first upload refused, the
+        // next 33 s). Twice: a carry already under way may have listed before the table was made. (A step that had
+        // landed after all — the refusal names nobody — is ignored by the contract and answered as landed.)
+        for (let n = 0; n < 2 && k !== "put" && said.kind === "refused" && /operation_error/.test(said.said); n++) {
+          ctx.log("write sent again", { what: `${app} seq ${p.seq}: the node refused it, its own new tables carried first` });
+          await ctx.optional("storage: the node's writes carried before a write", auth.identity.carryForNode(), () => null);
+          said = await send();
+        }
         if (said.kind === "refused") refused = `the node said ${said.said}`;
         // ANSWERED IS NOT LANDED: the node answers "updated" to a delta the contract IGNORED — a step on a base it no
         // longer holds, another writer's step at this seq having reached it first (11-26, k95: fy's step 52 of the

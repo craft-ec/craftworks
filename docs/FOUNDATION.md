@@ -860,7 +860,13 @@ correlated request/response (an answer moves only the step that asked for it).
   30 s job (live k93 on bccc310, fw: MID's node made the space's `tables` catalog in a `Decide`, MID's page logged out
   1.2 s later, and NEW's page on the same node read it NOT THERE — fw "GET client: retry loop exhausted — returning
   NotFound" in 41 ms; the row MID wrote never read on NEW). Gate `g2c4a_a_contract_the_node_makes_is_carried_by_its_
-  page_at_once` (control `NO_WRITE_CARRY`). A STEP's VERSIONED COPY the node puts (`versioned::asks` — a Sealed PUT, a
+  page_at_once` (control `NO_WRITE_CARRY`). A PAGE's WRITE CAN COME BEFORE THAT CARRY (12-25, one private node with no
+  peer, 0.2.180: a new space's `files` made by its node with the first salt, the page's upload row 0.3 s behind it): the
+  node refuses the UPDATE ("cannot update contract on isolated node — not hosted", `operation_error` to the page). The
+  step was dropped there, signed and never landed, so the first upload failed and the next waited FORK_WAIT (33 s). So
+  `storage.js` `step` carries, then sends THE SAME SIGNED STEP again, at most twice; no other refusal is sent again.
+  With a peer connected the UPDATE is taken and nothing is sent again. Gate `tools/storage-refused.test.mjs`. A STEP's
+  VERSIONED COPY the node puts (`versioned::asks` — a Sealed PUT, a
   new contract) is listed the same way (`versioned::carry_copies`): `write::carried` listed the step's own PUT, never
   its copy, and a reader on another node behind the step stalled on a copy not there (live k68-erase on a63345e,
   12-21: feed 84d07c19's step 8 named by A's history, its copy 4535811c — fy w81 "in GOT 4535811c NOT FOUND", fz
