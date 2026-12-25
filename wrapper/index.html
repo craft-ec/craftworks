@@ -24,9 +24,11 @@
      until the page is drawn. The loader moves it (`first`, loader.js): the bar as the code arrives, the words when it is
      slow. Outside the layers: the theme, arriving under it, changes nothing of it. */
   #boot { --bg: #fff; --chrome: #ebeef6; --line: #e1e2e6; --bone: #1b1c1f12; --fg: #1b1c1f; --muted: #5e636b; --accent: #2b50d8; --card: #fff;
-    position: fixed; inset: 0; z-index: 50; display: grid; grid-template-rows: 48px minmax(0, 1fr) 60px; color: var(--fg); font: .9375rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; transition: opacity .18s ease-out; }
+    position: fixed; inset: 0; z-index: 10; pointer-events: none; display: grid; grid-template-rows: 48px minmax(0, 1fr) 60px; color: var(--fg); font: .9375rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; transition: opacity .18s ease-out; }
   @media (prefers-color-scheme: dark) { #boot { --bg: #17181b; --chrome: #16171c; --line: #33353b; --bone: #ffffff14; --fg: #e8eaed; --muted: #a8adb4; --accent: #a0b3ff; --card: #1f2125; } }
-  #boot.gone { opacity: 0; pointer-events: none; }
+  #boot.gone { opacity: 0; }
+  /* (UNDER the login dialog, 20, and never in its way: the person logs in over the page's shape, with nothing else said.) */
+  #boot .b-say { pointer-events: auto; } body:has(.auth-dialog, dialog[open]) #boot .b-say, #boot.gone .b-say { visibility: hidden; }
   #boot[hidden] { display: none; }
   /* (A loader from before knows nothing of this screen: it goes as soon as that one draws the page.) */
   body:has(#app .slot-body > section) #boot:not(.kept) { display: none; }
