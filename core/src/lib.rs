@@ -160,6 +160,9 @@ pub fn describe(incoming: Incoming) -> Value {
 pub struct Core {
     r: Reassembler,
     identity: Vec<u8>,
+    /// The key those bytes name, derived ONCE: every question to the identity is addressed by it, and deriving it hashes
+    /// the whole build (3.2 MB; 12-25, a list of 1,000 posts: over 40% of the page's processor time was hashing code).
+    identity_named: freenet_stdlib::prelude::DelegateKey,
     next_id: u32,
     next_stream: u32,
     /// Contract states the node sent (a GET's answer), by contract id: read by the account readers, never handed to
@@ -211,6 +214,7 @@ impl Core {
         Core {
             r: Reassembler::new(),
             identity: identity_wasm.to_vec(),
+            identity_named: wire::delegate_from_code(identity_wasm).1,
             next_id: 1,
             next_stream: 1,
             got: Default::default(),
@@ -235,7 +239,7 @@ impl Core {
     }
 
     pub fn identity_key(&self) -> String {
-        wire::delegate_from_code(&self.identity).1.to_string()
+        self.identity_named.to_string()
     }
 
     fn stream(&mut self) -> u32 {
@@ -251,7 +255,7 @@ impl Core {
 
     /// Ask the identity delegate. Returns the id its answer will carry, and the frames.
     pub fn frames_identity(&mut self, req: &Request) -> Result<(u32, Vec<Vec<u8>>), String> {
-        let (_, key) = wire::delegate_from_code(&self.identity);
+        let key = self.identity_named.clone();
         self.frames_identity_at(key, req)
     }
 
@@ -321,7 +325,7 @@ impl Core {
         };
         let (k, c) = prior.split_once(':').ok_or("an earlier build is <key>:<code hash>")?;
         let key = freenet_stdlib::prelude::DelegateKey::new(b32(k)?, freenet_stdlib::prelude::CodeHash::new(b32(c)?));
-        if key == wire::delegate_from_code(&self.identity).1 {
+        if key == self.identity_named {
             return Err("this build is never unregistered by itself".into());
         }
         let s = self.stream();

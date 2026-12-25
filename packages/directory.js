@@ -190,11 +190,16 @@ export async function start(ctx) {
   async function putNodes(t) {
     const st = await ctx.optional("directory: ready", (await ctx.require("keys")).ready(), () => null);
     const creds = (st?.members ?? []).map(m => m.cred).filter(Boolean).sort();
+    if (!creds.length) return;
     // And into the account's DEVICES contract (a grow-only set: the union is kept) — where readers count them; the
-    // card's mark with it (`devicesPut`).
+    // card's mark with it (`devicesPut`). WRITTEN ONLY WHEN IT CHANGES (12-25: every page load sent it again): not when
+    // the card names these credentials and the contract, READ here, holds every one — a contract absent, unread or short
+    // of one is still written, so what a failed write left out is put on the next load.
+    const named = JSON.stringify(creds) === JSON.stringify(read(t).nodes.slice().sort());
     const me = await auth.check();
-    if (me && creds.length) await devicesPut(me.didBytes, creds.map(bytes)).catch(e => ctx.failed("card", e, `the account's devices: ${e.message}`));
-    if (!creds.length || JSON.stringify(creds) === JSON.stringify(read(t).nodes.slice().sort())) return;
+    const there = named && me && (await ctx.optional("directory: the devices contract", devicesRead(glue.did_of(me.didBytes)), () => null))?.whole;
+    if (me && !there) await devicesPut(me.didBytes, creds.map(bytes)).catch(e => ctx.failed("card", e, `the account's devices: ${e.message}`));
+    if (named) return;
     await t.put("nodes", JSON.stringify(creds), false);
   }
 
@@ -299,23 +304,25 @@ export async function start(ctx) {
     const marked = !!c?.hasDevices || made > 0;
     const under = `${made}|${JSON.stringify(c)}`;
     const k = (await ctx.require("node")).hex(b);
-    if (marked && devicesAbsent.get(k) !== under && !(await auth.identity.readDevices(b))) devicesAbsent.set(k, under);
+    let held = false; // (the devices contract itself read here)
+    if (marked && devicesAbsent.get(k) !== under && !(held = await auth.identity.readDevices(b))) devicesAbsent.set(k, under);
     const creds = c ? (c.nodes ?? []).map(bytes) : null;
     // EVIDENCE OF THE DEVICES CONTRACT BEHIND (VERSIONED COPIES of a set, FOUNDATION §2 — G2c 3c/3d.7; the node's
     // `Reading::resolved` too): their CARD names a credential (written from their account's tree) that their devices
     // contract as held here lacks — that credential read from its copy V(devices, device ‖ key) and taken; the devices
     // read again when it lands (`onDevices`: their key log / card followed; the copy's UPDATE tells the node's followers).
+    let lack = null;
     if (marked && creds?.length) {
       const node = await ctx.require("node");
       const devicesCode = await ctx.require("devices-wasm");
       // (Evidence only: a lack that cannot be judged here asks nothing, and the read stands.)
-      let lack = null;
       try {
         lack = core.devices_lacking(devicesCode, idlogCode, b, creds);
       } catch {}
       for (const e of Array.from(lack?.elements ?? [])) node.versionedElement(lack.id, devicesCode, "devices", lack.params, e, "(their card names it)");
     }
-    return { card: c, creds, marked, asked: marked };
+    // (`whole`: the contract, read here, holds every credential the card names.)
+    return { card: c, creds, marked, asked: marked, whole: held && !!lack && !lack.elements.length };
   }
   function devices(did, fresh = false) {
     if (fresh || !deviceSets.has(did))

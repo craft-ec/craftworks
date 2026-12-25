@@ -408,6 +408,8 @@ export async function start(ctx) {
         isPrivate: ref => isPrivate(idIn(ref)),
         // Its private posts read (before deciding whether something about one is private).
         whenPrivate: () => ctx.background("items: privReady", privReady),
+        // The read states of its two tables (public; private: none until it is opened).
+        states: () => [pub.state, priv?.state],
         post: async (kind, body, opts = {}) => (opts.private ? await privReady : TOP.has(kind) ? pub : await roomOf(idIn(opts.in))).post(kind, body, opts),
         react: async (item, e, on, o) => (await roomOf(idIn(item))).react(item, e, on, o),
         remove: async id => (await roomOf(id)).remove(id),
@@ -519,7 +521,8 @@ export async function start(ctx) {
   const sinceOf = w => (w === "all" || w == null ? null : Date.now() - (typeof w === "number" ? w * 86400e3 : (WINDOW[w] ?? WINDOW.month)));
   // No bound here: every read under a list is bounded where it is read (`storage`: shown within WAIT.hint, merged
   // when it answers — the lists drawn again on `onChange`).
-  const { WAIT } = await ctx.require("node");
+  const nodeDoor = await ctx.require("node");
+  const { WAIT } = nodeDoor;
   const boardPosts = (sp, opts = {}) => boardPostsOf(sp, opts);
   // A SPACE's ITEMS — THE ONE READ (Home's and the space's own page, every feed): its one room (opened once a page), what
   // it already holds given AT ONCE, what is newer fetched behind it (drawn again when it lands — `craftworks:data`);
@@ -845,7 +848,12 @@ export async function start(ctx) {
     if (src.person) return profilePosts([src.person], [], kinds, since);
     const self = await me();
     const people = await edge.people();
-    if (src.yours) return [...(await profilePosts([self], [], kinds, since)), ...(await boardsOf(await boards())).filter(p => p.by === self)];
+    if (src.yours) {
+      const listed = await yoursListed(kinds, since, window);
+      if (listed) return listed;
+      const [own, there] = await Promise.all([profilePosts([self], [], kinds, since), boards().then(boardsOf)]);
+      return [...own, ...there.filter(p => p.by === self)];
+    }
     if (src.following) {
       const dids = people.list("follow").filter(d => d.startsWith("did:"));
       return [...(await profilePosts(dids, [], kinds, since)), ...(await Promise.all((await followedSpaces()).map(d => ctx.optional("items: pointedPosts", pointedPosts(kinds, since, { space: d }), () => [])))).flat()];
@@ -881,6 +889,69 @@ export async function start(ctx) {
     }
     throw new Error(`not a feed's source: ${JSON.stringify(src).slice(0, 80)}`);
   }
+  // YOUR ITEMS FROM YOUR OWN LIST (`yours`): given at once, still arriving, while the places they are in are read behind it
+  // — once a page for each span asked; then the places themselves answer (with their votes and comments), and the list
+  // is made to match them. Null: read the places (read already here, or the list does not hold all of these yet).
+  const placesRead = new Map(); // kinds|window → { done }
+  async function yoursListed(ks, since, window) {
+    if (!(await me())) return null;
+    const key = `${ks.join()}|${window}`;
+    if (placesRead.get(key)?.done) return null;
+    const list = await ctx.require("yours");
+    const held = await ctx.optional("items: your list", list.held(ks, since), () => null);
+    if (!placesRead.has(key)) {
+      const it = { done: false };
+      placesRead.set(key, it);
+      ctx.background("items: your places read", readYours(list, ks, since).then(() => ((it.done = true), held && nodeDoor.dataChanged()), e => (placesRead.delete(key), Promise.reject(e))));
+    }
+    if (!held) return null;
+    const self = await me();
+    return ctx.stated(
+      held.map(e => ({ ...shape({ ...e, id: idOf(e.ref), by: self }, e.ref, e.board ?? null), pub: !!e.pub, comments: 0, ...scored(e.ref, new Map(), self), mayRemove: true, mayEdit: true })),
+      { s: "unknown", why: "from your list: the places they are in are being read" },
+    );
+  }
+  // What the list keeps of an item (null: not one of this person's own that stand alone).
+  const yoursOf = (it, ref, board, self) => (it.by === self && TOP.has(it.kind) && !it.meta?.space && !it.meta?.movedTo ? { ...shape(it, ref, board), pub: !!it.pub } : null);
+  async function readYours(list, ks, since) {
+    const self = await me();
+    const mine = await profileRoom(self);
+    await Promise.all([mine.settled, mine.whenPrivate()]);
+    const inside = new Set((await space.mine.strict()).map(s => s.id));
+    const read = new Set();
+    const sps = await boards();
+    const there = await Promise.all(
+      sps.map(async sp => {
+        const r = await boardRoom(sp);
+        await r.settled;
+        await (since ? r.since(since) : r.loadAll());
+        if (!["present", "absent"].includes(r.state?.s)) return [];
+        read.add(sp.id);
+        return r.list().map(it => yoursOf(it, `space:${sp.id}/${it.id}`, { id: sp.id, name: sp.name }, self));
+      }),
+    );
+    const own = mine.states().every(st => ["present", "absent"].includes(st?.s));
+    const all = [...mine.list().map(it => yoursOf(it, itemRef(it.by, it.id), null, self)), ...there.flat()].filter(it => it && ks.includes(it.kind) && it.at >= since);
+    // (Dropped only on evidence: its place was read and does not hold it, or this person is not in that space any more.)
+    const gone = e => (e.board ? read.has(e.board.id) || !inside.has(e.board.id) : own);
+    await list.keep(all, { kinds: ks, since, whole: own && read.size === sps.length, gone });
+  }
+  // ONE MADE OR CHANGED HERE, listed as its place now holds it (behind the write, never waited on); `gone`: removed.
+  const noteYours = (ref, gone = false) =>
+    ctx.background("items: your list", (async () => {
+      const self = await me();
+      if (!self || typeof ref !== "string") return;
+      const list = await ctx.require("yours");
+      if (gone) return list.note(ref, null);
+      const sp = spaceIdOf(ref) ? await boardOf(ref) : null;
+      if (!sp && whereOf(ref) !== self) return;
+      const room = await (sp ? boardRoom(sp) : profileRoom(self));
+      if (!sp) await room.whenPrivate();
+      const it = room.list().find(x => x.id === idOf(ref));
+      // (Moved elsewhere: only a pointer is left here, so it leaves the list.)
+      if (it) await list.note(ref, yoursOf(it, ref, sp ? { id: sp.id, name: sp.name } : null, self));
+    })());
+
   async function feed(src = { home: true }, { kinds: kind = "post", sort = "hot", window = sort === "new" ? 30 : "week", by = "votes", tag = null } = {}) {
     const kinds = kindsFor(kind);
     // SAVED IS NOT A WINDOW OF A FEED (12-24: a track made over 30 days ago was saved, and never on Audio's Saved: each app
@@ -897,7 +968,7 @@ export async function start(ctx) {
     const once = new Set();
     const kept = read.filter(p => p && !p.meta?.movedTo && !once.has(p.ref) && once.add(p.ref) && (since === 0 || p.at >= since) && !lists.flagged({ by: p.by, id: p.id, ref: p.ref, space: p.board?.id }));
     const shown = await shownOf(kept, { tag });
-    return src.saved ? ctx.stated(shown, read.state) : shown.sort(sorter(sort, by));
+    return src.saved ? ctx.stated(shown, read.state) : src.yours ? ctx.stated(shown.sort(sorter(sort, by)), read.state) : shown.sort(sorter(sort, by));
   }
   // A LIST, as it was asked before the one feed (`where`, every app): the same feed, its source named the old way.
   function list(where = {}, sort = "hot", kind = "post", opts = {}) {
@@ -1574,10 +1645,17 @@ export async function start(ctx) {
     for (const did of dids) await index.send(did, { kind: "mention", ref, itemKind: kind, from: me, text: String(body).slice(0, 280), at: Date.now() }).catch(e => ctx.failed("posts", e, `telling ${did.slice(12, 20)}… of a mention: ${e.message}`));
   };
   const told = (p, ref, kind, body) => (ref && ctx.background("items: mentionsTold", mentionsTold(ref, kind, body)), p);
+  // What changes one of this person's items keeps their list in step (`yours`).
+  const listing = f => async (ref, ...a) => {
+    const out = await f(ref, ...a);
+    noteYours(ref);
+    return out;
+  };
   return {
     itemRef,
     submit: async o => {
       const ref = await submit(o);
+      noteYours(ref);
       if (o?.audience !== "private") told(null, ref, o?.kind ?? "post", o?.body);
       return ref;
     },
@@ -1589,10 +1667,11 @@ export async function start(ctx) {
     },
     editItem: async (ref, body, o) => {
       const out = await editItem(ref, body, o);
+      noteYours(ref);
       told(null, ref, null, body);
       return out;
     },
     // THE RANKING (a feed's sort), the one: what `list` orders by — for a list made of several (`tag`'s).
     rank: (list, sort = "new", by = null) => [...list].sort(sorter(sort, by)),
-    room: roomOf, route, placeOf, homeIdOf, uploadPlace, setAudienceHere, mayWriteOn: ctx.total("items.mayWriteOn", () => false, mayWriteOn), pageOf, linkOf, refOf, appOf, list: ctx.total("items.list", () => [], list), feed: ctx.total("items.feed", () => [], feed), get: ctx.total("items.get", () => null, get), setFiles, attach, attached: ctx.total("items.attached", () => [], attached), history, publicIn: ctx.total("items.publicIn", () => [], publicIn), inPlaces: ctx.total("items.inPlaces", () => [], inPlaces), following, thread: ctx.total("items.thread", () => [], thread), vote, remove, boards: ctx.total("items.boards", () => [], boards), boardOf: ctx.total("items.boardOf", () => null, boardOf), spaceIdOf, publicSpaces: ctx.total("items.publicSpaces", () => [], publicSpaces), publicSpace: ctx.total("items.publicSpace", () => null, publicSpace), outsideOf: ctx.total("items.outsideOf", () => null, outsideOf), syncPublic, settleSaid, settleAll, refsAbout, signal, view, used, tagsOf, normalTags, isNsfw, nsfwShown, visible: (list, where = {}) => shownOf(list, where), onChange: f => changed.push(f) };
+    room: roomOf, route, placeOf, homeIdOf, uploadPlace, setAudienceHere: listing(setAudienceHere), mayWriteOn: ctx.total("items.mayWriteOn", () => false, mayWriteOn), pageOf, linkOf, refOf, appOf, list: ctx.total("items.list", () => [], list), feed: ctx.total("items.feed", () => [], feed), get: ctx.total("items.get", () => null, get), setFiles: listing(setFiles), attach, attached: ctx.total("items.attached", () => [], attached), history, publicIn: ctx.total("items.publicIn", () => [], publicIn), inPlaces: ctx.total("items.inPlaces", () => [], inPlaces), following, thread: ctx.total("items.thread", () => [], thread), vote, remove: async ref => { const out = await remove(ref); noteYours(ref, true); return out; }, boards: ctx.total("items.boards", () => [], boards), boardOf: ctx.total("items.boardOf", () => null, boardOf), spaceIdOf, publicSpaces: ctx.total("items.publicSpaces", () => [], publicSpaces), publicSpace: ctx.total("items.publicSpace", () => null, publicSpace), outsideOf: ctx.total("items.outsideOf", () => null, outsideOf), syncPublic, settleSaid, settleAll, refsAbout, signal, view, used, tagsOf, normalTags, isNsfw, nsfwShown, visible: (list, where = {}) => shownOf(list, where), onChange: f => changed.push(f) };
 }
