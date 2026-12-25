@@ -454,6 +454,15 @@ after a sign-up. So `node.ask` sends **at most 32 large writes at once** (24 of 
 during an upload goes ahead), the rest in the page's own queue, whose wait counts against no deadline. Small writes are
 never held. Gate `tools/node-large-writes.test.mjs`.
 
+### A table's waiting rows, full by bytes (12-25)
+
+A table's writes wait in its tail and go into its tree at 32 rows (`data::FLUSH_AT`), or once it is quiet for one to two
+minutes. The tail also holds at most 262,144 bytes. Rows with a small picture (a song's cover, a photo's preview) reach
+that first: 40 photos picked at once stopped after 20, and every later save of that table was refused. A public table stayed
+so on every page opened later, since its quiet flush waits for a write there. So a write the tail refuses as full
+**flushes and is made again, once**; several rows over the limit on an empty tail go in halves. Nothing that waited is
+dropped, and a table a page left full takes its next save. Gate `tools/storage-full.test.mjs`.
+
 ### A page's first load (12-25)
 
 Measured with every answer 310 ms away, as the owner's node (his v468 trace), two private nodes, freenet 0.2.160, logged
