@@ -201,6 +201,9 @@ export async function loginForm(u, pin, choose = () => undefined, { ms = 600000,
   await form.locator("input[name=pin]").fill(pin);
   await form.locator('button:has-text("Log in")').click();
   const did = await until("logged in from the form", () => u.ev(async () => (typeof app?.require === "function" && (await (await app.require("auth")).check.strict()) ? (await (await app.require("space")).account())?.id ?? null : null)).catch(() => null), ms, { every: 2000 }).catch(() => null);
+  // (The login ends when its dialog goes: until then it puts the earlier builds away, and a probe that left the page there
+  // cut that short — 12-26, k93 on 1.0.0.)
+  if (did) await until("the dialog closed", async () => !(await dlg.isVisible().catch(() => false)), 130000).catch(() => null);
   const said = did ? null : await form.locator(".said").innerText().catch(() => "?");
   return { did, preset, listed: listed.length, picked, said };
 }
