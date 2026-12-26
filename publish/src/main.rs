@@ -190,6 +190,7 @@ async fn not_served_within(ws: &str, pieces: &[&Piece], wait: Duration) -> Resul
 async fn put_all(
     ws: &str,
     pieces: &[&Piece],
+    package_of: impl Fn(&str) -> String,
     enough: impl Fn(&std::collections::HashSet<String>) -> bool,
 ) -> Result<std::collections::HashSet<String>> {
     const TRIES: u32 = 3;
@@ -203,12 +204,24 @@ async fn put_all(
             break;
         }
         eprintln!("{} piece(s) not taken: {said} (try {attempt} of {TRIES})", owed.len());
+        for p in owed.values() {
+            eprintln!("  still owed: {} of package {}, {} B", p.address, package_of(&p.address), p.state.len());
+        }
         // Every package can be rebuilt already: the rest are spares, not worth waiting out another silence.
         if silent && enough(&owed.keys().cloned().collect()) {
             break;
         }
     }
     Ok(owed.into_keys().collect())
+}
+
+/// The node's own words in an error that names no contract (`wire` keeps its code only).
+fn node_words(frame: &[u8]) -> Option<String> {
+    use freenet_stdlib::client_api::{ClientError, HostResponse};
+    match bincode::deserialize::<std::result::Result<HostResponse, ClientError>>(frame) {
+        Ok(Err(e)) => Some(e.to_string()),
+        _ => None,
+    }
 }
 
 /// One try of [`put_all`], on a connection of its own: each piece in `owed` sent once, those the node took removed
@@ -247,6 +260,7 @@ async fn put_once(ws: &str, owed: &mut std::collections::HashMap<String, &Piece>
     // Refusals that name no piece (every request here is a PUT, so each is one of the pieces in flight): its place in
     // the window is not used again on this connection, so a node that refuses is sent fewer at a time.
     let mut nameless = 0usize;
+    let mut words: std::collections::BTreeMap<String, usize> = Default::default(); // what they said, and how often
     let mut stream = 1u32;
     let mut heard = Duration::ZERO;
     loop {
@@ -279,8 +293,9 @@ async fn put_once(ws: &str, owed: &mut std::collections::HashMap<String, &Piece>
                     in_flight.remove(&key);
                     refused += 1;
                 }
-                wire::Incoming::Refused(_) => {
+                wire::Incoming::Refused(why) => {
                     heard = t0.elapsed();
+                    *words.entry(format!("{}: {}", why.code, node_words(&b).unwrap_or(why.said))).or_default() += 1;
                     nameless += 1;
                 }
                 _ => {}
@@ -290,6 +305,9 @@ async fn put_once(ws: &str, owed: &mut std::collections::HashMap<String, &Piece>
     }
     drop(queue);
     sender.abort();
+    for (said, n) in &words {
+        eprintln!("{n} piece(s) refused without a name: {said}");
+    }
     let unanswered = in_flight.len().saturating_sub(nameless);
     Ok((unanswered > 0, format!("{refused} refused, {nameless} refused without a name, {unanswered} unanswered for {} s, {} not sent", QUIET.as_secs(), todo.len())))
 }
@@ -953,12 +971,15 @@ async fn main() -> Result<()> {
     let sending = |cuts: &Vec<(String, String, Cut, bool)>| -> Vec<(usize, usize)> {
         cuts.iter().enumerate().filter(|(_, c)| !c.3).flat_map(|(i, c)| (0..c.2.pieces.len()).map(move |j| (i, j))).collect()
     };
+    let package_of = |cuts: &[(String, String, Cut, bool)], address: &str| -> String {
+        cuts.iter().find(|c| c.2.pieces.iter().any(|p| p.address == address)).map_or_else(|| "?".into(), |c| c.0.clone())
+    };
     let t = Instant::now();
     let all_ix = sending(&cuts);
     let mut missing = {
         let refs: Vec<&Piece> = all_ix.iter().map(|&(i, j)| &cuts[i].2.pieces[j]).collect();
         let rebuildable = |missing: &std::collections::HashSet<String>| cuts.iter().filter(|c| !c.3).all(|c| c.2.pieces.iter().filter(|p| !missing.contains(&p.address)).count() >= c.2.k);
-        put_all(&ws, &refs, rebuildable).await?
+        put_all(&ws, &refs, |a| package_of(&cuts, a), rebuildable).await?
     };
     println!("pieces: {} of {} accepted in {} ms", all_ix.len() - missing.len(), all_ix.len(), t.elapsed().as_millis());
     // SERVED, not only accepted: every accepted piece asked for again (a GET) — a PUT's ack can come before the node
@@ -972,7 +993,7 @@ async fn main() -> Result<()> {
         }
         println!("pieces: {} accepted but not served yet (round {round}): put again", unserved.len());
         let again: Vec<&Piece> = accepted.into_iter().filter(|p| unserved.contains(&p.address)).collect();
-        let still = put_all(&ws, &again, |_| false).await?;
+        let still = put_all(&ws, &again, |a| package_of(&cuts, a), |_| false).await?;
         if round == 3 {
             missing.extend(still);
             missing.extend(not_served(&ws, &again).await?);
@@ -1010,7 +1031,7 @@ async fn main() -> Result<()> {
                 }
             }
             let refs: Vec<&Piece> = moved.iter().map(|&(i, j)| &cuts[i].2.pieces[j]).collect();
-            let refused = put_all(&ws, &refs, |_| false).await?;
+            let refused = put_all(&ws, &refs, |a| package_of(&cuts, a), |_| false).await?;
             missing.extend(refused);
         }
     }
