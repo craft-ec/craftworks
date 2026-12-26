@@ -2470,6 +2470,13 @@ export async function start(ctx) {
     return [...live.values()].filter(t => mine.has(t.owner) && !t.absent);
   }
 
+  // …and those OTHERS WROTE, open here: a space's other members', this account's other devices' (`keep`: their heads are
+  // kept too — a member's own node may be gone).
+  async function othersTables() {
+    const mine = new Set(await ownTables());
+    return [...live.values()].filter(t => !mine.has(t) && (t.spaceId || t.sealed) && t.state?.s === "present");
+  }
+
   // …and EVERY table this node writes, opened: rows under an older key sealed over, a tree under another built again,
   // all under the group's CURRENT epoch (a node joining with the words from that epoch reads them). Waited for.
   async function resealOwn() {
@@ -2505,5 +2512,5 @@ export async function start(ctx) {
     const { d, v } = await directoryMark();
     if (v.upkeep?.[key] !== value) await d.put(CATALOG, JSON.stringify({ ...v, upkeep: { ...(v.upkeep ?? {}), [key]: value } }));
   };
-  return { decided, has, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, table, setRetention, log, publicTail, listPublicTables, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
+  return { decided, has, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, others: othersTables, table, setRetention, log, publicTail, listPublicTables, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
 }

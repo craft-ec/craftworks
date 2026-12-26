@@ -105,7 +105,10 @@ export async function start(ctx) {
   // WHAT ELSE IS ONE CONTRACT WITH ONE STATE (12-26, every node full: 2 of 20 bags and a device list gone for good): the
   // bags of each space this person is in, its members' key logs and device lists, the bags of their own public items
   // (comments, votes), and whatever this page wrote into. Only what is known to be there: found or written here, or made with
-  // its item. NOTED by the node (`identity` `KEPT_BAGS`): what is new since is handed, never the whole again.
+  // its item. And the heads of what OTHERS WROTE in those spaces, as this page has them open (12-26: a member's feed, its
+  // own node gone, was on none of four full nodes 45 min after they started): last, past the rest.
+  // NOTED by the node (`identity` `KEPT_BAGS`): what is handed goes before what it had, the oldest let go — so all of it,
+  // in this order, whenever something is new.
   const singles = async () => {
     const [index, bags] = await Promise.all(["index", "bags"].map(n => ctx.require(n)));
     return { index, bags, inbox: await index.inboxId() };
@@ -128,8 +131,9 @@ export async function start(ctx) {
     }
     for (const id of [...identity.contractsPut(), ...bags.wrote()]) all.add(id);
     for (const ref of (await yours.open()).slice(0, HEADS)) all.add(await index.pointersId(ref));
-    const ids = [...all].filter(id => !bagsKept.has(id)).slice(0, HEADS);
-    if (ids.length && (await onNode("bags", { ids })).onNode) for (const id of ids) bagsKept.add(id);
+    for (const t of await storage.others()) all.add(idOf(t));
+    const ids = [...all].slice(0, HEADS);
+    if (ids.some(id => !bagsKept.has(id)) && (await onNode("bags", { ids })).onNode) for (const id of ids) bagsKept.add(id);
   }
   // THE APP ITSELF, once a version a page: every node that uses it keeps it.
   let appKept = false;
