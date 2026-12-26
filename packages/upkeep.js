@@ -110,7 +110,10 @@ export async function start(ctx) {
     }
   }
   // WHAT THE NODE DID: each group it moved (its removals), loaded; its decisions, moves of the lifecycle.
-  async function absorb() {
+  // (One look at a time: two at once would record each of its steps twice.)
+  let absorbing = null;
+  const absorb = () => (absorbing ??= absorbNow().finally(() => (absorbing = null)));
+  async function absorbNow() {
     const st = (await auth.identity.upkeepStatus())?.upkeep;
     if (!st) return;
     const mine = await space.mine.strict();
@@ -297,6 +300,8 @@ export async function start(ctx) {
   // THE MANDATE: every shared space this person is in, NAMED (its id, name, owner, channel; a group of another space,
   // its GROUP KEY — what the node keeps it to: `acts::kept`) — never its member list (the node reads that from the acts),
   // never an MLS group (K8.6: epoch 0, no state — the fields stay in the wire).
+  const FRESH = 20;
+  let handed = null, fresh = 0;
   async function mandate(me) {
     const spaces = [];
     // EVERY KIND (a server, a conversation, a level group, an audience, a circle): one follower for all.
@@ -314,6 +319,9 @@ export async function start(ctx) {
       look.push(sp.idBytes);
       spaces.push({ space: id, name: sp.name, kind: sp.kind, owner: k.v.owner, nonce: k.v.nonce, channel: sp.tables.channel, epoch: 0, state: KNOWN });
     }
+    // (A SPACE NEW HERE: the ask its node sends is repeated after 6 s, in a request of this page — `upkeep: a new space`.)
+    if (handed && spaces.some(x => !handed.has(x.space))) fresh = FRESH;
+    handed = new Set(spaces.map(x => x.space));
     const r = await auth.identity.upkeepMandate(me.id, spaces);
     // (Each known one judged NOW — its node asked, as a space just joined is: a round runs on a change to its inputs.)
     for (const id of look) ctx.background("upkeep: known", Promise.resolve().then(() => auth.identity.decide(id)));
@@ -342,6 +350,10 @@ export async function start(ctx) {
   // WHAT THE NODE WAITS FOR THIS PAGE TO GET (`identity.firstReads`): told with each answer too; asked for what a run with
   // no page's question wanted, and to say that a page is here.
   life.job("upkeep: first reads", { every: 10000, needs: () => keys.writable(), run: () => void ctx.background("upkeep: first reads", auth.identity.firstReads()) });
+  // A SPACE JUST JOINED: what its node did is looked at every 2 s for 40 s, never at the next tick alone (12-26, mixed: the
+  // node held the space's history 8 s after the join, its page read it at 20). Each look is a request too: the node's ask
+  // for that history goes out once more in one, 6 s after the first (`history_round::soon`) — an idle page's come every 10 s.
+  life.job("upkeep: a new space", { every: 2000, needs: () => keys.writable(), run: () => void (fresh-- > 0 && ctx.background("upkeep: a new space", absorb())) });
   // THE NODE's WRITES THIS PAGE CARRIES (interim — `identity.carryForNode`: a sole holder's writes freenet 0.2.146 does
   // not host when its delegate puts them), every 30 s.
   life.job("upkeep: carry", { every: 30000, needs: () => keys.writable(), run: () => void ctx.background("upkeep: carry", auth.identity.carryForNode()) });
