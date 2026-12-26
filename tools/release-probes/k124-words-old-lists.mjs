@@ -64,8 +64,15 @@ async function byWords(u, words, pin) {
   await form.locator("textarea[name=words]").fill(words);
   await form.locator("input[name=pin]").fill(pin);
   await form.locator("input[name=again]").fill(pin);
-  await form.locator("button[type=submit], button:not([type])").first().click();
-  u.did = await until("logged in by the words", () => account(u), 240000);
+  const go = form.locator("button[type=submit], button:not([type])").first();
+  await go.click();
+  // (With a node just switched off, the key log can go unanswered once: "try again in a moment", as a person does.)
+  let again = 0;
+  u.did = await until("logged in by the words", async () => {
+    const did = await account(u);
+    if (!did && /try again/.test(await form.innerText({ timeout: 1000 }).catch(() => "")) && (await go.isEnabled({ timeout: 1000 }).catch(() => false)) && again < 4) (say("the login says to try again:", ++again), await go.click().catch(() => null), await wait(5000));
+    return did;
+  }, 380000, { every: 2000 });
 }
 const put = (u, sid, k) => u.ev(async ([id, k]) => {
   const S = await app.require("space"), sp = id && (await S.mine()).find(s => s.id === id), T = await app.require("storage");
