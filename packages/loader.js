@@ -588,6 +588,7 @@ export async function run(boot) {
   // THE APP's OWN PIECES (every package's, and its two sites): `[address]` — what a node that uses the app keeps of it
   // (`keep.js`), so any of them can serve it to the next one. Never the archive of earlier identity builds
   // (`identity-wasm@…`: ~44 pieces each, 7,874 with them on 12-24 against ~1,450): no page loads those to run.
+  // THE TWO SITES FIRST: the node reads them before all else and follows them (`delegate/src/kept.rs`, `SITES`).
   ctx.sitePieces = async () => {
     const all = await Promise.all(Object.keys(manifest.packages).filter(n => !n.includes("@")).map(entry));
     return [...new Set([stack.appSite(), stack.loaderSite(), ...all.flatMap(e => e.pieces.map(p => p.address))].filter(Boolean))];

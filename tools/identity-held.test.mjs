@@ -126,7 +126,8 @@ test("the reads told with an answer are got at once", async () => {
   told = true;
   await id.who();
   await new Promise(r => setTimeout(r, 50));
-  assert.deepEqual(w.sent.map(x => x.call), ["frames_who", "frames_who", "GET", "frames_first_reads"]);
+  // (Said twice since 12-26: still here, at once, then what it got.)
+  assert.deepEqual(w.sent.map(x => x.call), ["frames_who", "frames_who", "GET", "frames_first_reads", "frames_first_reads"]);
 });
 
 // TWO EARLIER BUILDS ASKED AT ONCE (the login form's list): every frame meets every waiter, and the older build, which

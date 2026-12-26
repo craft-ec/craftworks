@@ -288,9 +288,10 @@ mod entry {
     /// A GET ANSWERED — by the node, or NOT THERE by the page that asked the network (`first`).
     fn got(c: &mut Ctx, id: [u8; 32], state: Option<Vec<u8>>) -> Vec<OutboundDelegateMsg> {
         use crate::first::Next;
-        // (What this node keeps, read: no round's.)
+        // (What this node keeps, read: no round's — after the node's start, the next of it.)
         if crate::kept::mine(c, &id) {
-            return Vec::new();
+            let io = crate::kept::next(c, &id);
+            return if io.is_empty() { Vec::new() } else { send(c, io) };
         }
         let h = id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>();
         let mut msgs = Vec::new();
@@ -513,10 +514,10 @@ mod entry {
                     let mut c = Ctx(ctx);
                     let (all, out) = crate::node::wakeup(&mut c);
                     traced(&mut c, "wake-up".into(), &all);
-                    // (NOTHING ELSE TO SEND: what this node keeps, read — `kept`.)
+                    // (NOTHING ELSE TO SEND, or the node just started: what this node keeps, read — `kept`.)
                     let idle = out.is_empty();
                     let mut out = send(&mut c, out);
-                    if idle && out.is_empty() {
+                    if idle && out.is_empty() || crate::kept::behind(&c) {
                         let now = crate::door::now_ms();
                         let io = crate::kept::woke(&mut c, now);
                         out.extend(send(&mut c, io));
@@ -565,7 +566,11 @@ mod entry {
                     traced(&mut c, format!("NOTIFIED {} {}B", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), n.new_state.as_ref().len()), &io);
                     Ok(send(&mut c, out))
                 }
-                InboundDelegateMsg::Lifecycle(_) => Ok(Vec::new()),
+                // THE NODE STARTED: what it keeps is read again from the beginning (`kept`), at the next wake-up.
+                InboundDelegateMsg::Lifecycle(_) => {
+                    crate::kept::started(&mut Ctx(ctx));
+                    Ok(Vec::new())
+                }
                 _ => Ok(Vec::new()),
             }
         }

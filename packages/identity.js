@@ -179,9 +179,19 @@ export async function start(ctx) {
     const said = await ask(p.frames, s => (s.kind === "put" && s.key === p.id) || s.kind === "refused", what, 60000);
     if (said.kind !== "put") throw new Error(`the node refused ${what} (${said.said})`);
     // Written here: the door's copy is the old one — read again on the next ask.
-    if (p.idBytes) node.changed(node.hex(p.idBytes));
+    if (p.idBytes) {
+      wrote.add(node.hex(p.idBytes));
+      node.changed(node.hex(p.idBytes));
+    }
   }
-  const get = (id, what, ms) => node.read(id, what, { ms });
+  // What this page put of an account's contracts, and what it found (`keep`: each is one contract, handed to the node).
+  const wrote = new Set();
+  const there = new Set();
+  const get = async (id, what, ms) => {
+    const got = await node.read(id, what, { ms });
+    if (got) there.add(node.hex(id));
+    return got;
+  };
   const codes = () => Promise.all(["idlog-wasm", "register-wasm", "devices-wasm"].map(n => ctx.require(n)));
   const logOf = async did => glue.CraftworksCore.idlog_id((await codes())[0], did);
 
@@ -566,6 +576,9 @@ export async function start(ctx) {
     changeWords,
     readDevices,
     devicesMade,
+    // An account's KEY LOG and DEVICES, by their ids (hex), those this page found or put; every one it put.
+    contractsOf: async did => [await logOf(did), await devicesOf(did)].map(id => node.hex(id)).filter(id => there.has(id) || wrote.has(id)),
+    contractsPut: () => [...wrote],
     // (The devices contract's writes — credentials, or a prepared put — for `directory.devicesPut` ONLY, the one door.)
     addDevices,
     putDevices,
@@ -685,6 +698,8 @@ export async function start(ctx) {
     firstReads: () => firstReads(),
     // WHAT THIS NODE KEEPS BY READING IT, a day apart (`keep.js`): list `name` whole, `ids` (hex) — none: kept no longer.
     // `{ kept, all, most }`. One the node lacks waits on no network while a page is open: this page gets it (above).
+    // (`build`: which login build this is — a new one was handed none of the lists.)
+    build: thisKey.slice(0, 12),
     keepOnNode: (name, ids) => call(() => core.frames_keep(name, new Uint8Array(ids.flatMap(i => [...node.bytes(i)]))), "what this node keeps"),
     // THE FOLLOWER NOW: the node runs its round at once (the one place a space's keys follow its member list).
     followNow: () => changing(null, call(() => core.frames_follow_now(Date.now()), "asking the node to follow now")),

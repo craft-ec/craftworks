@@ -9,6 +9,8 @@
 //   await bags.chained(addressOf, epoch, item, what) // an item into an epoch's CHAINED list
 //   await bags.chain(addressOf, epoch, what)         // every item of one
 //   await bags.refAddress(ref)                       // the bag of a named thing
+//   bags.wrote()                                     // the ids (hex) of the bags this page wrote into
+//   bags.found(id)                                   // whether this page read that bag and it was there
 export async function start(ctx) {
   const { core, glue, ask, WAIT, within, contract, changed: wrote, bytes, setCopies } = await ctx.require("node");
   const bagCode = await ctx.require("bag-wasm");
@@ -16,6 +18,10 @@ export async function start(ctx) {
   const enc = new TextEncoder();
 
   const refAddress = async ref => Core.inbox_address(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(`craftworks pointers ${ref}`))));
+
+  // What this page wrote into, and what it found (`keep`: a bag is one contract, handed to the node to be kept).
+  const wroteTo = new Set();
+  const there = new Set();
 
   // Drop an item (bytes) into the bag at `address`: a PUT the hosts merge.
   // `copy`: VERSIONED COPIES of a bag (FOUNDATION §2, G2c 3c/3d.7 — `node.setCopies`, the node's
@@ -33,6 +39,7 @@ export async function start(ctx) {
     }
     const said = await ask(frames, x => (x.kind === "put" && x.key === name) || x.kind === "refused", what, 60000);
     if (said.kind === "refused") throw new Error(`${what}: the node said ${said.said}`);
+    wroteTo.add(idHex);
     wrote(idHex); // the door's copy is the old one: read again on the next ask
   }
 
@@ -64,7 +71,10 @@ export async function start(ctx) {
     const id = Core.bag_id(bagCode, address);
     const full = (async () => {
       const said = await ctx.optional("index: ask", contract(id, what, { frames: () => core.frames_follow(bytes(id))[1], match: x => (x.kind === "got" || x.kind === "get-failed") && x.id === id, ms: WAIT.answer }), () => ({ kind: "silent" }));
-      if (said.held || said.kind === "got") return held(address, id);
+      if (said.held || said.kind === "got") {
+        there.add(id);
+        return held(address, id);
+      }
       if (said.kind === "get-failed" && absent) return null;
       // (Silence is not "empty": a strict read says it is still arriving — the view's "Still arriving…", R4.)
       if (said.kind === "silent" && strict) throw Object.assign(new Error(`no answer: ${what}`), { kind: "not-yet" });
@@ -116,5 +126,5 @@ export async function start(ctx) {
     }
     return out;
   }
-  return { drop, read, chained, chain, refAddress, onChange: f => changed.push(f) };
+  return { drop, read, chained, chain, refAddress, wrote: () => [...wroteTo], found: id => there.has(id), onChange: f => changed.push(f) };
 }

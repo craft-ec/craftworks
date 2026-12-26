@@ -296,6 +296,7 @@ pub fn page_asked_deciding<H: Host>(c: &mut H) -> (Vec<Io>, Option<([u8; 32], Op
         if let Some(held) = crate::rekey_round::Held::of(c) {
             let code = held.tail_hash;
             let ids: Vec<[u8; 32]> = signed.iter().map(|p| contract_keys::instance(&code, p)).collect();
+            crate::kept::signed(c, &ids);
             changed.extend(ids);
         }
     }

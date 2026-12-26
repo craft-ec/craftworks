@@ -35,7 +35,11 @@
 // PAGE OPEN OR NOT (12-24): a freenet node since 0.2.175 keeps at most 8,192 contracts nobody subscribes to, those read
 // least let go first. So what a pass read here is handed to this node's identity (`identity.keepOnNode`: the ids, as a
 // list per table, file, and the app itself), which reads each again once a day. Bounded there
-// (`KEPT_MAX`): a list that does not fit is not kept (`onNode: false` in its record).
+// (`KEPT_MAX`): a list that does not fit is not kept (`onNode: false` in its record). A new login build has none of them
+// (`by`, the build a list was handed to): each is due again. The tables' HEADS go in two lists at once (`keepHeads`;
+// the catalogs' by themselves, the node follows those): a head is one contract with one state, and nothing makes it again
+// (12-26: a board, a channel and an account's directory lost, every node full). So is a BAG, a key log, a device list
+// (`keepBags`).
 export async function start(ctx) {
   const [storage, space, files] = await Promise.all(["storage", "space", "files"].map(n => ctx.require(n)));
   const EVERY = 7 * 86400000; // a FILE kept longer ago than this is due
@@ -77,7 +81,59 @@ export async function start(ctx) {
   async function onNode(name, { ids, ...rec }) {
     if (rec.error) return rec;
     const a = ids && await ctx.optional("keep: on this node", identity.keepOnNode(name, ids), () => null);
-    return { ...rec, onNode: a?.kept === true };
+    return { ...rec, onNode: a?.kept === true, by: identity.build };
+  }
+  // EVERY TABLE's HEAD this node writes: those opened here, and those with a record (newest first), handed as they change.
+  const HEADS = 1024;
+  const PEOPLE = 64; // the members of one space whose key logs and devices are handed, at most
+  let headsKept = "";
+  async function keepHeads() {
+    const rows = (await records()).rows().filter(r => /^[0-9a-f]{64}$/.test(r.key)).map(r => [r.key, read(r)]).sort((a, b) => (b[1]?.at ?? 0) - (a[1]?.at ?? 0));
+    const all = new Map([...(await storage.own()).map(t => [idOf(t), t.app]), ...rows.map(([id, r]) => [id, r?.name ?? ""])]);
+    if (!all.size) return;
+    // (With the catalogs, the first of them: this account's key log, its devices and its inbox.)
+    const me = await space.account.strict();
+    const { inbox } = await singles();
+    const itself = [...(await identity.contractsOf(me.idBytes)), inbox];
+    const said = JSON.stringify([itself, [...all].sort()]);
+    if (said === headsKept) return;
+    const [cats, rest] = [itself, []];
+    for (const [id, name] of all) (isCatalog(name) ? cats : rest).push(id);
+    const kept = [await onNode("catalogs", { ids: cats }), await onNode("heads", { ids: rest.slice(0, HEADS) })];
+    if (kept.every(k => k.onNode)) headsKept = said;
+  }
+  // WHAT ELSE IS ONE CONTRACT WITH ONE STATE (12-26, every node full: 2 of 20 bags and a device list gone for good): the
+  // bags of each space this person is in, its members' key logs and device lists, the bags of their own public items
+  // (comments, votes), and whatever this page wrote into. Only what is known to be there: found or written here, or made with
+  // its item. And the heads of what OTHERS WROTE in those spaces, as this page has them open (12-26: a member's feed, its
+  // own node gone, was on none of four full nodes 45 min after they started): last, past the rest.
+  // NOTED by the node (`identity` `KEPT_BAGS`): what is handed goes before what it had, the oldest let go — so all of it,
+  // in this order, whenever something is new.
+  const singles = async () => {
+    const [index, bags] = await Promise.all(["index", "bags"].map(n => ctx.require(n)));
+    return { index, bags, inbox: await index.inboxId() };
+  };
+  const bagsKept = new Set();
+  const bagsAt = new Map(); // a space's id → its bags' ids
+  let turn = 0;
+  async function keepBags() {
+    const { index, bags } = await singles();
+    const [conversation, yours] = await Promise.all(["conversation", "yours"].map(n => ctx.require(n)));
+    const didBytes = (await ctx.require("node")).didBytes;
+    const all = new Set();
+    const mine = await space.mine.strict();
+    for (const sp of mine) for (const id of await ctx.cache(bagsAt, sp.id, () => index.spaceBags(sp))) if (bags.found(id)) all.add(id);
+    // (Its members: one space a turn. One not read here yet: at a later one.)
+    const sp = mine[turn++ % mine.length];
+    if (sp) {
+      const dids = await ctx.optional("keep: a space's members", conversation.members.strict(sp), () => []);
+      for (const did of dids.slice(0, PEOPLE)) for (const id of await identity.contractsOf(didBytes(did))) all.add(id);
+    }
+    for (const id of [...identity.contractsPut(), ...bags.wrote()]) all.add(id);
+    for (const ref of (await yours.open()).slice(0, HEADS)) all.add(await index.pointersId(ref));
+    for (const t of await storage.others()) all.add(idOf(t));
+    const ids = [...all].slice(0, HEADS);
+    if (ids.some(id => !bagsKept.has(id)) && (await onNode("bags", { ids })).onNode) for (const id of ids) bagsKept.add(id);
   }
   // THE APP ITSELF, once a version a page: every node that uses it keeps it.
   let appKept = false;
@@ -109,7 +165,8 @@ export async function start(ctx) {
     return rec;
   }
   // CATALOGS first: what every other reader needs to find the rest (a space's `x…-tables`, the account's directory).
-  const catalogFirst = ts => [...ts].sort((a, b) => Number(/(^|-)tables$|^catalog$/.test(b.app)) - Number(/(^|-)tables$|^catalog$/.test(a.app)));
+  const isCatalog = name => /(^|-)tables$|^catalog$/.test(name);
+  const catalogFirst = ts => [...ts].sort((a, b) => Number(isCatalog(b.app)) - Number(isCatalog(a.app)));
   // Every coded file where this person reads: the account's, and each space's (null: the account).
   async function allFiles() {
     const out = [];
@@ -138,8 +195,8 @@ export async function start(ctx) {
       // A FAILED attempt is not a keep. "Not found" can be a search that missed (asked again within the hour) or a
       // loss (no node holds it — this one neither): after TRIES failures it is LOST, said so, and never asked again.
       if (r?.lost) return false;
-      // (Kept before this node's identity took lists: due now, its list handed over with it.)
-      return !r || (!r.error && r.onNode === undefined && k !== all) || Date.now() - r.at > (r.error ? RETRY : every);
+      // (Kept before this node's login build took it, or any list: due now, its list handed over with it.)
+      return !r || (!r.error && k !== all && (r.onNode === undefined || (r.onNode && r.by !== identity.build))) || Date.now() - r.at > (r.error ? RETRY : every);
     };
     return { tables: catalogFirst((await storage.own()).filter(t => stale(idOf(t), TABLE_EVERY))), files: (await allFiles()).filter(f => stale(f.key, EVERY)), all: stale(all, EVERY) };
   }
@@ -342,6 +399,8 @@ export async function start(ctx) {
     running = true;
     try {
       await keepApp().catch(e => ctx.failed("keep", e, `the app not kept on this node: ${e?.message ?? e}`));
+      await keepHeads().catch(e => ctx.failed("keep", e, `the tables' heads not kept on this node: ${e?.message ?? e}`));
+      await keepBags().catch(e => ctx.failed("keep", e, `the bags not kept on this node: ${e?.message ?? e}`));
       // Its records unreadable here (no grant for them on this site yet, say): said once, and tried next time.
       const d = await due().catch(e => {
         if (!said) ctx.failed("keep", e, `not keeping yet: ${e?.message ?? e}`);
