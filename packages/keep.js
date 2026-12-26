@@ -86,6 +86,7 @@ export async function start(ctx) {
   // EVERY TABLE's HEAD this node writes: those opened here, and those with a record (newest first), handed as they change.
   const HEADS = 1024;
   const PEOPLE = 64; // the members of one space whose key logs and devices are handed, at most
+  const OTHERS = 256; // past this many bags and heads, no more tables that others' catalogs name are handed
   let headsKept = "";
   async function keepHeads() {
     const rows = (await records()).rows().filter(r => /^[0-9a-f]{64}$/.test(r.key)).map(r => [r.key, read(r)]).sort((a, b) => (b[1]?.at ?? 0) - (a[1]?.at ?? 0));
@@ -132,6 +133,8 @@ export async function start(ctx) {
     for (const id of [...identity.contractsPut(), ...bags.wrote()]) all.add(id);
     for (const ref of (await yours.open()).slice(0, HEADS)) all.add(await index.pointersId(ref));
     for (const t of await storage.others()) all.add(idOf(t));
+    // (Those its members' catalogs name and no page has open: up to OTHERS in all, read as often as this person's own.)
+    for (const sp of mine) for (const id of await storage.namedByOthers(sp)) if (all.size < OTHERS) all.add(id);
     const ids = [...all].slice(0, HEADS);
     if (ids.some(id => !bagsKept.has(id)) && (await onNode("bags", { ids })).onNode) for (const id of ids) bagsKept.add(id);
   }

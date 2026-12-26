@@ -27,6 +27,7 @@ globalThis.CustomEvent ??= class CustomEvent {
 const SPACE = "5a".repeat(32);
 const CATALOG = `x${"5a".repeat(6)}-tables`;
 const BOARD = `x${"5a".repeat(6)}-board`;
+const ACTS = `x${"5a".repeat(6)}-pub-acts`; // named by the catalogs too, opened by no test
 const proxied = o => new Proxy(o, { get: (t, k) => (k === "then" ? undefined : t[k] ?? (() => undefined)) });
 // THE CORE: every tail opened (owner, label); a writer's CATALOG holds one row naming the board (`merge_feeds` of its raw).
 const opens = [];
@@ -74,6 +75,7 @@ const node = {
       reading_dids: listed => listed,
       space_writers: () => "[]",
       id_name: () => "name",
+      catalog_place: () => "listed",
     }),
   },
   ask: async () => ({}),
@@ -110,7 +112,7 @@ const ctx = {
     if (name === "access") return { key: async () => ({}), keyAt: async () => ({}) };
     if (name === "space") return { tables: { catalog: "catalog", members: "members", channel: "channel" }, tableOf: (_sp, n) => n, shared: s => !!s?.id, account: Object.assign(async () => account, { strict: async () => account }) };
     if (name === "blocks") return { fetch: async () => {} };
-    if (name === "feed-glue") return { default: async () => {}, named_behind_feeds: () => [], merge_feeds: feeds => feeds.flatMap(([o]) => (answering.has(`t-${o}-${CATALOG}`) ? [{ key: new TextEncoder().encode(BOARD), value: new TextEncoder().encode("blinded") }] : [])) };
+    if (name === "feed-glue") return { default: async () => {}, named_behind_feeds: () => [], merge_feeds: feeds => feeds.flatMap(([o]) => (answering.has(`t-${o}-${CATALOG}`) ? [{ key: new TextEncoder().encode(BOARD), value: new TextEncoder().encode("blinded") }, { key: new TextEncoder().encode(ACTS), value: new TextEncoder().encode("blinded") }] : [])) };
     if (name === "lifecycle") return { on: () => {}, transition: () => {}, logOnce: () => {} };
     return anything;
   },
@@ -126,7 +128,8 @@ let n = 0;
 // (Each test its own space: its own tables, caches and writers.)
 async function lateWriter({ silent }) {
   n += 1;
-  const sp = { id: `${SPACE.slice(0, -2)}${String(n).padStart(2, "0")}`, kind: "server", self: "ME", name: `s${n}`, tables: { catalog: CATALOG } };
+  const id = `${SPACE.slice(0, -2)}${String(n).padStart(2, "0")}`;
+  const sp = { id, idBytes: id, kind: "server", self: "ME", name: `s${n}`, tables: { catalog: CATALOG } };
   const A = `A${n}`;
   items = [{ w: "ME", sealedAt: "open" }, { w: A, sealedAt: "open" }];
   devices.set("did:a", []);
@@ -140,7 +143,7 @@ async function lateWriter({ silent }) {
   // A's CARD READ: its device known now — the writers check runs (`onDevices`).
   devices.set("did:a", [A]);
   for (const f of onDevices.splice(0)) f();
-  return { A };
+  return { A, sp };
 }
 
 test("a writer found late whose catalog read went UNANSWERED is asked again, said, and its listed feed opened", async () => {
@@ -155,6 +158,18 @@ test("CONTROL: a writer found late whose catalog answers at once — its listed 
   const { A } = await lateWriter({ silent: false });
   await settle(200);
   assert.ok(openedFeed(A), "A's listed board feed opened");
+});
+
+// HANDED TO THE NODE TO KEEP (`keep`, 12-26): a table another writer's catalog names and nothing here opened — its address
+// only, never a read.
+test("a table another writer's catalog names is known by its address: not opened, nothing asked", async () => {
+  const { A, sp } = await lateWriter({ silent: false });
+  await settle(200);
+  const id = `t-${A}-${ACTS}`;
+  assert.ok((await storage.namedByOthers(sp)).includes(id), "its address");
+  await settle();
+  assert.equal(asks.get(id), undefined, "never asked for");
+  assert.ok(!(await storage.others()).some(t => t.id === id), "not open");
 });
 
 // A SPACE FROM BEFORE WORK LISTS (v466): a node cannot make the list, and an ask on one not there is lost — a member's

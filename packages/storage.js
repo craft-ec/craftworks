@@ -425,6 +425,11 @@ export async function start(ctx) {
   const opensLog = [];
   // A table FOUND BY ITS NAME (never blinded): catalogs, members, channels, epoch logs, public tails.
   const byNameTable = (app, opts) => !!(opts.public || opts.sealWith || opts.catalogKey || CHANNELS.has(app) || ANY_GRANT.has(app) || (opts.space?.tables && Object.values(opts.space.tables).includes(app)));
+  // Its blinded name, under its key (null: no key here).
+  const blinded = async (app, inSpace) => {
+    const { key } = await access.key(app, { space: inSpace?.idBytes ?? inSpace });
+    return key ? glue.blind_name(bytes(key), app) : null;
+  };
   // NOT LISTED IS NOT FOR GOOD (R2 with R6): a table opened as not listed in its writer's catalog is read once the
   // catalog lists it — the catalog is followed, so its listing arrives as a push (10-15, fx: another page of the
   // account made the first space; this page's `spaces`, opened as not listed, never heard of it until reloaded).
@@ -478,9 +483,8 @@ export async function start(ctx) {
       opening.set(
         k,
         (async () => {
-          const key = await access.key(app, { space: inSpace?.idBytes ?? inSpace });
-          if (!key.key) return tailAt(owner, app, app, opts); // no key here: nothing of it reads either way
-          const label = glue.blind_name(bytes(key.key), app);
+          const label = await blinded(app, inSpace);
+          if (!label) return tailAt(owner, app, app, opts); // no key here: nothing of it reads either way
           const { catalog: cat = null, ...rest } = opts;
           // Its PLACE (its writer's catalog), and whether this node notes it (its own catalog only).
           const sp = await space.account.strict();
@@ -2476,6 +2480,22 @@ export async function start(ctx) {
     const mine = new Set(await ownTables());
     return [...live.values()].filter(t => !mine.has(t) && (t.spaceId || t.sealed) && t.state?.s === "present");
   }
+  // …and what the CATALOGS of a space's other writers, open here, NAME: contract ids (hex), nothing opened or asked for
+  // (12-26, four full nodes: a gone member's `about`, which no page opens on a visit, was on none of them after 45 min).
+  async function namedByOthers(sp) {
+    const { catalog } = sp.tables;
+    const out = [];
+    for (const cat of await othersTables()) {
+      if (cat.app !== catalog || hexOf(cat.spaceId) !== hexOf(sp.idBytes)) continue;
+      for (const r of own(cat)) {
+        if (!r.value || r.key === catalog || !["blinded", "listed"].includes(placeOf(cat, r.key))) continue;
+        const label = byNameTable(r.key, scopeOf(sp).opts(r.key)) ? r.key : await blinded(r.key, sp);
+        // (`tail_open`: its address, reckoned in the core; no frame is sent.)
+        if (label) out.push(core.tail_open(tailCode, bytes(cat.owner), label));
+      }
+    }
+    return out;
+  }
 
   // …and EVERY table this node writes, opened: rows under an older key sealed over, a tree under another built again,
   // all under the group's CURRENT epoch (a node joining with the words from that epoch reads them). Waited for.
@@ -2512,5 +2532,5 @@ export async function start(ctx) {
     const { d, v } = await directoryMark();
     if (v.upkeep?.[key] !== value) await d.put(CATALOG, JSON.stringify({ ...v, upkeep: { ...(v.upkeep ?? {}), [key]: value } }));
   };
-  return { decided, has, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, others: othersTables, table, setRetention, log, publicTail, listPublicTables, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
+  return { decided, has, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, others: othersTables, namedByOthers, table, setRetention, log, publicTail, listPublicTables, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
 }
