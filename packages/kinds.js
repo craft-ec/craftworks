@@ -37,7 +37,10 @@ const KEPT_PRIVATE = new Set(["file", "note", "doc", "sheet", "slides", "wiki", 
 // being declared here, never by code of its own. A catalog:
 // - `parts`: what names an entry in it — the fields each part is read from, and how (`as`): "credits" (who made it, "A
 //   feat. B" two), "list" ("a, b"), "text", "year". One part: the item goes under EVERY name its fields give. Several:
-//   under one, the first name of each (`or`: the first of its fields that says anything); the last must be there.
+//   under one, the first name of each (`or`: the first of its fields that says anything); the last must be there. "title":
+//   its own name, without the edition it says at its end ("(Director's Cut)", "(2021)": `media-catalog` `nameOfTitle`).
+// - `title`: what is under one name there is ONE TITLE's versions — a film, a book, a comic several people uploaded — and
+//   others of that name (a remake): told apart by who made it, and the year or the issue (`media-catalog` `titles`).
 // - `split`: a crowded one (a genre, a year) keeps each kind of item in a part of its own, so what shows songs never reads
 //   the movies. Parts of ONE catalog, and it lists them (`catalog`): whoever reads it finds every part there is.
 // ONE CATALOG A FIELD, never one for two together (a genre in a year): those are matched by the page that asks, by `ref`.
@@ -48,6 +51,9 @@ const CATALOGS = {
   album: { label: "Album", plural: "Albums", parts: [{ or: ["albumArtist", "artist"], as: "credits" }, { or: ["album"], as: "text" }] },
   show: { label: "Show", plural: "Shows", parts: [{ of: ["show"], as: "text" }] },
   book: { label: "Audiobook", plural: "Audiobooks", parts: [{ or: ["author"], as: "text" }, { or: ["book", "title"], as: "text" }] },
+  film: { label: "Movie", plural: "Movies", parts: [{ of: ["title"], as: "title" }], title: { makers: "directors", year: true } },
+  work: { label: "Book", plural: "Books", parts: [{ of: ["title"], as: "title" }], title: { makers: "authors" } },
+  comic: { label: "Comic", plural: "Comics", parts: [{ of: ["title"], as: "title" }], title: { makers: "authors", issue: true } },
   author: { label: "Author", plural: "Authors", parts: [{ of: ["author", "writer"], as: "credits" }] },
   person: { label: "Person", plural: "People", parts: [{ of: ["director", "cast", "host", "narrator"], as: "list" }] },
   genre: { label: "Genre", plural: "Genres", parts: [{ of: ["genre"], as: "list" }], split: true },
@@ -66,7 +72,7 @@ export async function start() {
   const CATALOG = [
     // Video
     ["video", "video", "Video", ["category"], ["category", "artist", "album", "genre", "year"]],
-    ["movie", "video", "Movie", ["year", "director", "cast", "genre"], ["person", "genre", "year"]],
+    ["movie", "video", "Movie", ["year", "director", "cast", "genre"], ["film", "person", "genre", "year"]],
     ["episode", "video", "TV episode", ["show", "season", "episode", "year", "genre"], ["show", "person", "genre", "year"]],
     ["music-video", "video", "Music video", ["artist", "album", "year", "genre"], ["artist", "album", "genre", "year"]],
     ["short", "video", "Short", ["category"], ["category", "artist"]],
@@ -80,8 +86,8 @@ export async function start() {
     ["photo", "image", "Photo", ["location", "taken", "camera"], ["camera", "year"]],
     ["artwork", "image", "Artwork", ["artist", "medium"], ["artist", "medium"]],
     // Book (Books: read in the reader — a PDF, an EPUB, a CBZ)
-    ["book", "book", "Book", ["author", "publisher", "year", "isbn"], ["author", "publisher", "year"]],
-    ["comic", "book", "Comic", ["writer", "artist", "issue", "publisher"], ["author", "artist", "publisher"]],
+    ["book", "book", "Book", ["author", "publisher", "year", "isbn"], ["work", "author", "publisher", "year"]],
+    ["comic", "book", "Comic", ["writer", "artist", "issue", "publisher"], ["comic", "author", "artist", "publisher"]],
     // File (Drive: what was uploaded, any type — `file`, the general one)
     ["file", "file", "File", []],
     ["folder", "file", "Folder", []],

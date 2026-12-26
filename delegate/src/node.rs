@@ -276,6 +276,7 @@ fn batches<H: Host>(c: &H, id: &[u8; 32]) -> bool {
 /// follower's round NOW when a page asked for it (`Request::FollowNow`) —
 /// both through the one door, a page open: nothing read from the network. What goes out.
 pub fn page_asked<H: Host>(c: &mut H) -> Vec<Io> {
+    crate::first::heard(c);
     page_asked_deciding(c).0
 }
 /// `page_asked`, and the `Decide` it ran (`(member, scope)`) — the entry answers that request AFTER its round
@@ -302,6 +303,7 @@ pub fn page_asked_deciding<H: Host>(c: &mut H) -> (Vec<Io>, Option<([u8; 32], Op
     let mut io = crate::work::look_again(c, crate::door::now_ms());
     // (WHAT THE CAP LEFT WANTED, taken by this request: free — `door::wanted_now`.)
     io.extend(crate::door::wanted_now(c));
+    io.extend(crate::history_round::soon(c));
     for id in changed {
         io.extend(crate::upkeep::notified_by(c, &id));
         io.extend(crate::account_round::notified(c, &id));

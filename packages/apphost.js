@@ -318,7 +318,7 @@ export async function start(ctx) {
     // WHAT IT MAY LIST: items of its own domains (`domains`; "*": every kind — Drive). An item by its REFERENCE is any
     // kind's (holding the reference is the permission: a linked post, a bundle's members, what was saved).
     const reads = new Set(domains);
-    const LISTS = { "items.list": 2, "items.inPlaces": 1 };
+    const LISTS = { "items.list": 2, "items.inPlaces": 1, "items.front": 0 };
     const checkKinds = async (call, args) => {
       if (!Object.hasOwn(LISTS, call) || reads.has("*")) return;
       const asked = args[LISTS[call]];
@@ -394,7 +394,7 @@ export async function start(ctx) {
     // A READ (by its exact name) needs no gesture; EVERY OTHER call — a capability's or a handle's (a step a call gave
     // back, named by its key) — only on the person's gesture. Fails closed: a read not named here is refused until named
     // (a visible refusal), never a write let through because its name was not on a list (fx 10-15: \`delegate\` was not).
-    const READS = new Set(["bagOf", "href", "get", "list", "feed", "placeOf", "uploadPlace", "readsAnyone", "isPublic", "read", "of", "ofPublic", "find", "mine", "me", "account", "shown", "name", "nameEl", "handle", "card", "levelOf", "publicOf", "devices", "isListed", "view", "attached", "inPlaces", "mayWriteOn", "mayWrite", "spaceOf", "pollView", "proposalView", "inSpace", "people", "personal", "tagsOf", "pageOf", "appOf", "graphOf", "participation", "delegationChains", "onChange", "onChecked", "onDevices", "followable", "credToCite", "policy", "policyIn", "policiesAt", "members", "role", "allowsIn", "can", "config", "enabled", "capabilities", "apps", "tableOf", "owner", "answer", "rows", "held", "loaded", "isNsfw", "spaceIdOf", "linkOf", "refOf", "loginNeeded", "level", "settled", "ready",
+    const READS = new Set(["bagOf", "href", "get", "list", "feed", "placeOf", "uploadPlace", "readsAnyone", "isPublic", "read", "of", "ofPublic", "find", "mine", "me", "account", "shown", "name", "nameEl", "handle", "card", "levelOf", "vouchedOf", "publicOf", "devices", "isListed", "view", "attached", "inPlaces", "mayWriteOn", "mayWrite", "spaceOf", "pollView", "proposalView", "inSpace", "people", "personal", "tagsOf", "pageOf", "appOf", "graphOf", "participation", "delegationChains", "onChange", "onChecked", "onDevices", "followable", "credToCite", "policy", "policyIn", "policiesAt", "members", "role", "allowsIn", "can", "config", "enabled", "capabilities", "apps", "tableOf", "owner", "answer", "rows", "held", "loaded", "isNsfw", "spaceIdOf", "linkOf", "refOf", "loginNeeded", "level", "settled", "ready",
       // (10-16, from what the framed apps' code calls — and the methods of what those calls return.)
       "allows", "asked", "askedCodes", "boardOf", "boards", "following", "history", "keepers", "mayOpen", "nsfwShown", "outsideOf", "personalPolicy",
       "pins", "labels", "people", "prefs", "progress", "publicIn", "publicSpace", "publicSpaces", "range", "reaches", "visible", "waiting", "page", "pages",
@@ -414,7 +414,7 @@ export async function start(ctx) {
       // video is and that its page has it back; what is half played.)
       "hush", "inSight", "lent", "takeBack", "recent", "showQueue",
       // (12-25: the public catalogs, `catalog`: the names of one, and which of these items are under a name.)
-      "names", "check"]);
+      "names", "check", "known"]);
     // THE WRITES (the person's gesture): every call an app's frame makes that is not a READ is named here — the build's
     // frame rules (`tools/app-check.mjs`) fail a call on neither list, so a read is never refused for want of a name
     // (10-30: \`share.groups\`, \`editions.section\` were). The gate itself: anything not a READ.

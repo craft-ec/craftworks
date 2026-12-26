@@ -92,12 +92,13 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
 const rust = dir => readdirSync(join(root, dir)).filter(f => f.endsWith(".rs") && !f.endsWith("tests.rs")).map(f => `${dir}/${f}`);
 const rcode = src => src.split("\n").map(l => (/^\s*\/\//.test(l) ? "" : l.replace(/\/\/.*$/, ""))).join("\n").replace(/#\[cfg\(test\)\]\s*mod \w+\s*\{[\s\S]*$/, "");
 const UNSUBSCRIBED = /subscribe:\s*false/g;
-const UNSUB_HOMES = { "delegate/src/file_io.rs": 2, "delegate/src/table.rs": 2, "delegate/src/versioned.rs": 1, "delegate/src/kept.rs": 1, "delegate/src/first.rs": 1 }; // (first.rs: a contract the node lacks, followed once its answer is here;) file pieces, tree blocks, a versioned copy (FOUNDATION "VERSIONED COPIES"): content-addressed, never change; what the node keeps: read to be kept, its answer used by nothing
+const UNSUB_HOMES = { "delegate/src/file_io.rs": 2, "delegate/src/table.rs": 2, "delegate/src/versioned.rs": 1, "delegate/src/kept.rs": 1, "delegate/src/first.rs": 2 }; // (first.rs: a contract the node lacks, followed once its answer is here — asked with no page, or after a page said twice it is there and the node still lacks it;) file pieces, tree blocks, a versioned copy (FOUNDATION "VERSIONED COPIES"): content-addressed, never change; what the node keeps: read to be kept, its answer used by nothing
 const UNSUB_NOT_YET = {};
 const RCLOCK = /saturating_sub\([^)]*\)\s*(?:>=|<|>|<=)\s*[\w:]*(?:EVERY|_MS|STUCK|AGAIN|KEEP)\b|saturating_sub\([^)]*\)\s*(?:>=|<|>|<=)\s*(?:crate::)?\w*::EVERY/g;
 const RCLOCK_HOMES = {
   "identity/src/lib.rs": 2, // an in-use mark is a LEASE: kept IN_USE_WAKEUPS while a login keeps marking it
   "delegate/src/upkeep.rs": 2, // STUCK: a round whose request the node never answered is let go (a wait's deadline, not a re-read)
+  "delegate/src/history_round.rs": 1, // `soon`: this node's own ASK, unanswered for 6 s, posted once more (R7: the asker retries) — a write, no read and no round by it
   "delegate/src/kept.rs": 1, // the day between two readings of what this node keeps (keep.js's own, page closed): decides nothing, drives no round
 };
 const RCLOCK_NOT_YET = {

@@ -4,7 +4,7 @@
 //! its GET says "not there" in seconds). A read of what the node HOLDS never leaves it. So, at the one place a run's
 //! requests become the node's (`lib.rs` `send`, below the door — a round sees a slower answer, nothing else):
 //!
-//! - A GET of a contract not on the node, a page reading for this delegate (`identity::upkeep_first_here`): NOT SENT,
+//! - A GET of a contract not on the node, a page reading for this delegate (`here`): NOT SENT,
 //!   kept on the list the page is told (`Answer::FirstReads`). The page GETs it (its node holds it then) and says only
 //!   THERE or NOT THERE: the bytes are the node's, read here as any other (FOUNDATION §3 R7, ONE READ PATH).
 //! - A contract to follow is SUBSCRIBED only while it is held, so it never waits: held already, just before its GET — a
@@ -20,6 +20,90 @@ use craftworks_identity::{self as identity, Host};
 
 /// Read from the network, to be followed: its GET sent, not answered (`false`); sent again after its SUBSCRIBE (`true`).
 const AWAY: &[u8] = b"first/away";
+/// A PAGE READS FOR THE DELEGATE UNTIL IT IS ASKED AND DOES NOT ANSWER (12-26). A closed page says nothing, and its silence
+/// alone proves nothing: an idle page asks every 10 s, a hidden tab once a minute, and a node busy for 3.6 s delivers
+/// nothing meanwhile (the owner's node on v475: a page silent for `QUIET` was taken as gone by the next change, the
+/// delegate read the network itself and answered nobody for 64 s, twice). So one told what is wanted, or
+/// silent for `HERE` at a wake-up, is ASKED so (`tells`: `Answer::FirstReads`, unasked) and answers at once, hidden or
+/// not (`identity.js` `toldFirst`); silent for `ANSWER` after that — its node's own delays well inside — it is gone, and
+/// the network is asked until a page speaks again.
+/// Its last request's time, ms (kept to `HEARD_EVERY`).
+const PAGE: &[u8] = b"first/page";
+/// When it was asked, ms; empty: not since its last word.
+const ASKED: &[u8] = b"first/asked";
+const HERE: u64 = 15_000;
+const QUIET: u64 = 1_500;
+const ANSWER: u64 = 5_000;
+const HEARD_EVERY: u64 = 300;
+fn since<H: Host>(h: &H, key: &[u8]) -> Option<u64> {
+    let at = h.get_secret(key).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes)?;
+    Some(crate::door::now_ms().saturating_sub(at))
+}
+/// A page with this account's session asked something (`lib.rs`).
+pub fn heard<H: Host>(h: &mut H) {
+    if since(h, PAGE).is_none_or(|ms| ms >= HEARD_EVERY) {
+        h.set_secret(PAGE, &crate::door::now_ms().to_le_bytes());
+    }
+    if since(h, ASKED).is_some() {
+        h.set_secret(ASKED, &[]);
+    }
+}
+pub(crate) fn here<H: Host>(h: &H) -> bool {
+    since(h, PAGE).is_some() && since(h, ASKED).is_none_or(|ms| ms < ANSWER)
+}
+/// EVERY RUN's LAST STEP: what the page is told unasked — the reads wanted, when there are new ones (`was`: before the
+/// run) or it was silent since, or, at a wake-up (`woke`), that it is to say whether it is still there. Told anything
+/// past its own request, it answers (it gets the reads, or says it is here): from then its silence counts.
+pub fn tells<H: Host>(h: &mut H, was: &[[u8; 32]], woke: bool) -> Option<Vec<[u8; 32]>> {
+    let wanted = identity::upkeep_first(h);
+    let new = wanted.iter().any(|id| !was.contains(id));
+    let silent = since(h, PAGE).filter(|_| since(h, ASKED).is_none());
+    let ask = silent.is_some_and(|ms| (new && ms >= HEARD_EVERY) || (ms >= QUIET && !wanted.is_empty()) || (woke && ms >= HERE));
+    if ask {
+        h.set_secret(ASKED, &crate::door::now_ms().to_le_bytes());
+    }
+    (ask || new).then_some(wanted)
+}
+
+/// Said THERE by the page, and not on this node (its node did not keep it): how often, each.
+const LOST: &[u8] = b"first/lost";
+const LOST_MOST: u8 = 2;
+/// THE PAGE SAYS A CONTRACT IS THERE: read here, if the node holds it (`held`) — a page's word is not the node's copy,
+/// and a read of what it lacks waits on the network. Not held: the page gets it again, `LOST_MOST` times; then the
+/// network is asked here, once (a node that keeps no copy for its page: its answer is all there is).
+pub fn there<H: Host>(h: &mut H, id: &[u8; 32], held: bool) -> Option<Io> {
+    let was: Vec<([u8; 32], u8)> = h.get_secret(LOST).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let mut lost = was.clone();
+    let n = lost.iter().find(|(x, _)| x == id).map_or(0, |(_, n)| *n);
+    lost.retain(|(x, _)| x != id && crate::door::waits(h, x));
+    let waits = crate::door::waits(h, id);
+    let again = !held && waits && n < LOST_MOST;
+    if again {
+        lost.push((*id, n + 1));
+    }
+    if lost != was {
+        h.set_secret(LOST, &if lost.is_empty() { Vec::new() } else { bincode::serialize(&lost).expect("a list encodes") });
+    }
+    if held {
+        return Some(Io::Get { id: *id, subscribe: crate::door::to_subscribe(h, id) });
+    }
+    if again {
+        let mut first = identity::upkeep_first(h);
+        if !first.contains(id) {
+            first.push(*id);
+            identity::upkeep_set_first(h, &first);
+        }
+        return None;
+    }
+    if !waits {
+        return None;
+    }
+    let mut a = away(h);
+    a.retain(|(x, _)| x != id);
+    a.push((*id, false));
+    put_away(h, &a);
+    Some(Io::Get { id: *id, subscribe: false })
+}
 type Away = Vec<([u8; 32], bool)>;
 fn away<H: Host>(h: &H) -> Away {
     h.get_secret(AWAY).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
@@ -32,7 +116,7 @@ fn put_away<H: Host>(h: &mut H, a: &Away) {
 /// (with what waited) when none does. `local`: whether the node holds a contract. `subscribe` of a GET sent: its
 /// SUBSCRIBE goes with it, before it (held: neither waits).
 pub fn sends<H: Host>(h: &mut H, io: Vec<Io>, local: impl Fn(&H, &[u8; 32]) -> bool) -> Vec<Io> {
-    let page = identity::upkeep_first_here(h);
+    let page = here(h);
     let was = identity::upkeep_first(h);
     let mut first = was.clone();
     let mut out = Vec::new();
@@ -62,13 +146,18 @@ pub fn sends<H: Host>(h: &mut H, io: Vec<Io>, local: impl Fn(&H, &[u8; 32]) -> b
         // (Let go by the door, or answered another way: no page need read it. What the node keeps — `kept` — is no round's.)
         first.retain(|id| crate::door::waits(h, id) || crate::kept::mine(h, id));
     } else {
-        while far.len() < MAX_OPS_PER_RUN && !first.is_empty() {
-            let id = first.remove(0);
-            if crate::door::waits(h, &id) {
-                far.push(id);
-                out.push(Io::Get { id, subscribe: false });
+        // (What the node keeps stays listed: its page is back, or the next one gets it.)
+        first.retain(|id| {
+            if !crate::door::waits(h, id) {
+                return crate::kept::mine(h, id);
             }
-        }
+            if far.len() >= MAX_OPS_PER_RUN {
+                return true;
+            }
+            far.push(*id);
+            out.push(Io::Get { id: *id, subscribe: false });
+            false
+        });
     }
     if first != was {
         identity::upkeep_set_first(h, &first);
@@ -142,18 +231,90 @@ mod tests {
     fn the_page_asks_the_network_while_one_is_open() {
         let mut h = Map::default();
         let io = asked(&mut h, &[A, B]);
-        identity::upkeep_first_page(&mut h);
+        heard(&mut h);
         let out = sends(&mut h, io.clone(), |_, id| *id == B);
         assert_eq!(out, vec![get(B)], "only what the node holds, its subscription with it");
         assert_eq!(identity::upkeep_first(&h), vec![A]);
         assert!(sends(&mut h, vec![get(A)], none).is_empty());
         assert_eq!(identity::upkeep_first(&h), vec![A], "once");
-        // The page gone: two wake-ups on, let out by the next run.
-        for _ in 0..2 {
-            identity::upkeep_woke(&mut h);
-        }
+        // The page gone: a while on, let out by the next run.
+        crate::door::set_now_ms(HERE);
+        assert!(tells(&mut h, &[A], false).is_some());
+        crate::door::set_now_ms(HERE + ANSWER);
         assert_eq!(sends(&mut h, Vec::new(), none), vec![Io::Get { id: A, subscribe: false }], "never subscribed before it is found");
         assert!(identity::upkeep_first(&h).is_empty());
+    }
+
+    /// A page silent while something is wanted is asked, once; it answers: still here, whatever changed meanwhile. It does
+    /// not: gone, what was left to it goes out, and it is asked no more until a page speaks.
+    #[test]
+    fn a_silent_page_is_asked_before_it_is_gone() {
+        let t = 1_000_000;
+        let mut h = Map::default();
+        crate::door::set_now_ms(t);
+        assert!(!here(&h), "none ever spoke");
+        heard(&mut h);
+        let io = asked(&mut h, &[A]);
+        assert!(sends(&mut h, io, none).is_empty());
+        assert_eq!(tells(&mut h, &[], false), Some(vec![A]), "new: told");
+        assert_eq!(tells(&mut h, &[A], false), None, "just heard");
+        crate::door::set_now_ms(t + QUIET);
+        assert_eq!(tells(&mut h, &[A], false), Some(vec![A]), "silent: asked");
+        crate::door::set_now_ms(t + QUIET + ANSWER - 1);
+        assert_eq!(tells(&mut h, &[A], false), None, "once");
+        assert!(sends(&mut h, Vec::new(), none).is_empty(), "it may still answer");
+        heard(&mut h);
+        crate::door::set_now_ms(t + QUIET + ANSWER);
+        assert!(sends(&mut h, Vec::new(), none).is_empty(), "it did");
+        // Hidden, nothing asked of it: here however long it is silent.
+        crate::door::set_now_ms(t + 100 * HERE);
+        assert!(here(&h));
+        assert_eq!(tells(&mut h, &[A], false), Some(vec![A]));
+        crate::door::set_now_ms(t + 100 * HERE + ANSWER);
+        assert_eq!(sends(&mut h, Vec::new(), none), vec![Io::Get { id: A, subscribe: false }], "no answer: gone");
+        assert_eq!(tells(&mut h, &[], true), None, "asked no more");
+        heard(&mut h);
+        let io = asked(&mut h, &[B]);
+        assert!(sends(&mut h, io, none).is_empty(), "back");
+        assert_eq!(identity::upkeep_first(&h), vec![B]);
+        // Closed a moment before a change wants a read: what it is told then is its question.
+        crate::door::set_now_ms(t + 100 * HERE + ANSWER + HEARD_EVERY);
+        assert_eq!(tells(&mut h, &[], false), Some(vec![B]));
+        crate::door::set_now_ms(t + 100 * HERE + 2 * ANSWER + HEARD_EVERY);
+        assert!(!here(&h));
+    }
+
+    /// Nothing wanted: a wake-up alone asks a silent page, so that one closed is known gone before it is needed.
+    #[test]
+    fn a_wake_up_asks_a_silent_page() {
+        let mut h = Map::default();
+        crate::door::set_now_ms(1_000_000);
+        assert_eq!(tells(&mut h, &[], true), None, "no page");
+        heard(&mut h);
+        crate::door::set_now_ms(1_000_000 + HERE - 1);
+        assert_eq!(tells(&mut h, &[], true), None);
+        crate::door::set_now_ms(1_000_000 + HERE);
+        assert_eq!(tells(&mut h, &[], false), None);
+        assert_eq!(tells(&mut h, &[], true), Some(vec![]));
+        crate::door::set_now_ms(1_000_000 + HERE + ANSWER);
+        assert!(!here(&h));
+    }
+
+    /// Said there, and not on the node: got again by the page, never read here past the node's copy but at the last.
+    #[test]
+    fn there_is_the_nodes_word() {
+        let mut h = Map::default();
+        heard(&mut h);
+        let io = asked(&mut h, &[A]);
+        sends(&mut h, io, none);
+        for _ in 0..LOST_MOST {
+            identity::upkeep_set_first(&mut h, &[]);
+            assert_eq!(there(&mut h, &A, false), None);
+            assert_eq!(identity::upkeep_first(&h), vec![A], "got again");
+        }
+        assert_eq!(there(&mut h, &A, false), Some(Io::Get { id: A, subscribe: false }));
+        assert_eq!(there(&mut h, &A, true), Some(get(A)), "held: read, followed");
+        assert_eq!(there(&mut h, &B, false), None, "nobody waits for it");
     }
 
     /// What the node keeps: read where it is held; one let go is got back by the page, an open one or the next.
@@ -162,7 +323,7 @@ mod tests {
         let mut h = Map::default();
         assert!(matches!(identity::serve(&mut h, identity::Request::Provision { seed: [5; 32], did: [0x44; 32], pin: "246810".into(), data: vec![] }, [9; 32]), identity::Answer::Unlocked { .. }));
         identity::serve(&mut h, identity::Request::Keep { name: "app".into(), ids: vec![A, B] }, [9; 32]);
-        identity::upkeep_first_page(&mut h);
+        heard(&mut h);
         crate::duty::set_free(false);
         let io = crate::kept::woke(&mut h, 1_000_000_000_000);
         assert_eq!(sends(&mut h, io, |_, id| *id == A), vec![Io::Get { id: A, subscribe: false }]);

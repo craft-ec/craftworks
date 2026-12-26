@@ -74,6 +74,14 @@ before anything showed. Its newest 40 items are kept as they were last read, oth
 once (6.7 s there: the account's own tables are read first), still arriving, then corrected as each place answers. An entry
 leaves by the same rule as above, or hidden by a moderator there; never because it was not found. Check: `k116-home-list`.
 
+**A few from each place** (12-25, `items.front`): Audio's and Video's Home is not one list of the newest, which one busy
+space filled by itself. Each place is a part of its own (yours, each space you are in, the people and spaces you follow, those the
+public lists name lately), and only its newest 12 at most are read, ten places at a time. `media-browse` makes the rows
+of them: one that mixes them, a place giving one in turn (`media-catalog`'s `spread`); a row for a space with enough for one; whom you
+follow. Popular, a few names of each catalog and a genre's own list are read as their row comes near. What it was made of
+is kept in the account table `front` (`yours.front`) and shown first on the next page. "Everything" is still the one feed by
+time. Check: `k117-many-places`.
+
 **A feed is read by NUMBER** (12-25, `items.feed` `{ count }`; the feed bar asks 20 at a time, more as the end is scrolled
 to): New is the newest so many whenever they were made, never a span of days. Each place says down to what time it holds
 every item; only the one that holds least far is read further (a space's next page, the public lists' month before), until
@@ -162,7 +170,7 @@ a domain: Board shows posts, Videos the video kinds, Subtitles the subtitles.
 | Kind | Items |
 |---|---|
 | App shell | `wrapper`, `loader`, `trace` |
-| Components | `theme`, `header`, `footer`, `login`, `pin-button`, `label-menu` |
+| Components | `theme`, `header`, `footer`, `login`, `pin-drag`, `label-menu` |
 | Pages | `home`, `account`, `notes`, `chat` |
 
 **`theme`** is the one place the look is decided: design tokens as CSS variables (colours, surfaces, lines, accent,
@@ -247,6 +255,15 @@ uses the tokens, never its own colours or sizes — so a new look, or a second t
   where), an ISBN (one book), numbers within an album or show. Private, unlisted, PRO/VIP and members' items never are.
   How a name is written into its key (`norm`: letter case, accents' composition, quotes and dashes made one, other
   scripts' marks kept) is part of the ADDRESS, so a change to it needs a new number too.
+- **Titles: several uploads of one film, book or comic** (`media-catalog` `titles`). The lists `film`, `work` and `comic`
+  are by the title's name, so a title's page finds every upload of it. The key is the name without its edition or year
+  ("Tide (Director's Cut)" → "tide": `nameOfTitle`), which is part of the ADDRESS as `norm` is. Nothing records which
+  uploads belong together, and nobody owns a title: each page groups what it reads. Two are one where the name, a maker
+  and a film's year (to within one) or a comic's issue agree; one that leaves something out keeps its own card and is
+  offered as "Possibly the same". First plays, of those this person knows (theirs, followed, friends, their spaces), then
+  of all: the film itself before another cut, the best picture the screen shows, the first made; never by views. One of
+  another length than the rest is last. An album, a show or an audiobook is one uploader's whole, others' only for what
+  it lacks.
 - **Who keeps the catalogs.** A list is on the network only while some node holds it, and a node drops what it was not
   asked for once it holds too many. So once a day each owner's page reads the lists its own items belong in, writes what is
   missing again (the names and the parts too), and hands their ids to its node to keep (`identity.keepOnNode`), which

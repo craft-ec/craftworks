@@ -6,7 +6,7 @@
 // The notes are one table of the ACCOUNT (the `data` service), the same on every node of the account. A note is one
 // row: its key an id that sorts by creation, its value JSON { title, body, color, archived, edited }. A row that is
 // not JSON (the first notes were plain text) is read as a body. PINS are not a note's field: they are the account's
-// (the `edge` capability's pins, ref `notes:<id>`), shown with the one `pin-button`. A note saved with the old `pinned` field is moved
+// (the `edge` capability's pins, ref `notes:<id>`), made by dragging a note to Pinned, or out of it (`pin-drag`). A note saved with the old `pinned` field is moved
 // into the pins once, when Notes opens. LABELS are the account's private tags (the `edge` capability; Keep's word here), shown with `label-menu`: a note's labels show
 // as chips, 🏷️ opens the label menu, the label bar shows one label's notes, and "Edit labels" makes, renames and
 // deletes them.
@@ -34,7 +34,7 @@ export async function mount(ctx, el) {
       .keep .cards { columns: 230px; column-gap: 12px; }
       @media (max-width: 640px) { .keep .cards { columns: 2; column-gap: 8px; } }
       .keep.list .cards { columns: 1; max-width: 620px; margin: 0 auto; }
-      .keep .tools button, .keep .row button, .keep .pin { border: 0; background: none; cursor: pointer; font-size: 15px; line-height: 0;
+      .keep .tools button, .keep .row button { border: 0; background: none; cursor: pointer; font-size: 15px; line-height: 0;
         padding: 8px; border-radius: 50%; color: inherit; }
       .keep .row button.end { line-height: 1.4; border-radius: var(--cw-radius-sm); padding: 6px 12px; font-weight: 600; font-size: var(--cw-text-sm); }
       .keep .tools button:hover, .keep .row button:hover { background: var(--cw-hover); }
@@ -83,8 +83,7 @@ export async function mount(ctx, el) {
         <div class="body"></div>
         <div class="label-slot"></div>
         <p class="who"></p>
-        <div class="row"><span class="pin-slot"></span>
-          <button type="button" class="palette" title="Background" aria-label="Background" data-i="palette"></button>
+        <div class="row"><button type="button" class="palette" title="Background" aria-label="Background" data-i="palette"></button>
           <button type="button" class="archive-e" title="Archive" aria-label="Archive" data-i="archive"></button>
           <span class="acts-slot"></span>
           <button type="button" class="end done">Close</button></div>
@@ -100,7 +99,7 @@ export async function mount(ctx, el) {
   const { icon, state, back } = await ctx.require("theme");
   for (const b of root.querySelectorAll("[data-i]")) b.append(icon(b.dataset.i));
   const said = t => (root.querySelector(".said").textContent = t);
-  let items, who, edge, pins, labels, pinUI, labelUI, sp = null, rs = null, at = null;
+  let items, who, edge, pins, labels, drag, labelUI, sp = null, rs = null, at = null;
   // WHAT THE LIST LAST READ of this person's pins and labels (its view's read: awaited, the same in the page and in an
   // app's frame) — what it is drawn from.
   let now = { pinned: new Set(), labels: [] };
@@ -117,11 +116,11 @@ export async function mount(ctx, el) {
     }
     // NOTES ARE ITEMS (kind `note`, `items`): yours in your space (private, or public), a space's in its place —
     // who sees, edits and comments by the same access control as every app.
-    [items, pins, labels, pinUI, labelUI] = await Promise.all([
+    [items, pins, labels, drag, labelUI] = await Promise.all([
       ctx.require("items"),
       edge.pins(),
       edge.labels(),
-      ctx.require("pin-button"),
+      ctx.require("pin-drag"),
       ctx.require("label-menu"),
     ]);
   } catch (e) {
@@ -277,7 +276,6 @@ export async function mount(ctx, el) {
     eEd.set(n.body);
     eHost.replaceChildren(eEd.el);
     tint(editor, n.color);
-    editor.querySelector(".pin-slot").replaceChildren(pinUI.button(ref(n.key)));
     editor.querySelector(".label-slot").replaceChildren(labelUI.chips(ref(n.key), { onPick: show }));
     editor.querySelector(".archive-e").title = n.archived ? "Unarchive" : "Archive";
     // THE ACTION ROW (the note's detail: here, not on its card in the list) — votes, Save, Share, Label, History,
@@ -337,13 +335,25 @@ export async function mount(ctx, el) {
   // their space) its author named and read only (your pin and labels on it are yours).
   const cards = await ctx.require("cards");
   const actionsCap = await ctx.require("actions");
-  const card = n => {
+  const card = (n, kept = false) => {
     // No action row on the card (owner 10-06: the list shows notes; the row is on the note itself — its editor, or
     // someone else's note's page).
-    return cards.card(
+    const c = cards.card(
       { ...n.item, meta: { ...(n.item.meta ?? {}), color: n.color } },
-      { ...(n.mayEdit ? { href: null } : {}), actions: [], by: others, corner: pinUI.button(ref(n.key)), below: labelUI.chips(ref(n.key), { onPick: show }), open: n.mayEdit ? () => edit(n) : null },
+      { ...(n.mayEdit ? { href: null } : {}), actions: [], by: others, below: labelUI.chips(ref(n.key), { onPick: show }), open: n.mayEdit ? () => edit(n) : null },
     );
+    // PINNED by dragging it to Pinned, unpinned by dragging it out (the archive has no Pinned).
+    if (!archive) c.append(drag.item(c, { ref: ref(n.key), name: n.title || "Note", on: n.pinned, kept, ghost: () => ghostOf(c) }));
+    return c;
+  };
+
+  // What follows the pointer: the card itself, smaller, cut short.
+  const ghostOf = c => {
+    const g = c.cloneNode(true);
+    g.classList.remove("held");
+    g.querySelector(".cw-pin-key")?.remove();
+    g.style.cssText += ";box-sizing:border-box;margin:0;width:180px;max-height:150px;overflow:hidden";
+    return g;
   };
 
   const R = await ctx.require("roles");
@@ -385,16 +395,18 @@ export async function mount(ctx, el) {
     const pinned = all.filter(n => n.pinned && !archive);
     const rest = all.filter(n => !n.pinned || archive);
     const box = document.createElement("div");
-    if (pinned.length) {
+    if (all.length && !archive) {
       const sec = Object.assign(document.createElement("div"), { className: "pinned-section" });
       sec.append(Object.assign(document.createElement("div"), { className: "section", textContent: "Pinned" }), Object.assign(document.createElement("div"), { className: "cards pinned" }));
-      sec.lastChild.append(...pinned.map(card));
+      if (pinned.length) sec.lastChild.append(...pinned.map(n => card(n, true)));
+      else sec.lastChild.replaceWith(drag.empty("a note"));
+      drag.area(sec, { around: notesEl });
       box.append(sec);
     }
     const others_ = Object.assign(document.createElement("div"), { className: "others-section" });
-    if (pinned.length && rest.length) others_.append(Object.assign(document.createElement("div"), { className: "section others-label", textContent: "Others" }));
+    if (rest.length && !archive) others_.append(Object.assign(document.createElement("div"), { className: "section others-label", textContent: "Others" }));
     const cs = Object.assign(document.createElement("div"), { className: "cards others" });
-    cs.append(...rest.map(card));
+    cs.append(...rest.map(n => card(n)));
     others_.append(cs);
     box.append(others_);
     if (!all.length) box.append(state(archive ? "Notes you archive are kept here." : label ? "No notes with this label yet." : at.others ? "No notes here yet." : "Notes you add appear here."));
@@ -471,13 +483,15 @@ export async function mount(ctx, el) {
   notesView = ctx.view(notesEl, {
     read: async () => {
       held = await at.read({ whole: true });
-      const [pinRefs, ls] = await Promise.all([pins.refs(""), labels.list()]);
+      const [kept, ls] = await Promise.all([pins.refs(""), labels.list()]);
+      const pinRefs = drag.now(kept);
       now = { pinned: new Set(pinRefs), labels: await Promise.all(ls.map(async l => ({ ...l, refs: await labels.refs(l.id, "item:") }))) };
       return { held, list, archive, label, pins: pinRefs, labels: now.labels.map(l => [l.id, l.name, l.refs]) };
     },
     draw: () => drawNotes(),
     empty: () => false,
   });
+  const off = drag.onChange(() => (root.isConnected ? render() : off()));
   // Another space's notes (or yours): opened afresh.
   const stop = (await ctx.require("where")).onMove(root, () => (stop(), el.replaceChildren(), mount(ctx, el)));
 }

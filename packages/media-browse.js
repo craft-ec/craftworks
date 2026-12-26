@@ -8,6 +8,16 @@
 // list (`catalog`), the newest first and more on asking — never everybody's items sorted here; what this person's own
 // places hold beside it (their items, their spaces', whom they follow) is added as it is read.
 //
+// THE PUBLIC HOME (Audio's and Video's) IS MADE FROM MANY PLACES (`items.front`), a few items from each, never one list of
+// the newest: a row that mixes them (`spread`: a busy one takes nobody's room), a row for a space, one for those you
+// follow; then, as they come near, what is popular, a few names of each catalog and a genre's own list.
+//
+// ONE TITLE, SEVERAL UPLOADS (`media-catalog` `titles`): a film, a book or a comic is one card in every row and list, and
+// that opens the TITLE's page: what it is, as the upload that plays first says, and each upload as a VERSION, opened on its
+// own page (its comments, its views). Which is first: of those this person knows, then the film itself, the best picture.
+// Whom nobody here knows, past a few, and what is of another length, is folded away. An album, a show or an audiobook
+// several uploaded shows one person's whole, the others' a press away.
+//
 //   const browse = await ctx.require("media-browse");
 //   browse.reads(sub)                       // this address (after the place's) is one of its pages
 //   const b = browse.open({ at, app, domain, yours });   host.append(b.el);   b.stop()
@@ -117,6 +127,23 @@ export async function start(ctx) {
     .cw-lib .track.pick { grid-template-columns: 24px 44px minmax(0, 1fr) auto; }
     .cw-lib input[type=checkbox] { width: 20px; height: 20px; margin: 0; accent-color: var(--cw-accent); }
 }` });
+  style.textContent += `@layer components {
+    /* A TITLE's versions: who uploaded each, what sets it apart. */
+    .cw-lib .vers { display: grid; }
+    .cw-lib .ver { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: var(--cw-space-3); width: 100%; box-sizing: border-box; padding: 10px var(--cw-space-2); border: 0; border-top: 1px solid var(--cw-line); background: none; color: inherit; font: inherit; text-align: start; text-decoration: none; cursor: pointer; }
+    .cw-lib .vers > .ver:first-child { border-top: 0; }
+    .cw-lib .ver:hover { background: var(--cw-hover); }
+    .cw-lib .ver .n { display: grid; gap: 2px; min-width: 0; }
+    .cw-lib .ver .n b { font-weight: 600; overflow-wrap: anywhere; }
+    .cw-lib .ver .n span { color: var(--cw-muted); font-size: var(--cw-text-sm); overflow-wrap: anywhere; }
+    .cw-lib .ver .tag { padding: 3px 10px; border-radius: var(--cw-radius-pill); background: var(--cw-hover); font-size: var(--cw-text-sm); font-weight: 600; white-space: nowrap; }
+    .cw-lib .ver[aria-pressed="true"] .tag { background: var(--cw-fg); color: var(--cw-bg); }
+    .cw-lib details.vers-more > summary { cursor: pointer; padding: 10px var(--cw-space-2); font-weight: 600; color: var(--cw-muted); border-top: 1px solid var(--cw-line); }
+    .cw-lib details.vers-more > summary:hover { color: var(--cw-fg); }
+    .cw-lib .part > .s { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-lib .about { margin: 0; white-space: pre-line; overflow-wrap: anywhere; max-width: 72ch; }
+    .cw-lib .top > .art.cover { width: 190px; aspect-ratio: 2 / 3; }
+}`;
   document.head.append(style);
 
   // WHAT EACH APP IS BROWSED BY, in its order: a page of ONE KIND (`kind/movie`), or of a dimension (`media-catalog`).
@@ -182,7 +209,7 @@ export async function start(ctx) {
     const start = (it, list) => ((said.hidden = true), play(it, list, { outside }).catch(failed));
     const sub = at.sub;
     const one = M.readPath(sub);
-    const NAV_OF = { artist: "artists", album: "albums", show: audio ? "podcasts" : "shows", book: "books", author: audio ? "books" : "authors", publisher: "publishers", genre: "genres", category: "categories", year: "years", person: "people" };
+    const NAV_OF = { film: "movies", work: "", comic: "", artist: "artists", album: "albums", show: audio ? "podcasts" : "shows", book: "books", author: audio ? "books" : "authors", publisher: "publishers", genre: "genres", category: "categories", year: "years", person: "people" };
     el.append(nav(at, domain, one ? NAV_OF[one.by] : sub), said, body);
 
     // ---- PARTS
@@ -198,10 +225,12 @@ export async function start(ctx) {
       return covers.length ? h("span", { className: "art pile" }, ...covers.map((src, i) => { const img = h("img", { src, alt: "", loading: "lazy" }); img.style.setProperty("--n", String([0, 1, -1][i])); img.style.setProperty("--z", String(i)); return img; })) : null;
     };
     const byYear = list => [...list].sort((a, b) => (lib.details(b).year ?? 0) - (lib.details(a).year ?? 0) || (b.at ?? 0) - (a.at ?? 0));
-    const unit = g => (!g.items.length ? "" : `${countOf(g)}${g.some ? " or more" : ""}`);
-    const countOf = g => (g.by === "show" ? plural(g.items.length, "episode") : g.by === "book" ? plural(g.items.length, "part") : domain === "book" ? plural(g.items.length, "book") : audio ? plural(g.items.length, g.items.every(i => i.kind === "music") ? "song" : "track") : plural(g.items.length, "video"));
+    const unit = g => (!g.items.length || g.few ? "" : `${countOf(g)}${g.some ? " or more" : ""}`);
+    // (A film two people uploaded is one.)
+    const titlesIn = g => new Set(g.items.map(i => lib.titleOf(i)?.key ?? i.ref)).size;
+    const countOf = g => (g.by === "show" ? plural(g.items.length, "episode") : g.by === "book" ? plural(g.items.length, "part") : domain === "book" ? plural(titlesIn(g), "book") : audio ? plural(g.items.length, g.items.every(i => i.kind === "music") ? "song" : "track") : plural(titlesIn(g), "video"));
     const tileOf = g =>
-      h("a", { className: `tile${ROUND.has(g.by) ? " mid" : ""}`, href: at.href(g.path) }, pile(g) ?? art(g.cover, { round: ROUND.has(g.by), film: video && !ROUND.has(g.by), seed: g.name }), h("b", { textContent: g.name }), h("span", { className: "s", textContent: [g.sub, g.by === "album" ? g.year : null, g.by === "album" && g.sub ? null : unit(g)].filter(Boolean).join(" · ") }));
+      h("a", { className: `tile${ROUND.has(g.by) ? " mid" : ""}`, href: at.href(g.path) }, pile(g) ?? art(g.cover, { round: ROUND.has(g.by), film: video && !ROUND.has(g.by), seed: g.name }), h("b", { textContent: g.name }), h("span", { className: "s", textContent: [g.sub, g.by === "album" ? g.year : null, g.few && ["show", "book"].includes(g.by) && !g.sub ? cards.ago(g.at) : null, g.by === "album" && g.sub ? null : unit(g)].filter(Boolean).join(" · ") }));
     const wordOf = g => {
       const w = h("a", { className: "word", href: at.href(g.path) }, h("b", { textContent: g.name }), h("span", { textContent: unit(g) }), g.cover ? h("img", { src: g.cover, alt: "", loading: "lazy" }) : null);
       w.style.setProperty("--of", tintOf(g.key));
@@ -213,13 +242,27 @@ export async function start(ctx) {
       const name = d.artist || d.show || d.book || d.author;
       return name ? cards.maker(it, pageOf(it), name) : directory.nameEl(it.by, "span");
     };
-    const itemTile = (it, { done = null } = {}) => {
+    // (`title`: it stands for all its versions — its name, its picture, how many — and opens the title's page.)
+    const itemTile = (it, { done = null, title = null } = {}) => {
+      if (title) return titleTile(title);
       if (kinds.domain(it.kind) === "book") return cards.card(it, { href: pageOf(it), actions: [] });
       const f = fileOf(it);
       const d = lib.details(it);
       const line = it.kind === "movie" ? [d.year, d.genres[0]].filter(Boolean).join(" · ") : it.kind === "episode" && d.show ? [d.show, numbered(d)].filter(Boolean).join(" · ") : null;
       return h("a", { className: "tile", href: pageOf(it) }, art(coverOf(it), { film: video, len: f?.duration, done }), h("b", { textContent: it.title }), h("span", { className: "s" }, line || by(it)));
     };
+    const versions = t => plural(t.versions.length, "version");
+    function titleTile(t) {
+      const it = t.item;
+      if (kinds.domain(it.kind) === "book") {
+        const c = cards.card({ ...it, title: t.name, files: t.cover && !coverOf(it) ? [{ ...it.files?.[0], preview: t.cover }] : it.files }, { href: placeOf(it, t.path), actions: [], by: false });
+        (c.querySelector(".in") ?? c).append(h("span", { className: "s", textContent: versions(t) }));
+        return c;
+      }
+      return h("a", { className: "tile", href: placeOf(it, t.path) }, art(t.cover, { film: true, len: fileOf(it)?.duration }), h("b", { textContent: t.name }), h("span", { className: "s", textContent: [t.year, versions(t)].filter(Boolean).join(" · ") }));
+    }
+    // Items as their tiles, one for each title.
+    const tilesOf = its => M.titles(its, { lib }).map(x => itemTile(x.item, { title: x.title }));
     const numbered = d => (d.season != null && d.episode != null ? `S${d.season} E${d.episode}` : d.episode != null ? `Episode ${d.episode}` : "");
     const bar = (title, href = null, extra = null) => h("div", { className: "bar" }, h("h2", { textContent: title }), href ? h("a", { href, textContent: "See all", ariaLabel: `See all: ${title}` }) : null, extra);
     function shelf(title, tiles, { href = null, wide = false } = {}) {
@@ -265,6 +308,12 @@ export async function start(ctx) {
       const now = await ctx.require("now-playing");
       return now.recent(kinds.inDomain(domain));
     };
+    // WHOSE COMES FIRST among several uploads of one thing: one's own, those of whom one follows and of one's spaces.
+    // (Accounts known to be a company's go before them, once they can be told: here.)
+    let known_ = new Set();
+    const order = { trusts: it => known_.has(it.by) || known_.has(String(it.ref).split("/")[0]), tall: Math.round((globalThis.screen?.height ?? 1080) * (globalThis.devicePixelRatio || 1)) };
+    const knows = at.guest ? Promise.resolve() : ctx.optional("media browse: who is known here", catalog.known().then(s => void (known_ = new Set(s))), () => null);
+    knows.then(() => known_.size && el.isConnected && (fromMany ? paint() : view.refresh()));
     const LATELY = 60;
     const readAll = async window => {
       const items = await ctx.require("items");
@@ -283,7 +332,7 @@ export async function start(ctx) {
     const EVERYWHERE = new Set(["artist", "author", "person"]);
     const kindsOf = by => (EVERYWHERE.has(by) ? kinds.inCatalog(by) : kinds.inDomain(domain));
     // (What stands in an order is read whole; of the rest, the newest, and more on asking.)
-    const WHOLE = new Set(["album", "show", "book"]);
+    const WHOLE = new Set(["album", "show", "book", "film", "work", "comic"]);
     const [PAGE, MOST] = [60, 1500];
     async function more() {
       const page = await catalog.read.strict(one.by, one.names, { kinds: kindsOf(one.by), n: PAGE, from: next ?? null });
@@ -294,6 +343,15 @@ export async function start(ctx) {
     }
     let arriving = false;
     let looks = 0;
+    // (A title: its maker's list as well, `M.madeBy`.)
+    let makers = null;
+    const fromMaker = async () => {
+      const m = M.titled(one.by) ? M.madeBy(one.by, one.pick[0]) : null;
+      const page = m ? await catalog.read(m.by, m.names, { kinds: kindsOf(one.by), n: PAGE }) : null;
+      const more = M.named(page?.items ?? [], one.by, one.names[0]).filter(it => !got.has(it.ref));
+      for (const it of more) got.set(it.ref, it);
+      if (more.length && next !== undefined) view.refresh();
+    };
     // (Listed and not there: gone, or its place still arriving: asked again when something has.)
     const missing = new Set();
     async function arrived() {
@@ -308,6 +366,7 @@ export async function start(ctx) {
         ownRead = ctx.background("media browse: your places", ctx.require("items").then(items => items.feed({ feed: true }, { kinds: ks, sort: "new", window: "all" })).then(its => (its?.length && ((own = its), view.refresh()))));
       }
       if (one) {
+        makers ??= ctx.background("media browse: its maker's list", fromMaker());
         await (next === undefined ? more() : arrived());
         // (Some still arriving end nothing: a made-up entry is one that never comes. Three reads in a row with nothing: Show more.)
         for (let none = 0; next && none < 3 && (WHOLE.has(one.by) || !got.size) && got.size < MOST; ) {
@@ -315,6 +374,7 @@ export async function start(ctx) {
           await more();
           none = got.size > had ? 0 : none + 1;
         }
+        if (!got.size) await makers;
         const its = [...got.values(), ...own.filter(i => !got.has(i.ref))];
         if (its.length) return its;
         // (Looked for a few times, then drawn as it is: its place may be closed for good. What comes later is still drawn.)
@@ -356,7 +416,7 @@ export async function start(ctx) {
         // (Not answered in time: looked for again, like one still arriving.)
         const page = await catalog.read.strict(by, names, { kinds: kinds.inDomain(domain), n: 12 }).catch(e => ({ items: [], next: null, arriving: true, e }));
         if (page.e && tries >= 6) throw page.e;
-        const g = M.of(page.items).find(by, names);
+        const g = M.of(page.items, order).find(by, names);
         // (Some of them on their way: what has come is drawn, and the rest looked for.)
         const later = page.arriving && tries < 6;
         if (g || !later) {
@@ -395,7 +455,11 @@ export async function start(ctx) {
       for (const it of latest(all)) {
         const group = ["album", "show", "book"].flatMap(by => lib.within(by, [it]))[0];
         if (group && group.items.length > 1) seen.has(group.path) || (seen.add(group.path), fresh.push(tileOf(group)));
-        else fresh.push(itemTile(it));
+        else {
+          const t = lib.titleOf(it);
+          if (t && t.versions.length > 1) seen.has(t.key) || (seen.add(t.key), fresh.push(titleTile(t)));
+          else fresh.push(itemTile(it));
+        }
         if (fresh.length >= n) break;
       }
       const wide = { wide: video };
@@ -418,17 +482,169 @@ export async function start(ctx) {
         : [
             carryOn,
             shelf("New", fresh, { href: at.href("all"), ...wide }),
-            pop.length > 3 ? shelf("Popular", pop.slice(0, n).map(i => itemTile(i)), wide) : null,
-            shelf("Movies", latest(of("movie")).slice(0, n).map(i => itemTile(i)), { href: at.href("movies"), ...wide }),
+            pop.length > 3 ? shelf("Popular", tilesOf(pop).slice(0, n), wide) : null,
+            shelf("Movies", tilesOf(latest(of("movie"))).slice(0, n), { href: at.href("movies"), ...wide }),
             shelf("Shows", latest(g("show")).slice(0, n).map(tileOf), { href: at.href("shows"), ...wide }),
             shelf("Music videos", latest(of("music-video")).slice(0, n).map(i => itemTile(i)), { href: at.href("music"), ...wide }),
             // A row for each genre with enough in it.
-            ...most(g("genre")).filter(x => x.items.length >= 3).slice(0, 4).map(x => shelf(x.name, x.items.slice(0, n).map(i => itemTile(i)), { href: at.href(x.path), ...wide })),
+            ...most(g("genre")).filter(x => x.items.length >= 3).slice(0, 4).map(x => shelf(x.name, tilesOf(x.items).slice(0, n), { href: at.href(x.path), ...wide })),
             words("Genres", "genre", "genres"),
             words("Categories", "category", "categories"),
             loose(),
           ];
     }
+    // ---- THE PUBLIC HOME, from many places
+    const N = 20;
+    const placeOf_ = it => it.board?.id ?? it.by;
+    const few = g => ({ ...g, few: true }); // (a group made of the few read: how many it has is not known)
+    // A ROW's ITEMS AS ITS CARDS, the one place: a film stands for all its uploads, an album, a show or an audiobook for its
+    // tracks. [{ key, as, make }]
+    // (`as`: what it is drawn from — a card is made again only when that changed.)
+    function cardsOf(its, n = N) {
+      const out = new Map();
+      for (const it of its) {
+        const t = lib.titleOf(it);
+        if (t && t.versions.length > 1) {
+          if (!out.has(t.key)) out.set(t.key, { key: t.key, as: JSON.stringify([t.path, t.name, t.year, t.cover, t.item.ref, t.versions.length]), make: () => titleTile(t) });
+          if (out.size >= n) break;
+          continue;
+        }
+        const g = ["album", "show", "book"].flatMap(by => lib.within(by, [it]))[0];
+        const key = g && g.items.length > 1 ? g.path : it.ref;
+        if (!out.has(key)) out.set(key, key === it.ref ? { key, as: JSON.stringify(it), make: () => itemTile(it) } : groupCard(g));
+        if (out.size >= n) break;
+      }
+      return [...out.values()];
+    }
+    // (One from each in turn — whose: its place, or what `of` says — the newest place first: in the order of time alone
+    // the first six on a row were one busy space's.)
+    const mixed = (its, of = placeOf_) => cardsOf(M.spread(latest(its), of));
+    const groupCard = (g, draw = tileOf) => ({ key: g.path, as: JSON.stringify([g.name, g.sub, g.year, g.at, g.cover]), make: () => draw(few(g)) });
+    // The rows on the page, each kept as it is drawn again: its place sideways, and every card that did not change.
+    const page = h("div", { className: "cw-lib-in" });
+    const drawnRows = new Map(); // id → { el, host, cards: key → { as, el } }
+    function row(id, title, cards_, { href = null, wide = false, words: ws = false } = {}) {
+      if (!cards_.length) return drawnRows.delete(id), null;
+      const had = drawnRows.get(id);
+      const cards = new Map(cards_.map(c => [c.key, had?.cards.get(c.key)?.as === c.as ? had.cards.get(c.key) : { as: c.as, el: c.make() }]));
+      const els = [...cards.values()].map(c => c.el).filter(Boolean);
+      if (!els.length) return drawnRows.delete(id), null;
+      // (Its arrows look again at how much there is: the row itself stays as wide as it was.)
+      // (Still at its start: it stays there. The browser follows the card it had snapped to as others come in before it.)
+      if (had) {
+        const start = had.host.scrollLeft < 5;
+        (had.cards = cards), inPlace(had.host, els);
+        if (start) had.host.scrollLeft = 0;
+        had.host.dispatchEvent(new Event("scroll"));
+        return had.el;
+      }
+      const el = ws ? block(title, els, "words", href) : shelf(title, els, { href, wide });
+      drawnRows.set(id, { el, host: el.lastElementChild, cards });
+      return el;
+    }
+    // (Only what is not where it belongs is moved: an element taken off the page loses how far it was scrolled.)
+    function inPlace(host, els) {
+      const want = new Set(els);
+      for (const c of [...host.children]) if (!want.has(c)) c.remove();
+      els.forEach((e, i) => host.children[i] !== e && host.insertBefore(e, host.children[i] ?? null));
+    }
+    // READ AS IT COMES NEAR, once, after the first rows have what they need: { [id]: what it gave }.
+    const later = new Map(); // id → { asked, got, tries }
+    const reached = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && (reached.unobserve(e.target), e.target.reach?.())), { rootMargin: "200px" });
+    const marks = new Map();
+    function whenNear(id, reads) {
+      if (!arrivedAll || reads.every(([k]) => later.get(k)?.asked)) return marks.get(id)?.remove(), null;
+      const m = marks.get(id) ?? marks.set(id, h("i", { ariaHidden: "true", style: "height:1px;margin-top:-1px" })).get(id);
+      m.reach = () => reads.forEach(([k, read]) => {
+        const x = later.get(k) ?? { asked: false, got: null, tries: 0 };
+        if (x.asked) return;
+        x.asked = true;
+        later.set(k, x);
+        // (Null: still arriving. Asked again a few times, a little later each.)
+        ctx.background(`media browse: ${k}`, read().then(got => {
+          if (got === null && ++x.tries < 6) return void setTimeout(() => ((x.asked = false), paint()), 1500 * x.tries);
+          x.got = got;
+          paint();
+        }));
+      });
+      reached.observe(m);
+      return m;
+    }
+    let parts = [];
+    let arrivedAll = false;
+    let spacesShown = []; // (in the order they came: a row stays where it is as others arrive)
+    // A FEW NAMES of a catalog: some of its letters, drawn by lot and the same all day.
+    async function someNames(by) {
+      const day = Math.floor(Date.now() / 86400000);
+      const lot = xs => [...xs].map((x, i) => [((i + 1) * 2654435761 * (day + 1)) % 4294967296, x]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+      const first = await catalog.names(by, domain);
+      const more = await Promise.all(lot(first.parts.filter(p => p !== first.part)).slice(0, 3).map(part => catalog.names(by, domain, { part })));
+      return lot([first, ...more].flatMap(x => lot(x.names).slice(0, 12))).slice(0, 24);
+    }
+    // (Those of what was read first, then of the catalog's, each read as it comes into sight.)
+    function named(by, draw = tileOf) {
+      const own = most(lib.groups(by));
+      const have = new Set(own.map(g => g.key));
+      const rest = (later.get(`names ${by}`)?.got ?? []).filter(n => !have.has(M.keyOf(n)));
+      return [...own.slice(0, N).map(g => groupCard(g, draw)), ...rest.slice(0, Math.max(0, N - own.length)).map(n => ({ key: M.pathOf(by, ...n), as: seen.has(M.keyOf(n)) ? "read" : "name", make: () => nameTile(by, n, g => draw(few(g))) }))];
+    }
+    const DIMS = audio ? ["album", "artist", "show", "book", "genre", "category"] : ["show", "genre", "category"];
+    const names = by => [`names ${by}`, () => someNames(by)];
+    // THE GENRES with a row of their own: those of what was read, then others.
+    // (First those with the most who made something in them.)
+    const whose = it => { const d = M.details(it); return M.norm(d.artist || d.show) || placeOf_(it); };
+    const genres = () => {
+      const all = [...lib.groups("genre").map(g => [new Set(g.items.map(whose)).size, g]).sort((a, b) => b[0] - a[0] || b[1].at - a[1].at).map(x => x[1].names), ...(later.get("names genre")?.got ?? [])];
+      return [...new Map(all.map(n => [M.keyOf(n), n])).values()].slice(0, 4);
+    };
+    function genreRow(n) {
+      const [key, wide] = [M.keyOf(n), video];
+      const own = lib.find("genre", n)?.items ?? [];
+      const listed = later.get(`genre ${key}`)?.got ?? [];
+      const its = [...new Map([...own, ...listed].map(i => [i.ref, i])).values()].sort((a, b) => b.at - a.at);
+      const cards = mixed(its, whose);
+      return cards.length > 2 || (cards.length && !later.get(`genre ${key}`)?.got) ? row(`genre ${key}`, n[0], cards, { href: at.href(M.pathOf("genre", ...n)), wide }) : null;
+    }
+    const readGenre = n => [`genre ${M.keyOf(n)}`, async () => { const page = await catalog.read("genre", n, { kinds: kinds.inDomain(domain), n: 24 }); return page.items.length || !page.arriving ? page.items : null; }];
+    let half = []; // the items left half way, wherever they are
+
+    function many() {
+      const every = [...new Map([...parts.flatMap(p => p.items), ...half, ...[...later].flatMap(([k, x]) => (k.startsWith("genre ") || k === "popular" ? x.got ?? [] : []))].map(i => [i.ref, i])).values()];
+      lib = M.of(every, order);
+      const wide = { wide: video };
+      const of_ = kind => latest([...new Map(parts.filter(p => p.kind === kind).flatMap(p => p.items).map(i => [i.ref, i])).values()]);
+      // YOUR SPACES: a row each where there is enough for one, the last written to first; the others share one.
+      const own = parts.filter(p => p.kind === "space").map(p => ({ ...p, cards: cardsOf(latest(p.items)) }));
+      const full = own.filter(p => p.cards.length >= 3).sort((a, b) => b.items[0].at - a.items[0].at);
+      spacesShown = [...spacesShown.filter(id => full.some(p => p.id === id)), ...full.map(p => p.id).filter(id => !spacesShown.includes(id))].slice(0, 5);
+      const spaces = spacesShown.map(id => full.find(p => p.id === id)).map(p => row(`space ${p.id}`, p.name ?? "A space", p.cards, { href: `#/s/${p.id}/${app}`, ...wide }));
+      const others = own.filter(p => !spacesShown.includes(p.id)).flatMap(p => p.items);
+      const begun_ = going.map(x => [x, every.find(i => i.ref === x.ref)]).filter(x => x[1]);
+      const pop = later.get("popular")?.got ?? [];
+      const kindRow = (kind, title, sub) => row(kind, title, cardsOf(latest(of(kind))), { href: at.href(sub), ...wide });
+      const all = [
+        row("going", audio ? "Continue listening" : "Continue watching", begun_.map(([x, it]) => ({ key: x.ref, as: JSON.stringify([x, it.title]), make: () => itemTile(it, { done: x.of ? x.at / x.of : 0 }) })), wide),
+        row("new", "New", mixed(parts.flatMap(p => p.items)), { href: at.href("all"), ...wide }),
+        row("followed", "From people you follow", mixed(of_("followed")), { href: `#/${app}/following`, ...wide }),
+        ...spaces,
+        row("spaces", spaces.length ? "More from your spaces" : "From your spaces", mixed(others), wide),
+        whenNear("popular", [["popular", async () => (await items_()).feed({ home: true }, { kinds: kinds.inDomain(domain), sort: "popular", window: "month", count: 60 }).then(its => its.filter(i => i.counts?.view))], ...DIMS.map(names)]),
+        pop.length > 3 ? row("popular", "Popular", cardsOf(viewed(M.spread(pop, placeOf_, N))), wide) : null,
+        ...(audio
+          ? [row("albums", "Albums", named("album"), { href: at.href("albums") }), row("artists", "Artists", named("artist"), { href: at.href("artists") }), row("podcasts", "Podcasts", named("show"), { href: at.href("podcasts") }), row("books", "Audiobooks", named("book"), { href: at.href("books") })]
+          : [kindRow("movie", "Movies", "movies"), row("shows", "Shows", named("show"), { href: at.href("shows"), ...wide }), kindRow("music-video", "Music videos", "music")]),
+        whenNear("genres", genres().map(readGenre)),
+        ...genres().map(genreRow),
+        row("genres", "Genres", named("genre", wordOf).slice(0, 8), { href: at.href("genres"), words: true }),
+        row("categories", "Categories", named("category", wordOf).slice(0, 8), { href: at.href("categories"), words: true }),
+        row("loose", "No details yet", cardsOf(latest(lib.unsorted)), { href: at.href("unsorted"), ...wide }),
+      ].filter(Boolean);
+      inPlace(page, all);
+      return page;
+    }
+    const items_ = () => ctx.require("items");
+    const paint = () => page.isConnected && many();
+
     // WHAT NO PAGE PLACES (no artist, show, genre …): its own row, never out of sight.
     const loose = () => shelf("No details yet", latest(lib.unsorted).slice(0, 20).map(i => itemTile(i)), { href: at.href("unsorted"), wide: video });
     // …and its page: yours corrected there, several at once.
@@ -483,7 +699,7 @@ export async function start(ctx) {
       if (OF_KIND[sub]) {
         const list = latest(of(OF_KIND[sub]));
         if (!list.length) return [top, theme.state(NONE[sub])];
-        return [top, audio ? h("section", {}, buttons(list), tracks(list, it => ({ sub: subOf(it) }))) : block(null, list.map(i => itemTile(i)), "tiles wide")];
+        return [top, audio ? h("section", {}, buttons(list), tracks(list, it => ({ sub: subOf(it) }))) : block(null, tilesOf(list), "tiles wide")];
       }
       const by = LISTS[sub];
       const gs = lib.groups(by);
@@ -537,7 +753,11 @@ export async function start(ctx) {
       const done = new Set();
       return list.flatMap(it => {
         const g = ["album", "show", "book"].flatMap(by => lib.within(by, [it]))[0];
-        if (!g || g.items.length < 2) return [itemTile(it)];
+        if (!g || g.items.length < 2) {
+          const t = lib.titleOf(it);
+          if (!t || t.versions.length < 2) return [itemTile(it)];
+          return done.has(t.key) ? [] : (done.add(t.key), [titleTile(t)]);
+        }
         if (done.has(g.path)) return [];
         done.add(g.path);
         const t = tileOf(g);
@@ -547,8 +767,98 @@ export async function start(ctx) {
     };
     const linkTo = (by, ...names) => (names[0] ? h("a", { href: at.href(M.pathOf(by, ...names)), textContent: names[0] }) : null);
     let season = null;
+    // ---- A TITLE: what it is, and every upload of it
+    const said_ = it => { const c = it.counts ?? {}; return [c.view ? plural(c.view, "view") : null, c.comment ? plural(c.comment, "comment") : null]; };
+    const picture = n => (n >= 2000 ? "4K" : n ? `${n}p` : null);
+    // ONE VERSION's line. (`more`: others by the same person, a press away: one person takes one line.)
+    function version(t, xs, { tag = null } = {}) {
+      const line = (it, tag) => {
+        const a = t.about.get(it.ref) ?? {};
+        const f = fileOf(it);
+        const d = lib.details(it);
+        const facts = [a.edition, picture(a.height), f?.duration ? cards.clock(f.duration) : null, kinds.domain(it.kind) === "book" ? [it.meta?.publisher, d.year].filter(Boolean).join(", ") : null, a.trusted && !mine(it) ? "From someone you know" : mine(it) ? "Yours" : null, ...said_(it), cards.ago(it.at)];
+        return h("a", { className: "ver", href: pageOf(it) }, directory.faceEl(it.by, 40), h("span", { className: "n" }, h("b", {}, directory.nameEl(it.by, "span")), h("span", { textContent: facts.filter(Boolean).join(" · ") })), h("span", { className: "tag", textContent: tag ?? "Open" }));
+      };
+      const [first, ...more] = xs;
+      return more.length ? h("div", {}, line(first, tag), h("details", { className: "vers-more" }, h("summary", { textContent: `${more.length} more from them` }), h("div", { className: "vers" }, ...more.map(it => line(it))))) : line(first, tag);
+    }
+    const byWho = its => [...its.reduce((m, it) => (m.get(it.by) ?? m.set(it.by, []).get(it.by)).push(it) && m, new Map()).values()];
+    const SHOWN = 5;
+    const [verb, does] = domain === "book" ? ["Read", "read"] : ["Play", "played"];
+    let otherForms = null; // a book's audiobook, an audiobook's book
+    function titlePage() {
+      const t = lib.titleAt(one.by, one.names[0], one.pick);
+      if (!t) return null;
+      const it = t.item;
+      const d = lib.details(it);
+      const about = x => t.about.get(x.ref) ?? {};
+      const fit = byWho(t.versions.filter(v => !about(v).odd));
+      const known = fit.filter(xs => xs.some(v => about(v).trusted));
+      const shown = known.length ? known : fit.slice(0, SHOWN);
+      const rest = [...fit.filter(xs => !shown.includes(xs)), ...byWho(t.versions.filter(v => about(v).odd))];
+      const words = t.versions.find(v => v.body);
+      const same = lib.titles(t.by).filter(x => x !== t && x.named === t.named && !t.maybe.some(m => m.ref === x.item.ref));
+      const makers = t.makers.flatMap((n, i) => [i ? ", " : null, h("a", { href: at.href(M.pathOf(t.by === "film" ? "person" : "author", n)), textContent: n })]);
+      const several = t.versions.length > 1;
+      // (A film plays on its own page, a book opens there: its comments and its uploader with it.)
+      const go = h("a", { className: "cw-btn primary", style: "display:inline-flex;align-items:center;gap:8px;text-decoration:none", href: pageOf(it) }, domain === "book" ? null : icon("play"), verb);
+      const looks = domain === "book" ? "art cover" : "art film";
+      const cover = t.cover ? h("span", { className: looks }, h("img", { src: t.cover, alt: "" })) : Object.assign(art(null, { film: domain !== "book" }), { className: looks });
+      return [
+        h("header", { className: "top" },
+          t.cover ? h("span", { className: "back" }, h("img", { src: t.cover, alt: "" })) : null,
+          cover,
+          h("div", { className: "what" },
+            h("span", { textContent: kinds.of(it.kind)?.label ?? "" }),
+            h("h1", { textContent: t.issue ? `${t.name} #${t.issue}` : t.name }),
+            h("span", {}, ...[t.year, makers.length ? h("span", {}, ...makers) : null, d.genres.slice(0, 3).join(", "), several ? versions(t) : null].filter(Boolean).flatMap((x, i) => [i ? " · " : null, x])),
+            several || t.coverBy ? h("span", {}, several ? `${verb} opens the version from ` : null, several ? directory.nameEl(it.by, "span") : null, t.coverBy ? [several ? ". Cover from " : "Cover from "].join("") : null, t.coverBy ? directory.nameEl(t.coverBy, "span") : null) : null,
+            h("div", { className: "do" }, go))),
+        words ? h("p", { className: "about", textContent: words.body.slice(0, 1200) }) : null,
+        h("section", { className: "part" }, bar(several ? "Versions" : "Uploaded by"), h("div", { className: "vers" },
+          ...shown.map(xs => version(t, xs, { tag: several && xs[0] === it ? `${verb}s first` : null })),
+          rest.length ? h("details", { className: "vers-more", open: !shown.length }, h("summary", { textContent: `Other uploads (${rest.reduce((n, xs) => n + xs.length, 0)})` }), h("div", { className: "vers" }, ...rest.map(xs => version(t, xs)))) : null)),
+        t.maybe.length ? h("section", { className: "part" }, bar("Possibly the same"), h("p", { className: "s", textContent: `These leave out ${t.by === "film" ? "the director or the year" : "who wrote it"}, so they stay apart.` }), h("div", { className: "vers" }, ...byWho(t.maybe).map(xs => version(t, xs)))) : null,
+        otherForms?.length ? shelf(domain === "book" ? "Listen" : "Read", otherForms) : null,
+        same.length ? shelf("Others with this name", same.slice(0, 20).map(x => (x.versions.length > 1 ? titleTile(x) : itemTile(x.item))), { wide: video }) : null,
+        moreButton(!!next && fromLists, more),
+      ];
+    }
+    // A BOOK's AUDIOBOOK, and an audiobook's book: by its name and who wrote it, from the other's own list.
+    async function formsOf() {
+      if (otherForms || at.who !== "discover" || !["work", "book"].includes(one.by)) return;
+      otherForms = [];
+      const t = one.by === "work" ? lib.titleAt("work", one.names[0], one.pick) : null;
+      const [writers, name] = one.by === "work" ? [t?.makers ?? [], t?.name] : [M.artistsOf(one.names[0]), M.nameOfTitle(one.names[1]).name];
+      if (!writers.length || !name) return;
+      const is = one.by === "work" ? "book" : "work";
+      const page = await catalog.read(is, is === "book" ? [writers[0], name] : [name], { kinds: [is === "book" ? "audiobook" : "book"], n: 40 });
+      const there = M.of(page.items, order);
+      if (is === "book") otherForms = there.groups("book").map(g => { const x = tileOf(g); x.href = placeOf(g.items[0], g.path); return x; });
+      else otherForms = there.titles("work").filter(x => !x.loose && x.makers.some(m => writers.some(w => M.norm(w) === M.norm(m)))).map(x => (x.versions.length > 1 ? titleTile(x) : itemTile(x.item)));
+      if (otherForms.length) view.refresh();
+    }
+
+    // AN ALBUM, A SHOW, AN AUDIOBOOK SEVERAL UPLOADED: whose is shown, and the others' a press away.
+    let whose_ = null;
+    function versionsOf(g) {
+      if (!g.sources) return null;
+      const on = g.sources.find(s => s.who === whose_) ?? null;
+      const line = (s, i) => {
+        const b = h("button", { type: "button", className: "ver", ariaPressed: String(on ? on === s : !i), onclick: () => ((whose_ = s.who), redraw_()) }, directory.faceEl(s.who, 40), h("span", { className: "n" }, h("b", {}, directory.nameEl(s.who, "span")), h("span", { textContent: [countOf({ ...g, items: s.items }), total(s.items), s.who === at.me ? "Yours" : s.trusted ? "From someone you know" : null].filter(Boolean).join(" · ") })), h("span", { className: "tag", textContent: (on ? on === s : !i) ? "Shown" : "Show" }));
+        return b;
+      };
+      const lines = g.sources.map(line);
+      const few = g.sources.some(s => s.trusted) ? g.sources.filter(s => s.trusted).length : SHOWN;
+      return h("section", { className: "part" }, bar("Versions"), h("div", { className: "vers" }, ...lines.slice(0, few), lines.length > few ? h("details", { className: "vers-more", open: !!on && g.sources.indexOf(on) >= few }, h("summary", { textContent: `Other uploads (${lines.length - few})` }), h("div", { className: "vers" }, ...lines.slice(few))) : null));
+    }
+    const redraw_ = () => (rows.clear(), body.replaceChildren(h("div", { className: "cw-lib-in" }, ...single().filter(Boolean))));
+
     function single() {
-      const whole_ = lib.find(one.by, one.names);
+      if (M.titled(one.by)) return titlePage() ?? [theme.state(`Nothing here for “${one.names[0]}” now.`), moreButton(!!next && fromLists, more)];
+      const found = lib.find(one.by, one.names);
+      const chosen = found?.sources?.find(s => s.who === whose_);
+      const whole_ = chosen ? { ...found, items: chosen.items } : found;
       if (!whole_) return [theme.state(`Nothing here for “${one.names.filter(Boolean).at(-1) ?? ""}” now.`)];
       // (What they made in other apps: beside it, each opened there.)
       const others = whole_.items.filter(i => !here(i));
@@ -556,7 +866,7 @@ export async function start(ctx) {
       if (next) g.some = true;
       const elsewhere = [...new Set(others.map(i => kinds.domain(i.kind)))].map(d => shelf({ audio: "Listen", video: "Watch", book: "Read" }[d] ?? "More", wholes(others.filter(i => kinds.domain(i.kind) === d)).slice(0, 40), { wide: d === "video" }));
       const older = moreButton(!!next && fromLists, more);
-      const list = domain === "book" ? byYear(g.items) : g.items;
+      const list = domain === "book" ? byYear(g.items) : video && g.by !== "show" ? M.titles(g.items, { lib }).map(x => x.item) : g.items; // (a film once, whoever uploaded it)
       if (!list.length) return [top(g, [], list), ...elsewhere, older];
       const wide = video ? " wide" : "";
       const count = unit(g);
@@ -567,6 +877,7 @@ export async function start(ctx) {
         return [
           top(g, [g.sub === "Various artists" ? g.sub : linkTo("artist", g.sub), g.year && linkTo("year", String(g.year)), count, total(list)], list),
           h("div", { className: "tracks" }, ...discs.flatMap(n => [discs.length > 1 ? h("p", { className: "disc", textContent: `Disc ${n}` }) : null, ...list.filter(i => (lib.details(i).disc ?? 1) === n).map(row)])),
+          versionsOf(g),
           shelf(`More by ${g.sub}`, more.map(tileOf)),
         ];
       }
@@ -576,11 +887,11 @@ export async function start(ctx) {
         if (seasons.length > 1 && !seasons.includes(season)) season = audio ? seasons.at(-1) : seasons[0];
         const here = seasons.length > 1 ? list.filter(i => (lib.details(i).season ?? season) === season) : list;
         const shown = audio ? [...here].reverse() : here;
-        const chips = seasons.length > 1 ? h("div", { className: "seasons", role: "group", ariaLabel: "Season" }, ...seasons.map(n => h("button", { type: "button", textContent: `Season ${n}`, ariaPressed: String(n === season), onclick: () => ((season = n), body.replaceChildren(...single().filter(Boolean))) }))) : null;
+        const chips = seasons.length > 1 ? h("div", { className: "seasons", role: "group", ariaLabel: "Season" }, ...seasons.map(n => h("button", { type: "button", textContent: `Season ${n}`, ariaPressed: String(n === season), onclick: () => ((season = n), redraw_()) }))) : null;
         const hosts = [...new Set(list.map(i => lib.details(i).host).filter(Boolean))];
-        return [top(g, [hosts.slice(0, 3).join(", "), seasons.length > 1 ? plural(seasons.length, "season") : null, count], shown), chips, tracks(shown, it => { const d = lib.details(it); return { sub: [numbered(d), cards.ago(it.at)].filter(Boolean).join(" · ") }; })];
+        return [top(g, [hosts.slice(0, 3).join(", "), seasons.length > 1 ? plural(seasons.length, "season") : null, count], shown), chips, tracks(shown, it => { const d = lib.details(it); return { sub: [numbered(d), cards.ago(it.at)].filter(Boolean).join(" · ") }; }), versionsOf(g)];
       }
-      if (g.by === "book") return [top(g, [linkTo("author", g.sub), count, total(list)], list), tracks(list, it => ({ no: lib.details(it).chapter, sub: lib.details(it).narrator || "" }))];
+      if (g.by === "book") return [top(g, [linkTo("author", g.sub), count, total(list)], list), tracks(list, it => ({ no: lib.details(it).chapter, sub: lib.details(it).narrator || "" })), versionsOf(g), otherForms?.length ? shelf("Read", otherForms) : null];
       if (g.by === "artist") {
         const songs = viewed(list);
         const albums = lib.within("album", list);
@@ -605,14 +916,26 @@ export async function start(ctx) {
         g.by === "author" ? null : shelf("Artists", most(lib.within("artist", list)).slice(0, 20).map(tileOf)),
         shelf(audio ? "Podcasts" : "Shows", most(lib.within("show", list)).slice(0, 20).map(tileOf), { wide: video }),
         shelf("Audiobooks", most(lib.within("book", list)).slice(0, 20).map(tileOf)),
-        audio ? h("section", { className: "part" }, bar(list.every(i => i.kind === "music") ? "Songs" : "Tracks"), tracks(list, it => ({ sub: subOf(it) }))) : block(domain === "book" ? "Books" : "Videos", list.map(i => itemTile(i)), `tiles${wide}`),
+        audio ? h("section", { className: "part" }, bar(list.every(i => i.kind === "music") ? "Songs" : "Tracks"), tracks(list, it => ({ sub: subOf(it) }))) : block(domain === "book" ? "Books" : "Videos", tilesOf(list), `tiles${wide}`),
         ...elsewhere,
         older,
       ];
     }
 
+    const fromMany = at.who === "discover" && !sub && domain !== "book";
     const view = ctx.view(body, {
       read: async () => {
+        // (Which version is first is said once, not changed under a reader. A catalog's list waits for the same.)
+        if (one) await knows;
+        if (fromMany) {
+          const got = await (await items_()).front.strict(kinds.inDomain(domain));
+          if (!going.length) {
+            going = await ctx.optional("media browse: begun", begun(), () => []);
+            const away = going.map(x => x.ref).filter(ref => !got.some(p => p.items.some(i => i.ref === ref)));
+            if (away.length) ctx.background("media browse: left half way", (await items_()).feed({ refs: away }, { kinds: kinds.inDomain(domain), sort: "new" }).then(its => ((half = [...its]), paint())));
+          }
+          return got;
+        }
         if (fromLists) {
           const its = await fromCatalog();
           if (its) return its;
@@ -634,8 +957,14 @@ export async function start(ctx) {
       },
       empty: d => Array.isArray(d) && !d.length,
       draw: got => {
-        lib = M.of(Array.isArray(got) ? got : got.own);
+        if (fromMany) {
+          (parts = got), (arrivedAll = got.state?.s !== "unknown" || !!got.state.passed);
+          const p = many();
+          return p.parentNode === body ? body : p;
+        }
+        lib = M.of(Array.isArray(got) ? got : got.own, order);
         rows.clear();
+        if (one) ctx.background("media browse: its other forms", formsOf());
         return h("div", { className: "cw-lib-in" }, ...(one ? single() : sub ? listed() : home()).filter(Boolean));
       },
       looks: {
@@ -643,7 +972,7 @@ export async function start(ctx) {
         empty: () => theme.state(at.who === "mine" ? `Nothing in ${yours.toLowerCase()} yet.` : "Nothing here yet.", { act: at.guest || (at.others && at.who !== "discover") ? null : h("a", { className: "cw-btn primary", href: at.who === "discover" ? `#/${app}/up` : at.href("up") }, icon("upload"), " Upload") }),
       },
     });
-    return { el, stop: () => (view.stop(), near.disconnect(), told.then(off => typeof off === "function" && off())) };
+    return { el, stop: () => (view.stop(), near.disconnect(), reached.disconnect(), told.then(off => typeof off === "function" && off())) };
   }
   return { open, reads, nav };
 }

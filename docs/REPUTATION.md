@@ -125,3 +125,42 @@ Two parts, one path from bootstrap to the token:
    only vouchee 0.
 5. Keeper issuance (TOKEN §7d): `KeeperMint` — the token checks the standing proof and the amount; witnesses the gate.
 6. The lot weighted by that stake (already: §7a's earned stake).
+
+## 8. Vouching BY ITSELF, before the token (owner 2026-12-25: "it is fine to release reputation earlier as people need time to build up their reputation")
+
+SHOWN, and decides nothing. No clock, no stakes, no storage proofs, no hand-over of votes, no change to the login build.
+
+- **The old button never worked with the token off** (tried on a private node, 12-25): it asked once more, then failed
+  ("last is not defined"; past that it waited for the token's clock) and saved nothing. So no vouch from it is live.
+- **A vouch is dated by its voucher's own clock** (`at`, unix seconds). The date is a CLAIM: used only to tell the newer
+  of one person's two statements about another. Nothing counts age, so backdating gains nothing, and nobody (Wren
+  included) has to be online. Dated more than a day ahead: not counted.
+- **Where it is:** the row for B in A's public table `vouches`, the signed item as before (`reputation::item`, the domain
+  `VOUCH_DOMAIN`, which the login build signs since 10-10). B's list (`index`, the ref `vouches for <did>`) names who
+  says so; each is checked in the voucher's own table. The epoch registry is not used.
+- **Two levels** (`core::vouching`): VOUCHED FOR: connected to Wren by a chain of vouches. FROM SEVERAL GROUPS: three or
+  more GROUPS vouch for them, a group being someone Wren vouches for and everyone below. No number: a share of the
+  whole thins as the network grows. A vouch from someone not connected is shown as such and makes no level.
+- **Where it shows:** the person card and profile (who vouches, those you know first, spaces you share); a small mark
+  after a name everywhere a name is drawn (two rings, three rings: never a tick, which is for "Verified account");
+  friend requests; requests to join a space; Settings, Reputation (your own, whom you vouch for, how it grows).
+- **Signs beside it, never feeding it:** people you know who vouch, spaces in common (worked out on your own page).
+  Left out: ACCOUNT AGE (a key log holds no time, so any date would be the account's own word), how long someone has
+  contributed (no payments yet), views, likes, followers. "Verified account" and linked accounts: when they are built.
+- **Public:** who vouches for whom, the date given, and that one was taken back (the row stays, marked withdrawn).
+- **What stops fakes:** any number of accounts vouching for each other has no level without a vouch from someone
+  connected; all that hang below one fooled person are one group. **What it does not stop:** someone connected selling
+  or giving away vouches; three people of separate groups doing so together give the higher level. A list flooded with
+  false claims can hide a vouch from someone UNCONNECTED (20 are checked), never a connected one.
+- **Not read is not "nobody":** while some account's vouches have not been read, a person without a level reads "could not be read
+  just now" (`unread`), and it is asked again.
+- **Limit:** a page reads at most 400 accounts out from Wren; past them a person reads as not connected. To be replaced
+  before the network is that large (each page reads every connected account's table).
+- **FIXED ONCE LIVE:** the item's bytes and domain, the table's name, the list's ref, Wren as the start.
+- **When the token comes:** the vouches standing then are taken over in one signed list at a stated time and count from
+  it; one that appears later counts from when it is first seen by the token's clock, whatever date it bears. So today's
+  vouches keep counting, and nobody can prepare older-looking ones. (The parked token branch reads `at` as a clock
+  height: values from 1,000,000,000 up are seconds, and it must take them over so.) The view score's key (V = vG) goes
+  on a person's public card, apart from vouches: no vouch changes for it.
+
+Probe: `tools/release-probes/k121-reputation.mjs` (seven people, two nodes, the token off).

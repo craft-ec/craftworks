@@ -1,61 +1,86 @@
-// REPUTATION, a service (docs/REPUTATION.md): computed, never issued — the SIGNED vouch items crawled outward from the
-// starting roots (`vouch.of`: each account's public vouch table), RELAYED into their epochs' registries where missing
-// (anyone relays: TOKEN §7d, the two rules), then `core.reputation_from_items` AS OF the beacon's height (each item
-// verified against its voucher's key log; the trust tree, kinship, promotion, the ramp). An account nobody reachable
-// vouched for has none. The crawl is capped (MAX accounts) and kept a while.
+// REPUTATION, a service (docs/REPUTATION.md §8): computed, never issued — the SIGNED vouch items crawled outward from where
+// trust starts (`vouch.of`: each account's public vouch table), each verified against its voucher's key log, then who is
+// LINKED by a chain of vouches and from how many separate GROUPS each is vouched for (`core.vouch_groups`). SHOWN, and
+// decides nothing. The crawl is capped (MAX accounts): past it a person reads as not linked.
 //
 //   const reputation = await ctx.require("reputation");
-//   await reputation.of(did) → { rep, vouchedBy, family, admitted }   // rep: per-mille of 1.0; null: not reached
+//   await reputation.level(did) → null | "vouched" | "wide"   // the small mark beside a name (read once the page is quiet)
+//   await reputation.of(did) → { level, start, groups, by: [{ did, linked }], more, unread }   // by: who vouches for them; unread: not every account was
+//   reputation.say(r) → "Vouched for by 3 people"             // in words
 export async function start(ctx) {
   const [node, vouch, idlogCode] = await Promise.all(["node", "vouch", "idlog-wasm"].map(n => ctx.require(n)));
-  const { core, glue } = node;
+  const { core, glue, bytes } = node;
   const Core = glue.CraftworksCore;
-  const bytes = (await ctx.require("node")).bytes;
+  const ROOTS = [...Core.reputation_roots()];
   const MAX = 400; // accounts read at most
+  const AT_ONCE = 8; // …this many at a time
+  const WIDE = 3; // groups that make the higher level
+  const CLAIMS = 20; // people who say they vouch for someone, and are not linked: read at most
 
+  // (An item dated more than a day ahead is not counted: a claim no honest clock makes.)
+  const latest = () => Math.floor(Date.now() / 1000) + 86400;
+  let last = null; // the crawl last made: { key, items: [{ from, to, on }], groups }
   async function crawl() {
-    const roots = [...Core.reputation_roots()];
-    const seen = new Set(roots);
-    let frontier = [...roots];
-    const items = [];
-    while (frontier.length && seen.size <= MAX) {
+    const read = d =>
+      vouch.of.strict(d).catch(e => {
+        if (ROOTS.includes(d)) throw e; // (nothing is known without the start)
+        missing++;
+        return [];
+      });
+    const seen = new Set(ROOTS);
+    const raw = [];
+    let missing = 0; // accounts whose vouches could not be read: who hangs below them is not known
+    let frontier = [...ROOTS];
+    while (frontier.length) {
       const next = [];
-      const read = await Promise.all(frontier.map(d => vouch.of(d)));
-      for (const its of read) {
-        for (const it of its) {
-          items.push(it);
-          const v = Core.vouch_item_read(it);
-          if (v?.on && !seen.has(v.to) && seen.size < MAX) {
-            seen.add(v.to);
-            next.push(v.to);
+      for (let i = 0; i < frontier.length; i += AT_ONCE)
+        for (const its of await Promise.all(frontier.slice(i, i + AT_ONCE).map(d => read(d))))
+          for (const it of its) {
+            const v = Core.vouch_item_read(it);
+            if (!v) continue;
+            raw.push([it, v]);
+            if (v.on && !seen.has(v.to) && seen.size < MAX) seen.add(v.to), next.push(v.to);
           }
-        }
-      }
       frontier = next;
     }
-    vouch.relay(items).catch(e => ctx.failed("reputation", e, `relaying: ${e.message ?? e}`));
-    const now = (await ctx.require("beacon")).status().height ?? 0;
-    let result = null;
-    for (let round = 0; round < 6 && !result; round++) {
-      const r = core.reputation_from_items(idlogCode, items, now);
+    // (Signatures checked again only when a vouch changed.)
+    const key = raw.map(([, v]) => `${v.from} ${v.to} ${v.at} ${v.on}`).join("\n");
+    // (`state`: an unfinished reading is made again at the next question — `ctx.held`.)
+    const state = { s: missing ? "unknown" : "present" };
+    if (last?.key === key) return (last = { ...last, state });
+    let groups = null;
+    for (let round = 0; round < 6 && !groups; round++) {
+      const r = core.vouch_groups(idlogCode, raw.map(([it]) => it), ROOTS, latest());
       if (r.want) await Promise.all(r.want.map(id => ctx.optional("reputation: node.read", node.read(bytes(id), "reading a voucher's key log", { absent: true }), () => false)));
-      else result = r;
+      else groups = r.groups;
     }
-    return { at: Date.now(), items, result: result ?? { rep: {}, promoted: [], admitted: 0 } };
+    if (!groups) throw new Error("the vouchers' key logs could not be read");
+    return (last = { key, items: raw.map(([, v]) => v), groups, state });
   }
-  // (The crawl HELD — `ctx.held`: given at once, crawled again behind it when what it read changed; never on a clock.)
-  const current = ctx.held(() => crawl());
+  const current = ctx.held(crawl);
+  const levelIn = (groups, did) => (!(did in groups) || ROOTS.includes(did) ? null : groups[did] >= WIDE ? "wide" : "vouched");
+
+  // THE MARK beside a name: read after the page's own work (`node.idle`), once for every name on it.
+  // (Failed, or not everyone read: made again for a name drawn later, one at a time; how soon a silent table is asked
+  // again is the table's own rule.)
+  const level = async did => levelIn((last?.state.s === "present" ? last : await node.idle().then(current)).groups, did);
+
   async function of(did) {
-    const { items, result } = await current();
-    return {
-      rep: result.rep[did] ?? null,
-      vouchedBy: items.filter(it => {
-        const v = Core.vouch_item_read(it);
-        return v?.on && v.to === did;
-      }).length,
-      family: result.promoted.includes(did),
-      admitted: result.admitted,
-    };
+    const { items, groups, state } = await current();
+    const by = [...new Set(items.filter(v => v.on && v.to === did && v.from in groups).map(v => v.from))].map(d => ({ did: d, linked: true }));
+    // Who says so and is not linked: their own table read.
+    const others = (await vouch.claims(did)).filter(d => d !== did && !(d in groups));
+    const real = await Promise.all(others.slice(0, CLAIMS).map(async d => (await vouch.of(d)).map(it => Core.vouch_item_read(it)).some(v => v?.on && v.to === did && v.from === d)));
+    by.push(...others.slice(0, CLAIMS).filter((_, i) => real[i]).map(d => ({ did: d, linked: false })));
+    return { level: levelIn(groups, did), start: ROOTS.includes(did), groups: groups[did] ?? 0, by, more: others.length > CLAIMS, unread: state.s === "unknown" };
   }
-  return { of, refresh: () => (last = null) };
+  const people = n => `${n} ${n === 1 ? "person" : "people"}`;
+  const say = r => {
+    if (r.start) return "Where vouching starts";
+    const linked = r.by.filter(b => b.linked).length;
+    if (r.level) return `Vouched for by ${people(linked)}${r.groups > 1 ? ` from ${r.groups} separate groups` : ""}`;
+    if (r.unread) return "Not everyone's vouches could be read just now";
+    return r.by.length ? `Vouched for by ${people(r.by.length)}, not connected to the rest yet` : "Nobody has vouched for them yet";
+  };
+  return { of, level: ctx.total("reputation.level", () => null, level), say };
 }

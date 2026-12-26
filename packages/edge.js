@@ -1,6 +1,6 @@
 // EDGE, a capability: *me → a thing*, a small value — the shape of pins, labels (private tags), and later likes, votes,
 // follows, saves. Each kind is one table of the account (sealed, like all its tables), and names the thing it points at
-// by a ref (`notes:<id>`, `app:/notes`, …). No UI here: the pin button and the label menu are components.
+// by a ref (`notes:<id>`, `app:/notes`, …). No UI here: pinning by dragging (`pin-drag`) and the label menu are components.
 //
 //   const edge = await ctx.require("edge");
 //   const pins = await edge.pins();      pins.has(ref)  pins.refs(prefix)  await pins.set(ref, on)  pins.onChange(fn)
@@ -34,7 +34,7 @@ function pinsOver(t) {
     return (newest ? rows.map(r => [r.key, madeAt(r.value)]).sort((a, b) => b[1] - a[1]).map(([k]) => k) : rows.map(r => r.key));
   };
   const set = (ref, on) => (on ? t.put(ref, JSON.stringify({ at: Date.now() })) : t.remove(ref));
-  return { has, refs, set, onChange: t.onChange };
+  return { has, refs, set, onChange: t.onChange, guest: !!t.guest };
 }
 function labelsOver(t, newHex) {
   const parse = v => {

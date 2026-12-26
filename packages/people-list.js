@@ -18,6 +18,8 @@ export async function start(ctx) {
     .cw-people li .n { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
     .cw-people li:hover { background: var(--cw-hover); }
     .cw-people .asking { background: var(--cw-accent-soft); border-radius: var(--cw-radius); padding: var(--cw-space-3) var(--cw-space-4); }
+    .cw-people .asking li { flex-wrap: wrap; row-gap: 4px; }
+    .cw-people .asking .stands { box-sizing: border-box; flex: 1 0 100%; min-width: 0; padding-left: calc(38px + var(--cw-space-3)); }
     .cw-people .none { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
 }`;
   document.head.append(style);
@@ -50,7 +52,9 @@ export async function start(ctx) {
           el("section", { className: "asking" }, el("h2", { textContent: "Friend requests" }), el("ul", {}, ...asking.map(d => {
             const yes = el("button", { type: "button", className: "cw-btn primary", textContent: "Accept", onclick: () => conversation.answerFriend(d, true).then(draw) });
             const no = el("button", { type: "button", className: "cw-btn", textContent: "Decline", onclick: () => conversation.answerFriend(d, false).then(draw) });
-            return row(d, yes, no);
+            const r = row(d, yes, no);
+            r.append(el("div", { className: "stands" }, person.standing(d)));
+            return r;
           }))),
         );
       for (const [rel, title, none] of SECTIONS) {

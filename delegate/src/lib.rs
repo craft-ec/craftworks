@@ -238,6 +238,11 @@ mod entry {
         OutboundDelegateMsg::SubscribeContractRequest(SubscribeContractRequest::new(ContractInstanceId::new(id)))
     }
 
+    /// Whether this node holds a contract: a read of one it lacks waits on the network.
+    fn holds(c: &Ctx, id: &[u8; 32]) -> bool {
+        identity::Host::node_holds(c, id).flatten().is_some()
+    }
+
     /// A read of a contract the node holds, followed (`follow`) from before its answer: no change falls between the two.
     fn read(id: [u8; 32], follow: bool) -> Vec<OutboundDelegateMsg> {
         follow.then(|| subscribe(id)).into_iter().chain([get(id)]).collect()
@@ -247,7 +252,7 @@ mod entry {
     /// and followed only while it is here (`first`).
     fn send(c: &mut Ctx, io: Vec<crate::upkeep::Io>) -> Vec<OutboundDelegateMsg> {
         use crate::upkeep::{Code, Io};
-        let io = crate::first::sends(c, io, |c, id| identity::Host::node_holds(c, id).flatten().is_some());
+        let io = crate::first::sends(c, io, holds);
         let mut out = Vec::new();
         for x in io {
             match x {
@@ -291,8 +296,9 @@ mod entry {
         let mut msgs = Vec::new();
         match crate::first::got(c, &id, state.as_deref()) {
             Next::Nothing | Next::Again { moved: false } => {}
-            Next::Follow => msgs.extend(read(id, true)),
-            Next::Unfollow => {
+            Next::Follow if holds(c, &id) || !crate::first::here(c) => msgs.extend(read(id, true)),
+            // (Not there, or got and not kept by this node: its subscription would wait on the network with a page open.)
+            Next::Follow | Next::Unfollow => {
                 let out = crate::node::subscribed(c, id, false);
                 msgs.extend(send(c, out));
             }
@@ -384,13 +390,12 @@ mod entry {
                 (crate::spend::kind(&inbound), clock_us())
             };
             let was = identity::upkeep_first(&Ctx(ctx));
+            let woke = matches!(inbound, InboundDelegateMsg::WakeupFired { .. });
             let mut out = run(ctx, origin, inbound);
             // (NEW READS FOR THE PAGE, said in the run that wants them: its page has them with the answer, `first`.)
-            let wanted = identity::upkeep_first(&Ctx(ctx));
-            if let Ok(o) = &mut out {
-                if wanted.iter().any(|id| !was.contains(id)) {
-                    o.push(reply(identity::encode_answer(identity::FIRST_ID, &identity::Answer::FirstReads { wanted })));
-                }
+            // (Or the page asked whether it is still there.)
+            if let (Some(wanted), Ok(o)) = (crate::first::tells(&mut Ctx(ctx), &was, woke), &mut out) {
+                o.push(reply(identity::encode_answer(identity::FIRST_ID, &identity::Answer::FirstReads { wanted })));
             }
             #[cfg(feature = "spend")]
             let (f0, run_get_us, run_gets) = (clock_us(), unsafe { STORE.get_us }, unsafe { STORE.gets });
@@ -454,12 +459,23 @@ mod entry {
                             // A PAGE ASKED (it is open: `door::page_open`); THE FOLLOWER NOW (a page asked): its round
                             // begun at once, when none is running — one entry (`node::page_asked`), the cost gate's;
                             // the node reads for itself (ONE READ PATH).
+                            // (One with no session here, its login open, gets nothing for the delegate: `first`.)
+                            if !matches!(identity::decode_answer(&answer), Some((_, identity::Answer::Refused(identity::Why::NoSession)))) {
+                                crate::first::heard(&mut c);
+                            }
                             let (io, decided) = crate::node::page_asked_deciding(&mut c);
                             traced(&mut c, "a page asked".into(), &io);
                             let mut sent = send(&mut c, io);
                             // (WHAT THE PAGE GOT FOR IT, `first`: there — the node's copy read; not there — answered so.)
                             for (id, there) in identity::upkeep_take_first_said(&mut c) {
-                                sent.extend(if there { read(id, crate::door::to_subscribe(&c, &id)) } else { got(&mut c, id, None) });
+                                if !there {
+                                    sent.extend(got(&mut c, id, None));
+                                    continue;
+                                }
+                                let held = holds(&c, &id);
+                                if let Some(crate::upkeep::Io::Get { id, subscribe }) = crate::first::there(&mut c, &id, held) {
+                                    sent.extend(read(id, subscribe));
+                                }
                             }
                             // A `Decide` ANSWERED AFTER ITS ROUND (G2c 3b, `node::decided_answer`): what this request
                             // decided, and what it waits for the page to get.
