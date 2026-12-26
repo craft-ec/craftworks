@@ -455,8 +455,7 @@ export async function start(ctx) {
     }));
   const getNow = ids => void (ids?.length && ctx.background("identity: reads for the node", getFor(ids)));
   let askedAt = -Infinity;
-  // (HEARD WHILE IT GETS: a page silent for seconds is taken as gone — `first.rs` — and one waiting on a slow peer has
-  // nothing else to say.)
+  // (HEARD WHILE IT GETS: a page silent for seconds is asked whether it is there, `first.rs`.)
   let beating = null;
   const stillHere = () =>
     (beating ??= (async () => {
@@ -471,7 +470,14 @@ export async function start(ctx) {
   };
   // Before what makes the delegate read much (a mandate, a decision): it knows a page gets for it.
   const readsHere = async () => void (performance.now() - askedAt > 600 && (await ctx.optional("identity: reads for the node", firstReads(), () => null)));
-  toldFirst = said => getNow(said.answers?.find(a => a.id === FIRST_ID)?.answer?.firstReads);
+  // (Told unasked, the page answers at once, hidden or idle: the delegate asks a silent one so whether it is still there,
+  // `first.rs` `tells`, and reads from the network itself, every request waiting behind it, when no answer comes.)
+  toldFirst = said => {
+    const wanted = said.answers?.find(a => a.id === FIRST_ID)?.answer?.firstReads;
+    if (!wanted) return;
+    getNow(wanted);
+    ctx.background("identity: reads for the node", readsHere());
+  };
   node.listen(s => s.kind === "identity" && s.delegate === thisKey && toldFirst(s));
   // THE NODE DECIDES, IN THIS REQUEST (`Decide`): its round run on what the node reads itself (the space's keys may
   // move in it: `changing`, as any call that moves them).
