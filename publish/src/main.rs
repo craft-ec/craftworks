@@ -224,6 +224,13 @@ fn node_words(frame: &[u8]) -> Option<String> {
     }
 }
 
+/// The piece in flight that an error's words name, if they name one: an error `wire` can't attribute can still say
+/// which contract it is about (12-26, v474: "update error for contract GrLw…, reason: …", from a peer that could not
+/// run the piece's code). An address is a hash, so words holding one are about that piece.
+fn named_in(words: &str, in_flight: &std::collections::HashSet<String>) -> Option<String> {
+    in_flight.iter().find(|key| words.contains(key.as_str())).cloned()
+}
+
 /// One try of [`put_all`], on a connection of its own: each piece in `owed` sent once, those the node took removed
 /// from it. Whether the node went silent over any, and how the rest ended.
 async fn put_once(ws: &str, owed: &mut std::collections::HashMap<String, &Piece>) -> Result<(bool, String)> {
@@ -295,8 +302,15 @@ async fn put_once(ws: &str, owed: &mut std::collections::HashMap<String, &Piece>
                 }
                 wire::Incoming::Refused(why) => {
                     heard = t0.elapsed();
-                    *words.entry(format!("{}: {}", why.code, node_words(&b).unwrap_or(why.said))).or_default() += 1;
-                    nameless += 1;
+                    let said = node_words(&b).unwrap_or(why.said);
+                    if let Some(key) = named_in(&said, &in_flight) {
+                        eprintln!("piece {key} refused: {}: {said}", why.code);
+                        in_flight.remove(&key);
+                        refused += 1;
+                    } else {
+                        *words.entry(format!("{}: {said}", why.code)).or_default() += 1;
+                        nameless += 1;
+                    }
                 }
                 _ => {}
             },
@@ -1201,4 +1215,19 @@ async fn main() -> Result<()> {
     println!("OPEN: /v1/contract/web/{app_site}/");
     println!("SITE {app_site}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_is_about_the_piece_its_words_name() {
+        let [ours, other] = [7u8, 8].map(|b| ContractInstanceId::new([b; 32]).encode());
+        let in_flight = [ours.clone()].into_iter().collect();
+        let live = |key: &str| format!("update error for contract {key}, reason: execution error: compile: unable to make memory executable");
+        assert_eq!(named_in(&live(&ours), &in_flight), Some(ours));
+        assert_eq!(named_in(&live(&other), &in_flight), None, "a piece that is not in flight");
+        assert_eq!(named_in("put failed after 2 peer attempt(s)", &in_flight), None, "no name at all");
+    }
 }
