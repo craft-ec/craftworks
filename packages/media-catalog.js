@@ -223,6 +223,11 @@ export function make(kinds) {
   }
 
   const TITLED = Object.keys(SPECS).filter(by => SPECS[by].title);
+  // A TITLE's OTHER LIST: whoever made it has one too, and every upload that counts as this title names them. Nodes let go of
+  // a list nobody reads, and one put back by one uploader has only theirs: what either list has is shown.
+  const MAKERS = { film: "person", work: "author", comic: "author" };
+  const madeBy = (by, maker) => (maker && MAKERS[by] ? { by: MAKERS[by], names: [maker] } : null);
+  const named = (items, by, name) => items.filter(it => placesOf(it).some(p => p.by === by && p.key === keyOf([name])));
   function of(items, { trusts = () => false, tall = 1080 } = {}) {
     const all = (items ?? []).filter(Boolean).map(it => ({ it, d: details(it) }));
     compilations(all);
@@ -398,7 +403,7 @@ export function make(kinds) {
     return [...out.values()];
   }
   const DIMENSIONS = Object.fromEntries(Object.entries(SPECS).map(([by, c]) => [by, { one: c.label, many: c.plural }]));
-  return { details, of, titles, titled: by => TITLED.includes(by), nameOfTitle, tagFor, kindOf, placesOf, pathOf, readPath, norm, keyOf, artistsOf, number, spread, DIMENSIONS };
+  return { details, of, titles, titled: by => TITLED.includes(by), madeBy, named, nameOfTitle, tagFor, kindOf, placesOf, pathOf, readPath, norm, keyOf, artistsOf, number, spread, DIMENSIONS };
 }
 
 export async function start(ctx) {

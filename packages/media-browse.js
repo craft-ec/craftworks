@@ -343,6 +343,15 @@ export async function start(ctx) {
     }
     let arriving = false;
     let looks = 0;
+    // (A title: its maker's list as well, `M.madeBy`.)
+    let makers = null;
+    const fromMaker = async () => {
+      const m = M.titled(one.by) ? M.madeBy(one.by, one.pick[0]) : null;
+      const page = m ? await catalog.read(m.by, m.names, { kinds: kindsOf(one.by), n: PAGE }) : null;
+      const more = M.named(page?.items ?? [], one.by, one.names[0]).filter(it => !got.has(it.ref));
+      for (const it of more) got.set(it.ref, it);
+      if (more.length && next !== undefined) view.refresh();
+    };
     // (Listed and not there: gone, or its place still arriving: asked again when something has.)
     const missing = new Set();
     async function arrived() {
@@ -357,6 +366,7 @@ export async function start(ctx) {
         ownRead = ctx.background("media browse: your places", ctx.require("items").then(items => items.feed({ feed: true }, { kinds: ks, sort: "new", window: "all" })).then(its => (its?.length && ((own = its), view.refresh()))));
       }
       if (one) {
+        makers ??= ctx.background("media browse: its maker's list", fromMaker());
         await (next === undefined ? more() : arrived());
         // (Some still arriving end nothing: a made-up entry is one that never comes. Three reads in a row with nothing: Show more.)
         for (let none = 0; next && none < 3 && (WHOLE.has(one.by) || !got.size) && got.size < MOST; ) {
@@ -364,6 +374,7 @@ export async function start(ctx) {
           await more();
           none = got.size > had ? 0 : none + 1;
         }
+        if (!got.size) await makers;
         const its = [...got.values(), ...own.filter(i => !got.has(i.ref))];
         if (its.length) return its;
         // (Looked for a few times, then drawn as it is: its place may be closed for good. What comes later is still drawn.)

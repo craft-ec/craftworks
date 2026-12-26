@@ -188,8 +188,12 @@ export async function start(ctx) {
       const others = h("div", { className: "fields", hidden: true });
       if (title && discover)
         ctx.background("item-page: its other versions", (async () => {
-          const got = await (await ctx.require("catalog")).read(title.by, title.names, { kinds: [it.kind], n: 60 });
-          const t = M.of(got.items.some(i => i.ref === it.ref) ? got.items : [it, ...got.items]).titleOf(it);
+          const catalog = await ctx.require("catalog");
+          const d = M.details(it);
+          const m = M.madeBy(title.by, [...d.directors, ...d.authors][0]);
+          const [got, theirs] = await Promise.all([catalog.read(title.by, title.names, { kinds: [it.kind], n: 60 }), m && catalog.read(m.by, m.names, { kinds: [it.kind], n: 60 })]);
+          const its = new Map([it, ...got.items, ...M.named(theirs?.items ?? [], title.by, title.names[0])].map(i => [i.ref, i]));
+          const t = M.of([...its.values()]).titleOf(it);
           if (t && t.versions.length > 1) others.append(h("a", { href: `${back}/${t.path}`, textContent: `All ${t.versions.length} versions` })), (others.hidden = false);
         })());
       const fields = [

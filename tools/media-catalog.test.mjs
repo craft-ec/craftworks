@@ -163,3 +163,14 @@ test("an album two people uploaded is one person's whole, the other's a version;
   const show = of([ep("did:a", 1, "Pilot"), ep("did:b", 1, "The pilot"), ep("did:b", 2, "Two")]).groups("show")[0];
   assert.deepEqual(show.items.map(i => i.title), ["The pilot", "Two"]);
 });
+test("a title's maker has a list too: its uploads are found there by the title's name", () => {
+  const { madeBy, named } = make2;
+  const it = (ref, kind, title, meta) => ({ ref, by: ref.split("/")[0], kind, title, meta, files: [], at: 1 });
+  const cut = it("did:a/1", "movie", "The Tide (Director's Cut)", { director: "Mara Voss" });
+  const other = it("did:a/2", "movie", "Salt", { director: "Mara Voss" });
+  assert.deepEqual(madeBy("film", "Mara Voss"), { by: "person", names: ["Mara Voss"] });
+  assert.deepEqual(madeBy("work", "Iris Lowe"), { by: "author", names: ["Iris Lowe"] });
+  assert.equal(madeBy("album", "Nell Arden"), null);
+  assert.equal(madeBy("film", undefined), null);
+  assert.deepEqual(named([cut, other], "film", "the tide").map(x => x.ref), ["did:a/1"]);
+});
