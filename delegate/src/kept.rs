@@ -38,6 +38,10 @@ const SIGNED: &[u8] = b"identity_upkeep/kept-signed";
 const SIGNED_MAX: usize = 512;
 /// What the reading after a node's start leaves of the cap to the rounds (`duty::room`).
 const SPARE: usize = 3 * crate::duty::CAP;
+/// The reads of a pass one operation of the cap pays for: its answer drives no round, 5.5 ms of freenet's clock measured
+/// (12-26, `spend` build, 1.1 of them this run's) against `duty::OP_US` — two times that left for a large bag. So a node's
+/// start reads some 150 at once and 50 a minute after, of the heads and bags freenet begins to let go in the 8th.
+const READS_AN_OP: usize = 4;
 /// How often each head is read after a node's start, and the catalogs followed at most.
 const HEAD_READS: usize = 4;
 const FOLLOWED: usize = 32;
@@ -98,29 +102,31 @@ impl What {
     /// In the order they are read (each head several times when the node's start began the pass) — and how many ids the
     /// sites, the heads and the tables are, and all.
     fn parts(&self, quick: bool) -> (Vec<Part>, usize, usize) {
-        let mut all: Vec<(u8, Part)> = Vec::new();
+        // (`(class, round, after)`: every head and bag once before any twice.)
+        let mut all: Vec<((u8, usize, u8), Part)> = Vec::new();
         for r in 0..if quick { HEAD_READS } else { 1 } {
-            all.push((2, Part { list: NO_LIST, from: 0, to: self.signed.len(), follow: false }));
+            all.push(((2, r, 0), Part { list: NO_LIST, from: 0, to: self.signed.len(), follow: false }));
             for (list, (_, name, n)) in self.lists.iter().enumerate() {
                 let n = *n as usize;
                 let part = |from, to, follow| Part { list, from, to, follow: follow && r == 0 };
                 match name.as_str() {
-                    identity::KEPT_CATALOGS => all.extend([(1, part(0, n.min(FOLLOWED), true)), (1, part(n.min(FOLLOWED), n, false))]),
-                    identity::KEPT_HEADS => all.push((2, part(0, n, false))),
+                    identity::KEPT_CATALOGS => all.extend([((1, r, 0), part(0, n.min(FOLLOWED), true)), ((1, r, 0), part(n.min(FOLLOWED), n, false))]),
+                    identity::KEPT_HEADS => all.push(((2, r, 0), part(0, n, false))),
+                    identity::KEPT_BAGS => all.push(((2, r, 1), part(0, n, false))),
                     t if t.starts_with(TABLE) => {
-                        all.push((2, part(0, n.min(1), false)));
+                        all.push(((2, r, 0), part(0, n.min(1), false)));
                         if r == 0 {
-                            all.push((3, part(n.min(1), n, false)));
+                            all.push(((3, 0, 0), part(n.min(1), n, false)));
                         }
                     }
                     _ if r > 0 => {}
-                    APP => all.extend([(0, part(0, n.min(SITES), true)), (5, part(n.min(SITES), n, false))]),
-                    _ => all.push((4, part(0, n, false))),
+                    APP => all.extend([((0, 0, 0), part(0, n.min(SITES), true)), ((5, 0, 0), part(n.min(SITES), n, false))]),
+                    _ => all.push(((4, 0, 0), part(0, n, false))),
                 }
             }
         }
         all.sort_by_key(|p| p.0);
-        let many = |most: u8| all.iter().filter(|p| p.0 <= most).map(|p| p.1.to - p.1.from).sum();
+        let many = |most: u8| all.iter().filter(|p| (p.0).0 <= most).map(|p| p.1.to - p.1.from).sum();
         let (first, every) = (many(3), many(5));
         (all.into_iter().map(|p| p.1).collect(), first, every)
     }
@@ -165,14 +171,14 @@ pub fn woke<H: Host>(h: &mut H, now: u64) -> Vec<Io> {
         all = what.parts(p.quick).2;
         identity::upkeep_trace(h, &[format!("kept: {all} read(s) of {} list(s), each read from now on{}", what.lists.len(), if p.quick { ", the node just started" } else { "" })]);
     }
-    let most = A_WAKEUP.min(crate::duty::room(h));
+    let most = A_WAKEUP.min(crate::duty::room(h).saturating_mul(READS_AN_OP));
     ask(h, p, &what, most)
 }
 
 /// AN ANSWER of the pass (`mine`), the last one asked: after a node's start, the next ids at once, `SPARE` left.
 pub fn next<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
     let Some(p) = pass(h).filter(|p| p.behind && p.out.last() == Some(id)) else { return Vec::new() };
-    let most = A_WAKEUP.min(crate::duty::room(h).saturating_sub(SPARE));
+    let most = A_WAKEUP.min(crate::duty::room(h).saturating_sub(SPARE).saturating_mul(READS_AN_OP));
     if most == 0 {
         return Vec::new();
     }
@@ -207,7 +213,8 @@ fn ask<H: Host>(h: &mut H, mut p: Pass, what: &What, most: usize) -> Vec<Io> {
     put(h, &p);
     let is_site = |part: &Part| part.list != NO_LIST && what.lists[part.list].1 == APP;
     let io: Vec<Io> = asked.into_iter().map(|(id, part)| Io::Get { id, subscribe: part.follow && crate::door::keep_slot(h, &id, is_site(&part)) }).collect();
-    crate::duty::took(h, io.iter().map(crate::duty::cap_of).sum());
+    let followed: usize = io.iter().map(|x| crate::duty::cap_of(x) - 1).sum();
+    crate::duty::took(h, io.len().div_ceil(READS_AN_OP) + followed);
     io
 }
 
@@ -283,10 +290,14 @@ mod tests {
         keep(&mut h, "t/b", table.clone());
         keep(&mut h, "heads", vec![[7; 32], [8; 32]]);
         keep(&mut h, "catalogs", vec![[6; 32]]);
+        // (Bags: noted, the newest first, none twice.)
+        keep(&mut h, "bags", vec![[12; 32]]);
+        assert!(matches!(keep(&mut h, "bags", vec![[11; 32], [12; 32]]), Answer::Kept { kept: true, .. }));
+        keep(&mut h, "bags", vec![[11; 32]]);
         signed(&mut h, &[[9; 32]]);
         signed(&mut h, &[[9; 32], [10; 32]]);
         let mut t = 1_000_000_000_000;
-        let heads = vec![[9; 32], [10; 32], table[0], [7; 32], [8; 32]];
+        let heads = vec![[9; 32], [10; 32], table[0], [7; 32], [8; 32], [11; 32], [12; 32]];
         let rest = [table[1..].to_vec(), file.clone(), app[2..].to_vec()].concat();
         let order = [app[..2].to_vec(), vec![[6; 32]], heads.clone(), rest.clone()].concat();
         assert_eq!(day(&mut h, &mut t, 1439), order, "each once, in order");

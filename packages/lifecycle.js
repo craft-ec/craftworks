@@ -605,12 +605,21 @@ const MACHINES = {
         if (at("job", name).s === "RUNNING") transition("job", name, "done");
       }
     };
+    // (The page's own clock where a browser gives no worker: held back in a hidden tab, never none.)
+    const own = () => {
+      worker = null;
+      if (!stopped) timer ??= setInterval(tick, every);
+    };
     const start = () => {
       tick();
-      if (hidden) {
+      if (!hidden) return own();
+      try {
         worker = new Worker(URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${every})`], { type: "text/javascript" })));
         worker.onmessage = tick;
-      } else timer = setInterval(tick, every);
+        worker.onerror = own;
+      } catch {
+        own();
+      }
     };
     if (delay) setTimeout(() => !stopped && start(), delay);
     else start();

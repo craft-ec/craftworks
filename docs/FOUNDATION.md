@@ -209,11 +209,14 @@ t.onState(fn)
     what is held, and the page gets back what was let go; with none
     nothing is asked of the network: what was let go waits for a page's own pass (`keep.js`: tables and files) or a day's
     reading that finds a page open.
-    IN ORDER, AND AGAIN AFTER A NODE's START (12-26): the app's two sites and the account's catalogs (followed too: never
-    let go), the tables' heads (one contract, one state: nothing makes one again; each read four times after a start, for
-    freenet weighs a contract's distance as well), their blocks, the files, the app's packages last; a
+    IN ORDER, AND AGAIN AFTER A NODE's START (12-26): the app's two sites and what the account is found by — its directory,
+    key log, devices, inbox, its spaces' catalogs — (followed too: never let go), the tables' heads and the bags (one
+    contract, one state: nothing makes one again; each read four times after a start, for freenet weighs a contract's
+    distance as well), the tables' blocks, the files, the app's packages last; a
     start (`NodeStarted`) begins the pass again, sites, heads and blocks at once. Four full nodes moved to 1.0.0 with no
     page open let go of the loader's site in 25 min, and of a board's head: a pass took 6.5 h, once a day.
+    A DIRECTORY WITHOUT ITS FOUNDING ROW (`storage.js` `founded`) says what it lists, never what the account has none of:
+    a page answered "not there" for a lost one makes a new one, and all the old one listed read as never made.
   NOTHING IS WRITTEN FROM AN OLD COPY (12-25, `write::signed_with`, the one place the node signs a tail: the card, the
   account's channel and tables, its feeds in spaces). A step built on a copy without the last one, sent as a whole state,
   takes that one's rows away. So, before a step is signed: (1) the node's own store is looked at in that very run

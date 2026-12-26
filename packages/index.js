@@ -46,6 +46,8 @@ export async function start(ctx) {
     await drop(Core.inbox_address(sp.idBytes), new Uint8Array(0), "making the inbox");
   }
 
+  const inboxId = async () => Core.bag_id(bagCode, Core.inbox_address((await space.account.strict()).idBytes));
+
   // SEND: `item` (JSON) sealed to the recipient's inbox key (from their card), dropped in their inbox.
   async function send(did, item) {
     const card = await (await ctx.require("directory")).card(did);
@@ -202,6 +204,13 @@ export async function start(ctx) {
     const key = glue.space_table_key(sp.idBytes, "bag-work-open");
     const out = glue.bag_seal(key, OPEN, enc.encode(JSON.stringify(item)), crypto.getRandomValues(new Uint8Array(12)));
     await drop(await sealedAddress(sp, "work"), out, "the space's work list");
+  }
+  // THE BAGS OF A SPACE, by their ids (`keep`: those there are kept): its inbox, its writers and work lists, its public acts',
+  // its outsiders', and the one of who asks to join.
+  async function spaceBags(sp) {
+    const open = (await ctx.require("conversation")).bagOf("open", sp.id);
+    const at = [Core.inbox_address(sp.idBytes), sealedAddress(sp, "writers"), sealedAddress(sp, "work"), refAddress(`acts ${sp.id}`), refAddress(`space:${sp.id}`), codeAddress(open)];
+    return (await Promise.all(at)).map(a => Core.bag_id(bagCode, a));
   }
   async function spacePointers(sp, name) {
     const access = await ctx.require("access");
@@ -381,5 +390,5 @@ export async function start(ctx) {
   const reports = await ctx.require("health");
   reports.whose(() => space.account());
   const health = reports.report;
-  return { bag, addressOf: refAddress, onChange, send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, about: ctx.total("index.about", () => ({ from: [], tally: [], more: false }), about), pointAbout, tallied, markOn, tallyAbout: item => Core.tally_about(item), pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
+  return { bag, addressOf: refAddress, inboxId, spaceBags, pointersId: async ref => Core.bag_id(bagCode, await refAddress(ref)), onChange, send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, about: ctx.total("index.about", () => ({ from: [], tally: [], more: false }), about), pointAbout, tallied, markOn, tallyAbout: item => Core.tally_about(item), pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
 }

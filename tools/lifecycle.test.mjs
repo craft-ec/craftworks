@@ -521,6 +521,28 @@ test("a login's owed moves are carried over its reload, taken by that account's 
   store = null;
 });
 
+// A `hidden` job ticks by a worker's clock; by the page's own where the browser gives none (refused, or it failed to load).
+test("a hidden job goes on where the browser gives no worker", async () => {
+  const was = [globalThis.Worker, URL.createObjectURL];
+  URL.createObjectURL = () => "blob:x";
+  try {
+    for (const [what, make] of [["refused", () => { throw new Error("SecurityError"); }], ["failed", w => setTimeout(() => w.onerror?.({}), 5)]]) {
+      globalThis.Worker = class { constructor() { make(this); } terminate() {} };
+      let n = 0;
+      const L = await lifeMod.start(ctx);
+      const j = L.job(`hidden ${what}`, { every: 10, hidden: true, run: async () => void (n += 1) });
+      await new Promise(r => setTimeout(r, 120));
+      j.stop();
+      const at = n;
+      assert.ok(at >= 3, `${what}: it went on (${at} runs)`);
+      await new Promise(r => setTimeout(r, 40));
+      assert.equal(n, at, "stopped for good");
+    }
+  } finally {
+    [globalThis.Worker, URL.createObjectURL] = was;
+  }
+});
+
 // THE FILE ENDS when its tests have: a job's interval and the journal's retry are a page's timers, alive as long as the
 // page (10-31: `node --test` never exited, its tests long passed). Their result stands as the exit status.
 after(() => setTimeout(() => (failures.length && console.error(`${failures.length} failed: ${failures.join("; ")}`), process.exit(failures.length ? 1 : (process.exitCode ?? 0))), 0));

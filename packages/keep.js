@@ -38,7 +38,8 @@
 // (`KEPT_MAX`): a list that does not fit is not kept (`onNode: false` in its record). A new login build has none of them
 // (`by`, the build a list was handed to): each is due again. The tables' HEADS go in two lists at once (`keepHeads`;
 // the catalogs' by themselves, the node follows those): a head is one contract with one state, and nothing makes it again
-// (12-26: a board, a channel and an account's directory lost, every node full).
+// (12-26: a board, a channel and an account's directory lost, every node full). So is a BAG, a key log, a device list
+// (`keepBags`).
 export async function start(ctx) {
   const [storage, space, files] = await Promise.all(["storage", "space", "files"].map(n => ctx.require(n)));
   const EVERY = 7 * 86400000; // a FILE kept longer ago than this is due
@@ -84,16 +85,51 @@ export async function start(ctx) {
   }
   // EVERY TABLE's HEAD this node writes: those opened here, and those with a record (newest first), handed as they change.
   const HEADS = 1024;
+  const PEOPLE = 64; // the members of one space whose key logs and devices are handed, at most
   let headsKept = "";
   async function keepHeads() {
     const rows = (await records()).rows().filter(r => /^[0-9a-f]{64}$/.test(r.key)).map(r => [r.key, read(r)]).sort((a, b) => (b[1]?.at ?? 0) - (a[1]?.at ?? 0));
     const all = new Map([...(await storage.own()).map(t => [idOf(t), t.app]), ...rows.map(([id, r]) => [id, r?.name ?? ""])]);
-    const said = JSON.stringify([...all].sort());
-    if (!all.size || said === headsKept) return;
-    const [cats, rest] = [[], []];
+    if (!all.size) return;
+    // (With the catalogs, the first of them: this account's key log, its devices and its inbox.)
+    const me = await space.account.strict();
+    const { inbox } = await singles();
+    const itself = [...(await identity.contractsOf(me.idBytes)), inbox];
+    const said = JSON.stringify([itself, [...all].sort()]);
+    if (said === headsKept) return;
+    const [cats, rest] = [itself, []];
     for (const [id, name] of all) (isCatalog(name) ? cats : rest).push(id);
     const kept = [await onNode("catalogs", { ids: cats }), await onNode("heads", { ids: rest.slice(0, HEADS) })];
     if (kept.every(k => k.onNode)) headsKept = said;
+  }
+  // WHAT ELSE IS ONE CONTRACT WITH ONE STATE (12-26, every node full: 2 of 20 bags and a device list gone for good): the
+  // bags of each space this person is in, its members' key logs and device lists, the bags of their own public items
+  // (comments, votes), and whatever this page wrote into. Only what is known to be there: found or written here, or made with
+  // its item. NOTED by the node (`identity` `KEPT_BAGS`): what is new since is handed, never the whole again.
+  const singles = async () => {
+    const [index, bags] = await Promise.all(["index", "bags"].map(n => ctx.require(n)));
+    return { index, bags, inbox: await index.inboxId() };
+  };
+  const bagsKept = new Set();
+  const bagsAt = new Map(); // a space's id → its bags' ids
+  let turn = 0;
+  async function keepBags() {
+    const { index, bags } = await singles();
+    const [conversation, yours] = await Promise.all(["conversation", "yours"].map(n => ctx.require(n)));
+    const didBytes = (await ctx.require("node")).didBytes;
+    const all = new Set();
+    const mine = await space.mine.strict();
+    for (const sp of mine) for (const id of await ctx.cache(bagsAt, sp.id, () => index.spaceBags(sp))) if (bags.found(id)) all.add(id);
+    // (Its members: one space a turn. One not read here yet: at a later one.)
+    const sp = mine[turn++ % mine.length];
+    if (sp) {
+      const dids = await ctx.optional("keep: a space's members", conversation.members.strict(sp), () => []);
+      for (const did of dids.slice(0, PEOPLE)) for (const id of await identity.contractsOf(didBytes(did))) all.add(id);
+    }
+    for (const id of [...identity.contractsPut(), ...bags.wrote()]) all.add(id);
+    for (const ref of (await yours.open()).slice(0, HEADS)) all.add(await index.pointersId(ref));
+    const ids = [...all].filter(id => !bagsKept.has(id)).slice(0, HEADS);
+    if (ids.length && (await onNode("bags", { ids })).onNode) for (const id of ids) bagsKept.add(id);
   }
   // THE APP ITSELF, once a version a page: every node that uses it keeps it.
   let appKept = false;
@@ -360,6 +396,7 @@ export async function start(ctx) {
     try {
       await keepApp().catch(e => ctx.failed("keep", e, `the app not kept on this node: ${e?.message ?? e}`));
       await keepHeads().catch(e => ctx.failed("keep", e, `the tables' heads not kept on this node: ${e?.message ?? e}`));
+      await keepBags().catch(e => ctx.failed("keep", e, `the bags not kept on this node: ${e?.message ?? e}`));
       // Its records unreadable here (no grant for them on this site yet, say): said once, and tried next time.
       const d = await due().catch(e => {
         if (!said) ctx.failed("keep", e, `not keeping yet: ${e?.message ?? e}`);

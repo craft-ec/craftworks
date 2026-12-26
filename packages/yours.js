@@ -10,6 +10,7 @@
 //   await yours.held(kinds, since)     // the items listed ([{ ref, kind, title, … }]), or null: not whole for these
 //   await yours.newest(kinds, n)       // how far back the newest n go: { since, more }, or null: not held that far
 //   await yours.note(ref, item)        // one made or changed here (null: gone)
+//   await yours.open()                 // the references of those that are public, newest first
 //   await yours.keep(items, { kinds, since, whole, gone })   // the places read: the list made to match them
 //                                      // (`gone(entry)`: it was removed; one merely not found stays listed)
 // …and THE FEED LAST SHOWN (`yours.home`, table `home`): the newest of everything this person may open — their spaces', whom
@@ -134,5 +135,11 @@ export async function start(ctx) {
       );
     return { last, saw };
   };
-  return { held, newest, note, keep, home: lastShown("home"), front: lastShown("front") };
+  // The references of the PUBLIC ones, newest first, as far as they are listed (`keep`: each has a bag of its own).
+  async function open() {
+    const t = await tableOf("yours");
+    await t?.settled;
+    return t ? entries(t).filter(e => e.pub || (!e.board && !e.private)).sort((a, b) => b.at - a.at).map(e => e.ref) : [];
+  }
+  return { held, newest, note, open, keep, home: lastShown("home"), front: lastShown("front") };
 }

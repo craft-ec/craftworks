@@ -1387,7 +1387,7 @@ export async function start(ctx) {
   // ONE CATALOG MODEL. A catalog is a writer's list of its tables, COMPLETE: a table it does not list it has none of
   // (never looked for). A node's holds versions; the account's DIRECTORY (its channels and nodes) and a person's CARD
   // (their public tables) hold plain rows.
-  const plain = cat => cat === directoryTail || cat?.plainCatalog === true;
+  const plain = cat => cat?.isDirectory === true || cat?.plainCatalog === true;
   // A table's PLACE, the one reader of it: "unlisted" (not listed: none), "none" (listed, never made), "blinded" (at
   // its blinded name), "listed" (a table found by its name: there) — or "unknown": R2 (FOUNDATION.md §2), "not
   // listed" is an answer only when the catalog was READ (present, or answered absent); a catalog silent or unreadable
@@ -1399,7 +1399,7 @@ export async function start(ctx) {
   // "not there"; it made a new one, and everything the lost one listed was "never made" — the account opened empty): one
   // without its founding row (`CATALOG`, `at`: put with the account) says what it lists, never what the account has none of.
   const founded = cat => {
-    if (cat !== directoryTail) return true;
+    if (!cat?.isDirectory) return true;
     try {
       return !!JSON.parse(cat.rows().find(r => r.key === CATALOG)?.value ?? "{}")?.at;
     } catch {
@@ -1440,6 +1440,7 @@ export async function start(ctx) {
     const p = (directoryOpen ??= (async () => {
       const sp = await space.account.strict();
       const d = await tail(sp.shared, CATALOG, { known: sp.fresh ? false : null, catalogKey: true });
+      d.isDirectory = true; // (Its own mark: one a caller still holds after it was opened again is no other catalog.)
       await d.answer();
       if (d.absent && sp.fresh) await d.put(CATALOG, JSON.stringify({ at: Date.now() }));
       directoryTail = d;
@@ -2496,7 +2497,7 @@ export async function start(ctx) {
     try {
       return { d, v: JSON.parse(d.rows().find(r => r.key === CATALOG)?.value ?? "{}") ?? {} };
     } catch {
-      return { d, v: {} };
+      throw new Error("the directory's own row does not read: nothing is written over it");
     }
   };
   const upkeepMark = async key => (await directoryMark()).v.upkeep?.[key] ?? null;

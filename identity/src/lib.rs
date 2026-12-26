@@ -1363,12 +1363,15 @@ pub const KEPT_CHUNK: usize = 256;
 /// The ids kept at most, every list together: half of what freenet keeps unsubscribed (8,192 since 0.2.175), and within
 /// what a day's idle wake-ups read.
 pub const KEPT_MAX: usize = 4096;
-/// The lists of the CATALOGS' heads and of every table's (`keep.js`), and the most of each, beside `KEPT_MAX`: a large file
-/// never costs a table's head.
+/// The lists of SINGLE CONTRACTS, each with one state nothing makes again (`keep.js`), and the most of each, beside
+/// `KEPT_MAX`: a large file never costs one of these. CATALOGS: what an account is found by (its directory, devices, key
+/// log and inbox, its spaces' catalogs). HEADS: every table's. BAGS: comments, votes, lists — NOTED, never replaced: what is
+/// handed is put before what was, the oldest let go past the most (no page knows them all).
 pub const KEPT_CATALOGS: &str = "catalogs";
 pub const KEPT_HEADS: &str = "heads";
+pub const KEPT_BAGS: &str = "bags";
 fn kept_heads(name: &str) -> bool {
-    name == KEPT_HEADS || name == KEPT_CATALOGS
+    [KEPT_HEADS, KEPT_CATALOGS, KEPT_BAGS].contains(&name)
 }
 pub const KEPT_HEADS_MAX: usize = 1024;
 /// A list's name at most.
@@ -2508,6 +2511,13 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             let was = lists.iter().position(|(x, n, _)| *x == m && *n == name);
             let had = was.map_or(0, |i| lists[i].2 as usize);
             let heads = kept_heads(&name);
+            let mut ids = ids;
+            if name == KEPT_BAGS && !ids.is_empty() {
+                let mut seen = std::collections::HashSet::new();
+                ids.extend((0..had.div_ceil(KEPT_CHUNK)).flat_map(|i| upkeep_kept_chunk(h, &m, &name, i)));
+                ids.retain(|id| seen.insert(*id));
+                ids.truncate(KEPT_HEADS_MAX);
+            }
             let others = lists.iter().filter(|l| !kept_heads(&l.1)).map(|l| l.2 as usize).sum::<usize>() - if heads { 0 } else { had };
             // (A list is kept whole or not at all: half a file kept is a file lost. One that no longer fits is let go.)
             let kept = !ids.is_empty() && if heads { ids.len() <= KEPT_HEADS_MAX } else { others + ids.len() <= KEPT_MAX };
