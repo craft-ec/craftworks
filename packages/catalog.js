@@ -78,10 +78,18 @@ export async function start(ctx) {
   // one. What was read is handed to this node, to read again with no page open (`keep`'s way).
   const DAY = 86400000;
   const CHECKED = "~checked";
+  const kept_ = new Map();
+  const lost = { decided: async () => ({ s: "absent" }), rows: () => [...kept_].map(([key, value]) => ({ key, value })), putRows: async xs => xs.forEach(([k, v]) => kept_.set(k, v)) };
   async function write() {
     const self = await space.me();
     if (!self) return 0;
-    const table = await storage.table(TABLE);
+    // (The table's blocks gone from the network: what was written is looked for in the lists themselves, once while this
+    // page is open. 12-26, a full node: it threw, and nothing of that person's was listed or put back again.)
+    const table = await storage.table(TABLE).catch(e => {
+      if (!/too little of its group/.test(e?.message)) throw e;
+      ctx.log("catalog", { what: "what was listed cannot be read any more: looked for again" });
+      return lost;
+    });
     const st = await table.decided();
     if (st?.s !== "present" && st?.s !== "absent") return 0;
     // (Its rows: an item's `ref` → { <a list, short>: the bag it is in }.)
