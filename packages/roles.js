@@ -292,6 +292,10 @@ export async function start(ctx) {
     // (`at`: as it was then — the roles held then, `Gov::passes_did_at`: an edit made while its writer held the role
     // stands after it is taken back.)
     const passes = (who, did, at = Infinity) => who === "anyone" || (at === Infinity ? !!role(did) && gv.passes_did(who, did, inGroup(did)) : gv.passes_did_at(who, did, at));
+    // (`stood`: a row of the space's own table, already WRITTEN — its writer put out since is judged as they stood then
+    // (12-25: a removed person's messages and posts gone from every page). Which of their rows are from before, their
+    // departed record alone says, never the time a row claims.)
+    const passesWritten = (who, did) => passes(who, did) || (!role(did) && gv.passes_did_stood(who, did));
     // WHO MAY LET IN: the replay's own invite rule (`Gov::may_invite` — what its `admitted` acts are judged by, and the
     // node's follower ranks admitters by).
     const can = (did, what) => (!role(did) ? false : what === "invite" ? gv.may_invite(role(did), Infinity) : gv.may(did, inGroup(did), what));
@@ -380,9 +384,10 @@ export async function start(ctx) {
       policy: (path, action, at = Infinity) => policyOf(path, action, at),
       // The policies set at exactly this path (not inherited): { action: who }.
       policiesAt: path => Object.fromEntries(ACTIONS.map(x => [x, policyAt(path, x, Infinity)]).filter(([, w]) => w)),
-      allows: (action, did, path = "", at = Infinity) => passes(policyOf(path, action, at), did),
+      allows: (action, did, path = "", at = Infinity, stood = false) => (stood ? passesWritten : passes)(policyOf(path, action, at), did),
       // Does a person pass a rule's `who` (a composed role: by holding it).
       passes,
+      passesWritten,
       // A WRITER LEARNED here (a node now known as a member's): `fn` — what judged rows by their writer judges again.
       onWriters: fn => onWriters.push(fn),
       // THE ROLES composed in this space ([{ id, name, perms }]) and whose they are.
@@ -596,7 +601,7 @@ export async function start(ctx) {
     }
     return credChecks.get(k).v;
   }
-  function mayWrite({ action, item, writer, cred = null, r = null, at = Infinity }) {
+  function mayWrite({ action, item, writer, cred = null, r = null, at = Infinity, stood = false }) {
     if (writer === item.by) return true;
     // A personal item's author's policy not read yet: not checked yet (`onChecked` fires once it is).
     if (!r && !item?.meta?.write?.[action] && item?.by && !personal(item.by).loaded()) return null;
@@ -609,7 +614,8 @@ export async function start(ctx) {
         return v === undefined ? null : !!v && v.did === writer && CIRCLES_OF[rule].includes(v.circle);
       }
       // (An EDIT by the roles held when it was made — taking a role back never undoes the edits it allowed; every other
-      // action by the roles held now, as before.)
+      // action by the roles held now, as before — `stood`: or, put out since it was written, by those held then.)
+      if (stood && r?.passesWritten && action !== "edit") return r.passesWritten(rule, writer);
       return r ? r.passes ? r.passes(rule, writer, action === "edit" ? at : Infinity) : G.passes(rule, r.role(writer)) : false;
     };
     const v = judge(ruleOf(item, action, r, at));

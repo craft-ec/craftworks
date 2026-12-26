@@ -218,6 +218,40 @@ impl Check for ListCheck {
     }
 }
 
+/// A LIST READ SHORT, FOR READING ONLY (`Group::readable`): what this read HOLDS judged as ever; an act it does not hold
+/// taken as the operation says. Never a tree kept, marked or written from.
+struct ActsAsSaid<'a>(&'a ListCheck);
+impl Check for ActsAsSaid<'_> {
+    fn account_of(&self, member: &[u8; 32]) -> Option<String> {
+        self.0.account_of(member)
+    }
+    fn listed(&self, did: &str) -> bool {
+        self.0.listed(did)
+    }
+    // (Whose act let it in is among those not held: any account a card or a binding names.)
+    fn ever_in(&self, _did: &str) -> bool {
+        true
+    }
+    fn allows(&self, act: &[u8; 32], add: bool, target: &[u8; 32]) -> bool {
+        if *act != [0; 32] && !self.0.acts.contains_key(act) {
+            return true;
+        }
+        self.0.allows(act, add, target)
+    }
+    fn creator(&self) -> Option<String> {
+        self.0.creator()
+    }
+    fn leaf_of(&self, member: &[u8; 32]) -> Option<[u8; 32]> {
+        self.0.leaf_of(member)
+    }
+    fn superseded(&self, member: &[u8; 32]) -> bool {
+        self.0.superseded(member)
+    }
+    fn root_maker(&self) -> Option<String> {
+        self.0.root_maker()
+    }
+}
+
 /// THE ACCOUNT's CHECK (K8.5, FOUNDATION "THE ACCOUNT's GROUP ON BEEKEM"): the account's own tree, whose members are
 /// its DEVICES (each device's member: the group key its credential names), and WHO IS IN IS THE DEVICES LIST —
 /// `current`: the members its devices contract credentials under its key log's current key (`account::device_members`).
@@ -751,6 +785,19 @@ impl Group {
         g.known = self.known.clone();
         let said = g.merge_all(&ops, check);
         (g, said)
+    }
+
+    /// THE GENERATIONS THIS MEMBER REACHES WHILE ITS LIST READS SHORT, FOR READING ONLY (FOUNDATION "A SHORT LIST STILL
+    /// READS"): the operations merged in a tree of their own, thrown away after, an act not held here taken as the
+    /// operation naming it says (`ActsAsSaid`). An act may be sealed with a generation MADE BY the very operation that
+    /// names it (a member's `join`, written again with the keys of the change that placed them): no judged merge gets
+    /// past it, on a device that starts from the words. What is reached gives this member nothing it could not open —
+    /// each secret comes through its own leaf — and decides nothing: held for reading, never marked, the list then
+    /// judged whole by the acts it opens.
+    pub fn readable(&self, space: &[u8; 32], ops: &[Vec<u8>], list: &ListCheck) -> Vec<(u64, [u8; 32])> {
+        let mut g = Group::empty(space, self.account.clone());
+        g.merge_all(ops, &ActsAsSaid(list));
+        g.generations()
     }
 
     /// ADD a member (its id, its first leaf key), authorized by the act `act`: the operation's bytes, or `None` if the

@@ -42,6 +42,9 @@ export async function start(ctx) {
 
   const allowed = name => grant(name);
 
+  // A table's key this page was given already, nothing asked (the login build may be busy); null: not given yet.
+  const got = new Map();
+  const held = table => got.get(table) ?? null;
   async function key(table, { catalog = false, space = null } = {}) {
     // A space's table: its address key, from the space's id (its rows are sealed with the space's epoch keys).
     if (space) return { key: glue.space_table_key(space, table) };
@@ -49,6 +52,7 @@ export async function start(ctx) {
     const ok = catalog || (await ctx.optional("access: allowed", allowed(table), () => false));
     if (!ok) return { why: "not allowed" };
     const k = await auth.identity.tableKey(table).catch(e => ({ refused: e?.message ?? String(e) }));
+    if (k?.tableKey) got.set(table, k.tableKey);
     return k?.tableKey ? { key: k.tableKey } : { why: k?.refused ?? "no key" };
   }
 
@@ -66,5 +70,5 @@ export async function start(ctx) {
   const grants = async () => (await auth.identity.grants()).grants ?? [];
   const revoke = (app, table) => auth.identity.revoke(app, table);
 
-  return { allowed, key, keyAt, grants, revoke };
+  return { allowed, key, held, keyAt, grants, revoke };
 }

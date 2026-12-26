@@ -169,6 +169,47 @@ pub(crate) fn keep_tree<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32],
         h.set_secret(&[TREE_KNOWN, &member[..], &space[..]].concat(), &g.save_known());
     }
 }
+/// THE OPERATIONS LAST READ AHEAD OF THE LIST (`member ‖ space` → their digest, with the list's inputs): the same ones
+/// never merged twice.
+const AHEAD: &[u8] = b"identity_keys/read-ahead/";
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (d4406eef's rule): a short list reaches only what the check takes — a device starting from
+    /// the words waits for good on an act sealed with the keys of the operation naming it.
+    pub(crate) static NO_READ_AHEAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// A SHORT LIST STILL READS (`Group::readable`): the generations past what the check takes HELD FOR READING — the acts
+/// sealed with them open, and the list is read whole by them. One held already is never replaced; the mark is not
+/// touched; the judged tree holds its own over them (`keep_generations`). New ones (true): the round run again at once.
+fn read_ahead<H: Host>(h: &mut H, r: &Round, g: &Group, ops: &[Vec<u8>], list: &ListCheck, name: &str) -> bool {
+    #[cfg(test)]
+    if NO_READ_AHEAD.with(|f| f.get()) {
+        return false;
+    }
+    let mut d = blake3::Hasher::new();
+    for op in ops {
+        d.update(blake3::hash(op).as_bytes());
+    }
+    // (What a card or an act read since can change: whose each member is, its leaf, which acts are held.)
+    d.update(&bincode::serialize(&(&list.by_member, &list.leaves, list.acts.keys().collect::<Vec<_>>())).expect("a list encodes"));
+    let now = d.finalize();
+    let key = [AHEAD, &r.member[..], &r.space[..]].concat();
+    if h.get_secret(&key).as_deref() == Some(&now.as_bytes()[..]) {
+        return false;
+    }
+    h.set_secret(&key, now.as_bytes());
+    let mut n = 0;
+    for (e, s) in g.readable(&r.space, ops, list) {
+        if identity::epoch_secret(h, &r.member, r.space, e).is_none() && identity::hold_epoch(h, &r.member, Some(r.space), e, &s) {
+            n += 1;
+        }
+    }
+    if n > 0 {
+        followed(h, &r.member, &r.space, "history-received", &format!("{name}: {n} generation(s) held for reading ahead of the list — read again with them"));
+        crate::upkeep::again(h, &r.member, &r.space);
+    }
+    n > 0
+}
 fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_ms: u64) -> Vec<Io> {
     let Some(gov) = governance(h, &r, now_ms) else { return next_space(h, c, r) };
     let Some(seed) = identity::upkeep_space_member(h, &r.member) else {
@@ -244,6 +285,14 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     // reads it runs at once — 11-27, k90-kick-closed on fz: the round that first named C took B out on a tree without A's
     // add of C, refused "no act allowing it", and the round run again for C found two heads and made a SECOND key change).
     // No proof, no decision (`decide`).
+    // (FIRST, WHERE THE CHECK DID NOT TAKE EVERY OPERATION: the generations past them held for reading — `read_ahead`. New
+    // ones: this read was without them, whatever it judges itself, so nothing is decided on it. An acts feed written again
+    // with a later generation reads as holding no row at all: a list "whole" with its owner alone, on which a new device
+    // made a key change of its own beside everyone's.)
+    if (!merged.refused.is_empty() || merged.waiting > 0) && read_ahead(h, &r, &g, ops, list, &m.name) {
+        crate::decide::keep_generations::<_, ListCheck>(h, &r.member, Some(r.space), &mut g, None);
+        return next_space(h, c, r);
+    }
     let proof = match pic.whole() {
         crate::picture::Whole::Whole(p) => p,
         crate::picture::Whole::Short(missing) => {
@@ -388,6 +437,10 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     // (…and a removal's departed record as the merged key operations carry it, where what this node wrote differs —
     // `departed_converge`: every node writes it, the same bytes.)
     departed_converge(h, &r, &pic);
+    // (…and a record that says where only its key tables stood made WHOLE — `stands`.)
+    for row in stands(h, c, &r, &pic, &m.name) {
+        extra.push(row);
+    }
     // (…and where this account's DROPPED DEVICES stood — `retire_dropped`, moderation.js `retire` before.)
     retire_dropped(h, &r, m);
     r.then = departed_owed(h, &r.member, &r.space);
@@ -536,6 +589,9 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
             }
             set_departed_owed(h, &r.member, &r.space, &owed);
             departed_wrote(h, &r.member, &r.space, &rows);
+            // (WHERE THE REST OF THEIR FEEDS STAND: read by this space's round again, at once — `stands`.)
+            let short: Vec<[u8; 32]> = rows.iter().filter_map(|(k, _)| std::str::from_utf8(k).ok().and_then(unhex32)).collect();
+            ask_stands(h, &r.member, &r.space, short);
             // …AND THE RECORD TRAVELS WITH THE REMOVAL (I-g, `members::departed_key`): each device's row beside the
             // removal, in this same key-operations step — the bytes owed (a round dropped and run again keeps the first),
             // so every node converges on one record from the merged key operations (`departed_converge`).
@@ -724,6 +780,10 @@ fn departed_converge<H: Host>(h: &mut H, r: &Round, pic: &crate::picture::SpaceP
         return;
     }
     let wrote = wrote_of(h, &r.member, &r.space);
+    // (…and while the merged `departed` SAYS ANOTHER: a remover's short record, not here yet when this node wrote the
+    // whole one, stood beside it for good, its writer away — 12-25, sim kick-remover-leaves seed 45. Written again
+    // over it, the one version named. `pub-departed` is not read each round, so there it can still stand: seed 16.)
+    let reads = r.reading.rows("departed");
     let mut due: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
     for (k, row) in r.reading.rows("pub-keyops") {
         let Some(dev) = std::str::from_utf8(&k).ok().and_then(craftworks_rules::members::departed_device) else { continue };
@@ -732,28 +792,130 @@ fn departed_converge<H: Host>(h: &mut H, r: &Round, pic: &crate::picture::SpaceP
             continue;
         }
         let key = hex(&dev).into_bytes();
-        if !wrote.iter().any(|(x, v)| *x == key && *v == row.value) {
+        if !wrote.iter().any(|(x, v)| *x == key && *v == row.value) || reads.get(&key).is_some_and(|x| x.value != row.value) {
             due.push((key, Some(row.value.clone())));
         }
     }
     if due.is_empty() {
         return;
     }
+    owe_departed(h, r, &due);
+    followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_RECONCILED, &format!("where {} departed device(s)' feeds stood: the record the merged key operations carry, written here", due.len()));
+}
+/// These devices' records owed to `departed` and `pub-departed`, over what was owed for them.
+fn owe_departed<H: Host>(h: &mut H, r: &Round, due: &[(Vec<u8>, Option<Vec<u8>>)]) {
     let mut owed = departed_owed(h, &r.member, &r.space);
     for t in ["departed", "pub-departed"] {
         match owed.iter_mut().find(|(x, _)| x == t) {
             Some((_, have)) => {
-                for (k, v) in &due {
+                for (k, v) in due {
                     have.retain(|(x, _)| x != k);
                     have.push((k.clone(), v.clone()));
                 }
             }
-            None => owed.push((t.to_string(), due.clone())),
+            None => owed.push((t.to_string(), due.to_vec())),
         }
     }
     set_departed_owed(h, &r.member, &r.space, &owed);
-    departed_wrote(h, &r.member, &r.space, &due);
-    followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_RECONCILED, &format!("where {} departed device(s)' feeds stood: the record the merged key operations carry, written here", due.len()));
+    departed_wrote(h, &r.member, &r.space, due);
+}
+
+/// WHAT A PUT-OUT PERSON WROTE STAYS (12-25, FOUNDATION "A DEPARTURE's RECORD IS WHOLE"): the removal's round reads only
+/// the tables a key decision needs, so its record said where those stood and no other — and a feed the record does not
+/// name counts for no reader: their messages, posts and files gone from every page (live v472; the page's `headsOf` read
+/// every feed the catalog lists, until 11-29). THE RECORD MADE WHOLE: the removal waits on nothing; the space's round run
+/// again at once reads EVERY feed each such device lists for where it stands (`Reading::stand_of`: one state each, no
+/// block) and writes the record again beside the removals (`d/<device>`), its catalog's own seq in it — what says it is
+/// whole: once so, never added to, so a feed made later counts for nobody. What it said already is never raised.
+/// A record written before this is made whole alike, as its feeds stand now.
+const STANDS: &[u8] = b"identity_keys/stands/";
+/// How many readings a listed feed that is not there holds the record up for.
+const STAND_TRIES: u32 = 6;
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (d4406eef's record): where the key tables stood, and no other.
+    pub(crate) static NO_STANDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn stands_kept<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<([u8; 32], u32)> {
+    h.get_secret(&take_key(STANDS, member, space)).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn set_stands<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], v: &[([u8; 32], u32)]) {
+    if stands_kept(h, member, space) != v {
+        h.set_secret(&take_key(STANDS, member, space), &if v.is_empty() { Vec::new() } else { bincode::serialize(v).expect("ids encode") });
+    }
+}
+/// The devices the space's next reading reads so (tried in vain a while: rarely, each doubling).
+pub(crate) fn stands_due<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<[u8; 32]> {
+    stands_kept(h, member, space).into_iter().filter(|(_, n)| *n <= STAND_TRIES || n.is_power_of_two()).map(|(d, _)| d).collect()
+}
+fn ask_stands<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], devices: Vec<[u8; 32]>) {
+    #[cfg(test)]
+    if NO_STANDS.with(|f| f.get()) {
+        return;
+    }
+    let mut kept = stands_kept(h, member, space);
+    let n = kept.len();
+    kept.extend(devices.into_iter().filter(|d| !kept.iter().any(|(x, _)| x == d)).map(|d| (d, 0)).collect::<Vec<_>>());
+    if kept.len() > n {
+        set_stands(h, member, space, &kept);
+        crate::upkeep::again(h, member, space);
+    }
+}
+/// Whether a record names no feed but those a key round reads (a page's, before 11-29, named every one; a whole one
+/// names its catalog).
+fn record_short(v: &serde_json::Value, space: &[u8; 32]) -> bool {
+    let key: Vec<String> = ["acts", "pub-acts", "pub-keyops", "keys-history", "files", "departed"].iter().map(|t| crate::table::table_name(space, t)).collect();
+    v["heads"].as_object().is_none_or(|h| h.keys().all(|t| key.contains(t)))
+}
+/// The records this round makes whole (`d/` rows for its key operations); those still short asked for the next reading.
+fn stands<H: Host>(h: &mut H, c: &Held, r: &Round, pic: &crate::picture::SpacePicture, name: &str) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+    let mut short: std::collections::BTreeMap<[u8; 32], serde_json::Value> = Default::default();
+    let (tables, beside) = (r.reading.rows("departed"), r.reading.rows("pub-keyops"));
+    // (THE RECORD is the merged key operations'; `departed` alone where a removal is from before it travelled with it.)
+    let of = |k: &Vec<u8>, beside: bool| std::str::from_utf8(k).ok().and_then(|k| if beside { craftworks_rules::members::departed_device(k) } else { unhex32(k) });
+    for (dev, row) in tables.iter().filter_map(|(k, v)| Some((of(k, false)?, v))).chain(beside.iter().filter_map(|(k, v)| Some((of(k, true)?, v)))) {
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&row.value) else { continue };
+        if v["did"].as_str().is_some_and(|d| pic.outs.contains_key(d)) && record_short(&v, &r.space) {
+            short.insert(dev, v);
+        } else {
+            short.remove(&dev);
+        }
+    }
+    let kept = stands_kept(h, &r.member, &r.space);
+    let mut still = Vec::new();
+    let mut rows = Vec::new();
+    let mut fresh = Vec::new();
+    for (dev, mut v) in short {
+        let Some(n) = kept.iter().find(|(d, _)| *d == dev).map(|(_, n)| *n) else {
+            fresh.push(dev);
+            continue;
+        };
+        if !r.reading.stands.contains(&dev) {
+            still.push((dev, n + 1));
+            continue;
+        }
+        match r.reading.stand_of(&c.codes(), &dev) {
+            Some((mut heads, gone)) if gone == 0 || n >= STAND_TRIES => {
+                for (t, s) in v["heads"].as_object().into_iter().flatten().filter_map(|(t, s)| Some((t.clone(), s.as_u64()?))) {
+                    heads.insert(t, s);
+                }
+                v["heads"] = serde_json::json!(heads);
+                rows.push((dev, v.to_string().into_bytes()));
+            }
+            _ => {
+                still.push((dev, n + 1));
+                crate::upkeep::mark(h, vec![(r.member, r.space)]);
+            }
+        }
+    }
+    set_stands(h, &r.member, &r.space, &still);
+    ask_stands(h, &r.member, &r.space, fresh);
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    owe_departed(h, r, &rows.iter().map(|(d, v)| (hex(d).into_bytes(), Some(v.clone()))).collect::<Vec<_>>());
+    followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_RECONCILED, &format!("{name}: where every feed of {} departed device(s) stood recorded", rows.len()));
+    rows.into_iter().map(|(d, v)| (craftworks_rules::members::departed_key(&d).into_bytes(), Some(v))).collect()
 }
 /// A SPACE's FIRST SALT ASKED (`Decide { why: DECIDE_SALT }` — its page about to upload, the space's `files` holding no
 /// salt): its round reads `files` (`upkeep::begin`) until one reads a salt there.

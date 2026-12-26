@@ -51,11 +51,11 @@ export function folded(reports, events) {
 }
 
 export async function start(ctx) {
-  const [{ glue, bytes, hex, idle, WAIT }, bags, storage, space, report] = await Promise.all(["node", "bags", "storage", "space", "report"].map(n => ctx.require(n)));
+  const [{ glue, bytes, hex, idle, WAIT }, bags, storage, space, report, access] = await Promise.all(["node", "bags", "storage", "space", "report", "access"].map(n => ctx.require(n)));
   const Core = glue.CraftworksCore;
   const enc = new TextEncoder();
   const dec = new TextDecoder();
-  const { refOfMonth, refOfReport } = report;
+  const { refOfMonth, refOfReport, monthOf } = report;
   const changed = [];
   const fire = () => changed.forEach(f => f());
   const random = n => crypto.getRandomValues(new Uint8Array(n));
@@ -83,16 +83,41 @@ export async function start(ctx) {
   const held = new Set(); // the tables opened here
   const rowsOf = t => t.rows().filter(r => r.value).map(r => [r.key, json(r.value)]).filter(([, v]) => v);
 
-  // THE REPORTER's: kept in their account (table `reports`), the answers read from each report's own bag. Asked for while
-  // an answer may still come: the newest 20 not closed, of the last 90 days.
+  // THE REPORTER's (table `reports`): a REFERENCE to each — { id, at, x, s, saidAt, seenAt }, `x` what opens the one item
+  // support reads too (`report.letterOf`) — its words and its answers read from the network. (A row from before 12-26
+  // holds the words, the last answer and `seed`: its item opens for support alone.) Answers are asked for while one may
+  // still come: the newest 20 not closed, or not seen yet, of the last 90 days.
   // (→ false: nobody is logged in, so there is nowhere to keep it.)
   const keep = async r => {
     const t = await tableOf("reports");
     if (!t) return false;
-    await t.put(r.id, JSON.stringify({ ...r, s: "new" }));
+    words.set(r.id, { text: r.text, what: r.what });
+    await t.settled;
+    // (There already — found by the account itself, perhaps answered: left as it is.)
+    if (!t.rows().some(x => x.key === r.id && x.value)) await t.put(r.id, JSON.stringify({ id: r.id, at: r.at, x: r.x, s: "new" }));
     fire();
     return true;
   };
+  const words = new Map(); // report → { text, what }, read or sent here
+  const says = new Map(); // report → the last words support answered with
+  const keyOf = async r => (r.x ? (await report.letterOf(r.x)).seed : bytes(r.seed));
+  // THEIR REPORTS IN THE MONTHS' BAGS: the words of those the table names, and those it does not name — the save failed,
+  // or the page was closed before it — found by the account's own secrets, and named now.
+  async function gather(t) {
+    const { key } = await access.key("reads");
+    const rows = rowsOf(t).map(([, r]) => r).filter(r => r.x);
+    for (const m of new Set([...months(), ...rows.map(r => monthOf(r.at))])) {
+      const mine = await Promise.all([...rows.filter(r => monthOf(r.at) === m).map(r => r.x), ...(key ? await Promise.all(Array.from({ length: report.SLOTS }, (_, n) => report.secretIn(key, m, n))) : [])].map(report.letterOf));
+      const by = new Map(mine.map(l => [l.head, l]));
+      for (const p of await bags.chain(address(refOfMonth), m, "your reports")) {
+        const l = by.get(hex(p.subarray(0, 32)));
+        const r = l && report.readOwn(l, p);
+        if (isReport(r)) await ctx.optional("report-desk: a report found", keep({ id: r.id, at: r.at, x: l.x, text: r.text, what: r.what }), () => false);
+      }
+    }
+    fire();
+  }
+  let gathering = null;
   const watched = new Set();
   const index = () => ctx.require("index");
   // IN THE BACKGROUND, ON EVERY PAGE, a table is opened only where the account has one (`storage.has`): for nearly
@@ -107,7 +132,7 @@ export async function start(ctx) {
   async function answers(made = false) {
     const t = made ? await settled("reports") : await opens("reports");
     if (!t) return;
-    const open = rowsOf(t).map(([, r]) => r).filter(r => r.s !== "closed" && r.at > Date.now() - 90 * 86400e3).sort((a, b) => b.at - a.at).slice(0, 20);
+    const open = rowsOf(t).map(([, r]) => r).filter(r => (r.s !== "closed" || (r.saidAt ?? 0) > (r.seenAt ?? 0)) && r.at > Date.now() - 90 * 86400e3).sort((a, b) => b.at - a.at).slice(0, 20);
     for (const r of open) {
       const ref = refOfReport(r.id);
       if (!watched.has(ref)) (watched.add(ref), ctx.background("report-desk: watch", (await index()).watch(ref, () => ctx.background("report-desk: an answer", answerOf(t, r.id)))));
@@ -117,17 +142,26 @@ export async function start(ctx) {
   async function answerOf(t, id) {
     const r = json(t.rows().find(x => x.key === id)?.value ?? "null");
     if (!r) return;
-    const said = (await bags.read(await bags.refAddress(refOfReport(id)), "an answer to a report")).map(p => opened(bytes(r.seed), p)).filter(a => a?.k === "answer" && a.re === id && a.s in STATES).sort((a, b) => a.at - b.at);
+    const seed = await keyOf(r);
+    const said = (await bags.read(await bags.refAddress(refOfReport(id)), "an answer to a report")).map(p => opened(seed, p)).filter(a => a?.k === "answer" && a.re === id && a.s in STATES).sort((a, b) => a.at - b.at);
     const last = said.at(-1);
-    if (!last || last.at <= (r.saidAt ?? 0)) return;
     const say = said.filter(a => a.say).at(-1)?.say ?? null;
-    await t.put(id, JSON.stringify({ ...r, s: last.s, say, saidAt: last.at }));
+    const news = say !== (says.get(id) ?? null);
+    if (say) says.set(id, say);
+    if (last && last.at > (r.saidAt ?? 0)) await t.put(id, JSON.stringify({ ...r, s: last.s, saidAt: last.at, ...(r.x ? {} : { say }) }));
+    else if (!news) return;
     fire();
   }
-  const listOf = t => rowsOf(t).map(([id, { seed, ...r }]) => ({ ...r, id, unread: (r.saidAt ?? 0) > (r.seenAt ?? 0) })).sort((a, b) => b.at - a.at);
+  const listOf = t => rowsOf(t).map(([id, { seed, x, ...r }]) => ({ ...r, ...words.get(id), say: says.get(id) ?? r.say ?? null, id, unread: (r.saidAt ?? 0) > (r.seenAt ?? 0) })).sort((a, b) => b.at - a.at);
   const mine = async () => {
     const t = await settled("reports");
-    return t ? listOf(t) : [];
+    if (!t) return [];
+    // (Once a page: the words, what was never saved, and the answers no longer asked for.)
+    gathering ??= ctx.background("report-desk: gathered", gather(t).then(() => Promise.all(rowsOf(t).filter(([id, r]) => r.x && r.saidAt && !says.has(id)).map(([id]) => answerOf(t, id)))).then(() => answers(true)).then(() => {
+      // (A month's bag that did not answer: asked again.)
+      if (rowsOf(t).some(([id, r]) => r.x && !words.has(id))) setTimeout(() => ((gathering = null), fire()), 30000);
+    }));
+    return listOf(t);
   };
   const seen = async id => {
     const t = await settled("reports");
@@ -177,7 +211,7 @@ export async function start(ctx) {
       const fresh = [];
       got.forEach((items, i) => {
         for (const p of items) {
-          const x = i % 2 ? eventOf(seed, p) : opened(seed, p);
+          const x = i % 2 ? eventOf(seed, p) : report.readAs(seed, p);
           if (i % 2 ? !x?.id : !isReport(x)) continue;
           const at = i % 2 ? events : reports;
           if (!at.has(x.id)) (at.set(x.id, x), fresh.push([`${i % 2 ? "e" : "r"}/${x.id}`, x]));
@@ -226,7 +260,7 @@ export async function start(ctx) {
   let bell = [];
   const ring = async tell => {
     const t = await opens("reports");
-    const out = (t ? listOf(t) : []).filter(r => r.unread).map(r => ({ id: `report/${r.id}`, where: "Your report", count: 1, at: r.saidAt, by: null, text: r.say ? `${STATES[r.s]}: ${r.say}` : `${STATES[r.s]}: ${r.what ?? r.text}`, route: `#/reports/${r.id}` }));
+    const out = (t ? listOf(t) : []).filter(r => r.unread).map(r => ({ id: `report/${r.id}`, where: "Your report", count: 1, at: r.saidAt, by: null, text: r.say ? `${STATES[r.s]}: ${r.say}` : `${STATES[r.s]}: ${r.what ?? r.text ?? "see Your reports"}`, route: `#/reports/${r.id}` }));
     if ((await opens("support")) && (await isSupport())) {
       const fresh = (await all()).filter(x => x.s === "new" || x.s === "again");
       if (fresh.length) out.push({ id: "reports", where: "Reports", count: fresh.length, at: fresh[0].at, by: null, text: fresh[0].reports[0].text || fresh[0].reports[0].what || "", route: "#/reports/all" });
@@ -240,6 +274,6 @@ export async function start(ctx) {
     ctx.background("report-desk: the bell", ring(tell));
   }));
   ctx.background("report-desk: answers", answers());
-  addEventListener("craftworks:auth", () => ((known = null), (bell = []), ctx.background("report-desk: answers", answers().then(fire))));
+  addEventListener("craftworks:auth", () => ((known = null), (gathering = null), (bell = []), ctx.background("report-desk: answers", answers().then(fire))));
   return { keep, follow: () => answers(true), mine, seen, isSupport, setKey, all, parts, act, onChange: f => changed.push(f), STATES };
 }

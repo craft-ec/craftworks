@@ -34,6 +34,10 @@ type Pending = Vec<(String, String, u64, u64)>;
 fn pending<H: Host>(h: &H, m: &[u8; 32]) -> Pending {
     h.get_secret(&[PENDING, &m[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
+/// Every ask kept pending here, of every account.
+pub fn asks_pending<H: Host>(h: &H) -> Pending {
+    identity::upkeep_members(h).iter().flat_map(|m| pending(h, m)).collect()
+}
 fn set_pending<H: Host>(h: &mut H, m: &[u8; 32], p: &Pending) {
     h.set_secret(&[PENDING, &m[..]].concat(), &bincode::serialize(p).expect("a list encodes"));
 }
@@ -263,6 +267,22 @@ fn post_done<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], item: [u8; 32],
     identity::upkeep_trace(h, &[format!("work list [{}]: item {} done here", &identity::hex(space)[..12], &identity::hex(item)[..8])]);
     Some(io)
 }
+/// WHETHER AN ASK's `target` ("<asker>|<bound>|<its device>…") IS THIS NODE's OWN: this account's, and this device's —
+/// or naming none (never taken here: the asker cannot answer itself; live k68 on d068372, B's node took its own ask
+/// and began its space's round for it).
+fn asked_here(target: &str, me: &str, mine: Option<&str>) -> bool {
+    #[cfg(test)]
+    if OWN_ACCOUNT_SKIPPED.with(|f| f.get()) {
+        return target.split('|').next() == Some(me);
+    }
+    let mut t = target.split('|');
+    t.next() == Some(me) && t.nth(1).filter(|w| !w.is_empty()).is_none_or(|w| mine.is_none_or(|x| x == w))
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (d4406eef's rule): an ask of this account's OTHER device never taken.
+    pub(crate) static OWN_ACCOUNT_SKIPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 /// THE SPACE's WORK LIST AS READ (`work::taken`): each open HISTORY ASK taken as an inbox's is (`take_ask`); an ask a
 /// done names — another member answered it with all this one holds (`Listed::covered`) — dropped; each open ADMIT whose asker the list kept here names, closed.
 /// What goes out (dones).
@@ -278,8 +298,7 @@ pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate
     let mut trace = Vec::new();
     let mut io = Vec::new();
     let roster = crate::upkeep::roster_kept(h, m, space);
-    // (THIS ACCOUNT's OWN asks: never taken here — the asker cannot answer itself; live k68 on d068372, B's node took its
-    // own ask and began its space's round for it.)
+    let mine = identity::upkeep_space_writer(h, m).map(|w| identity::hex(&w));
     let me = identity::upkeep_account(h, m).map(|(did, _)| craftworks_account::did(&did));
     // (THE ANSWERS TO THIS ACCOUNT on it, each opened once: kept as its inbox's are.)
     for (id, to, sealed) in &l.answers {
@@ -304,9 +323,11 @@ pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate
     let short = l.closed.iter().filter(|(id, i)| i.kind == "history-ask" && !l.covered(id, bound(i), &held));
     for (id, item) in l.open.iter().chain(short) {
         let not_taken = |why: &str| format!("work list [{}]: item {} ({}) not taken — {why}", &sp[..12], &identity::hex(id)[..8], item.kind);
-        if item.kind == "history-ask" && me.as_deref().is_some_and(|me| item.target.split('|').next() == Some(me)) {
+        // (THIS NODE's OWN ASK, by the device it names: its account's OTHER devices answer it as any member's node does — a
+        // new device's space whose other members are out or away has no one else.)
+        if item.kind == "history-ask" && me.as_deref().is_some_and(|me| asked_here(&item.target, me, mine.as_deref())) {
             if say {
-                trace.push(not_taken("this account's own ask"));
+                trace.push(not_taken("this device's own ask"));
             }
             continue;
         }
@@ -1012,7 +1033,7 @@ pub fn ask<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], below: u64, roste
     if h.get_secret(&heard).is_some_and(|b| !b.is_empty()) {
         h.set_secret(&heard, &[]);
     }
-    vec![list_ask(h, m, &me, space, below, 0)]
+    vec![first_ask(h, m, &me, space, below)]
 }
 
 /// A SPACE's EPOCH A PAGE's READ FOUND NO KEY FOR (`identity::KEY_MISSING`, noted by `Request::TableKeyAt` — G2c 3c:
@@ -1090,6 +1111,40 @@ fn list_ask<H: Host>(h: &mut H, m: &[u8; 32], me: &str, space: &[u8; 32], below:
     let w = identity::upkeep_space_writer(h, m);
     let item = if again == 0 { ask_item(me, below, w.as_ref()) } else { ask_again_item(me, below, w.as_ref(), again) };
     crate::work::post(&crate::work::list_address(space), &crate::work::Entry::Item(item), crate::work::Seal::Open(space))
+}
+/// Asks just made, `(member, space, when: ms)`, until answered or asked once more (`soon`).
+const SOON: &[u8] = b"identity_history/soon";
+const SOON_MS: u64 = 6_000;
+type Soon = Vec<([u8; 32], [u8; 32], u64)>;
+fn soon_list<H: Host>(h: &H) -> Soon {
+    h.get_secret(SOON).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn first_ask<H: Host>(h: &mut H, m: &[u8; 32], me: &str, space: &[u8; 32], below: u64) -> Io {
+    let mut l = soon_list(h);
+    l.retain(|(a, s, _)| (a, s) != (m, space));
+    l.push((*m, *space, crate::door::now_ms()));
+    h.set_secret(SOON, &bincode::serialize(&l).expect("a list encodes"));
+    list_ask(h, m, me, space, below, 0)
+}
+/// ASKED ONCE MORE SECONDS LATER, in a request of this node's page (12-26): a member's node whose page closed a moment
+/// before the ask learns it by its silence (`first::tells`), in the run AFTER the one that asked it — this is that run,
+/// not its next wake-up. The item is the one `reasks` posts second: no more items than before.
+pub fn soon<H: Host>(h: &mut H) -> Vec<Io> {
+    let was = soon_list(h);
+    if was.is_empty() {
+        return Vec::new();
+    }
+    let now = crate::door::now_ms();
+    let (due, left): (Soon, Soon) = was.iter().copied().filter(|(m, s, _)| asking_now(h, m, s)).partition(|(.., at)| now.saturating_sub(*at) >= SOON_MS);
+    if left != was {
+        h.set_secret(SOON, &if left.is_empty() { Vec::new() } else { bincode::serialize(&left).expect("a list encodes") });
+    }
+    let mut io = Vec::new();
+    for (m, space, _) in due {
+        let (Some((below, ..)), Some((did, _))) = (asking(h, &m, &space), identity::upkeep_account(h, &m)) else { continue };
+        io.push(list_ask(h, &m, &craftworks_account::did(&did), &space, below, 1));
+    }
+    io
 }
 /// This node's unanswered asks whose re-ask is due, asked again (each once at each of `REASK_AT`; past the last, given
 /// up — a later gap or entry asks anew).

@@ -14,6 +14,9 @@ export async function start(ctx) {
   // 72 were refused, the page did not load. Waiting here, nothing is refused.
   const LANE_LIMIT = 4;
   const lanes = new Map(); // delegate key → { n, q }
+  // (What this build tells unasked — the reads it waits on, `FIRST_ID` — may come in the message of an answer, and a
+  // message a question took reaches no listener: heard here, `toldFirst`.)
+  let toldFirst = () => {};
   const laneAsk = (key, ...args) => {
     const l = lanes.get(key) ?? (lanes.set(key, { n: 0, q: [] }), lanes.get(key));
     return new Promise((res, rej) => {
@@ -21,6 +24,7 @@ export async function start(ctx) {
         l.n += 1;
         Promise.resolve()
           .then(() => ask(...args))
+          .then(said => (key === "this" && toldFirst(said), said))
           .then(res, rej)
           .finally(() => {
             l.n -= 1;
@@ -445,18 +449,36 @@ export async function start(ctx) {
           getting.delete(id);
           node.letGo(id);
         })));
+        ctx.background("identity: reads for the node", stillHere());
       }
       return getting.get(id);
     }));
   const getNow = ids => void (ids?.length && ctx.background("identity: reads for the node", getFor(ids)));
   let askedAt = -Infinity;
+  // (HEARD WHILE IT GETS: a page silent for seconds is asked whether it is there, `first.rs`.)
+  let beating = null;
+  const stillHere = () =>
+    (beating ??= (async () => {
+      while (getting.size) {
+        await node.within(Promise.all(getting.values()), 700, null);
+        if (getting.size) await readsHere();
+      }
+    })().finally(() => (beating = null)));
   const firstReads = async (said = []) => {
     askedAt = performance.now();
     getNow((await call(() => core.frames_first_reads(JSON.stringify(said)), "what the node waits for"))?.firstReads);
   };
   // Before what makes the delegate read much (a mandate, a decision): it knows a page gets for it.
-  const readsHere = async () => void (performance.now() - askedAt > 30000 && (await ctx.optional("identity: reads for the node", firstReads(), () => null)));
-  node.listen(s => s.kind === "identity" && s.delegate === thisKey && getNow(s.answers.find(a => a.id === FIRST_ID)?.answer?.firstReads));
+  const readsHere = async () => void (performance.now() - askedAt > 600 && (await ctx.optional("identity: reads for the node", firstReads(), () => null)));
+  // (Told unasked, the page answers at once, hidden or idle: the delegate asks a silent one so whether it is still there,
+  // `first.rs` `tells`, and reads from the network itself, every request waiting behind it, when no answer comes.)
+  toldFirst = said => {
+    const wanted = said.answers?.find(a => a.id === FIRST_ID)?.answer?.firstReads;
+    if (!wanted) return;
+    getNow(wanted);
+    ctx.background("identity: reads for the node", readsHere());
+  };
+  node.listen(s => s.kind === "identity" && s.delegate === thisKey && toldFirst(s));
   // THE NODE DECIDES, IN THIS REQUEST (`Decide`): its round run on what the node reads itself (the space's keys may
   // move in it: `changing`, as any call that moves them).
   // (A space the node is NOT HANDED — its mandate does not name it yet, a space made a moment ago: said by the identity

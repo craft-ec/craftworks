@@ -1,7 +1,7 @@
 // HOME: public and private in one page.
 // - PUBLIC (nobody logged in): a welcome, and Log in / Register, which open auth's dialog.
-// - PRIVATE (logged in): the DESKTOP: the site's apps as icons, the ones this account pinned first. Pins are the
-//   account's (the `edge` capability's pins, shown with the one `pin-button`), so they are the same on every node of the account.
+// - PRIVATE (logged in): the DESKTOP: the site's apps as icons; the ones this account pinned are in the dock. Pins are the
+//   account's (the `edge` capability's pins, made by dragging: `pin-drag`), so they are the same on every node of the account.
 // - A PERSON's HOME (`#/u/<did>`: someone else's personal space, from the spaces panel): their name, what you can do
 //   with them (the one `person` menu), and their apps that show someone's space (the manifest's `person` view).
 // It asks auth quietly (`check`, never a dialog) which view to show, and switches when someone logs in or out.
@@ -69,7 +69,7 @@ export async function mount(ctx, el) {
       }</style>
       <div class="desk"></div><section class="space-pins" hidden></section>`;
     // THE DESK (`app-icons`: the same layout as a space's Home): the PERSONAL space's apps (those with a personal view;
-    // a shared space's are on its own Home), each with its pill (what is new: `activity`) and its pin (`app:<route>`).
+    // a shared space's are on its own Home), each with its pill (what is new: `activity`) and pinned as `app:<route>`.
     let activity = null;
     const icons = await ctx.require("app-icons");
     // Only the apps INSTALLED (`installed`: the App Store's; every app until it is removed).

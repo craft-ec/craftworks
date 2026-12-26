@@ -209,10 +209,18 @@ async function loginBoth(st, label, tag, retireMs = 300000) {
     const notHere = moves.filter(e => e.event === "not-here").length;
     const lines = moves.filter(e => e.event !== "not-here").map(e => `build ${String(e.key).slice(0, 10)} ${e.event} ${e.from}>${e.to} ${JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => !["m", "key", "from", "to", "event", "at", "v"].includes(k))))}`);
     const moved = await u.ev(() => new Promise(r => { const o = []; app.on(e => /member moved/i.test(`${e.step}`) && o.push(`${e.step}: ${String(e.what ?? "").slice(0, 220)}`)); setTimeout(() => r(o.slice(-4)), 50); })).catch(e => ["ERR " + e.message]);
-    return [...moved, ...lines, `(${notHere} build(s) not on this node)`, moves.some(e => e.event === "retired") ? "RETIRED: yes" : "RETIRED: NONE"];
+    return [...moved, ...lines, `(${notHere} build(s) not on this node)`, moves.some(e => e.event === "retired") || retiredIn(u, since) ? "RETIRED: yes" : "RETIRED: NONE"];
+  };
+  // (Its page's own trace says it too: a login ends in a reload since f4c37c6b, and the journal may lose the line kept over
+  // it — 12-25, v472 to the next: both accounts' logins retired the old build, their journals held nothing.)
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const retiredIn = (u, since) => {
+    const from = new Date(since).toISOString().slice(11, 23);
+    const lines = readdirSync(TRACE).filter(f => f.startsWith(`${u.port}-`)).flatMap(f => readFileSync(`${TRACE}/${f}`, "utf8").split("\n"));
+    return lines.find(l => l.slice(0, 12) >= from && l.includes("→ RETIRED (retired)"))?.slice(0, 160) ?? null;
   };
   for (const [n, u] of [["A", KA], ["B", KB]]) {
-    const got = !retireMs ? "(the same identity build: nothing to retire)" : await until(`${n}'s login retired the old build`, async () => (await u.ev(async since => (await (await app.require("lifecycle")).journal()).filter(e => e.m === "build" && e.event === "retired" && e.at >= since).map(e => String(e.key).slice(0, 10)), loginAt[n]).catch(() => [])).join(",") || null, retireMs, 5000).catch(e => e.message);
+    const got = !retireMs ? "(the same identity build: nothing to retire)" : await until(`${n}'s login retired the old build`, async () => (await u.ev(async since => (await (await app.require("lifecycle")).journal()).filter(e => e.m === "build" && e.event === "retired" && e.at >= since).map(e => String(e.key).slice(0, 10)), loginAt[n]).catch(() => [])).join(",") || retiredIn(u, loginAt[n]), retireMs, 5000).catch(e => e.message);
     say(`${tag}b ${n} recovery: ${JSON.stringify(got).slice(0, 200)}\n     ` + (await logOf(u, loginAt[n])).join("\n     "));
   }
 }

@@ -254,7 +254,7 @@ async fn main() -> Result<()> {
     for back in 0..3 {
         let m = month(now(), back);
         for p in node.chain(REPORTS, &m).await? {
-            match open_report(&seed, &p).filter(is_report) {
+            match open_letter(&seed, &p).filter(is_report) {
                 Some(r) => reports.push(r),
                 None => other += 1,
             }
@@ -420,6 +420,17 @@ mod tests {
         let sig = hex(&SigningKey::from_bytes(&other).sign(format!("{SIGNED}{m}").as_bytes()).to_bytes());
         let forged = craftworks_identity::seal_to(&public_of(&seed), json!({ "m": m, "sig": sig }).to_string().as_bytes(), [3; 32]);
         assert_eq!(event_of(&seed, &forged), None);
+    }
+
+    /// A report stored once opens with support's key and with its own; one sealed as before opens still.
+    #[test]
+    fn a_letter_opens_for_support() {
+        let (seed, own, r) = ([7u8; 32], [5u8; 32], json!({ "k": "report", "id": "1" }));
+        let body = craftworks_identity::seal_to(&public_of(&own), r.to_string().as_bytes(), [4; 32]);
+        let letter = [craftworks_identity::seal_to(&public_of(&seed), &own, [3; 32]), body.clone()].concat();
+        assert_eq!(open_letter(&seed, &letter), Some(r.clone()));
+        assert_eq!(open_letter(&[9; 32], &letter), None);
+        assert_eq!(open_letter(&seed, &craftworks_identity::seal_to(&public_of(&seed), r.to_string().as_bytes(), [3; 32])), Some(r));
     }
 
     #[test]

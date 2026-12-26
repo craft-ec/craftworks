@@ -1936,6 +1936,30 @@ fn g2c3c_the_node_alone_asks_again_while_unanswered() {
     assert_eq!(run(true), (1, 0), "control (`NO_REASK`): never asked again");
 }
 
+/// An ask unanswered for `SOON_MS` is asked once more in a page's request, not a wake-up later, and once only; the
+/// wake-ups' own re-asks post no other item for it.
+#[test]
+fn an_ask_unanswered_for_seconds_is_asked_once_more_by_the_pages_request() {
+    let d = person(0x82);
+    let mut w = history_world(&d);
+    crate::door::set_now_ms(1_000_000);
+    identity::upkeep_set_key_missing(&mut w.h, &w.member, &[(SPACE, 7)]);
+    let first = crate::history_round::woke(&mut w.h, NOW);
+    assert!(crate::history_round::soon(&mut w.h).is_empty(), "just asked");
+    crate::door::set_now_ms(1_006_000);
+    let again = crate::history_round::soon(&mut w.h);
+    assert_eq!(again.len(), 1);
+    assert!(!first.contains(&again[0]), "another item: the list changes, its followers run");
+    assert!(crate::history_round::soon(&mut w.h).is_empty(), "once");
+    let mut later = Vec::new();
+    for _ in 0..crate::history_round::REASK_AT[1] {
+        let wk = identity::upkeep_wakeups(&w.h) + 1;
+        w.h.set_secret(identity::UPKEEP_WAKEUPS, &wk.to_le_bytes());
+        later.extend(crate::history_round::woke(&mut w.h, NOW + 1));
+    }
+    assert!(later.contains(&again[0]), "the second re-ask's item");
+}
+
 /// AN ASKER's CARD HELD FROM A COPY WITHOUT ITS INBOX ROW (live k90-kick-closed run 4, 12-13, fz): A's node read C's
 /// card from its copy ("door: … from its copies [… 895a0416]", w25–w31) — C's member on it, no inbox key — and left
 /// C's history ask pending "its inbox key not read here" from w27 to w31 while the card on the network named it (C's

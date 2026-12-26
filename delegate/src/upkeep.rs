@@ -442,6 +442,8 @@ fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, mut rest: V
         let (mut reading, io) = members_read(h, &member, &c.codes(), space, epochs, &dids, tables);
         // (THIS ACCOUNT's DROPPED DEVICES read for where they stood — `keys_round::retire_dropped`, G2c 4a.)
         reading.retire_of = Some(me.clone());
+        // (…and a PUT-OUT member's, whose record is short — `keys_round::stands`.)
+        reading.stands = keys_round::stands_due(h, &member, &space);
         let r = Round { member, me, space, rest, reading, step: Step::Acts, moved_ms: identity::upkeep_now_ms(h), moved: identity::upkeep_wakeups(h), by_list: false, files_unread: Vec::new(), listing: Vec::new(), inputs: Vec::new(), then: Vec::new() };
         keep(h, Some(&r));
         return io;

@@ -236,10 +236,12 @@ pub(crate) fn again_after(misses: u32) -> u64 {
 }
 
 /// Whether a read of content-addressed `id` would be answered NOT THERE here now (its last answer so, its backoff not
-/// due): asked now, it never reaches the network.
+/// due): asked now, it never reaches the network. Never of a contract the node HOLDS BY NOW (`Host::node_holds`): its page
+/// made it since. (12-25: a new account's node asked for its card a moment before its page PUT it; the page's `Decide`s
+/// were answered "the account's card is not there" from this record, 62 s, to the next wake-up.)
 pub fn not_there_yet<H: Host>(h: &H, id: &[u8; 32]) -> bool {
     let w = identity::upkeep_wakeups(h);
-    entry(h, id).is_some_and(|e| matches!(e.s, S::Gone { at } if w < at + again_after(e.misses)))
+    entry(h, id).is_some_and(|e| matches!(e.s, S::Gone { at } if w < at + again_after(e.misses))) && h.node_holds(id).flatten().is_none()
 }
 
 /// What listed `id` MOVED: its not-there backoff ended — read at its next ask.
@@ -310,13 +312,27 @@ pub fn pump<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, [u
 const SPACED: &[u8] = b"door/spaced";
 /// The run's clock (ms; 0 — none known: the tests' scheduler, where a later run is past the gap), set by the delegate
 /// at each run (`lib.rs`, `freenet_stdlib::time`).
+#[cfg(not(test))]
 static NOW_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(not(test))]
 pub fn set_now_ms(ms: u64) {
     NOW_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
 }
 /// The run's clock (ms; 0: none known).
+#[cfg(not(test))]
 pub fn now_ms() -> u64 {
     NOW_MS.load(std::sync::atomic::Ordering::Relaxed)
+}
+// (Tests run side by side: a clock each.)
+#[cfg(test)]
+thread_local!(static NOW_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+#[cfg(test)]
+pub fn set_now_ms(ms: u64) {
+    NOW_MS.set(ms);
+}
+#[cfg(test)]
+pub fn now_ms() -> u64 {
+    NOW_MS.get()
 }
 
 thread_local! {
@@ -339,7 +355,7 @@ fn spaced<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     if NO_SPACING.with(|f| f.get()) {
         return out;
     }
-    let now = NOW_MS.load(std::sync::atomic::Ordering::Relaxed);
+    let now = now_ms();
     let run = RUN.with(|r| {
         r.set(r.get() + 1);
         r.get()
@@ -499,7 +515,7 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     let room = crate::duty::room(h);
     if queued.is_empty() && out.iter().map(ops_of).sum::<usize>() + INSTANCE_OPS.with(|s| s.get()) <= MAX_OPS_PER_RUN && out.iter().map(crate::duty::cap_of).sum::<usize>() <= room {
         // (The common run: within the limit, nothing waiting — as it is; its UPDATEs stamped.)
-        let now = NOW_MS.load(std::sync::atomic::Ordering::Relaxed);
+        let now = now_ms();
         let run = RUN.with(|r| r.get());
         for x in &out {
             if let Io::Update { id, .. } = x {
@@ -510,7 +526,7 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
         crate::duty::took(h, out.iter().map(crate::duty::cap_of).sum());
         return out;
     }
-    let now = NOW_MS.load(std::sync::atomic::Ordering::Relaxed);
+    let now = now_ms();
     let run = RUN.with(|r| r.get());
     let n_queued = queued.len();
     let (mut sent, mut high, mut lows) = (Vec::new(), Vec::new(), Vec::new());
@@ -917,7 +933,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
             Some(S::Asked(_)) if asked.contains(&id) || waits_unlisted() => continue,
             // NOT THERE (content-addressed), not due again yet: answered here.
             // (…and a contract that can change, not there: the same backoff, subscribed or not — `got`.)
-            Some(S::Gone { at }) if (!subscribe || e.is_some_and(|e| e.changes())) && w < at + again_after(e.map_or(1, |e| e.misses)) => {
+            Some(S::Gone { .. }) if (!subscribe || e.is_some_and(|e| e.changes())) && not_there_yet(h, &id) => {
                 here.push(Reply::Got { id, state: None });
                 continue;
             }

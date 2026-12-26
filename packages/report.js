@@ -10,16 +10,18 @@
 //                                                 // words; why: its failure; log: { from, to, find } — the times (ms; to
 //                                                 // null: still running) and a word of the trace lines it is about
 //   report.sent()   report.onSent(fn)            // what this page sent since it started, newest first: [{ id, at, text, what,
-//                                                // s: "sending" | "new" | "unsent", kept }] — kept: the account holds it now
+//                                                // s: "sending" | "new" | "unsent", kept }] — kept: the account finds it by itself
 //
-// ON THE NETWORK, each part SEALED to support's key (`support-config`), so only its holder reads it:
+// ON THE NETWORK, each part SEALED to support's key (`support-config`), so only its holder reads it — and the report
+// itself its reporter too, the same one item (`letterOf`):
 //   `reports <YYYY-MM>` (a chained bag)  the report: { k: "report", id, g, at, v, r, from, app, text, what, why, parts, back }
 //   `report <id>` (its own bag)          its PARTS: { p: "details" | "picture", i, n, data } — and support's answers, sealed
-//                                        to `back`, a key made for this report alone (its secret in the reporter's account)
+//                                        to `back`, a key made for this report alone (`letterOf`)
 // `g`: what the same problem met by others shares (the failure's words without names and numbers); none: the report's own.
 // THE REPORT GOES FIRST, its parts after: a report without its picture says more than a picture that never came.
 export const refOfMonth = (month, k = 0) => (k ? `reports ${month} #${k}` : `reports ${month}`);
 export const refOfReport = id => `report ${id}`;
+export const monthOf = at => new Date(at).toISOString().slice(0, 7);
 const TEXT_MAX = 3000;
 const DETAILS_MAX = 21000;
 const PART = 11000; // bytes of a part before base64: sealed, it is within a bag's item (16 KiB)
@@ -27,6 +29,15 @@ const PICTURE_MAX = 11 * PART;
 
 // THE SAME PROBLEM, whoever met it: its words without what is this person's (quoted titles, ids, numbers).
 export const alike = t => String(t ?? "").replace(/[“"][^”"]*[”"]/g, "…").replace(/\b(?=\w*\d)\w{6,}\b/g, "…").replace(/\d+/g, "#").replace(/\s+/g, " ").trim().toLowerCase();
+
+// ONE REPORT, STORED ONCE, OPENED BY TWO (owner 12-25: "we should just use one copy with reference"). Its SECRET `x` (32
+// bytes) gives a one-time key and the report's own key; the item is LOCK ‖ BODY: the body sealed to the report's key, the
+// lock that key's secret sealed to support with the one-time key. Whoever holds `x` finds the item by its first bytes
+// (`head`) and opens it; to everyone else it is noise that names nobody.
+// WHERE `x` COMES FROM: one of SLOTS a month the account works out from a key only it is given (`secretIn`), so it finds
+// its reports with nothing saved; a page that was not given that key yet (its login stuck) draws one, and saves it later.
+export const LOCK = 32 + 24 + 32 + 16;
+export const SLOTS = 128;
 
 const secs = ms => (ms == null ? "?" : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 const words = e => (typeof e.what === "string" ? e.what : e.what ? JSON.stringify(e.what) : "");
@@ -157,6 +168,39 @@ export async function start(ctx) {
   const REFUSED = { tries: 4, wait: () => 2500 };
   const policy = { bug: REFUSED, refused: REFUSED, transient: { tries: 2, wait: () => 2500 } };
   let last = null; // the report as made, while it has not gone: sent again as the same one, never as a second
+  const digest = async t => new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(t)));
+  const letterOf = async x => {
+    const once = await digest(`craftworks report once ${x}`);
+    const seed = await digest(`craftworks report key ${x}`);
+    return { x, once, seed, head: hex(Core.box_public(once)) };
+  };
+  const secretIn = async (key, month, n) => hex(await digest(`craftworks report ${key} ${month} ${n}`));
+  const write = (l, support, r) => {
+    const [lock, body] = [Core.seal_to(support, l.seed, l.once), Core.seal_to(Core.box_public(l.seed), enc.encode(JSON.stringify(r)), random(32))];
+    const item = new Uint8Array(lock.length + body.length);
+    item.set(lock);
+    item.set(body, lock.length);
+    return item;
+  };
+  const open1 = (seed, p) => {
+    try {
+      return JSON.parse(new TextDecoder().decode(Core.open_with(seed, p)));
+    } catch {
+      return null;
+    }
+  };
+  // …by its reporter (`letterOf`), and by support (its seed; a report from before 12-26 is sealed to it whole).
+  const readOwn = (l, p) => (hex(p.subarray(0, 32)) === l.head ? open1(l.seed, p.subarray(LOCK)) : null);
+  const readAs = (support, p) => {
+    const old = open1(support, p);
+    if (old) return old;
+    try {
+      return open1(Core.open_with(support, p.subarray(0, LOCK)), p.subarray(LOCK));
+    } catch {
+      return null;
+    }
+  };
+
   // SENT FROM THIS PAGE, held here: shown (`reports`) whether or not the account answers (12-25, the first real report: a
   // login build stuck on the network, and the page of one's reports waited for it).
   const here = [];
@@ -178,8 +222,15 @@ export async function start(ctx) {
     // key an answer is sealed to: made for whoever may turn out to be logged in.
     const me = await within(ctx.optional("report: the account", ctx.require("space").then(s => s.account.strict()), () => undefined), WAIT.hint, undefined);
     const says = JSON.stringify([from, what, why, text, details, picture?.length]);
-    if (last?.says !== says) last = { says, from, what, details, id: hex(random(8)), seed: me === null ? null : random(32), at: Date.now(), item: null };
-    const { id, seed, at } = last;
+    if (last?.says !== says) {
+      const at = Date.now();
+      // (A key held already is taken without asking: the login build may be busy.)
+      const key = me && (await within(ctx.optional("report: a key held", ctx.require("access").then(a => a.held("reads")), () => null), WAIT.hint, null));
+      const x = key ? await secretIn(key, monthOf(at), random(1)[0] % SLOTS) : hex(random(32));
+      last = { says, from, what, details, id: hex(random(8)), letter: await letterOf(x), found: !!key, at, item: null };
+    }
+    const { id, letter, found, at } = last;
+    const seed = me === null ? null : letter.seed;
     const same = alike(why ? `${what ?? ""} | ${why}` : "");
     const g = same ? hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(same)))).slice(0, 8) : id.slice(0, 8);
     const parts = [];
@@ -188,15 +239,15 @@ export async function start(ctx) {
       for (let i = 0; i < n; i++) parts.push({ p, i, n, data: b64(u8.subarray(i * PART, (i + 1) * PART)) });
     }
     const cut = (t, n) => (t ? String(t).slice(0, n) : null);
-    const item = (last.item ??= seal({ k: "report", id, g, at, v: String(ctx.siteV ?? "").slice(0, 12), r: String(me?.id ?? "").replace(/^did:craftec:/, "").slice(0, 8) || null, from, app: ctx.route, text: cut(text, TEXT_MAX), what: cut(what, 300), why: cut(why, 500), parts: parts.length, back: seed ? hex(Core.box_public(seed)) : null }));
+    const item = (last.item ??= write(letter, to, { k: "report", id, g, at, v: String(ctx.siteV ?? "").slice(0, 12), r: String(me?.id ?? "").replace(/^did:craftec:/, "").slice(0, 8) || null, from, app: ctx.route, text: cut(text, TEXT_MAX), what: cut(what, 300), why: cut(why, 500), parts: parts.length, back: seed ? hex(Core.box_public(seed)) : null }));
     const mine = { id, at, text: cut(text, TEXT_MAX), what: cut(what, 300) };
-    const shows = { ...mine, s: "sending", kept: false };
+    const shows = { ...mine, s: "sending", kept: me === null ? null : found };
     mark(shows);
-    await fault.attempt("report", "sending a report", n => (n && again(), bags.chained((m, k) => bags.refAddress(refOfMonth(m, k)), new Date(at).toISOString().slice(0, 7), item, "sending a report", { sure: false })), { policy }).catch(e => (mark(shows, { s: "unsent" }), Promise.reject(e)));
+    await fault.attempt("report", "sending a report", n => (n && again(), bags.chained((m, k) => bags.refAddress(refOfMonth(m, k)), monthOf(at), item, "sending a report", { sure: false })), { policy }).catch(e => (mark(shows, { s: "unsent" }), Promise.reject(e)));
     last = null;
     mark(shows, { s: "new" });
-    // KEPT in the reporter's account, with the key its answers open with (`report-desk` shows them).
-    const kept = seed && ctx.background("report: kept", fault.attempt("report", "keeping a report", async () => (await ctx.require("report-desk")).keep({ ...mine, seed: hex(seed) }), { policy: keeping }).then(ok => ok && mark(shows, { kept: true })));
+    // KEPT in the reporter's account: where it is and what opens it, never its words (`report-desk` shows them).
+    const kept = seed && ctx.background("report: kept", fault.attempt("report", "keeping a report", async () => (await ctx.require("report-desk")).keep({ ...mine, x: letter.x }), { policy: keeping }).then(ok => ok && mark(shows, { kept: true })));
     const rest = (async () => {
       const address = await bags.refAddress(refOfReport(id));
       if (seed && !parts.length) await bags.drop(address, new Uint8Array(0), "making a report's bag"); // (where its answers go)
@@ -208,7 +259,7 @@ export async function start(ctx) {
       if (seed) ctx.background("report: followed", Promise.all([ctx.require("report-desk"), kept]).then(([d]) => d.follow()));
       return true;
     })();
-    return { id, mine: !!seed, known: !!me, parts: ctx.optional("report: its parts", rest, () => false) };
+    return { id, mine: !!seed, known: !!me && found, parts: ctx.optional("report: its parts", rest, () => false) };
   }
 
   // THE FORM. What was typed stays until it is sent (closed by mistake, it is there when opened again).
@@ -307,5 +358,5 @@ export async function start(ctx) {
     d.showModal();
     say.focus();
   }
-  return { open, sent: () => here.map(r => ({ ...r })), onSent: f => sentFns.push(f), refOfMonth, refOfReport };
+  return { open, sent: () => here.map(r => ({ ...r })), onSent: f => sentFns.push(f), letterOf, secretIn, readOwn, readAs, SLOTS, monthOf, refOfMonth, refOfReport };
 }

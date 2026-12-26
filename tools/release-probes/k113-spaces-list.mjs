@@ -72,13 +72,18 @@ t = Date.now();
 l = await listed([one, two]);
 check("the next space goes to the second bag", l[1]?.has.includes(two) && !l[0].has.includes(two), { l, after: `${Math.round((Date.now() - t) / 1000)} s` });
 check("nothing of the first is put out", l[0]?.n === before[0].n && l[0].has.includes(one), l);
+// (One page, asked until it shows them, as its list is drawn: it says "still arriving" first — a page asked once and
+// closed never saw them.)
+let last = null;
+const v = await open(17693, "#/discover/board/spaces");
+t = Date.now();
 const seen = await until("a visitor finds both", async () => {
-  const v = await open(17693, "#/discover/board/spaces");
   const r = await v.ev(async () => ({ list: (await (await app.require("index")).spaces()).map(d => d.id), shown: (await (await app.require("items")).publicSpaces()).map(d => d.id) })).catch(e => ({ ERR: e.message }));
-  await v.ctx.close();
-  return [one, two].every(id => r.list?.includes(id) && r.shown?.includes(id)) && r;
-}, 300000, { every: 10000 }).catch(e => ({ ERR: e.message }));
-check("a visitor on another node finds both, with none of the made-up ones shown", seen.shown?.length >= 2 && seen.shown.length < 50, { list: seen.list?.length, shown: seen.shown?.length, ERR: seen.ERR });
+  last = { list: r.list?.length, listed: [one, two].map(id => !!r.list?.includes(id)), shown: [one, two].map(id => !!r.shown?.includes(id)), ERR: r.ERR };
+  return last.listed.every(Boolean) && last.shown.every(Boolean) && r;
+}, 300000, { every: 1000 }).catch(e => ({ ERR: e.message }));
+last.after = `${Math.round((Date.now() - t) / 1000)} s`;
+check("a visitor on another node finds both, with none of the made-up ones shown", seen.shown?.length >= 2 && seen.shown.length < 50, { list: seen.list?.length, shown: seen.shown?.length, ERR: seen.ERR, last });
 say("the node on it:", JSON.stringify(nodeTraceRaw(17691).filter(x => /Discover|let go/.test(x)).slice(-10)).slice(0, 2000));
 say("RESULT", fails.length ? "FAIL " + fails.join("; ") : "PASS");
 await b.close();

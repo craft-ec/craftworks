@@ -54,6 +54,8 @@ enum Purpose {
     /// `retire` before): its catalog, and EVERY feed it lists read for where it stands (`retired_heads`) — each counted
     /// for no row (`Feed { cap: Some(0) }`): a dropped device is no writer until its departed record caps it.
     Retired,
+    /// A feed of a PUT-OUT member's device read only for WHERE IT STANDS (`stands`): its state's seq — no block, no row.
+    Stand,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -223,6 +225,10 @@ pub struct Reading {
     dropped: Vec<[u8; 32]>,
     #[serde(default)]
     retiring: Vec<[u8; 32]>,
+    /// PUT-OUT DEVICES WHOSE RECORD IS SHORT (`keys_round::stands`): every feed their catalogs list read for where it
+    /// stands (`Purpose::Stand`), for the whole record (`stand_of`).
+    #[serde(default)]
+    pub stands: Vec<[u8; 32]>,
 }
 
 /// The hash a listing is remembered by (`Reading::absent`): its state's (none: empty).
@@ -367,6 +373,7 @@ impl Reading {
             retire_of: None,
             dropped: Vec::new(),
             retiring: Vec::new(),
+            stands: Vec::new(),
             jobs: Vec::new(),
             waiting: Vec::new(),
             bag: Some(bag),
@@ -770,6 +777,10 @@ impl Reading {
 
     /// A job's tail read on as far as it goes: its rows, or the blocks to GET next.
     fn advance(&mut self, c: &Codes, i: usize) -> Vec<Io> {
+        if self.jobs[i].purpose == Purpose::Stand {
+            self.jobs[i].rows = Some(Some(BTreeMap::new()));
+            return self.finished(c, i);
+        }
         let mut o = self.open(c, &self.jobs[i]);
         for _ in 0..4 {
             match o.opened() {
@@ -856,6 +867,12 @@ impl Reading {
                     let label = if place == data::Place::Blinded && !self.found_by_name(&t) { identity::blind_name(&self.table_key(&t), &t) } else { t.clone() };
                     io.extend(self.ask(c, j.owner, &t, label, Purpose::Feed { cap }, Some(listing_hash(j.state.as_deref()))));
                 }
+                // (A PUT-OUT DEVICE WHOSE RECORD IS SHORT: every other feed it lists, for where it stands.)
+                if self.stands.contains(&j.owner) {
+                    for (t, label) in self.listed_feeds(&listed) {
+                        io.extend(self.ask(c, j.owner, &t, label, Purpose::Stand, None));
+                    }
+                }
                 if capped.is_none() {
                     io.extend(self.retire_due(c));
                 }
@@ -867,20 +884,12 @@ impl Reading {
                 let listed = data_rows(&j.owner, rows);
                 let by = Some(listing_hash(j.state.as_deref()));
                 let mut io = Vec::new();
-                for (k, v) in &listed {
-                    let Ok(t) = String::from_utf8(k.clone()) else { continue };
-                    if t == "~here" || !t.starts_with(&table_name(&self.space, "")) {
-                        continue;
-                    }
-                    let place = data::catalog_place(v);
-                    if place == data::Place::None {
-                        continue;
-                    }
-                    let label = if place == data::Place::Blinded && !self.found_by_name(&t) { identity::blind_name(&self.table_key(&t), &t) } else { t.clone() };
+                for (t, label) in self.listed_feeds(&listed) {
                     io.extend(self.ask(c, j.owner, &t, label, Purpose::Feed { cap: Some(0) }, by));
                 }
                 io
             }
+            Purpose::Stand => Vec::new(),
             Purpose::Feed { .. } => {
                 // `departed` read from EVERY writer's feed of it (each remover writes theirs), then its writers read.
                 let name = table_name(&self.space, "departed");
@@ -891,6 +900,42 @@ impl Reading {
                 Vec::new()
             }
         }
+    }
+    /// EVERY FEED OF THIS SPACE a catalog's rows list as made: `(table, its tail's label)`.
+    fn listed_feeds(&self, listed: &BTreeMap<Vec<u8>, Vec<u8>>) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for (k, v) in listed {
+            let Ok(t) = String::from_utf8(k.clone()) else { continue };
+            if t == "~here" || !t.starts_with(&table_name(&self.space, "")) {
+                continue;
+            }
+            let place = data::catalog_place(v);
+            if place == data::Place::None {
+                continue;
+            }
+            let label = if place == data::Place::Blinded && !self.found_by_name(&t) { identity::blind_name(&self.table_key(&t), &t) } else { t.clone() };
+            out.push((t, label));
+        }
+        out
+    }
+    /// WHERE EVERY FEED OF A PUT-OUT DEVICE STANDS (`stands`): `(table → its state's seq, how many it lists were not
+    /// there)` — a row's sequence is its step's, so none it holds is above it. Its catalog's own among them: what says
+    /// the record is WHOLE (`keys_round::record_short`). `None`: its catalog did not read.
+    pub fn stand_of(&self, c: &Codes, device: &[u8; 32]) -> Option<(BTreeMap<String, u64>, usize)> {
+        let cat = table_name(&self.space, "tables");
+        if !self.jobs.iter().any(|j| j.owner == *device && j.table == cat && matches!(&j.rows, Some(Some(_)))) {
+            return None;
+        }
+        let (mut heads, mut gone) = (BTreeMap::new(), 0);
+        for j in self.jobs.iter().filter(|j| j.owner == *device) {
+            match self.open(c, j).seq() {
+                0 => gone += 1,
+                n => {
+                    heads.insert(j.table.clone(), n);
+                }
+            }
+        }
+        Some((heads, gone))
     }
     /// `departed` read from every writer's feed of it (none asked: no writer lists one), every current writer's catalog
     /// read: the departed writers may be asked.
@@ -995,7 +1040,7 @@ impl Reading {
             return self.follow;
         }
         let j = &self.jobs[i];
-        let past = matches!(j.purpose, Purpose::Catalog { capped: Some(_) } | Purpose::Feed { cap: Some(_) } | Purpose::Retired) || j.table.ends_with("-keys-history");
+        let past = matches!(j.purpose, Purpose::Catalog { capped: Some(_) } | Purpose::Feed { cap: Some(_) } | Purpose::Retired | Purpose::Stand) || j.table.ends_with("-keys-history");
         self.follow && !past
     }
 

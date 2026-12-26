@@ -367,6 +367,20 @@ impl Gov {
             None => passes(who, role),
         }
     }
+    /// `passes_did` AS THEY STOOD WHEN PUT OUT, for one who is OUT now (`out_act`) — what they wrote while in stays
+    /// (12-25, FOUNDATION "A DEPARTURE's RECORD IS WHOLE": which rows are from then, their departed record says): by the
+    /// last base role they held, and the composed roles held just before that act. Anyone else: false.
+    pub fn passes_did_stood(&self, who: &str, did: &str) -> bool {
+        let Some((_, out)) = self.out_act(did) else { return false };
+        let role = self.role_history.iter().rev().find_map(|(_, d, r)| if d == did { r.as_deref() } else { None }).unwrap_or("member");
+        if let Some(id) = list_of(who) {
+            return self.lists.get(id).is_some_and(|(by, people)| by == did || people.contains(did));
+        }
+        match role_of(who) {
+            Some(id) => rank(Some(role)) >= 2 || self.held_at(did, out - 0.5).contains(id),
+            None => passes(who, Some(role)),
+        }
+    }
     pub fn passes_did(&self, who: &str, did: &str, role: Option<&str>) -> bool {
         if let Some(id) = list_of(who) {
             return role.is_some() && self.lists.get(id).is_some_and(|(by, people)| by == did || people.contains(did));

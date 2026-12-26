@@ -1173,6 +1173,9 @@ pub fn bytes32(what: &str, h: &str) -> Result<[u8; 32], String> {
 // THE RULES (crate `craftworks-rules`: the identity delegate runs them too) — re-exported, one implementation.
 pub use craftworks_rules::{allowance, editions, keeper, tokens, wallet, witness};
 
+/// (Here, not in `reputation`: that is in the login build, whose bytes change with what it is made from.)
+pub mod tally;
+
 #[cfg(all(target_arch = "wasm32", feature = "page"))]
 mod js {
     use super::*;
@@ -2517,15 +2520,19 @@ mod js {
         }
 
         /// The key an open tail is under (its writer's), and the sequence its next write will have.
-        /// DID THIS TAIL's LAST STEP LAND (`tail::Writer::landed`), by the contract's summary the node gave with its
-        /// UPDATE answer (hex): `false` — it did not (another writer's step took it first and the contract ignored this
-        /// one: 11-26, k95, 28 steps answered "updated" and lost); `true` — it did; `null` — not known (no summary).
-        pub fn tail_landed(&mut self, id: &[u8], summary_hex: &str) -> Result<JsValue, JsValue> {
-            let summary = unhex(summary_hex).unwrap_or_default();
-            Ok(match self.0.tail(&b32(id)?).map_err(err)?.writer.landed(&summary) {
-                Some(b) => JsValue::from_bool(b),
-                None => JsValue::NULL,
-            })
+        /// DID A STEP OF THIS TAIL LAND (`tail::landed`, the one rule): the step as it was SIGNED (`seq`, `hash`: what
+        /// `tail_prepare` gave), never what this page holds by now — another writer's step pushed before the answer
+        /// takes its place here, and was then found "landed" for it (12-25: from the code and its test, not met live). Against the contract's summary the node gave with its UPDATE answer (hex), or with none given,
+        /// against what this page HOLDS of the tail. `false` — it did not (another writer's step took it first and the
+        /// contract ignored this one: 11-26, k95, 28 steps answered "updated" and lost); `true` — it did; `null` — not
+        /// known (no summary, or a later step's).
+        pub fn tail_landed(&mut self, id: &[u8], seq: f64, hash: &[u8], summary_hex: Option<String>) -> Result<JsValue, JsValue> {
+            let mine = [&(seq as u64).to_le_bytes()[..], hash].concat();
+            let against = match summary_hex {
+                Some(s) => unhex(&s).unwrap_or_default(),
+                None => self.0.tail(&b32(id)?).map_err(err)?.writer.summary(),
+            };
+            Ok(tail::landed(&mine, &against).map_or(JsValue::NULL, JsValue::from_bool))
         }
 
         pub fn tail_next(&mut self, id: &[u8]) -> Result<f64, JsValue> {
@@ -3583,6 +3590,32 @@ mod js {
         /// beacon height `at`.
         pub fn vouch_message(from: &[u8], to: &[u8], at: f64, on: bool) -> Result<js_sys::Uint8Array, JsValue> {
             Ok(js_sys::Uint8Array::from(&craftworks_reputation::item::Item::message(&b32(from)?, &b32(to)?, at as u64, on)[..]))
+        }
+        /// AN ITEM's name in its tally (`core::tally`), hex.
+        pub fn tally_about(item: &str) -> String {
+            hex(&crate::tally::about(item))
+        }
+        /// A viewer's MARK on `item`, hex (`secret`: 32 bytes only their account's devices hold).
+        pub fn tally_viewer(secret: &[u8], item: &str) -> Result<String, JsValue> {
+            Ok(hex(&crate::tally::viewer(&b32(secret)?, item)))
+        }
+        /// A TALLY ENTRY: the viewer `secret` marks viewed `item` first on `day` (since 1970), for `secs` in all.
+        pub fn tally_entry(item: &str, secret: &[u8], day: u16, secs: f64) -> Result<js_sys::Uint8Array, JsValue> {
+            use crate::tally as T;
+            let e = T::Entry { about: T::about(item), viewer: T::viewer(&b32(secret)?, item), day, spent: T::spent(secs as u32) };
+            Ok(js_sys::Uint8Array::from(&e.encode()[..]))
+        }
+        /// THE TALLY of a list's items (what is not an entry left out): `[{ about, viewer, s, day }]`, one per item and
+        /// mark — the largest time it says, at least (seconds), and its first day.
+        pub fn tally_read(items: js_sys::Array) -> Result<JsValue, JsValue> {
+            use crate::tally as T;
+            let mut out: std::collections::BTreeMap<([u8; 16], [u8; 16]), (u8, u16)> = std::collections::BTreeMap::new();
+            for e in items.iter().filter_map(|i| T::Entry::decode(&js_sys::Uint8Array::new(&i).to_vec())) {
+                let o = out.entry((e.about, e.viewer)).or_insert((0, e.day));
+                *o = (o.0.max(e.spent), o.1.min(e.day));
+            }
+            let list: Vec<_> = out.iter().map(|((about, viewer), (spent, day))| json!({ "about": hex(about), "viewer": hex(viewer), "s": T::secs(*spent), "day": day })).collect();
+            js_sys::JSON::parse(&serde_json::Value::from(list).to_string())
         }
         /// The SIGNED VOUCH item (`reputation::item`): this node's credential and key seq picked from the account's
         /// credentials (the key log read: `{ want }` otherwise), the device's signature `sig` of `vouch_message`.
@@ -5069,6 +5102,10 @@ mod js {
         /// …AS IT WAS at `at` (`Gov::passes_did_at`: the base and composed roles held then).
         pub fn passes_did_at(&self, who: &str, did: &str, at: f64) -> bool {
             self.0.passes_did_at(who, did, at)
+        }
+        /// …AS THEY STOOD when put out, for one who is out now (`Gov::passes_did_stood`).
+        pub fn passes_did_stood(&self, who: &str, did: &str) -> bool {
+            self.0.passes_did_stood(who, did)
         }
         /// The composed roles (JSON `[{ id, name, perms }]`), and who holds which (JSON `{ did: [id] }`).
         pub fn roles_defined(&self) -> String {

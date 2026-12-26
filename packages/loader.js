@@ -179,6 +179,12 @@ export async function run(boot) {
   // (how many, slow, refused, unanswered), how fast the node answered and what it REFUSED. A save refused or left
   // unanswered sends a visit by itself, with the page still open and shown.
   const STUCK_MS = 20000;
+  // THE LINE OVER A PAGE ("This page is still loading", `stuckLine`) is for a page that STANDS STILL: shown, still
+  // working, and nothing new on it for LINE_QUIET_MS — or not done LINE_MAX_MS after it was shown. (12-25, owner, v473:
+  // "the bubble … appear before anything load. Nothing wrong with it": its clock ran from the page's start, so after a
+  // start of over 20 s — the node connecting, the login read — the line came the moment the page was shown.)
+  const LINE_QUIET_MS = 30000;
+  const LINE_MAX_MS = 90000;
   const VISIT_EVERY_MS = 5 * 60000;
   const t00 = performance.now();
   // (The loader's one hex: it runs before the page's packages, whose `node` holds the shared one.)
@@ -285,6 +291,24 @@ export async function run(boot) {
     let lined = false; // the "still loading" line shown (once: put away, it stays away)
     document.getElementById("cw-stuck")?.remove();
     const born = performance.now();
+    // How long the page has been SHOWN and working, and how long with nothing new on it. Summed check by check, each at
+    // most 3 s: a computer asleep or a page in the background, where checks come rarely, is not a page standing still.
+    let last = born;
+    let shown = 0;
+    let quiet = 0;
+    let was = null;
+    const still = on => {
+      const now = performance.now();
+      const step = Math.min(now - last, 3000);
+      last = now;
+      if (first) return false; // (the first screen says how it goes until the page is shown)
+      // (Without numbers: a line that counts its seconds is nothing new.)
+      const is = `${on.length} ${slots.body.querySelectorAll("img, video, canvas").length} ${slots.body.textContent.replace(/\d+/g, "")}`;
+      shown += step;
+      quiet = is === was ? quiet + step : 0;
+      was = is;
+      return quiet >= LINE_QUIET_MS || shown >= LINE_MAX_MS;
+    };
     pageAt = Date.now();
     const check = async () => {
       if (ctx.route !== route && rec.settled === null) return; // left before it settled: its record says so (settled null)
@@ -312,7 +336,7 @@ export async function run(boot) {
         if (visit.n === 0) sendVisit();
       }
       if (reportedStuck && first) first.stuck();
-      else if (reportedStuck && !lined && ctx.route === route) (lined = true), stuckLine(route);
+      if (!lined && still(now) && ctx.route === route) (lined = true), stuckLine(route);
       next();
     };
     setTimeout(check, 300);

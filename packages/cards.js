@@ -4,7 +4,7 @@
 //
 //   const cards = await ctx.require("cards");
 //   cards.card(item, { href, actions, by, corner, below, open, lead, body })   // its card, by its kind (else its
-//         // domain) — `actions`: its tools; `corner`: one element in its corner (a pin); `below`: under it (labels);
+//         // domain) — `actions`: its tools; `corner`: one element in its corner; `below`: under it (labels);
 //         // `by`: false hides who made it; `open`: what a click does where it is not a link (`href` null: a note edited
 //         // in place); `lead`: beside it, first (a post's votes); `body`: its content whole (its own page), instead of
 //         // the list's preview; `tile`: a post as a tile on a wall (its picture first); `where`: false leaves out the
