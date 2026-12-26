@@ -24,6 +24,7 @@
 //   await catalog.names("artist", "audio", { part })      // { names: [[name]], parts, part }: one part's (none: the first)
 //   await catalog.read("artist", ["Nina Simone"], { kinds, n, from })   // { items, missing, next }: the newest n entries' items, checked; `missing`: entries whose
 //                                                         // item is not there (`arriving`: yet — `check` asks again); `next`: the next `from`
+//   await catalog.known()                               // whom this reader knows (`ref`s begin with one): opened first
 //   catalog.due()                                         // this person's items changed: written soon
 const V = 1;
 const TABLE = "catalogued";
@@ -77,10 +78,18 @@ export async function start(ctx) {
   // one. What was read is handed to this node, to read again with no page open (`keep`'s way).
   const DAY = 86400000;
   const CHECKED = "~checked";
+  const kept_ = new Map();
+  const lost = { decided: async () => ({ s: "absent" }), rows: () => [...kept_].map(([key, value]) => ({ key, value })), putRows: async xs => xs.forEach(([k, v]) => kept_.set(k, v)) };
   async function write() {
     const self = await space.me();
     if (!self) return 0;
-    const table = await storage.table(TABLE);
+    // (The table's blocks gone from the network: what was written is looked for in the lists themselves, once while this
+    // page is open. 12-26, a full node: it threw, and nothing of that person's was listed or put back again.)
+    const table = await storage.table(TABLE).catch(e => {
+      if (!/too little of its group/.test(e?.message)) throw e;
+      ctx.log("catalog", { what: "what was listed cannot be read any more: looked for again" });
+      return lost;
+    });
     const st = await table.decided();
     if (st?.s !== "present" && st?.s !== "absent") return 0;
     // (Its rows: an item's `ref` → { <a list, short>: the bag it is in }.)
@@ -258,8 +267,10 @@ export async function start(ctx) {
   // cannot be told apart unopened: 12-25, a thousand made-up entries, the newest of an artist's, and its page showed none
   // of the real ones. What those one knows made is opened first, whatever else is there.)
   let knows = null;
+  let told = null; // (someone followed just now is known: the next page asks again)
   const known = () =>
     (knows ??= ctx.optional("catalog: who is known here", (async () => {
+      told ??= (await (await ctx.require("edge")).people()).onChange(() => void (knows = null)) ?? true;
       const [me, followed, mine] = await Promise.all([space.me(), (await ctx.require("items")).following(), space.mine()]);
       return new Set([me, ...followed, ...mine.map(s => `space:${s.id}`)].filter(Boolean));
     })(), () => new Set()));
@@ -321,5 +332,5 @@ export async function start(ctx) {
     const album = by === "album" && M.norm(names[0]) === "various artists" ? M.norm(names.at(-1)) : null;
     return ctx.stated(its.filter(it => M.placesOf(it).some(p => p.by === by && (p.key === key || (album !== null && M.norm(p.names.at(-1)) === album)))), its.state);
   }
-  return { due, run, names: ctx.total("catalog.names", () => ({ names: [], parts: [], part: null }), names), read: ctx.total("catalog.read", () => ({ items: [], missing: [], arriving: true, next: null }), read), check: ctx.total("catalog.check", () => [], check) };
+  return { due, run, known: async () => [...(await known())], names: ctx.total("catalog.names", () => ({ names: [], parts: [], part: null }), names), read: ctx.total("catalog.read", () => ({ items: [], missing: [], arriving: true, next: null }), read), check: ctx.total("catalog.check", () => [], check) };
 }

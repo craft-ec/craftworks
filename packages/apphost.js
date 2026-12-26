@@ -414,7 +414,7 @@ export async function start(ctx) {
       // video is and that its page has it back; what is half played.)
       "hush", "inSight", "lent", "takeBack", "recent", "showQueue",
       // (12-25: the public catalogs, `catalog`: the names of one, and which of these items are under a name.)
-      "names", "check"]);
+      "names", "check", "known"]);
     // THE WRITES (the person's gesture): every call an app's frame makes that is not a READ is named here — the build's
     // frame rules (`tools/app-check.mjs`) fail a call on neither list, so a read is never refused for want of a name
     // (10-30: \`share.groups\`, \`editions.section\` were). The gate itself: anything not a READ.

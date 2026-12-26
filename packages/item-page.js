@@ -179,8 +179,23 @@ export async function start(ctx) {
       const m = (await ctx.require("media-look")).full(it, { outside, list });
       const k = kinds.of(it.kind);
       // WHO MADE IT, WHAT IT IS OF (`media-catalog`): each a way to everything else of theirs, in this place.
-      const mediaPlaces = back && ["audio", "video"].includes(kinds.domain(it.kind)) ? (await ctx.require("media-catalog")).placesOf(it) : [];
+      const M = back && ["audio", "video", "book"].includes(kinds.domain(it.kind)) ? await ctx.require("media-catalog") : null;
+      const all = M?.placesOf(it) ?? [];
+      const mediaPlaces = all.filter(p => !M.titled(p.by));
       const linked = new Set(mediaPlaces.map(p => p.field));
+      // THE OTHER UPLOADS OF THIS FILM OR BOOK, where there are any: its title's page.
+      const title = all.find(p => M.titled(p.by));
+      const others = h("div", { className: "fields", hidden: true });
+      if (title && discover)
+        ctx.background("item-page: its other versions", (async () => {
+          const catalog = await ctx.require("catalog");
+          const d = M.details(it);
+          const m = M.madeBy(title.by, [...d.directors, ...d.authors][0]);
+          const [got, theirs] = await Promise.all([catalog.read(title.by, title.names, { kinds: [it.kind], n: 60 }), m && catalog.read(m.by, m.names, { kinds: [it.kind], n: 60 })]);
+          const its = new Map([it, ...got.items, ...M.named(theirs?.items ?? [], title.by, title.names[0])].map(i => [i.ref, i]));
+          const t = M.of([...its.values()]).titleOf(it);
+          if (t && t.versions.length > 1) others.append(h("a", { href: `${back}/${t.path}`, textContent: `All ${t.versions.length} versions` })), (others.hidden = false);
+        })());
       const fields = [
         ...[...linked].map(f => h("span", {}, `${kinds.fieldLabel(f)}: `, ...mediaPlaces.filter(p => p.field === f).flatMap((p, i) => [i ? ", " : null, h("a", { href: `${back}/${p.path}`, textContent: p.name })]))),
         ...(k?.fields ?? []).filter(x => it.meta?.[x] && !linked.has(x)).map(x => h("span", { textContent: `${kinds.fieldLabel(x)}: ${it.meta[x]}` })),
@@ -191,6 +206,7 @@ export async function start(ctx) {
           h("h1", { textContent: it.title }),
           h("div", { className: "line" }, h("span", { className: "who" }, directory.faceEl(it.by, 36), h("span", {}, cards.author(it.by, items.appOf(it.kind)), h("span", { className: "s", textContent: `${cards.ago(it.at)}${k ? ` · ${k.label}` : ""}${cards.counted(it)}${it.private ? " · only you" : ""}` }))), bar),
           fields.length ? h("div", { className: "fields" }, ...fields) : null,
+          others,
           cards.marks(it),
           m.said ?? null,
           parts.about && it.body ? h("div", { className: "about" }, written(it, m.file)) : null,

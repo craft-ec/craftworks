@@ -93,11 +93,14 @@ export async function mount(ctx, el) {
 
   // A video's or a track's CARD: its kind's look (`cards`), opened here (in Discover: from outside).
   const cards = await ctx.require("cards");
+  const M = C.shelf ? await ctx.require("media-catalog") : null;
   // A tile: the item, linked to its page — the action row (votes, comments, share, …) is on the page, not here
   // (owner 10-06: feeds show items; their page acts on one).
   const card = v => {
     if (C.audio) return song(v);
-    const c = (C.picture ? cards.picture : cards.card)(v, { href: `${base()}/p/${v.ref}`, actions: [] });
+    // (A book several uploaded: its title's page, with every version.)
+    const c = (C.picture ? cards.picture : cards.card)(v, { href: `${base()}/${v.title_ ? v.title_.path : `p/${v.ref}`}`, actions: [], by: !v.title_ });
+    if (v.title_) (c.querySelector(".in") ?? c).append(h("span", { className: "s", textContent: `${v.title_.n} versions` }));
     // (A picture's shape is known once it is here: its line is filled by it.)
     const img = C.picture && c.querySelector("img");
     if (img) img.onload = () => c.style.setProperty("--r", (img.naturalWidth / Math.max(1, img.naturalHeight)).toFixed(3));
@@ -125,7 +128,7 @@ export async function mount(ctx, el) {
         const ks = bar.kind() ? [bar.kind()] : VIDEO;
         return w.saved ? at.read() : bar.reorder(await (w.via ? at.read({ kinds: ks, sort: bar.sort(), ...bar.options() }) : w.discover && LISTS ? items.feed({ open: true }, { kinds: ks, sort: bar.sort(), ...bar.options() }) : items.list(w, bar.sort(), ks, bar.options())));
       },
-      draw: shown => ((around = shown.map(v => v.ref)), h("div", {}, h("div", { className: C.picture ? "wall" : C.audio ? "cw-rows" : C.shelf ? "shelf" : "grid" }, ...cardsOf(shown, card)), w.saved ? null : bar.older("Older", shown.length))),
+      draw: shown => ((around = shown.map(v => v.ref)), h("div", {}, h("div", { className: C.picture ? "wall" : C.audio ? "cw-rows" : C.shelf ? "shelf" : "grid" }, ...cardsOf(C.shelf ? M.titles(shown).map(x => (x.title ? { ...x.item, title: x.title.name, title_: { path: x.title.path, n: x.versions.length } } : x.item)) : shown, card)), w.saved ? null : bar.older("Older", shown.length))),
       looks: { empty: () => h("div", {}, theme.state(none()), w.saved ? null : bar.older("Older", 0)), loading: () => theme.loading(`Reading the ${C.ones}…`) },
     });
     return host;
