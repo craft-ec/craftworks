@@ -65,6 +65,7 @@ A node is up when `http://127.0.0.1:<ws>/v1/contract/web/$SITE/` answers 200 aft
 
 - **OLD** (the live build, v466) = commit `230c9c6`, a worktree of its own, built.
 - **MLS_OLD** (v446) = commit `4019e5b` (d135a31 is its ancestor), the same way.
+- **k124-words-old-lists** needs its OLD from before v447 too: v441 = `956fae8b`, the same way.
 - Built = `./build.sh && cargo build -p craftworks-publish`, in a worktree with its own `target/`.
 - `contracts/identity-history` is written by publish itself; fresh nodes start their own.
 

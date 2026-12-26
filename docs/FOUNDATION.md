@@ -1343,6 +1343,11 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
      generation reads at once (fx 10-26: without it, a device joined through MLS held epoch 0 only, and the account's
      directory, resealed with the generation, did not read). THE IDENTITY OPENS AND HOLDS THEM (`AccountEscrowsOpen`:
      the rows as read and the words' encryption seed handed over — G2c 3d; the page opened each and held it itself).
+     THEN THE EPOCHS FROM BEFORE THE TREE (`keys` `preTree`, 12-26): an account none of whose devices ran K8.5 has no
+     generation at all — its lists are sealed with MLS epochs, its first the channel's `e/` escrow, each next one's in
+     the epoch before's commit. Opened with the words and kept for reading, as an earlier build's at a handover, before
+     this device lists itself (6a had dropped this walk from the login, 10-27 to 12-26: live, such an account's directory
+     read sealed, so the device was never listed, no space showed and nothing it saved stayed; k124).
    - THE NODE's UPKEEP follows the account's tree as a space's (`keys_round::reconcile` with the devices list): a device
      added or removed while no page is open. Its member is THIS device's: the device seed the delegate KEEPS (`identity_device/`,
      set once — the signer seed of the account's MLS state if it has one, else a fresh seed the page stirs in:

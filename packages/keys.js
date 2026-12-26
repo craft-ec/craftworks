@@ -8,8 +8,8 @@
 // - Whenever the page opens: the devices list is read (`ready`); a device removed forgets everything.
 // - A removal elsewhere rotated the data key: adopted by the node (`adoptData` asks it); one begun here: finished.
 // THE PRE-TREE HISTORY (an account's MLS epochs, K8.6 6c — no MLS code here): the epoch secrets the identity keeps,
-// and the words walk over the channel's escrow chain (`e/<epoch>`, each commit's escrowed next secret) when the words
-// change. A device from before the tree carries the credential its saved MLS state names into the devices list once.
+// and the words walk over the channel's escrow chain (`e/<epoch>`, each commit's escrowed next secret) at a words login
+// (`preTree`) and when the words change. A device from before the tree carries the credential its saved MLS state names into the devices list once.
 // Only the account's home site runs it (the delegate keeps the member for the home site only).
 //
 //   const keys = await ctx.require("keys");
@@ -115,6 +115,16 @@ export async function start(ctx) {
       const n = escrows.length ? await auth.identity.accountEscrowsOpen(glue.CraftworksCore.account_words_enc(entropy), escrows) : 0;
       if (n) (ctx.log("account keys", { what: `${n} generation(s) of the account's tree recovered from their escrows (opened by the identity)` }), dispatchEvent(new CustomEvent("craftworks:keys")));
     }
+    // …AND THE EPOCHS FROM BEFORE THE TREE (12-26, live: an account last used on v441 logged in with its words and listed
+    // no space — its own tables are sealed with MLS epochs, `e/` in the channel, and 9be36177 had left them unopened).
+    if (!fresh) {
+      const old = await ctx.optional("keys: the epochs before the tree", preTree(entropy, channel), () => null);
+      if (old?.epochs.length) {
+        // (Not kept: the login goes on as before — said, never a login that stops here.)
+        const n = await ctx.optional("keys: the epochs before the tree kept", auth.identity.accountEpochsKeep(old.epochs), () => null);
+        ctx.log("account keys", { what: `${old.epochs.length} epoch(s) from before the account's tree opened with the words, ${n ?? "none kept: its identity did not answer"}${n == null ? "" : " new here"}; the walk ended: ${old.stop}` });
+      }
+    }
     // THIS DEVICE's CREDENTIAL, signed with the words.
     if (!fresh) life.transition("account", ME, "join", { channel: chState });
     await keyLog(did);
@@ -133,6 +143,35 @@ export async function start(ctx) {
     if (!fresh) dispatchEvent(new CustomEvent("craftworks:keys"));
     // Every account has a CARD from the start (its inbox, its devices).
     setTimeout(() => ctx.require("directory").then(d => d.publish()).catch(e => ctx.failed("account keys", e, `the card: ${e.message}`)));
+  }
+
+  // THE EPOCHS FROM BEFORE THE ACCOUNT's TREE, with the words: from the channel's START, each epoch's secret from its
+  // escrow, then its log's commit, which carries the next one's. An account made on the tree has none: nothing is read.
+  // `{ epochs: [[epoch, secretHex]…], stop }`, as far as the logs were read — one that broke off is said, never thrown away.
+  async function preTree(entropy, channel) {
+    const openEscrow = hex => glue.CraftworksCore.account_escrow_open(entropy, bytes(hex));
+    const epochs = [];
+    let e = Math.max(0, Number(channel.rows().find(x => x.key === "start")?.value ?? 0) || 0);
+    const first = channel.rows().find(x => x.key === escrowKey(e))?.value;
+    if (!first) return { epochs, stop: "none in the channel" };
+    try {
+      for (let secret = openEscrow(first); ; e += 1) {
+        epochs.push([e, hexOf(secret)]);
+        const log = await storage.log(CHANNEL, glue.epoch_log_public(secret), { follow: false });
+        // (Every epoch's maker made its log: one with no row is not read yet — asked again before it ends the walk.)
+        await ctx.optional("keys: an epoch's log", attempt("account keys", "reading an epoch's log", async n => {
+          if (n) await ctx.background("keys: log.reread", log.reread?.());
+          if (!log.rows().length) throw new Fault("not-yet", "an epoch's log still empty", { d: { epoch: e } });
+        }, { policy: { "not-yet": { tries: 3, wait: () => 5000, report: "never" } } }), () => null);
+        const entry = await commitFrom(e, secret);
+        if (!entry) return { epochs, stop: log.rows().length ? `epoch ${e} is the newest` : `epoch ${e}'s log not read` };
+        const { next } = parse(entry);
+        if (!next) return { epochs, stop: `epoch ${e}'s commit carries no next secret` };
+        secret = openEscrow(next);
+      }
+    } catch (x) {
+      return { epochs, stop: `epoch ${e}: ${x?.message ?? x}` };
+    }
   }
 
   // NEW WORDS: every escrow sealed again for them (the old words open nothing after the change), and from now on escrows
