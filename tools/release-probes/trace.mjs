@@ -24,16 +24,18 @@ export async function traced(page, label, dir) {
   page.on("pageerror", e => put(`pageerror: ${e.stack ?? e.message}`));
   page.on("framenavigated", f => put(`navigated: ${f === page.mainFrame() ? "main" : "frame"} ${f.url().slice(0, 160)}`));
   await page.exposeBinding("__probeTrace", (_src, line) => put(line));
-  // (Each frame with an app hooked once; every 2 s, any new frame — a reload's — is hooked too.)
-  const hook = setInterval(() => {
-    for (const f of page.frames())
-      f.evaluate(() => {
-        if (window.__traced || !globalThis.app?.on || !window.__probeTrace) return;
-        window.__traced = true;
-        const where = location.href.slice(0, 24);
-        app.on(e => window.__probeTrace(`[${where}] ${e.t ?? ""} ${e.step}: ${typeof e.what === "string" ? e.what : JSON.stringify(e.what ?? e)}`));
-      }).catch(() => {});
-  }, 2000);
+  // Each frame with an app hooked once: by the frame itself as soon as its app is there (12-26, k91 on 1.0.0: looked for
+  // every 2 s, a login's page that reloaded after 1.3 s left no line, and what it did read as not done), and every 2 s any
+  // frame that was open before this.
+  const hookIn = () => {
+    if (window.__traced || !globalThis.app?.on || !window.__probeTrace) return !!window.__traced;
+    window.__traced = true;
+    const where = location.href.slice(0, 24);
+    app.on(e => window.__probeTrace(`[${where}] ${e.t ?? ""} ${e.step}: ${typeof e.what === "string" ? e.what : JSON.stringify(e.what ?? e)}`));
+    return true;
+  };
+  await page.addInitScript(`{ const hookIn = ${hookIn}; const t = setInterval(() => hookIn() && clearInterval(t), 50); }`);
+  const hook = setInterval(() => page.frames().forEach(f => f.evaluate(hookIn).catch(() => {})), 2000);
   page.on("close", () => clearInterval(hook));
 }
 
