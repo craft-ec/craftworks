@@ -109,7 +109,7 @@ await publish(FIRST ?? NEW, [17691]);
 if (MEMBER) {
   await wait(20000); await B.p.close();
   const b2 = await open(17694);
-  const r = await loginForm(b2, `${fresh}4`, () => B.did, { say });
+  const r = await loginForm(b2, `${fresh}4`, (_, listed) => (listed.includes(B.did) ? B.did : ""), { say });   // (a build from before 10-30 names no account)
   check("B on the new build", r.did === B.did, r);
   B = await open(17694);
   await puts(B, sid, "by-b-new");
