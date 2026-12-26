@@ -1214,17 +1214,20 @@ fn inbox_slot<H: Host>(h: &H, subs: &mut Vec<[u8; 32]>, id: &[u8; 32]) -> bool {
     }
     true
 }
-/// ONE OF THE APP's TWO SITES TAKES A SUBSCRIPTION WHATEVER THE OTHERS HOLD (`kept`), within freenet's `SUBS_LIMIT`: let go
-/// by every node, the app opens nowhere. No copy of it is held here; its place is given back when refused (`subscribed`).
-pub fn site_slot<H: Host>(h: &mut H, id: &[u8; 32]) -> bool {
+/// WHAT THIS NODE KEEPS BY FOLLOWING IT (`kept`): freenet never lets go what a delegate follows. ONE OF THE APP's TWO SITES
+/// (`site`) takes a place whatever the others hold, within freenet's `SUBS_LIMIT`: let go by every node, the app opens
+/// nowhere. A catalog takes one a LOW read could have. No copy of either is held here; a place is given back when the
+/// subscription is refused (`subscribed`).
+pub fn keep_slot<H: Host>(h: &mut H, id: &[u8; 32], site: bool) -> bool {
     let mut subs: Vec<[u8; 32]> = list(h, SUBS);
     if subs.contains(id) {
         return true;
     }
-    if subs.len() >= SUBS_LIMIT {
+    if site && subs.len() < SUBS_LIMIT {
+        subs.push(*id);
+    } else if site || !sub_room(&mut subs, id, Worth::Low as u8, &mut || reserved(h)) {
         return false;
     }
-    subs.push(*id);
     put_list(h, SUBS, &subs);
     true
 }

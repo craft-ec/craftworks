@@ -1395,12 +1395,23 @@ export async function start(ctx) {
   // DECIDED (R5, the one rule — `space.mine`'s too): no state kept (a table read whole), or the node answered present
   // or absent. Anything else (unknown, unreadable) is never the answer "not in it".
   const decided = st => !st || st.s === "present" || st.s === "absent";
-  const decidedCatalog = cat => decided(cat?.state);
+  // THE DIRECTORY IS COMPLETE ONLY AS IT WAS FOUNDED (12-26, every node full: the directory's head let go, its page answered
+  // "not there"; it made a new one, and everything the lost one listed was "never made" — the account opened empty): one
+  // without its founding row (`CATALOG`, `at`: put with the account) says what it lists, never what the account has none of.
+  const founded = cat => {
+    if (cat !== directoryTail) return true;
+    try {
+      return !!JSON.parse(cat.rows().find(r => r.key === CATALOG)?.value ?? "{}")?.at;
+    } catch {
+      return false;
+    }
+  };
+  const decidedCatalog = cat => decided(cat?.state) && founded(cat);
   const placeOf = (cat, n) => {
-    if (!decidedCatalog(cat)) return "unknown";
+    if (!decided(cat?.state)) return "unknown";
     const r = (plain(cat) ? cat.rows() : own(cat)).find(x => x.key === n && x.value);
     // (`data::catalog_place`, the node's too.)
-    return r ? Core.catalog_place(r.value) : "unlisted";
+    return r ? Core.catalog_place(r.value) : founded(cat) ? "unlisted" : "unknown";
   };
   // NOTE a table's place in a catalog this account writes, the one writer of it: "blinded", "none" or "listed".
   const notePlace = (cat, n, p) => {
@@ -1478,7 +1489,8 @@ export async function start(ctx) {
       } catch (e) {
         ctx.log("read", { what: `the directory's next step not asked: ${e?.message ?? e}` });
       }
-    return listed.filter(k => k !== me && (!members || members.includes(k)));
+    // (A directory not whole — `founded`: the group's word, whoever it lists.)
+    return (members && !founded(d) ? members : listed).filter(k => k !== me && (!members || members.includes(k)));
   }
 
   // A CHANNEL: one shared tail, listed in the directory before it is made.

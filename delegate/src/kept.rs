@@ -6,15 +6,18 @@
 //! never asked of the network here: an open page gets it (`first`); with none it waits for a page's own pass (`keep.js`:
 //! tables and files) or a day's reading that finds a page open.
 //!
-//! IN ORDER (12-26): the app's two SITES, the tables' HEADS (one contract each, with one state: gone, the table is gone — a
+//! IN ORDER (12-26): the app's two SITES, the account's CATALOGS (what lists its tables), the tables' HEADS (one contract each, with one state: gone, the table is gone — a
 //! board and a channel, four full nodes), their blocks, the files and the rest, the app's packages last (every node that
 //! uses the app holds those). A head is handed by its page (the list `heads`, and each table's first id), and NOTED HERE as
-//! the account signs it for a page (`signed`): a page closed a moment after its first write handed nothing yet. The sites are FOLLOWED too, two places of the 256: freenet
-//! never lets go what a delegate follows. Four full nodes moved from 0.2.160 to 1.0.0 with no page open had let go of the
+//! the account signs it for a page (`signed`): a page closed a moment after its first write handed nothing yet. The sites and the catalogs are FOLLOWED too (`door::keep_slot`):
+//! freenet never lets go what a delegate follows. Four full nodes moved from 0.2.160 to 1.0.0 with no page open had let go of the
 //! loader's site in 25 min, and the app opened on none of them.
 //! AFTER A NODE's START, BEGUN AGAIN (`started`): what 0.2.160 counted as read is not carried over a move to 0.2.175 or
 //! later, which lets go from its 8th minute. The sites and the tables are then read as fast as the cap allows, `SPARE` left
-//! to the rounds: each last answer asks for the next ones (`next`).
+//! to the rounds: each last answer asks for the next ones (`next`). Each head is read `HEAD_READS` times: what freenet lets
+//! go first is by its reads AND how far it lies from the node (`estimators.rs`: a likely holder elsewhere, 0.15 to 0.85), so
+//! ONE read of a far one still goes before many never read (an account's directory, read once after the start, was gone 25
+//! min later on every node; four reads outweigh the distance).
 //!
 //! Its answers drive no round: nothing kept, nothing written (`mine`).
 
@@ -27,7 +30,7 @@ const A_WAKEUP: usize = 4;
 const DAY_MS: u64 = 86_400_000;
 /// The app's list, and its SITES: the first ids of it (`loader.js`, `ctx.sitePieces`).
 const APP: &str = "app";
-const SITES: u32 = 2;
+const SITES: usize = 2;
 /// A table's list (`keep.js`: `t/<id>`), its head first; and the list of every head.
 const TABLE: &str = "t/";
 /// The heads this account signed for its pages, oldest first, at most `SIGNED_MAX`.
@@ -35,8 +38,11 @@ const SIGNED: &[u8] = b"identity_upkeep/kept-signed";
 const SIGNED_MAX: usize = 512;
 /// What the reading after a node's start leaves of the cap to the rounds (`duty::room`).
 const SPARE: usize = 3 * crate::duty::CAP;
+/// How often each head is read after a node's start, and the catalogs followed at most.
+const HEAD_READS: usize = 4;
+const FOLLOWED: usize = 32;
 /// The pass: when it began, how many ids it is past (every list one after the other, `parts`), the ones asked last, and
-/// whether the node's start began it (its sites and tables read at once).
+/// whether the node's start began it (`quick`) and its sites and tables are not all asked (`behind`).
 const PASS: &[u8] = b"identity_upkeep/kept-pass";
 #[derive(Default, Serialize, Deserialize)]
 struct Pass {
@@ -44,6 +50,7 @@ struct Pass {
     at: u32,
     out: Vec<[u8; 32]>,
     quick: bool,
+    behind: bool,
 }
 fn pass<H: Host>(h: &H) -> Option<Pass> {
     h.get_secret(PASS).and_then(|b| bincode::deserialize(&b).ok())
@@ -75,71 +82,88 @@ struct What {
     lists: identity::KeptLists,
     signed: Vec<[u8; 32]>,
 }
-/// The heads signed, among `What`'s parts.
+/// Ids of a list, `from` – `to` (`NO_LIST`: of the heads signed), and whether they are followed.
+#[derive(Clone, Copy)]
+struct Part {
+    list: usize,
+    from: usize,
+    to: usize,
+    follow: bool,
+}
 const NO_LIST: usize = usize::MAX;
 impl What {
     fn of<H: Host>(h: &H) -> Self {
         What { lists: identity::upkeep_kept(h), signed: heads(h) }
     }
-    fn all(&self) -> usize {
-        self.signed.len() + self.lists.iter().map(|l| l.2 as usize).sum::<usize>()
-    }
-    /// In the order they are read: `(list, from, to)`, the sites first — and how many ids the sites, the heads and the
-    /// tables are.
-    fn parts(&self) -> (Vec<(usize, usize, usize)>, usize) {
-        let mut all = vec![(1u8, NO_LIST, 0, self.signed.len())];
-        for (i, (_, name, n)) in self.lists.iter().enumerate() {
-            let n = *n as usize;
-            // (`own`: the first ids of a list that go before the rest of it.)
-            let (own, before, after) = match name.as_str() {
-                APP => (n.min(SITES as usize), 0, 4),
-                identity::KEPT_HEADS => (n, 1, 1),
-                t if t.starts_with(TABLE) => (n.min(1), 1, 2),
-                _ => (0, 3, 3),
-            };
-            all.extend([(before, i, 0, own), (after, i, own, n)]);
+    /// In the order they are read (each head several times when the node's start began the pass) — and how many ids the
+    /// sites, the heads and the tables are, and all.
+    fn parts(&self, quick: bool) -> (Vec<Part>, usize, usize) {
+        let mut all: Vec<(u8, Part)> = Vec::new();
+        for r in 0..if quick { HEAD_READS } else { 1 } {
+            all.push((2, Part { list: NO_LIST, from: 0, to: self.signed.len(), follow: false }));
+            for (list, (_, name, n)) in self.lists.iter().enumerate() {
+                let n = *n as usize;
+                let part = |from, to, follow| Part { list, from, to, follow: follow && r == 0 };
+                match name.as_str() {
+                    identity::KEPT_CATALOGS => all.extend([(1, part(0, n.min(FOLLOWED), true)), (1, part(n.min(FOLLOWED), n, false))]),
+                    identity::KEPT_HEADS => all.push((2, part(0, n, false))),
+                    t if t.starts_with(TABLE) => {
+                        all.push((2, part(0, n.min(1), false)));
+                        if r == 0 {
+                            all.push((3, part(n.min(1), n, false)));
+                        }
+                    }
+                    _ if r > 0 => {}
+                    APP => all.extend([(0, part(0, n.min(SITES), true)), (5, part(n.min(SITES), n, false))]),
+                    _ => all.push((4, part(0, n, false))),
+                }
+            }
         }
         all.sort_by_key(|p| p.0);
-        let first = all.iter().filter(|p| p.0 < 3).map(|p| p.3 - p.2).sum();
-        (all.into_iter().map(|(_, i, from, to)| (i, from, to)).collect(), first)
+        let many = |most: u8| all.iter().filter(|p| p.0 <= most).map(|p| p.1.to - p.1.from).sum();
+        let (first, every) = (many(3), many(5));
+        (all.into_iter().map(|p| p.1).collect(), first, every)
     }
-    /// At most `most` ids of a part, from `at`; and whether they are the app's sites.
-    fn ids<H: Host>(&self, h: &H, i: usize, at: usize, most: usize) -> (Vec<[u8; 32]>, bool) {
-        if i == NO_LIST {
-            return (self.signed.iter().skip(at).take(most).copied().collect(), false);
+    /// At most `most` ids of a part, from `at`.
+    fn ids<H: Host>(&self, h: &H, p: Part, at: usize, most: usize) -> Vec<[u8; 32]> {
+        if p.list == NO_LIST {
+            return self.signed.iter().skip(at).take(most).copied().collect();
         }
-        let (m, name, _) = &self.lists[i];
+        let (m, name, _) = &self.lists[p.list];
         let chunk = identity::upkeep_kept_chunk(h, m, name, at / identity::KEPT_CHUNK);
-        (chunk.into_iter().skip(at % identity::KEPT_CHUNK).take(most).collect(), name == APP && at < SITES as usize)
+        chunk.into_iter().skip(at % identity::KEPT_CHUNK).take(most).collect()
     }
 }
 
 /// THE NODE STARTED: the pass begins again at the next wake-up, its sites and tables at once.
 pub fn started<H: Host>(h: &mut H) {
-    if What::of(h).all() > 0 {
-        put(h, &Pass { quick: true, ..Default::default() });
+    if What::of(h).parts(true).2 > 0 {
+        put(h, &Pass { quick: true, behind: true, ..Default::default() });
     }
 }
 /// Whether the node's start began the pass and its sites and tables are not all asked: read whatever else a wake-up sends.
 pub fn behind<H: Host>(h: &H) -> bool {
-    pass(h).is_some_and(|p| p.quick)
+    pass(h).is_some_and(|p| p.behind)
 }
 
 /// A WAKE-UP WITH NOTHING ELSE TO SEND (or `behind`): the next ids of the day's pass, to be asked, counted against the
 /// cap; a site followed too. `now`: ms — none known, no pass.
 pub fn woke<H: Host>(h: &mut H, now: u64) -> Vec<Io> {
     let what = What::of(h);
-    let all = what.all();
+    let mut p = pass(h).unwrap_or_default();
+    let mut all = what.parts(p.quick).2;
     if all == 0 || now == 0 {
         return Vec::new();
     }
-    let mut p = pass(h).unwrap_or_default();
-    if p.at as usize >= all && now.saturating_sub(p.began) < DAY_MS {
+    let done = p.began > 0 && p.at as usize >= all;
+    if done && now.saturating_sub(p.began) < DAY_MS {
         return Vec::new();
     }
-    if p.at as usize >= all || p.began == 0 {
-        identity::upkeep_trace(h, &[format!("kept: {all} contract(s) of {} list(s), each read from now on{}", what.lists.len(), if p.quick { ", the node just started" } else { "" })]);
-        p = Pass { began: now, quick: p.quick, ..Default::default() };
+    if done || p.began == 0 {
+        // (The day's pass after a start's: an ordinary one.)
+        p = Pass { began: now, quick: p.behind, behind: p.behind, ..Default::default() };
+        all = what.parts(p.quick).2;
+        identity::upkeep_trace(h, &[format!("kept: {all} read(s) of {} list(s), each read from now on{}", what.lists.len(), if p.quick { ", the node just started" } else { "" })]);
     }
     let most = A_WAKEUP.min(crate::duty::room(h));
     ask(h, p, &what, most)
@@ -147,7 +171,7 @@ pub fn woke<H: Host>(h: &mut H, now: u64) -> Vec<Io> {
 
 /// AN ANSWER of the pass (`mine`), the last one asked: after a node's start, the next ids at once, `SPARE` left.
 pub fn next<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
-    let Some(p) = pass(h).filter(|p| p.quick && p.out.last() == Some(id)) else { return Vec::new() };
+    let Some(p) = pass(h).filter(|p| p.behind && p.out.last() == Some(id)) else { return Vec::new() };
     let most = A_WAKEUP.min(crate::duty::room(h).saturating_sub(SPARE));
     if most == 0 {
         return Vec::new();
@@ -158,31 +182,31 @@ pub fn next<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
 
 /// The pass's next `most` ids.
 fn ask<H: Host>(h: &mut H, mut p: Pass, what: &What, most: usize) -> Vec<Io> {
-    let all = what.all();
-    let (parts, first) = what.parts();
-    let mut asked: Vec<([u8; 32], bool)> = Vec::new();
+    let (parts, first, all) = what.parts(p.quick);
+    let mut asked: Vec<([u8; 32], Part)> = Vec::new();
     let mut skip = p.at as usize;
-    'all: for (i, from, to) in parts {
-        let mut at = from + skip;
-        while at < to && asked.len() < most {
-            let (part, site) = what.ids(h, i, at, (most - asked.len()).min(to - at));
-            if part.is_empty() {
+    'all: for part in parts {
+        let mut at = part.from + skip;
+        while at < part.to && asked.len() < most {
+            let ids = what.ids(h, part, at, (most - asked.len()).min(part.to - at));
+            if ids.is_empty() {
                 break; // (Its ids not there: past this list.)
             }
-            at += part.len();
-            asked.extend(part.into_iter().map(|id| (id, site)));
+            at += ids.len();
+            asked.extend(ids.into_iter().map(|id| (id, part)));
         }
         if asked.len() >= most {
             break 'all;
         }
-        skip = skip.saturating_sub(to - from);
+        skip = skip.saturating_sub(part.to - part.from);
     }
     // (Fewer than asked for: every list's end reached.)
     p.at = if asked.len() < most { all as u32 } else { p.at + asked.len() as u32 };
-    p.quick = p.quick && (p.at as usize) < first;
+    p.behind = p.behind && (p.at as usize) < first;
     p.out = asked.iter().map(|a| a.0).collect();
     put(h, &p);
-    let io: Vec<Io> = asked.into_iter().map(|(id, site)| Io::Get { id, subscribe: site && crate::door::site_slot(h, &id) }).collect();
+    let is_site = |part: &Part| part.list != NO_LIST && what.lists[part.list].1 == APP;
+    let io: Vec<Io> = asked.into_iter().map(|(id, part)| Io::Get { id, subscribe: part.follow && crate::door::keep_slot(h, &id, is_site(&part)) }).collect();
     crate::duty::took(h, io.iter().map(crate::duty::cap_of).sum());
     io
 }
@@ -253,28 +277,30 @@ mod tests {
     fn a_nodes_start_reads_the_sites_and_the_tables_first() {
         let mut h = Map::default();
         assert!(matches!(identity::serve(&mut h, Request::Provision { seed: [5; 32], did: [0x44; 32], pin: "246810".into(), data: vec![] }, [9; 32]), Answer::Unlocked { .. }));
-        let (app, file, table) = (ids(1, 300), ids(2, 9), ids(3, 100));
+        let (app, file, table) = (ids(1, 300), ids(2, 9), ids(3, 80));
         keep(&mut h, "app", app.clone());
         keep(&mut h, "f/a", file.clone());
         keep(&mut h, "t/b", table.clone());
         keep(&mut h, "heads", vec![[7; 32], [8; 32]]);
+        keep(&mut h, "catalogs", vec![[6; 32]]);
         signed(&mut h, &[[9; 32]]);
         signed(&mut h, &[[9; 32], [10; 32]]);
         let mut t = 1_000_000_000_000;
-        let order = [app[..2].to_vec(), vec![[9; 32], [10; 32], table[0], [7; 32], [8; 32]], table[1..].to_vec(), file.clone(), app[2..].to_vec()].concat();
+        let heads = vec![[9; 32], [10; 32], table[0], [7; 32], [8; 32]];
+        let rest = [table[1..].to_vec(), file.clone(), app[2..].to_vec()].concat();
+        let order = [app[..2].to_vec(), vec![[6; 32]], heads.clone(), rest.clone()].concat();
         assert_eq!(day(&mut h, &mut t, 1439), order, "each once, in order");
         assert!(day(&mut h, &mut t, 0).is_empty() && woke(&mut h, t).is_empty() && !behind(&h), "read: not again today");
         started(&mut h);
         assert!(behind(&h));
+        let start = [app[..2].to_vec(), vec![[6; 32]; HEAD_READS], heads.repeat(HEAD_READS), rest].concat();
         let (mut got, mut first) = (Vec::new(), 0);
         for wake in 1..=8 {
             t += 60_000;
             crate::duty::CLOCK_MS.with(|c| c.set(t));
             let mut io = woke(&mut h, t);
-            if wake == 1 {
-                assert_eq!(io[..2], [Io::Get { id: app[0], subscribe: true }, Io::Get { id: app[1], subscribe: true }], "the sites followed");
-            }
-            assert!(io[if wake == 1 { 2 } else { 0 }..].iter().all(|x| matches!(x, Io::Get { subscribe: false, .. })), "nothing else is");
+            let follow = if wake == 1 { vec![app[0], app[1], [6; 32]] } else { Vec::new() };
+            assert_eq!(io.iter().filter_map(|x| match x { Io::Get { id, subscribe: true } => Some(*id), _ => None }).collect::<Vec<_>>(), follow, "the sites and the catalogs followed, once, nothing else");
             while !io.is_empty() {
                 let asked: Vec<[u8; 32]> = io.iter().map(|x| match x { Io::Get { id, .. } => *id, _ => panic!("read") }).collect();
                 got.extend(asked.clone());
@@ -282,19 +308,19 @@ mod tests {
             }
             assert!(crate::duty::room(&h) + A_WAKEUP >= SPARE, "the rounds' part left");
             if wake == 1 {
-                assert!(got.len() >= 7, "the sites and every head at the first wake-up: {}", got.len());
+                assert!(got.len() >= 2 + HEAD_READS * (1 + heads.len()), "the sites and every head at the first wake-up: {}", got.len());
             }
             if first == 0 && !behind(&h) {
                 first = wake;
             }
         }
-        assert_eq!(got, order[..got.len()], "in order, each once");
+        assert_eq!(got, start[..got.len()], "in order, each head several times, the rest once");
         assert!((1..=7).contains(&first), "the sites and the tables within 7 min of the start, before freenet lets anything go: {first}");
         // A start in the middle of a pass: from its beginning.
         started(&mut h);
         t += 60_000;
         crate::duty::CLOCK_MS.with(|c| c.set(t));
         assert_eq!(woke(&mut h, t).len(), A_WAKEUP);
-        assert_eq!(pass(&h).unwrap().out, order[..A_WAKEUP]);
+        assert_eq!(pass(&h).unwrap().out, start[..A_WAKEUP]);
     }
 }

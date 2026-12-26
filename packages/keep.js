@@ -36,8 +36,9 @@
 // least let go first. So what a pass read here is handed to this node's identity (`identity.keepOnNode`: the ids, as a
 // list per table, file, and the app itself), which reads each again once a day. Bounded there
 // (`KEPT_MAX`): a list that does not fit is not kept (`onNode: false` in its record). A new login build has none of them
-// (`by`, the build a list was handed to): each is due again. The tables' HEADS go in one list at once (`keepHeads`): a
-// head is one contract with one state, and nothing makes it again (12-26: a board and a channel lost, every node full).
+// (`by`, the build a list was handed to): each is due again. The tables' HEADS go in two lists at once (`keepHeads`;
+// the catalogs' by themselves, the node follows those): a head is one contract with one state, and nothing makes it again
+// (12-26: a board, a channel and an account's directory lost, every node full).
 export async function start(ctx) {
   const [storage, space, files] = await Promise.all(["storage", "space", "files"].map(n => ctx.require(n)));
   const EVERY = 7 * 86400000; // a FILE kept longer ago than this is due
@@ -85,10 +86,14 @@ export async function start(ctx) {
   const HEADS = 1024;
   let headsKept = "";
   async function keepHeads() {
-    const rows = (await records()).rows().filter(r => /^[0-9a-f]{64}$/.test(r.key)).map(r => [r.key, read(r)?.at ?? 0]).sort((a, b) => b[1] - a[1]);
-    const ids = [...new Set([...(await storage.own()).map(idOf), ...rows.map(r => r[0])])].slice(0, HEADS).sort();
-    if (!ids.length || ids.join() === headsKept) return;
-    if ((await onNode("heads", { ids })).onNode) headsKept = ids.join();
+    const rows = (await records()).rows().filter(r => /^[0-9a-f]{64}$/.test(r.key)).map(r => [r.key, read(r)]).sort((a, b) => (b[1]?.at ?? 0) - (a[1]?.at ?? 0));
+    const all = new Map([...(await storage.own()).map(t => [idOf(t), t.app]), ...rows.map(([id, r]) => [id, r?.name ?? ""])]);
+    const said = JSON.stringify([...all].sort());
+    if (!all.size || said === headsKept) return;
+    const [cats, rest] = [[], []];
+    for (const [id, name] of all) (isCatalog(name) ? cats : rest).push(id);
+    const kept = [await onNode("catalogs", { ids: cats }), await onNode("heads", { ids: rest.slice(0, HEADS) })];
+    if (kept.every(k => k.onNode)) headsKept = said;
   }
   // THE APP ITSELF, once a version a page: every node that uses it keeps it.
   let appKept = false;
@@ -120,7 +125,8 @@ export async function start(ctx) {
     return rec;
   }
   // CATALOGS first: what every other reader needs to find the rest (a space's `x…-tables`, the account's directory).
-  const catalogFirst = ts => [...ts].sort((a, b) => Number(/(^|-)tables$|^catalog$/.test(b.app)) - Number(/(^|-)tables$|^catalog$/.test(a.app)));
+  const isCatalog = name => /(^|-)tables$|^catalog$/.test(name);
+  const catalogFirst = ts => [...ts].sort((a, b) => Number(isCatalog(b.app)) - Number(isCatalog(a.app)));
   // Every coded file where this person reads: the account's, and each space's (null: the account).
   async function allFiles() {
     const out = [];
