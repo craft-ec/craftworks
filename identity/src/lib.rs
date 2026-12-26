@@ -421,7 +421,9 @@ pub enum Request {
     /// KEEP THESE ON THIS NODE (`keep.js`; 12-24): `ids`, the content-addressed contracts of one thing this person keeps
     /// (`name`: a table, a file, the app itself), the whole list each time — none: kept no longer. The delegate reads each
     /// once a day with no page open (`delegate::kept`): freenet lets go first what was read least (since 0.2.175 at most
-    /// 8,192 contracts nobody subscribes to are kept). Answered `Kept`. Home only. (Appended LAST.)
+    /// 8,192 contracts nobody subscribes to are kept), and again after its node starts: the list `app`'s first two — the
+    /// sites, followed too — then `heads` and the first of each `t/…` (a table's head), the rest of `t/…`, the others, the
+    /// rest of `app`. Answered `Kept`. Home only. (Appended LAST.)
     Keep { name: String, ids: Vec<[u8; 32]> },
 }
 
@@ -1361,6 +1363,9 @@ pub const KEPT_CHUNK: usize = 256;
 /// The ids kept at most, every list together: half of what freenet keeps unsubscribed (8,192 since 0.2.175), and within
 /// what a day's idle wake-ups read.
 pub const KEPT_MAX: usize = 4096;
+/// The list of the tables' HEADS (`keep.js`), and its own most, beside `KEPT_MAX`: a large file never costs a table's head.
+pub const KEPT_HEADS: &str = "heads";
+pub const KEPT_HEADS_MAX: usize = 1024;
 /// A list's name at most.
 const KEPT_NAME: usize = 100;
 pub type KeptLists = Vec<([u8; KEY_LEN], String, u32)>;
@@ -2497,9 +2502,10 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             let mut lists = upkeep_kept(h);
             let was = lists.iter().position(|(x, n, _)| *x == m && *n == name);
             let had = was.map_or(0, |i| lists[i].2 as usize);
-            let others = lists.iter().map(|l| l.2 as usize).sum::<usize>() - had;
+            let heads = name == KEPT_HEADS;
+            let others = lists.iter().filter(|l| l.1 != KEPT_HEADS).map(|l| l.2 as usize).sum::<usize>() - if heads { 0 } else { had };
             // (A list is kept whole or not at all: half a file kept is a file lost. One that no longer fits is let go.)
-            let kept = !ids.is_empty() && others + ids.len() <= KEPT_MAX;
+            let kept = !ids.is_empty() && if heads { ids.len() <= KEPT_HEADS_MAX } else { others + ids.len() <= KEPT_MAX };
             let ids = if kept { ids } else { Vec::new() };
             match was {
                 Some(i) if !kept => drop(lists.remove(i)),

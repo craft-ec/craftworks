@@ -685,6 +685,8 @@ export async function start(ctx) {
     firstReads: () => firstReads(),
     // WHAT THIS NODE KEEPS BY READING IT, a day apart (`keep.js`): list `name` whole, `ids` (hex) — none: kept no longer.
     // `{ kept, all, most }`. One the node lacks waits on no network while a page is open: this page gets it (above).
+    // (`build`: which login build this is — a new one was handed none of the lists.)
+    build: thisKey.slice(0, 12),
     keepOnNode: (name, ids) => call(() => core.frames_keep(name, new Uint8Array(ids.flatMap(i => [...node.bytes(i)]))), "what this node keeps"),
     // THE FOLLOWER NOW: the node runs its round at once (the one place a space's keys follow its member list).
     followNow: () => changing(null, call(() => core.frames_follow_now(Date.now()), "asking the node to follow now")),

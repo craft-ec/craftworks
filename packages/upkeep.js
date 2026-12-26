@@ -357,7 +357,8 @@ export async function start(ctx) {
   // `ANSWER`): since 0.2.177 freenet hands what a delegate says in a contract's CHANGE only to the apps whose own runs made
   // that subscription (`served_apps`; ours are made by wake-ups too), so a page told there what is wanted never hears it
   // (12-26, 1.0.0: heard at its next beat, 10 s apart; past 5 s the delegate read the network itself, nobody answered 33 s).
-  life.job("upkeep: first reads", { every: 3000, needs: () => keys.writable(), run: () => void ctx.background("upkeep: first reads", auth.identity.firstReads()) });
+  // In a hidden tab too (`hidden`): a page not looked at is still here.
+  life.job("upkeep: first reads", { every: 3000, hidden: true, needs: () => keys.writable(), run: () => void ctx.background("upkeep: first reads", auth.identity.firstReads()) });
   // A SPACE JUST JOINED: what its node did is looked at every 2 s for 40 s, never at the next tick alone (12-26, mixed: the
   // node held the space's history 8 s after the join, its page read it at 20). Each look is a request too: the node's ask
   // for that history goes out once more in one, 6 s after the first (`history_round::soon`).

@@ -1214,6 +1214,20 @@ fn inbox_slot<H: Host>(h: &H, subs: &mut Vec<[u8; 32]>, id: &[u8; 32]) -> bool {
     }
     true
 }
+/// ONE OF THE APP's TWO SITES TAKES A SUBSCRIPTION WHATEVER THE OTHERS HOLD (`kept`), within freenet's `SUBS_LIMIT`: let go
+/// by every node, the app opens nowhere. No copy of it is held here; its place is given back when refused (`subscribed`).
+pub fn site_slot<H: Host>(h: &mut H, id: &[u8; 32]) -> bool {
+    let mut subs: Vec<[u8; 32]> = list(h, SUBS);
+    if subs.contains(id) {
+        return true;
+    }
+    if subs.len() >= SUBS_LIMIT {
+        return false;
+    }
+    subs.push(*id);
+    put_list(h, SUBS, &subs);
+    true
+}
 fn sub_room(subs: &mut Vec<[u8; 32]>, id: &[u8; 32], worth: u8, reserve: &mut dyn FnMut() -> usize) -> bool {
     if subs.contains(id) {
         return true;

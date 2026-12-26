@@ -567,9 +567,12 @@ const MACHINES = {
   // otherwise (a string: the job is PAUSED with it, and resumes when it holds again). One run at a time; a run that
   // throws is met as a fault and the job goes on. `stop()` ends it for good. The page's jobs, as they stand: `jobs()`.
   const running = new Map();
-  function job(name, { every, needs = async () => true, run, delay = 0 }) {
+  // `hidden`: ticks on time in a tab nobody looks at too, by a worker's clock — a page hidden 5 min has its own timers held
+  // to one a minute (measured 12-26, Chromium: a 3 s clock at 21, 40, 100 s; the worker's every 3 s).
+  function job(name, { every, needs = async () => true, run, delay = 0, hidden = false }) {
     if (running.has(name)) return running.get(name);
     let timer = null;
+    let worker = null;
     let stopped = false;
     let ticking = false; // ONE tick at a time (a tick awaits its needs: another must not move the state meanwhile)
     const tick = async () => {
@@ -604,7 +607,10 @@ const MACHINES = {
     };
     const start = () => {
       tick();
-      timer = setInterval(tick, every);
+      if (hidden) {
+        worker = new Worker(URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${every})`], { type: "text/javascript" })));
+        worker.onmessage = tick;
+      } else timer = setInterval(tick, every);
     };
     if (delay) setTimeout(() => !stopped && start(), delay);
     else start();
@@ -613,6 +619,7 @@ const MACHINES = {
       stop: () => {
         stopped = true;
         clearInterval(timer);
+        worker?.terminate();
         transition("job", name, "stop", {});
         running.delete(name);
       },

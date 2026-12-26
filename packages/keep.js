@@ -35,7 +35,9 @@
 // PAGE OPEN OR NOT (12-24): a freenet node since 0.2.175 keeps at most 8,192 contracts nobody subscribes to, those read
 // least let go first. So what a pass read here is handed to this node's identity (`identity.keepOnNode`: the ids, as a
 // list per table, file, and the app itself), which reads each again once a day. Bounded there
-// (`KEPT_MAX`): a list that does not fit is not kept (`onNode: false` in its record).
+// (`KEPT_MAX`): a list that does not fit is not kept (`onNode: false` in its record). A new login build has none of them
+// (`by`, the build a list was handed to): each is due again. The tables' HEADS go in one list at once (`keepHeads`): a
+// head is one contract with one state, and nothing makes it again (12-26: a board and a channel lost, every node full).
 export async function start(ctx) {
   const [storage, space, files] = await Promise.all(["storage", "space", "files"].map(n => ctx.require(n)));
   const EVERY = 7 * 86400000; // a FILE kept longer ago than this is due
@@ -77,7 +79,16 @@ export async function start(ctx) {
   async function onNode(name, { ids, ...rec }) {
     if (rec.error) return rec;
     const a = ids && await ctx.optional("keep: on this node", identity.keepOnNode(name, ids), () => null);
-    return { ...rec, onNode: a?.kept === true };
+    return { ...rec, onNode: a?.kept === true, by: identity.build };
+  }
+  // EVERY TABLE's HEAD this node writes: those opened here, and those with a record (newest first), handed as they change.
+  const HEADS = 1024;
+  let headsKept = "";
+  async function keepHeads() {
+    const rows = (await records()).rows().filter(r => /^[0-9a-f]{64}$/.test(r.key)).map(r => [r.key, read(r)?.at ?? 0]).sort((a, b) => b[1] - a[1]);
+    const ids = [...new Set([...(await storage.own()).map(idOf), ...rows.map(r => r[0])])].slice(0, HEADS).sort();
+    if (!ids.length || ids.join() === headsKept) return;
+    if ((await onNode("heads", { ids })).onNode) headsKept = ids.join();
   }
   // THE APP ITSELF, once a version a page: every node that uses it keeps it.
   let appKept = false;
@@ -138,8 +149,8 @@ export async function start(ctx) {
       // A FAILED attempt is not a keep. "Not found" can be a search that missed (asked again within the hour) or a
       // loss (no node holds it — this one neither): after TRIES failures it is LOST, said so, and never asked again.
       if (r?.lost) return false;
-      // (Kept before this node's identity took lists: due now, its list handed over with it.)
-      return !r || (!r.error && r.onNode === undefined && k !== all) || Date.now() - r.at > (r.error ? RETRY : every);
+      // (Kept before this node's login build took it, or any list: due now, its list handed over with it.)
+      return !r || (!r.error && k !== all && (r.onNode === undefined || (r.onNode && r.by !== identity.build))) || Date.now() - r.at > (r.error ? RETRY : every);
     };
     return { tables: catalogFirst((await storage.own()).filter(t => stale(idOf(t), TABLE_EVERY))), files: (await allFiles()).filter(f => stale(f.key, EVERY)), all: stale(all, EVERY) };
   }
@@ -342,6 +353,7 @@ export async function start(ctx) {
     running = true;
     try {
       await keepApp().catch(e => ctx.failed("keep", e, `the app not kept on this node: ${e?.message ?? e}`));
+      await keepHeads().catch(e => ctx.failed("keep", e, `the tables' heads not kept on this node: ${e?.message ?? e}`));
       // Its records unreadable here (no grant for them on this site yet, say): said once, and tried next time.
       const d = await due().catch(e => {
         if (!said) ctx.failed("keep", e, `not keeping yet: ${e?.message ?? e}`);

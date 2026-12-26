@@ -322,7 +322,7 @@ mod tests {
     fn what_the_node_keeps_waits_on_no_network() {
         let mut h = Map::default();
         assert!(matches!(identity::serve(&mut h, identity::Request::Provision { seed: [5; 32], did: [0x44; 32], pin: "246810".into(), data: vec![] }, [9; 32]), identity::Answer::Unlocked { .. }));
-        identity::serve(&mut h, identity::Request::Keep { name: "app".into(), ids: vec![A, B] }, [9; 32]);
+        identity::serve(&mut h, identity::Request::Keep { name: "t/a".into(), ids: vec![A, B] }, [9; 32]);
         heard(&mut h);
         crate::duty::set_free(false);
         let io = crate::kept::woke(&mut h, 1_000_000_000_000);
@@ -335,7 +335,7 @@ mod tests {
         crate::duty::set_free(false);
         let io = crate::kept::woke(&mut h, 1_000_000_000_000);
         assert_eq!(io.len(), 2);
-        assert_eq!(sends(&mut h, io, |_, id| *id == A), vec![Io::Get { id: A, subscribe: false }]);
+        assert_eq!(sends(&mut h, io, |_, id| *id == A), vec![get(A)], "a site held: followed; one let go: not asked for");
         assert!(identity::upkeep_first(&h).is_empty());
     }
 
