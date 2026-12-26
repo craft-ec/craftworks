@@ -3,7 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { make } from "../packages/media-catalog.js";
 import { start as kindsOf } from "../packages/kinds.js";
-const { of, details, artistsOf, pathOf, readPath, placesOf, spread } = make(await kindsOf());
+const make2 = make(await kindsOf());
+const { of, details, artistsOf, pathOf, readPath, placesOf, spread } = make2;
 
 let n = 0;
 const item = (kind, title, meta = {}, more = {}) => ({ ref: `did:a/${++n}`, by: "did:a", kind, title, meta, at: n, files: [], ...more });
@@ -76,7 +77,7 @@ test("an address holds any name", () => {
 test("every catalog is its schema's: a book, a comic and an audiobook of one writer are under one name", () => {
   const its = [item("book", "The Dispossessed", { author: "Ursula K. Le Guin", publisher: "Harper", year: "1974" }), item("comic", "Earthsea", { writer: "URSULA K. LE GUIN" }), item("audiobook", "Part one", { author: "Ursula K. Le Guin", book: "The Left Hand of Darkness" })];
   assert.equal(of(its).find("author", ["ursula k. le guin"]).items.length, 3);
-  assert.deepEqual(placesOf(its[0]).map(p => p.by), ["author", "publisher", "year"]);
+  assert.deepEqual(placesOf(its[0]).map(p => p.by), ["work", "author", "publisher", "year"]);
   assert.deepEqual(placesOf(item("movie", "Alien", { director: "Ridley Scott", cast: "Sigourney Weaver, John Hurt", genre: "Horror" })).filter(p => p.by === "person").map(p => p.field), ["director", "cast", "cast"]);
   // (A photo's place is on no list.)
   assert.deepEqual(placesOf(item("photo", "Home", { location: "12 Some Street", taken: "2024-05-01" })).map(p => p.path), ["year/2024"]);
@@ -93,4 +94,72 @@ test("a few from each place in turn: a busy one fills only what the others leave
   assert.deepEqual(refs(6), ["busy0", "a1", "b1", "busy1", "a2", "busy2"]);
   assert.equal(refs().length, its.length, "none left out where there is room");
   assert.deepEqual(spread([], i => i.by, 5), []);
+});
+
+// ONE TITLE, SEVERAL UPLOADS
+const film = (by, title, meta, more = {}) => item("movie", title, meta, { by, files: [{ duration: 6000, height: 1080 }], ...more });
+const TIDE = { director: "Mara Voss", year: "1998" };
+test("a title's name without its edition; what is no edition stays", () => {
+  const { nameOfTitle } = make2;
+  assert.deepEqual(nameOfTitle("The Long Tide (Director's Cut)"), { name: "The Long Tide", edition: "Director's Cut", year: null });
+  assert.deepEqual(nameOfTitle("The Long Tide [1080p] (1998)"), { name: "The Long Tide", edition: "1080p", year: 1998 });
+  assert.deepEqual(nameOfTitle("The Long Tide - Extended Edition").name, "The Long Tide");
+  for (const x of ["Dune (Part 2)", "Uncut", "The Final Cut", "Mission: Possible", "2001", "(1998)", "Spider-Man: No Way Home"]) assert.equal(nameOfTitle(x).name, x);
+});
+test("two uploads of one film are one title; a remake, and one that leaves something out, are not", () => {
+  const a = film("did:a", "The Long Tide", TIDE), b = film("did:b", "THE LONG TIDE (Director's Cut)", { ...TIDE, year: "1999" });
+  const remake = film("did:c", "The Long Tide", { director: "Ines Roth", year: "2023" }), bare = film("did:d", "The Long Tide", { director: "Mara Voss" });
+  const lib = of([bare, remake, b, a]);
+  assert.equal(lib.titles("film").length, 3);
+  const t = lib.titleOf(b);
+  assert.deepEqual(t.versions.map(v => v.ref), [a.ref, b.ref]);
+  assert.deepEqual(t.maybe.map(v => v.ref), [bare.ref]);
+  assert.deepEqual(lib.titleOf(bare).versions, [bare]);
+  assert.deepEqual(t.about.get(b.ref).edition, "Director's Cut");
+  const at = readPath(t.path);
+  assert.deepEqual(at.names, ["The Long Tide"]);
+  assert.equal(lib.titleAt(at.by, at.names[0], at.pick), t);
+  assert.equal(lib.titleAt("film", "the long tide", ["Mara Voss", "1999"]), t, "a year beside");
+  assert.equal(lib.titleAt("film", "the long tide"), t);
+  assert.equal(readPath(lib.titleOf(remake).path).pick[1], "2023");
+});
+test("which plays first: of those trusted, the film itself, the best picture shown, the first made; never one of another length", () => {
+  const old = film("did:a", "T", TIDE, { files: [{ duration: 6000, height: 720 }] });
+  const fine = film("did:b", "T", TIDE, { files: [{ duration: 6010, height: 2160 }], counts: { view: 0 } });
+  const full = film("did:c", "T", TIDE);
+  const clip = film("did:d", "T", TIDE, { files: [{ duration: 90, height: 2160 }], counts: { view: 9999 } });
+  const cut = film("did:e", "T (Extended Edition)", TIDE, { files: [{ duration: 7000, height: 2160 }] });
+  const refs = o => of([clip, cut, full, fine, old], o).titles("film")[0].versions.map(v => v.ref);
+  assert.deepEqual(refs(), [fine, full, old, cut, clip].map(v => v.ref));
+  assert.deepEqual(refs({ trusts: it => it.by === "did:e" }).slice(0, 2), [cut.ref, fine.ref]);
+  // Someone trusted put up the trailer first, then the film: the film plays, the trailer is last, whoever else's are there.
+  const theirs = film("did:d", "T", TIDE, { files: [{ duration: 6000, height: 480 }] });
+  const both = of([clip, theirs, full, fine], { trusts: it => it.by === "did:d" }).titles("film")[0].versions.map(v => v.ref);
+  assert.equal(both[0], theirs.ref);
+  assert.equal(both.at(-1), clip.ref);
+});
+test("a book by its writer whatever its year; a comic by its issue", () => {
+  const lib = of([item("book", "Salt", { author: "Iris Lowe", year: "1980" }), item("book", "Salt", { author: "IRIS LOWE; Bo", year: "2018" }, { by: "did:b" }), item("book", "Salt", { author: "Other" }), item("comic", "Saga", { writer: "B", issue: "#1" }), item("comic", "Saga", { writer: "B", issue: "1" }), item("comic", "Saga", { writer: "B", issue: "2" })]);
+  assert.deepEqual(lib.titles("work").map(t => t.versions.length), [2, 1]);
+  assert.deepEqual(lib.titles("comic").map(t => t.versions.length), [2, 1]);
+  const c = lib.titles("comic")[1], at = readPath(c.path);
+  assert.equal(lib.titleAt("comic", at.names[0], at.pick), c);
+});
+test("a row has one of each title, where its first was", () => {
+  const { titles } = make2;
+  const a = film("did:a", "T", TIDE), song = item("music", "S", {}), b = film("did:b", "T", TIDE);
+  assert.deepEqual(titles([b, song, a]).map(x => [x.item.ref, x.versions.length]), [[a.ref, 2], [song.ref, 1]]);
+});
+test("an album two people uploaded is one person's whole, the other's a version; what only one has is there", () => {
+  const m = i => ({ artist: "A", album: "B", track: String(i) });
+  const mine = [1, 2].map(i => item("music", `s${i}`, m(i)));
+  const theirs = [1, 2, 3].map(i => item("music", `s${i}`, m(i), { by: "did:b" }));
+  const who = o => of([...mine, ...theirs], o).groups("album")[0];
+  assert.deepEqual(who().items.map(i => i.by), ["did:b", "did:b", "did:b"]);
+  assert.deepEqual(who({ trusts: it => it.by === "did:a" }).items.map(i => i.by), ["did:a", "did:a", "did:b"]);
+  assert.deepEqual(who().sources.map(s => [s.who, s.items.length]), [["did:b", 3], ["did:a", 2]]);
+  assert.equal(of(mine).groups("album")[0].sources, null);
+  const ep = (by, e, title) => item("episode", title, { show: "S", season: "1", episode: String(e) }, { by });
+  const show = of([ep("did:a", 1, "Pilot"), ep("did:b", 1, "The pilot"), ep("did:b", 2, "Two")]).groups("show")[0];
+  assert.deepEqual(show.items.map(i => i.title), ["The pilot", "Two"]);
 });

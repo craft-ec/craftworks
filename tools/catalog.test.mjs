@@ -36,6 +36,7 @@ async function person(net, did, { follows = [], fault = false } = {}) {
   let job = null;
   const M = mediaMod.make ? mediaMod.make(kinds) : await mediaMod.start({ require: async () => kinds });
   const pub = it => !it.private && !it.meta?.unlisted;
+  let followed = null;
   const services = {
     kinds,
     "media-catalog": M,
@@ -43,6 +44,7 @@ async function person(net, did, { follows = [], fault = false } = {}) {
     space: { me: async () => did, account: async () => ({}), mine: async () => [] },
     storage: { table: async () => ({ decided: async () => ({ s: "present" }), rows: () => [...rows].map(([key, value]) => ({ key, value })), putRows: async xs => xs.forEach(([k, v]) => rows.set(k, v)) }) },
     items: { following: async () => follows, yoursWhole: async () => [...net.items.values()].filter(it => it.by === did).map(({ by, ...it }) => it), feed: { strict: async ({ refs }) => fault ? Promise.reject(Object.assign(new Error("still arriving"), { kind: "not-yet" })) : refs.map(r => net.items.get(r)).filter(it => it && pub(it)) } },
+    edge: { people: async () => ({ onChange: f => void (followed = f) }) },
     identity: { keepOnNode: async (name, ids) => (keeps.push(ids), { kept: true, all: ids.length, most: 4096 }) },
     lifecycle: { job: (_n, o) => (job = o) },
   };
@@ -56,7 +58,7 @@ async function person(net, did, { follows = [], fault = false } = {}) {
     total: (_n, _d, f) => Object.assign((...a) => f(...a), { strict: f }),
   };
   const catalog = await catalogMod.start(ctx);
-  return { catalog, run: () => job.run(), rows, keeps, M, tomorrow: () => rows.set("~checked", JSON.stringify(Date.now() - DAY - 1)) };
+  return { catalog, follow: who => (follows.push(who), followed?.()), run: () => job.run(), rows, keeps, M, tomorrow: () => rows.set("~checked", JSON.stringify(Date.now() - DAY - 1)) };
 }
 let n = 0;
 const publish = (net, by, kind, title, meta = {}, more = {}) => {
@@ -180,6 +182,12 @@ test("a list flooded with entries of nothing: what is real is still found, what 
   assert.deepEqual(got.sort(), [one.ref, two.ref].sort());
   net.lists.set("catalog/1/artist/ada", [net.all("catalog/1/artist/ada")]); // (one bag)
   assert.deepEqual((await reader.catalog.read.strict("artist", ["Ada"], { kinds: ["music"], n: 2 })).items.map(x => x.ref), [two.ref]);
+});
+test("someone followed just now is known, on the page already open", async () => {
+  const r = await person(network(), "did:r", { follows: ["did:b"] });
+  assert.deepEqual(await r.catalog.known(), ["did:r", "did:b"]);
+  r.follow("did:c");
+  assert.deepEqual(await r.catalog.known(), ["did:r", "did:b", "did:c"]);
 });
 test("made-up items in the month's list: one's own are listed all the same", async () => {
   const net = network();

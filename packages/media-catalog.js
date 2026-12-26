@@ -14,6 +14,10 @@
 //   lib.groups("album")          // [{ by, key, name, sub, path, items, cover, at, year }] — by: a catalog's name (`kinds`)
 //   lib.find("album", ["Nina Simone", "Pastel Blues"])   // the one at that address, or null
 //   lib.unsorted                 // the items no artist, show, author, genre or category places
+//   lib.titles("film")           // ONE FILM, BOOK OR COMIC, however many uploaded it: [{ key, name, year, path, item, versions, … }]
+//   lib.titleOf(item)            // the title it is a version of, or null
+//   M.titles(items)              // a row's items, one for each title: [{ key, item, versions, title }]
+//   M.of(items, { trusts, tall })   // whose come first (`trusts(item)`), and the height a picture is shown at: which version plays
 //   M.pathOf("artist", "Nina Simone")          // "artist/Nina%20Simone": after a place's address (`where`)
 //   M.placesOf(item)             // [{ by, name, path, field }]: the pages this item is on (its artist's, its album's …)
 // (It is part of the catalogs' ADDRESSES, `catalog`: what changes it is a new version of theirs. Case by way of the capital,
@@ -71,8 +75,31 @@ export function details(it) {
     book: it?.kind === "audiobook" ? f("book") : "",
     author: f(it?.kind === "comic" ? "writer" : "author"),
     chapter: number(f("chapter")),
+    directors: it?.kind === "movie" ? several(f("director"), /\s*[;,]\s*/) : [],
+    authors: artistsOf(f(it?.kind === "comic" ? "writer" : "author")),
+    issue: norm(f("issue")).replace(/^#\s*/, ""),
     people: it?.kind === "movie" || it?.kind === "episode" ? [...new Set([...several(f("director"), /\s*[;,]\s*/), ...several(f("cast"), /\s*[;,]\s*/)])] : [],
   };
+}
+
+// A TITLE's NAME, apart from the EDITION and the year said at its end: "The Long Tide (Director's Cut)" → "The Long Tide",
+// "Director's Cut". Only what is plainly an edition: "(Part 2)" and "(Live)" are its name. (Part of the catalogs' ADDRESSES,
+// as `norm` is: what changes it is a new version of theirs.)
+const EDITION = /\b(cut|edition|version|deluxe|remaster(ed)?|restored|extended|expanded|uncut|unrated|uncensored|theatrical|unabridged|abridged|anniversary|translat(ed|ion)|annotated|illustrated|imax|4k|uhd|hd|\d{3,4}p|blu-?ray|dvd)\b/i;
+const YEAR = /^(1[0-9]{3}|20[0-9]{2})$/;
+export function nameOfTitle(s) {
+  let name = clean(s);
+  const said = [];
+  let year = null;
+  for (;;) {
+    const m = /^(.*\S)\s*(?:\(([^()]{1,60})\)|\[([^[\]]{1,60})\])$/.exec(name) ?? /^(.*\S)\s+[-–—:]\s+((?:the\s+)?[\p{L}\p{N}'’ ]{0,40}\b(?:cut|edition|version|remastered|unabridged|abridged|extended|uncut|unrated))$/iu.exec(name);
+    const end = clean(m?.[2] ?? m?.[3]);
+    if (!m || !(YEAR.test(end) || EDITION.test(end))) break;
+    if (YEAR.test(end)) year ??= Number(end);
+    else said.unshift(end);
+    name = m[1];
+  }
+  return { name, edition: said.join(", "), year };
 }
 
 const enc = encodeURIComponent;
@@ -102,6 +129,7 @@ const READ = {
   credits: artistsOf,
   list: s => several(s, /\s*[;,]\s*/),
   text: s => (clean(s) ? [clean(s)] : []),
+  title: s => (clean(s) ? [nameOfTitle(s).name] : []),
   year: s => (yearOf(s) ? [String(yearOf(s))] : []),
 };
 // Every entry a catalog has for it: each its parts' names ([["Nina Simone", "Pastel Blues"]]).
@@ -126,17 +154,42 @@ function compilations(all) {
 }
 
 // AN ITEM THAT IS ALREADY THERE: the same song uploaded twice (its name and who made it) stands once in an album and on its artist's page,
-// the first made kept; every copy is in the whole list.
-const once = xs => {
+// that of somebody trusted kept, else the first made; every copy is in the whole list.
+const songOf = x => `${title(x)}\n${norm(x.d.artist)}\n${x.d.disc ?? 1}\n${x.d.track}`;
+const older = (a, b) => (a.it.at ?? 0) - (b.it.at ?? 0) || (a.it.ref < b.it.ref ? -1 : 1);
+const once = (xs, trusts) => {
   const first = new Map();
   for (const x of xs) {
-    const k = `${title(x)}\n${norm(x.d.artist)}\n${x.d.disc ?? 1}\n${x.d.track}`;
+    const k = songOf(x);
     const had = first.get(k);
-    if (!had || (x.it.at ?? 0) < (had.it.at ?? 0)) first.set(k, x);
+    if (!had || trusts(x.it) - trusts(had.it) > 0 || (trusts(x.it) === trusts(had.it) && older(x, had) < 0)) first.set(k, x);
   }
   const kept = new Set(first.values());
   return xs.filter(x => kept.has(x));
 };
+// THE SAME ALBUM, SHOW OR AUDIOBOOK FROM SEVERAL PEOPLE: one person's is shown whole — of those trusted first, then who has
+// the most of it, then the first made — and of the others' only what that one does not have. (Never a song from each: two
+// rips, two narrators in turn.) `sources`: whose there are, where any part is there twice; else null.
+const PART = {
+  album: songOf,
+  show: x => (x.it.kind === "episode" && x.d.episode != null ? `${x.d.season ?? 1}.${x.d.episode}` : `${x.d.season}.${x.d.episode}.${title(x)}`),
+  book: x => (x.d.chapter != null ? `${x.d.chapter}` : title(x)),
+};
+function oneOfEach(by, xs, trusts) {
+  const from = new Map();
+  for (const x of xs) (from.get(x.it.by) ?? from.set(x.it.by, []).get(x.it.by)).push(x);
+  const all = [...from].map(([who, xs]) => ({ who, xs, trusted: xs.some(x => trusts(x.it)), parts: new Set(xs.map(PART[by])), first: [...xs].sort(older)[0] }));
+  all.sort((a, b) => b.trusted - a.trusted || b.parts.size - a.parts.size || older(a.first, b.first));
+  const has = new Set();
+  const kept = [];
+  let twice = false;
+  for (const s of all) {
+    const mine = by === "album" ? once(s.xs, trusts) : s.xs;
+    for (const x of mine) has.has(PART[by](x)) ? (twice = true) : kept.push(x);
+    s.parts.forEach(p => has.add(p));
+  }
+  return { xs: kept, sources: twice ? all : null };
+}
 
 // A FEW FROM EACH: `n` of these, each place (`placeOf`) giving one in turn — its first, then its second … — so a busy one
 // fills only what the others leave. In that order: the firsts, the seconds …
@@ -156,7 +209,9 @@ export function make(kinds) {
   function readPath(sub) {
     const [by, ...rest] = String(sub ?? "").split("/");
     if (!SPECS[by] || !rest.length) return null;
-    return { by, names: rest.map(x => { try { return decodeURIComponent(x); } catch { return x; } }) };
+    const names = rest.map(x => { try { return decodeURIComponent(x); } catch { return x; } });
+    // (A title's: its name is its list's; the rest says which of that name.)
+    return SPECS[by].title ? { by, names: names.slice(0, 1), pick: names.slice(1) } : { by, names };
   }
 
   // THE ENTRIES a catalog has for an item (`d`: its details, where they were worked out over the whole — a compilation's
@@ -167,7 +222,8 @@ export function make(kinds) {
     return namesIn(SPECS[by], name => (name === "title" ? clean(it.title) : name === "albumArtist" && d?.albumArtist ? d.albumArtist : f(name)));
   }
 
-  function of(items) {
+  const TITLED = Object.keys(SPECS).filter(by => SPECS[by].title);
+  function of(items, { trusts = () => false, tall = 1080 } = {}) {
     const all = (items ?? []).filter(Boolean).map(it => ({ it, d: details(it) }));
     compilations(all);
     const dOf = new Map(all.map(x => [x.it.ref, x.d]));
@@ -187,7 +243,8 @@ export function make(kinds) {
       for (const [k, g] of m) {
         // Its name as most write it.
         const names = JSON.parse([...g.spelled].sort((a, b) => b[1] - a[1])[0][0]);
-        const xs = (by === "album" || by === "artist" ? once(g.xs) : g.xs).sort(D.order ?? newest);
+        const { xs: one, sources } = PART[by] ? oneOfEach(by, g.xs, trusts) : { xs: by === "artist" ? once(g.xs, trusts) : [...g.xs], sources: null };
+        const xs = one.sort(D.order ?? newest);
         const years = xs.map(x => x.d.year).filter(Boolean);
         m.set(k, {
           by,
@@ -198,6 +255,7 @@ export function make(kinds) {
           path: pathOf(by, ...names),
           items: xs.map(x => x.it),
           all: g.xs.map(x => x.it), // (every copy of a song uploaded twice)
+          sources: sources?.map(s => ({ who: s.who, trusted: s.trusted, items: (by === "album" ? once(s.xs, trusts) : s.xs).sort(D.order ?? newest).map(x => x.it) })) ?? null,
           cover: [...xs].sort((a, b) => (b.it.counts?.view ?? 0) - (a.it.counts?.view ?? 0)).map(x => x.it.files?.find(f => f?.preview)?.preview).find(Boolean) ?? null,
           // (Every copy counts here: an album somebody else had uploaded already is new again, and holds the new copy's songs.)
           refs: new Set(g.xs.map(x => x.it.ref)),
@@ -209,11 +267,106 @@ export function make(kinds) {
       made.set(by, m);
       return m;
     };
+    // ---- TITLES. Two uploads are ONE only where what they say agrees: the name, who made it (one of them at least), a film's year
+    // to within one, a comic's issue. One that leaves something out, and fits one title only, may be it (`maybe`) and
+    // keeps its own card: a wrong match is worse than two cards.
+    const some = (a, b) => a.some(x => b.some(y => norm(x) === norm(y)));
+    // WHICH PLAYS: of those trusted first, then the film as it was made before other cuts of it, the best picture this
+    // screen shows, the first made. (Never by views: they can be made up.) One much shorter or longer than the rest
+    // is not the film: last, whoever's it is. (How long the film is, those trusted say, where any is: strangers' many cannot
+    // make theirs the odd one.)
+    function inTurn(xs) {
+      const one = new Map();
+      for (const x of xs) if (x.long > (one.get(x.it.by)?.long ?? 0)) one.set(x.it.by, x); // (a person counts once, by their longest: a trailer put up first is not the film's length)
+      const said = [...one.values()].filter(x => x.trusted);
+      const lengths = (said.length ? said : [...one.values()]).map(x => x.long).sort((a, b) => a - b);
+      const usual = lengths[Math.floor(lengths.length / 2)] ?? null;
+      for (const x of xs) x.odd = !!(usual && x.long && (x.long < usual * 0.6 || x.long > usual / 0.6));
+      const seen = x => Math.min(x.height, tall);
+      return xs.sort((a, b) => a.odd - b.odd || b.trusted - a.trusted || !!a.edition - !!b.edition || seen(b) - seen(a) || older(a, b));
+    }
+    const titled = new Map(); // by → its titles
+    function titlesOf(by) {
+      if (titled.has(by)) return titled.get(by);
+      const { makers, year: dated = false, issue: numbered = false } = SPECS[by].title;
+      const named = new Map(); // a name → what is under it
+      for (const x of all) {
+        if (!kinds.catalogsOf(x.it.kind).includes(by) || !clean(x.it.title)) continue;
+        const t = nameOfTitle(x.it.title);
+        const f = x.it.files?.find(f => f?.duration || f?.height) ?? x.it.files?.[0];
+        const y = { it: x.it, d: x.d, name: t.name, edition: t.edition, makers: x.d[makers], year: x.d.year ?? t.year, issue: x.d.issue, trusted: !!trusts(x.it), long: f?.duration ?? 0, height: f?.height ?? 0 };
+        (named.get(norm(t.name)) ?? named.set(norm(t.name), []).get(norm(t.name))).push(y);
+      }
+      const out = [];
+      for (const [key, ys] of named) {
+        const full = x => x.makers.length && (!dated || x.year);
+        const agrees = (c, x) => some(c.makers, x.makers) && (!dated || Math.abs(c.year - x.year) <= 1) && (!numbered || c.issue === x.issue);
+        const may = (c, x) => (!x.makers.length || some(c.makers, x.makers)) && (!dated || !x.year || Math.abs(c.year - x.year) <= 1) && (!numbered || !x.issue || c.issue === x.issue);
+        const here = [];
+        for (const x of ys.sort(older)) {
+          if (!full(x)) continue;
+          const c = here.find(c => agrees(c, x));
+          if (c) c.xs.push(x);
+          else here.push({ makers: x.makers, year: x.year, issue: x.issue, xs: [x], maybe: [] });
+        }
+        const sure = [...here];
+        for (const x of ys) {
+          if (full(x)) continue;
+          const fits = sure.filter(c => may(c, x));
+          if (fits.length === 1) fits[0].maybe.push(x);
+          here.push({ makers: x.makers, year: x.year, issue: x.issue, xs: [x], maybe: [], loose: true });
+        }
+        for (const c of here) {
+          const xs = inTurn(c.xs);
+          const first = xs[0];
+          const pick = c.loose ? [`~${first.it.ref}`] : [c.makers[0], ...(numbered ? [c.issue || "-"] : dated ? [String(c.year)] : [])];
+          const pictured = xs.find(x => x.it.files?.some(f => f?.preview)) ?? null;
+          out.push({
+            by,
+            // (The same whoever looks and whatever else was read: a card is not made again for one more version.)
+            key: c.loose ? first.it.ref : [by, key, ...pick.map(norm)].join("\n"),
+            named: key,
+            name: first.name,
+            pick,
+            path: pathOf(by, first.name, ...pick),
+            makers: first.makers,
+            year: dated ? first.year : null,
+            issue: numbered ? c.issue : "",
+            loose: !!c.loose,
+            item: first.it,
+            versions: xs.map(x => x.it),
+            maybe: inTurn(c.maybe).map(x => x.it),
+            cover: pictured?.it.files.find(f => f?.preview).preview ?? null,
+            coverBy: pictured && pictured !== first ? pictured.it.by : null,
+            about: new Map([...c.xs, ...c.maybe].map(x => [x.it.ref, { edition: x.edition, odd: x.odd, trusted: x.trusted, height: x.height, long: x.long }])),
+          });
+        }
+      }
+      titled.set(by, out);
+      return out;
+    }
+    const titleBy = new Map(); // by → an item's ref → its title
+    function titleOf(it) {
+      const by = kinds.catalogsOf(it?.kind).find(by => SPECS[by].title);
+      if (!by) return null;
+      if (!titleBy.has(by)) titleBy.set(by, new Map(titlesOf(by).flatMap(t => t.versions.map(v => [v.ref, t]))));
+      return titleBy.get(by).get(it.ref) ?? null;
+    }
+    // The one at an address: who made it and when as said there; else the one of that name most uploaded.
+    function titleAt(by, name, pick = []) {
+      const ts = titlesOf(by).filter(t => t.named === norm(name));
+      const near = t => t.makers.some(m => norm(m) === norm(pick[0])) + (pick[1] !== undefined && (t.issue ? t.issue === norm(pick[1]) : Math.abs((t.year ?? 0) - Number(pick[1])) <= 1));
+      if (pick[0]) return ts.find(t => t.pick.map(norm).join("\n") === pick.map(norm).join("\n")) ?? ts.filter(t => !t.loose && near(t) === pick.length)[0] ?? null;
+      return ts.sort((a, b) => a.loose - b.loose || b.versions.length - a.versions.length)[0] ?? null;
+    }
     const NAMED = { year: (a, b) => Number(b.name) - Number(a.name) };
     return {
       items: all.map(x => x.it),
       details: it => dOf.get(it.ref) ?? details(it),
       groups: by => [...groupsOf(by).values()].sort(NAMED[by] ?? ((a, b) => norm(a.name).localeCompare(norm(b.name)) || norm(a.sub).localeCompare(norm(b.sub)))),
+      titles: by => titlesOf(by),
+      titleOf,
+      titleAt,
       find: (by, names) => groupsOf(by).get(keyOf(names)) ?? null,
       // The groups of `by` that hold any of these items (an artist's albums, a genre's artists).
       within: (by, its) => {
@@ -233,8 +386,19 @@ export function make(kinds) {
   function placesOf(it) {
     return kinds.catalogsOf(it?.kind).flatMap(by => entriesOf(by, it).map(names => ({ by, names, key: keyOf(names), name: nameOf(by, names), path: pathOf(by, ...names), field: fieldFor(by, it, names) })));
   }
+  // A ROW's ITEMS, one for each title, in the row's order: { key, item, versions, title } (what is no title's: itself).
+  function titles(items, o) {
+    const lib = o?.lib ?? of(items, o);
+    const out = new Map();
+    for (const it of items) {
+      const t = lib.titleOf(it);
+      const key = t?.key ?? it.ref;
+      if (!out.has(key)) out.set(key, { key, item: t?.item ?? it, versions: t?.versions ?? [it], title: t && t.versions.length > 1 ? t : null });
+    }
+    return [...out.values()];
+  }
   const DIMENSIONS = Object.fromEntries(Object.entries(SPECS).map(([by, c]) => [by, { one: c.label, many: c.plural }]));
-  return { details, of, tagFor, kindOf, placesOf, pathOf, readPath, norm, keyOf, artistsOf, number, spread, DIMENSIONS };
+  return { details, of, titles, titled: by => TITLED.includes(by), nameOfTitle, tagFor, kindOf, placesOf, pathOf, readPath, norm, keyOf, artistsOf, number, spread, DIMENSIONS };
 }
 
 export async function start(ctx) {
