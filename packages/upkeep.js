@@ -353,11 +353,14 @@ export async function start(ctx) {
   const life = await ctx.require("lifecycle");
   const job = life.job("upkeep", { every: 30000, needs: () => keys.writable(), run: tick });
   // WHAT THE NODE WAITS FOR THIS PAGE TO GET (`identity.firstReads`): told with each answer too; asked for what a run with
-  // no page's question wanted, and to say that a page is here.
-  life.job("upkeep: first reads", { every: 10000, needs: () => keys.writable(), run: () => void ctx.background("upkeep: first reads", auth.identity.firstReads()) });
+  // no page's question wanted, and to say that a page is here. Every 3 s, inside the 5 s a silent page is given (`first.rs`
+  // `ANSWER`): since 0.2.177 freenet hands what a delegate says in a contract's CHANGE only to the apps whose own runs made
+  // that subscription (`served_apps`; ours are made by wake-ups too), so a page told there what is wanted never hears it
+  // (12-26, 1.0.0: heard at its next beat, 10 s apart; past 5 s the delegate read the network itself, nobody answered 33 s).
+  life.job("upkeep: first reads", { every: 3000, needs: () => keys.writable(), run: () => void ctx.background("upkeep: first reads", auth.identity.firstReads()) });
   // A SPACE JUST JOINED: what its node did is looked at every 2 s for 40 s, never at the next tick alone (12-26, mixed: the
   // node held the space's history 8 s after the join, its page read it at 20). Each look is a request too: the node's ask
-  // for that history goes out once more in one, 6 s after the first (`history_round::soon`) — an idle page's come every 10 s.
+  // for that history goes out once more in one, 6 s after the first (`history_round::soon`).
   life.job("upkeep: a new space", { every: 2000, needs: () => keys.writable(), run: () => void (fresh-- > 0 && ctx.background("upkeep: a new space", absorb())) });
   // THE NODE's WRITES THIS PAGE CARRIES (interim — `identity.carryForNode`: a sole holder's writes freenet 0.2.146 does
   // not host when its delegate puts them), every 30 s.
