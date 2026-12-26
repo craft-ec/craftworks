@@ -31,7 +31,9 @@ async function open(opts, label) {
   return u;
 }
 const mid = async l => {
-  const r = await l.boundingBox();
+  // (A thing drawn again just then has no box: asked until it is there — 12-26, Home drawn again after a pin was saved.)
+  let r = null;
+  for (const end = Date.now() + 10000; !(r = await l.boundingBox()) && Date.now() < end; ) await new Promise(f => setTimeout(f, 50));
   return [r.x + r.width / 2, r.y + Math.min(r.height / 2, 40)];
 };
 const mouse = u => ({
