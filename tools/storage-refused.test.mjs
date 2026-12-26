@@ -146,5 +146,10 @@ test("another writer's step pushed in this one's place before the answer: not ke
   assert.equal(resets, 1, "what this page held is dropped, and read again");
 });
 
+// What the node says of anything but a tail (a bag, a delegate) passes this listener too, and those after it.
+test("a push that is not a table's: heard without an error", () => {
+  for (const kind of ["bag", "register", "identity"]) heard({ kind, id: "00" });
+});
+
 // (A table's quiet flush is a page timer: the file ends with its tests.)
 after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 0));

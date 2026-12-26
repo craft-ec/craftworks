@@ -395,7 +395,7 @@ export async function start(ctx) {
   const ownKeys = new Set(); // this node's writer keys in the spaces opened (its own feeds)
   listen(said => {
     const t = (said.kind === "tail" || said.kind === "tail-need" || said.kind === "tail-keys") && live.get(said.id);
-    t?.pushed(); // (first: a step of it on its way may just have been passed over)
+    if (t) t.pushed(); // (first: a step of it on its way may just have been passed over)
     // A LAZY tail (read by pages: phase 3) is only told; its readers page again (the blocks they hold are reused).
     if (t?.lazy) return void t.poke();
     if (t)
