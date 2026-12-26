@@ -623,6 +623,9 @@ export async function start(ctx) {
     // A WORDS LOGIN's ESCROWS (G2c 3d — keys.js `enroll` opened each and held it with a page `EpochHold`): the channel's
     // `g/<n>` rows (`[[n, hex]…]`) and the words' encryption seed handed to the identity, which opens and holds each.
     accountEscrowsOpen: (enc, escrows) => changing("", call(() => core.frames_account_escrows_open(enc, JSON.stringify(escrows)), "opening the account's escrows")).then(r => r?.escrowsHeld ?? 0),
+    // THE ACCOUNT's PRE-TREE (MLS) EPOCHS opened with the words (keys.js `preTree`), `[[epoch, secretHex]…]`: those this
+    // build lacks, held for reading only — as an earlier build's are at a handover. How many were kept.
+    accountEpochsKeep: epochs => keepLacking(epochs, NONE).then(n => (n && keysTold(), n)),
     // THE NODE DECIDES (G2c, FOUNDATION "ONE PICTURE, ONE DECIDER"): `space`'s round (none: the account's tree) run in
     // this request; `write`: this device is about to write. What it said (`{ seq, placed, writing, why, wanted }`, as of
     // its last round), the reads it waits on answered first. The page decides nothing and never sets the mark.

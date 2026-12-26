@@ -87,6 +87,44 @@ test("a words login hands its escrows to the identity, holds none itself, and as
   assert.ok(calls.some(([c]) => c === "decide"), "its node asked to place it");
 });
 
+// THE EPOCHS FROM BEFORE THE TREE (12-26, live: an account last used on v441 listed no space after its words login): the
+// walk over the channel's `e/` escrows, each epoch's commit carrying the next one's. What was reached is kept, whether
+// the last log was read or not; an identity that does not keep them never stops the login (its credential is written).
+for (const [name, unread, keeps, want] of [["each epoch's, to the newest", null, true, [0, 1, 2]], ["those before a log not read", 1, true, [0, 1]], ["the login going on when none is kept", null, false, [0, 1, 2]]])
+  test(`a words login opens the epochs from before the account's tree: ${name}`, async () => {
+    const kept = [];
+    let joined = null, credentialed = 0;
+    const commits = { s0: "s1", s1: "s2" }; // (an escrow here is the secret itself)
+    const identity = new Proxy(
+      { deviceMember: async () => ({ deviceMember: { seed: "00" } }), readKeyLog: async () => true, onWordsChanged: () => {}, accountEpochsKeep: async e => { if (!keeps) throw new Error("no answer"); return kept.push(...e), e.length; } },
+      { get: (o, k) => o[k] ?? (async () => null) },
+    );
+    const channel = { rows: () => [{ key: "info", value: "i" }, { key: "e/000000000000", value: "s0" }], decided: async () => ({ s: "present" }), state: { s: "present" } };
+    const mods = {
+      auth: { identity, onJoined: f => (joined = f), check: Object.assign(async () => null, { strict: async () => null }) },
+      storage: { table: async () => channel, log: async (_n, owner) => ({ rows: () => (unread != null && owner === `s${unread}` ? [] : [{ key: "open", value: "{}" }]), reread: async () => {} }) },
+      lifecycle: { state: () => ({ s: "UNKNOWN" }), transition: () => {}, on: () => {} },
+      fault: { Fault: class extends Error {}, attempt: async (_a, _b, f) => f(0) },
+      space: { tables: { channel: "ch" }, account: Object.assign(async () => null, { strict: async () => null }) },
+      ordering: { open: async ({ owner }) => ({ from: () => (commits[owner] && owner !== `s${unread}` ? [{ entry: JSON.stringify({ commit: "c", next: commits[owner] }) }] : []) }) },
+      node: { core: { idlog_state: () => new Uint8Array(), device_credential: () => new Uint8Array() }, glue: { epoch_log_public: s => s, CraftworksCore: { account_words_enc: () => new Uint8Array(32), account_escrow_open: (_e, blob) => blob } }, hex: x => String(x), bytes: x => x },
+      "idlog-wasm": null,
+      "devices-wasm": null,
+      members: { deviceMember: () => "aa" },
+      directory: { devicesPut: async () => void credentialed++, publish: async () => {} },
+      health: { report: () => {} },
+    };
+    const ctx = {
+      require: async n => mods[n],
+      optional: async (_w, p, fb) => { try { return await (typeof p === "function" ? p() : p); } catch { return fb(); } },
+      background: (_w, p) => Promise.resolve(p).catch(() => {}), log: () => {}, failed: () => {}, total: (_n, _fb, f) => f,
+    };
+    await (await load(KEYS)).start(ctx);
+    await joined({ entropy: new Uint8Array(16), did: "did", node: "00", fresh: false });
+    assert.deepEqual(kept.map(([e, s]) => [e, s]), keeps ? want.map(e => [e, `s${e}`]) : []);
+    assert.equal(credentialed, 1, "this device's credential written");
+  });
+
 // A DEVICE IN THE MIDDLE OF ITS OWN ROTATION never judges itself removed (live k87-three on 2375): fy, removing fx, read
 // the devices list on the key log's NEW key before its own reissued credential was read back, found itself absent, and
 // FORGOT everything. With a rotation pending here (`DataPending`) it reads again instead. CONTROL: none pending — a
