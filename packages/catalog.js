@@ -7,6 +7,9 @@
 //   catalog/1/<catalog>/<key>             → { ref, kind, at }: where the item is, what kind, when it was made. Nothing
 //                                           else: no title, no name. <key>: the names as `media-catalog.keyOf` makes them (case,
 //                                           accents, spacing gone).
+//   catalog/1/wanted/<a kind>             → what is ASKED FOR (`requests`): { ref, kind, at, q }, `q` what it asks
+//                                           (`media-catalog.askOf`: the kind's schema says `says`) — a request's, and an
+//                                           upload's that is what one of them asks for.
 //   catalog/1/names/<catalog>             → the names there are, { n: [names] }, as their writers spell them.
 // A LIST IN PARTS (the names, by domain and first letter: `partOf`; a crowded catalog's, by kind: `split`) is one list all
 // the same: at its address are its PARTS, { p: part }, and each is at <address>\n<part> (no name has a line end). A reader asks which there are and
@@ -25,6 +28,7 @@
 //   await catalog.read("artist", ["Nina Simone"], { kinds, n, from })   // { items, missing, next }: the newest n entries' items, checked; `missing`: entries whose
 //                                                         // item is not there (`arriving`: yet — `check` asks again); `next`: the next `from`
 //   await catalog.known()                               // whom this reader knows (`ref`s begin with one): opened first
+//   await catalog.wanted("movie")                       // { claims, more }: that list's entries, unopened, the newest first
 //   catalog.due()                                         // this person's items changed: written soon
 const V = 1;
 const TABLE = "catalogued";
@@ -107,18 +111,21 @@ export async function start(ctx) {
     // Each list (or its part), with these items that are not in it yet.
     const lists = new Map();
     const there = new Map(); // a list → its bags with these items in them
+    const asked = await ctx.optional("catalog: what is asked for", askedOf(all.filter(open), had), () => []);
+    const place = async (by, it, names, key) => {
+      const whole = listOf(by, key);
+      const list = SPECS[by].split ? inPart(whole, it.kind) : whole;
+      const mark = await markOf(list);
+      const k = own.has(it.ref) ? had.get(it.ref)?.get(mark) : undefined;
+      if (k !== undefined && !checking) return;
+      const l = lists.get(list) ?? lists.set(list, { by, mark, whole, part: SPECS[by].split ? it.kind : null, items: [], names: new Map() }).get(list);
+      l.names.set(SPECS[by].says ? "request" : kinds.domain(it.kind), names);
+      if (k === undefined || !(await inBag(there, list, k)).has(it.ref)) l.items.push(it);
+    };
     for (const by of Object.keys(SPECS))
       for (const g of lib.groups(by))
-        for (const it of g.all) {
-          const whole = listOf(by, g.key);
-          const list = SPECS[by].split ? inPart(whole, it.kind) : whole;
-          const mark = await markOf(list);
-          const k = own.has(it.ref) ? had.get(it.ref)?.get(mark) : undefined;
-          if (k !== undefined && !checking) continue;
-          const l = lists.get(list) ?? lists.set(list, { by, mark, whole, part: SPECS[by].split ? it.kind : null, items: [], names: new Map() }).get(list);
-          l.names.set(kinds.domain(it.kind), g.names);
-          if (k === undefined || !(await inBag(there, list, k)).has(it.ref)) l.items.push(it);
-        }
+        for (const it of g.all) await place(by, it, g.names, g.key);
+    for (const it of asked) await place("wanted", it, [it.kind], M.keyOf([it.kind]));
     if (!lists.size && !checking) return 0;
     const t0 = Date.now();
     const listed = new Map(); // a part of the names → the names in it
@@ -154,7 +161,7 @@ export async function start(ctx) {
           }
           let begun = known;
           if (l.part) begun = await partOpen(l.whole, l.part, !known);
-          l.at = l.items.length ? await long.add(list, l.items.map(it => ({ ref: it.ref, kind: it.kind, at: it.at })), { fresh: !begun }) : [];
+          l.at = l.items.length ? await long.add(list, l.items.map(it => ({ ref: it.ref, kind: it.kind, at: it.at, ...(SPECS[l.by].says ? { q: M.askOf(it) } : {}) })), { fresh: !begun }) : [];
         }
       };
       const these = now.slice();
@@ -175,6 +182,38 @@ export async function start(ctx) {
     const to = [...lists.values()].filter(l => l.items.length);
     ctx.log("catalog", { what: `${to.length} list(s) added to, for ${its.length} public item(s)${checking ? `; ${lists.size} checked` : ""}`, ms: Date.now() - t0 });
     return to.length;
+  }
+  // THIS PERSON's UPLOADS THAT SOMEBODY ASKED FOR (their entry in the list of requests is what says it is here now) — and
+  // those said to be already.
+  async function askedOf(its, had) {
+    const mine = Map.groupBy(its.filter(it => it.kind !== "request" && kinds.asks(it.kind)), it => it.kind);
+    if (!mine.size) return [];
+    const kindsAsked = await askedKinds();
+    const out = [];
+    for (const [kind, xs] of mine) {
+      if (!kindsAsked.has(kind)) continue;
+      const mark = await markOf(listOf("wanted", M.keyOf([kind])));
+      const ws = Map.groupBy(M.wants((await wanted(kind)).claims.filter(x => x.kind === "request")), w => w.named);
+      const near = q => [...new Set([q.t, M.nameOfTitle(q.t).name, ...Object.values(q.f)].map(M.norm))].flatMap(n => ws.get(n) ?? []);
+      out.push(...xs.filter(it => had.get(it.ref)?.has(mark) || near(M.askOf(it)).some(w => M.answers(w, M.askOf(it)))));
+    }
+    return out;
+  }
+  // (Which kinds anybody asked for: their names' list says so, and no list that is not there is looked for.)
+  const askedKinds = async () => new Set((await Promise.all([...(await partsOf(namesOf("wanted")))].map(p => namesIn("wanted", p)))).flatMap(x => [...x]));
+  // THE ENTRIES of one kind's: claims, each what it says of itself. The newest `WANTED` bags of them.
+  const WANTED = 16;
+  async function wanted(kind) {
+    if (!(await askedKinds()).has(kind)) return { claims: [], more: false };
+    const list = listOf("wanted", M.keyOf([kind]));
+    const by = new Map();
+    let k = null;
+    for (let i = 0; i < WANTED; i++) {
+      const got = await long.read(list, k, { strict: true });
+      for (const x of got.items) if (typeof x?.ref === "string" && Number.isFinite(x.at) && x.q?.of === kind && (x.kind === "request" || x.kind === kind) && !by.has(x.ref)) by.set(x.ref, { ref: x.ref, kind: x.kind, at: Math.min(x.at, Date.now()), q: x.q });
+      if ((k = got.before) === null) break;
+    }
+    return { claims: [...by.values()], more: k !== null };
   }
   const inBag = (there, list, k) => ctx.cache(there, `${list}\n${k}`, () => long.bag(list, k).then(xs => new Set(xs.map(x => x?.ref))));
   // THIS NODE KEEPS THEM: the lists of names and those with most of this person's items first. No more than a quarter of what
@@ -205,7 +244,8 @@ export async function start(ctx) {
   async function others(self) {
     const items = await ctx.require("items");
     const months = [0, 1, Math.floor(Math.random() * BACK)].map(n => index.monthBefore(index.monthOf(), n));
-    const domains = [...new Set(ALL.map(k => kinds.policyDomain(k)))];
+    // (A request is listed by who made it alone: it is in no month's list.)
+    const domains = [...new Set(ALL.filter(k => k !== "request").map(k => kinds.policyDomain(k)))];
     const listed = (await Promise.all(domains.map(d => index.discoverPointers(d, [...new Set(months)])))).flat().filter(p => typeof p?.ref === "string" && ALL.includes(p.kind) && !p.ref.startsWith(`${self}/`) && !looked.has(p.ref));
     const drawn = (xs, n) => Array.from({ length: Math.min(n, xs.length) }, () => xs.splice(Math.floor(Math.random() * xs.length), 1)[0]);
     const theirs = new Map();
@@ -332,5 +372,5 @@ export async function start(ctx) {
     const album = by === "album" && M.norm(names[0]) === "various artists" ? M.norm(names.at(-1)) : null;
     return ctx.stated(its.filter(it => M.placesOf(it).some(p => p.by === by && (p.key === key || (album !== null && M.norm(p.names.at(-1)) === album)))), its.state);
   }
-  return { due, run, known: async () => [...(await known())], names: ctx.total("catalog.names", () => ({ names: [], parts: [], part: null }), names), read: ctx.total("catalog.read", () => ({ items: [], missing: [], arriving: true, next: null }), read), check: ctx.total("catalog.check", () => [], check) };
+  return { due, run, wanted: ctx.total("catalog.wanted", () => ({ claims: [], more: false }), wanted), known: async () => [...(await known())], names: ctx.total("catalog.names", () => ({ names: [], parts: [], part: null }), names), read: ctx.total("catalog.read", () => ({ items: [], missing: [], arriving: true, next: null }), read), check: ctx.total("catalog.check", () => [], check) };
 }

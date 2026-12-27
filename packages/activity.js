@@ -205,6 +205,8 @@ export async function start(ctx) {
     await scan();
     // (Answers to this person's reports, last of the background: it puts itself in the bell.)
     ctx.background("activity: report-desk", ctx.require("report-desk"));
+    // (And that something they asked for is here.)
+    ctx.background("activity: requests", ctx.require("requests"));
   }
   // A NOTIFICATION CLICKED: its entry opened — once it is known here (a page loaded again reads what it kept first).
   // (An address as a tag: shown by the build before, whole only where it was short.)

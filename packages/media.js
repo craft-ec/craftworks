@@ -6,7 +6,7 @@
 // edge); DISCOVER. In a SPACE (`#/s/<space>/…`): its members' items, public while its domain reads in public. WATCH/
 // LISTEN: `…/p/<ref>` (its page: `item-page`) — streamed by byte range (`video-player`), a like (▲), comments, and its timed text
 // (`caption-store`: Captions on a video, Lyrics on a song, a Transcript on a podcast — shown in time for audio).
-// UPLOAD: `…/up` (`publisher`: several at once, tags and cover from each file). UI only.
+// REQUESTS: `…/requests` (`request-page`: what people look for); `…/up/<one of them>` uploads it. UPLOAD: `…/up` (`publisher`: several at once, tags and cover from each file). UI only.
 export async function mount(ctx, el) {
   const [items, person, theme, space, kinds] = await Promise.all(["items", "person", "theme", "space", "kinds"].map(n => ctx.require(n)));
   // WHICH APP this page is (its route): its domain, its words.
@@ -49,7 +49,9 @@ export async function mount(ctx, el) {
   const route = () => {
     const s = at.sub;
     if (s.startsWith("p/")) return { watch: decodeURIComponent(s.slice(2)) };
-    if (s === "up") return { up: true };
+    // (`up/<a request>`: what somebody asks for, its details filled in — `requests`.)
+    if (s === "up" || s.startsWith("up/")) return { up: true, asked: s.slice(3) || null };
+    if (asking()) return { asks: true };
     // PLAYLISTS (yours; in a space, its members'): what plays in order, songs, podcasts and videos alike (`bundle-view`).
     if (LISTS && /^lists(\/|$)/.test(s)) return { lists: true, one: decodeURIComponent(s.slice(6)) || null };
     if (at.who === "person") return { by: at.person };
@@ -63,17 +65,22 @@ export async function mount(ctx, el) {
   const browse = C.picture ? null : await ctx.require("media-browse");
   // (Book's first page is its shelf: the list, under the library's chips.)
   const inLibrary = () => !!browse && !at.saved && !at.shared && !at.following && !at.friends;
+  // WHAT IS ASKED FOR (`request-page`): everybody's, in Home and in yours.
+  const wanted = C.picture ? null : await ctx.require("request-page");
+  const asking = () => !!wanted && (at.who === "discover" || at.who === "mine") && wanted.reads(at.sub);
   const browsing = () => inLibrary() && !(C.shelf && !at.sub) && browse.reads(at.sub);
   // A public space's video seen from OUTSIDE (Discover, a followed space): `items.outsideOf`.
   const outsideOf = items.outsideOf;
   function top(w) {
     // THE TABS (`where`'s, the same in every app): Home · Discover · You (yours, following, friends, saved, shared); Upload.
-    at.tabs(LISTS && !at.guest ? [{ label: "Playlists", icon: "queue", href: `#/${C.app}/lists`, on: !!w.lists && !at.space }, ...(at.space && !at.outside ? [{ label: "Playlists", icon: "queue", href: at.href("lists"), on: !!w.lists, here: true }] : [])] : [], {
+    const asks = wanted ? [{ label: "Requests", icon: "flag", href: `#/discover/${C.app}/requests`, on: !!w.asks, role: "home", public: true }] : [];
+    at.tabs(LISTS && !at.guest ? [...asks, { label: "Playlists", icon: "queue", href: `#/${C.app}/lists`, on: !!w.lists && !at.space }, ...(at.space && !at.outside ? [{ label: "Playlists", icon: "queue", href: at.href("lists"), on: !!w.lists, here: true }] : [])] : asks, {
       yoursOn: !!w.via && !at.saved && !at.shared && !at.following && !at.friends,
       create: { label: "Upload", href: at.space ? `${base()}/up` : `#/${C.app}/up`, on: !!w.up },
     });
     // (Its page, the upload and the playlists have their own heading.)
     if (w.watch || w.up || w.lists) return [];
+    if (w.asks) return [browse.nav(at, C.domain, "requests")];
     // (Its library's chips are its own; an inner page has its own heading.)
     if (browsing() && at.sub) return [];
     const mayUp = !at.guest && at.who !== "person" && !at.outside;
@@ -156,8 +163,9 @@ export async function mount(ctx, el) {
   }
 
   // UPLOAD: the one form (`publisher`), several files at once; it stays, saying how far each is.
-  async function upload() {
-    const f = await (await ctx.require("publisher")).form({ domain: C.domain, space: at.space, app: C.app, many: true, page: `${base()}/p/` });
+  async function upload(ref) {
+    const asked = ref && (await ctx.optional("media: the request", (await ctx.require("requests")).one(ref), () => null));
+    const f = await (await ctx.require("publisher")).form({ domain: C.domain, space: at.space, app: C.app, many: true, page: `${base()}/p/`, asked });
     return h("div", { className: "up" }, theme.back(base(), at.space ? at.title : C.mine), head(`Upload ${C.ones}`, { sub: at.space ? `To ${space.shown(at.space)}` : null }), f);
   }
 
@@ -166,14 +174,15 @@ export async function mount(ctx, el) {
     listView = browse.open({ at, app: C.app, domain: C.domain, yours: C.mine });
     return listView.el;
   }
+  const asksPage = () => ((listView = wanted.open({ at, app: C.app, domain: C.domain })), listView.el);
   async function draw() {
     listView?.stop();
     listView = null;
     at = await where.of({ kinds: VIDEO, app: C.app });
     const w = route();
     drawn = where.key();
-    root.replaceChildren(...top(w), theme.loading(w.lists ? "Reading the playlists…" : w.watch ? `Opening the ${C.one}…` : `Reading the ${C.ones}…`));
-    const body = await Promise.resolve(w.watch ? watch(w.watch) : w.up ? upload() : w.lists ? playlists(w) : browsing() ? library() : list(w)).catch(e => h("p", { className: "said", textContent: ctx.say(e) }));
+    root.replaceChildren(...top(w), theme.loading(w.lists ? "Reading the playlists…" : w.watch ? `Opening the ${C.one}…` : w.asks ? "Reading the requests…" : `Reading the ${C.ones}…`));
+    const body = await Promise.resolve(w.watch ? watch(w.watch) : w.up ? upload(w.asked) : w.asks ? asksPage() : w.lists ? playlists(w) : browsing() ? library() : list(w)).catch(e => h("p", { className: "said", textContent: ctx.say(e) }));
     if (drawn === where.key()) root.replaceChildren(...top(w), body);
   }
   await draw();

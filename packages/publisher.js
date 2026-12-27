@@ -10,6 +10,7 @@
 //                                                                           // media one (files) or a written one
 //                                                                           // (`kinds.written()`: text, note, which take
 //                                                                           // `onPublished`)
+//                                                                           // (`asked`: a request it is for, its details filled in)
 //   const done = await publisher.dialog(file, { domain, space, initial, app })  // the same form over an editor (or null)
 //   const tg = publisher.tagFields(tags)     // its tags and "adult content": { el, tags, nsfw, value() }
 export async function start(ctx) {
@@ -167,7 +168,7 @@ export async function start(ctx) {
   // A MEDIA item's UPLOAD, whole: a place to drop files; then what was chosen, seen, beside its details; then how far
   // each one is, and a way to it. The work itself is the page's (`publishing`): it goes on when this app is left.
   // `many`: several at once, each with its title, the other details shared (its app's page).
-  async function upload({ spec, file, space, initial, app, onPublished, onCancel, many, page }) {
+  async function upload({ spec, file, space, initial, app, onPublished, onCancel, many, page, asked = null }) {
     const [publishing, audience, catalog, detailsUI] = await Promise.all(["publishing", "audience", "media-catalog", "media-details"].map(n => ctx.require(n)));
     const { icon, blank, setting, size } = theme;
     const av = spec.maker === "video-studio";
@@ -200,6 +201,7 @@ export async function start(ctx) {
       const x = { file: f, url: URL.createObjectURL(f), cover: null, thumb: null, about: null, facts: h("span", { textContent: size(f.size) }) };
       x.title = h("input", { value: f.name.replace(/\.[^.]+$/, ""), maxLength: 300, required: true, autocomplete: "off", ariaLabel: `Title of ${f.name}` });
       x.title.oninput = () => (x.typed = true);
+      if (want && !want.meta.whole && !chosen.length) (x.title.value = want.title), (x.typed = true);
       x.pic = h("span", { className: "pic" }, blank(spec.domain));
       x.ready = ctx.optional("publisher: read", read(x), () => null);
       return x;
@@ -286,6 +288,15 @@ export async function start(ctx) {
     const drawSubs = () => subsList.replaceChildren(...subs.map(s => h("span", { className: "sub" }, icon("file"), h("span", { textContent: s.name }), h("button", { type: "button", className: "cw-btn icon", ariaLabel: `Remove ${s.name}`, onclick: () => (subs.splice(subs.indexOf(s), 1), drawSubs()) }, icon("close")))));
     drawFields();
     wordsLabel();
+    // FOR A REQUEST (`requests`: an item): what it asks for is said already — its kind, its fields, its title.
+    const want = asked && ks.includes(asked.meta?.of) ? asked : null;
+    if (want) {
+      kindBox.querySelector(`[value="${want.meta.of}"]`).checked = kindSaid = true;
+      for (const f of kinds.of(want.meta.of).fields) if (typeof want.meta[f] === "string") inputOf(f).value = want.meta[f];
+      tg.nsfw.checked = items.isNsfw(want);
+      drawFields();
+      wordsLabel();
+    }
 
     // WHAT WAS CHOSEN, SEEN: played, shown, or its cover — another cover chosen on it.
     function preview(x) {
@@ -404,7 +415,7 @@ export async function start(ctx) {
     }
     function pick() {
       el.dataset.at = "pick";
-      el.replaceChildren(drop, said, jobsBox);
+      el.replaceChildren(...(want ? [h("p", { className: "s" }, "For a request: ", h("b", { textContent: want.title }), ". Its details are filled in once you choose the file.")] : []), drop, said, jobsBox);
       ctx.background("publisher: jobs", refresh());
     }
     async function refresh() {
@@ -474,11 +485,11 @@ export async function start(ctx) {
 
   // THE FORM — the ONE way in, wherever it is made: its app's page (`form`, in place) or an editor (`dialog`, over the
   // post being written). `file`: given (an editor's), else picked here.
-  async function form({ domain, file = null, space = null, initial = null, app = null, onPublished = null, onCancel = null, many = false, page = null } = {}) {
+  async function form({ domain, file = null, space = null, initial = null, app = null, onPublished = null, onCancel = null, many = false, page = null, asked = null } = {}) {
     if (!file && kinds.written().includes(domain)) return written({ domain, space, initial, app: app ?? domain, onPublished, onCancel });
     const spec = kinds.media().find(m => m.domain === (domain ?? kinds.mediaOf(file?.type)?.domain));
     if (!spec) throw new Error("not a kind that is published");
-    return upload({ spec, file, space, initial, app, onPublished, onCancel, many, page });
+    return upload({ spec, file, space, initial, app, onPublished, onCancel, many, page, asked });
   }
   // THE FORM OVER AN EDITOR: published ({ item, ref, title }) or cancelled (null). No file: a NEW item of `domain`
   // (Insert's New: written, or a file picked in the form).
