@@ -29,7 +29,7 @@ export async function mount(ctx, el) {
       .sb .of .still { display: grid; place-items: center; aspect-ratio: 16 / 9; border-radius: var(--cw-radius-sm); overflow: hidden; background: var(--cw-accent-soft); color: var(--cw-accent); }
       .sb .of .still img { width: 100%; height: 100%; object-fit: cover; }
       .sb .of h2, .sb .of h1 { margin: 0; font-size: 1.0625rem; overflow-wrap: anywhere; }
-      .sb .of h1 { font-size: 1.375rem; }
+      .sb .of h1 { font-size: var(--cw-text-xl); }
       .sb .of a.t { color: inherit; text-decoration: none; }
       .sb .of a.t:hover { text-decoration: underline; }
       .sb .titles { display: grid; }
@@ -82,8 +82,8 @@ export async function mount(ctx, el) {
       .sb .line.plain textarea { min-height: 38px; }
       .sb .line.verse { margin-top: var(--cw-space-4); }
       .sb .press { flex: 1 1 100%; display: grid; gap: 2px; justify-items: start; text-align: left; padding: var(--cw-space-3) var(--cw-space-4); }
-      .sb .press span { font-size: 1.125rem; font-weight: 500; white-space: pre-line; overflow-wrap: anywhere; }
-      .sb textarea.raw { font-family: var(--cw-font-mono); font-size: 13px; line-height: 1.6; min-height: 480px; padding: var(--cw-space-3); width: 100%; box-sizing: border-box; }
+      .sb .press span { font-size: var(--cw-text-lg); font-weight: 500; white-space: pre-line; overflow-wrap: anywhere; }
+      .sb textarea.raw { font-family: var(--cw-font-mono); font-size: var(--cw-text-sm); line-height: 1.6; min-height: 480px; padding: var(--cw-space-3); width: 100%; box-sizing: border-box; }
       @media (max-width: 760px) {
         .sb .of { grid-template-columns: 84px minmax(0, 1fr); }
         .sb .of.title { grid-template-columns: 104px minmax(0, 1fr); align-items: start; padding: var(--cw-space-3) 0; }
@@ -248,7 +248,7 @@ export async function mount(ctx, el) {
         h("div", {}, h("div", { className: "titles" }, ...groups.map(g =>
           g.it || g.tracks.every(t => t.by === me) ? titled(g) : h("section", { className: "group" }, of(null), h("div", { className: "cw-rows" }, ...g.tracks.map(t => row(t)))),
         )), at.saved ? null : bar.older("Older", groups.length)),
-      looks: { empty: () => h("div", {}, theme.state(at.saved ? "Nothing saved yet." : person || via ? `No captions ${bar.span()}.` : `You made no captions ${bar.span()}. Open a video, a song or a podcast and add them there.`), at.saved ? null : bar.older("Older", 0)) },
+      looks: { empty: () => h("div", {}, theme.state(at.saved ? "Nothing saved yet." : person || via ? `No captions ${bar.span()}.` : `You made no captions ${bar.span()}. Open a video, a song or a podcast and add them there.`, { icon: "caption" }), at.saved ? null : bar.older("Older", 0)) },
     });
     return h("div", {}, head(at.title, { sub: person || via ? null : "Subtitles, lyrics and transcripts you made, by what they are for." }), at.saved ? null : bar.el(), host);
   }

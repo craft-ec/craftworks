@@ -17,7 +17,7 @@ export async function start(ctx) {
     .cw-set .role-form .perms { display: flex; flex-wrap: wrap; }
     .cw-set .role-form .row { display: flex; gap: var(--cw-space-2); }
     .cw-set main { min-width: 0; max-width: 760px; }
-    .cw-set main h3 { margin: 0 0 var(--cw-space-3); font-size: 1.1rem; }
+    .cw-set main h3 { margin: 0 0 var(--cw-space-3); font-size: var(--cw-text-lg); }
     .cw-set main p.note { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0 0 var(--cw-space-3); }
     .cw-set .said { color: var(--cw-danger); font-size: var(--cw-text-sm); min-height: 1.2em; margin: 0 0 var(--cw-space-2); }
     .cw-set table { width: 100%; border-collapse: collapse; font-size: var(--cw-text-sm); }
@@ -28,7 +28,7 @@ export async function start(ctx) {
     .cw-set select, .cw-set input { font: inherit; }
     .cw-set button.act.danger { color: var(--cw-danger); }
     .cw-set .row { display: flex; gap: var(--cw-space-2); align-items: center; flex-wrap: wrap; margin-bottom: var(--cw-space-3); }
-    .cw-set code.code { font-size: 1.1rem; letter-spacing: .06em; padding: 4px 8px; border-radius: var(--cw-radius-sm); background: var(--cw-hover); }
+    .cw-set code.code { font-size: var(--cw-text-lg); letter-spacing: .06em; padding: 4px 8px; border-radius: var(--cw-radius-sm); background: var(--cw-hover); }
     .cw-set dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px var(--cw-space-4); margin: 0 0 var(--cw-space-4); }
     .cw-set dt { color: var(--cw-muted); }
     .cw-set dd { margin: 0; }
@@ -59,7 +59,7 @@ export async function start(ctx) {
   const PERM_NAMES = { post: "Post", invite: "Invite people", channels: "Make and change channels", moderate: "Moderate (hide anything)", remove: "Remove and ban people", apps: "Manage apps and rules", roles: "Manage roles" };
   const newRoleId = () => node.newHex(6);
   const TABS = [
-    ["overview", "Overview", "spaces"],
+    ["overview", "General", "spaces"],
     ["members", "Members", "people"],
     ["roles", "Roles", "tag"],
     ["invites", "Invites", "follow"],
@@ -97,17 +97,11 @@ export async function start(ctx) {
     host.append(d);
     const said = el("p", { className: "said" });
     const say = m => (said.textContent = m ? String(m) : "");
-    // An action button. `confirm`: a lasting act asks again on the button itself ("Confirm: …") before it runs.
+    // An action button. `confirm`: a lasting act asks first (`theme.ask`: the one panel).
     const act = (label, run, cls = "", confirm = null) => {
-      let armed = false;
       const b = el("button", { type: "button", className: `act cw-btn ${cls === "main" ? "primary" : cls}`, textContent: label });
       b.onclick = async () => {
-        if (confirm && !armed) {
-          armed = true;
-          b.textContent = `Confirm: ${confirm}`;
-          setTimeout(() => ((armed = false), (b.textContent = label)), 5000);
-          return;
-        }
+        if (confirm && !(await theme.ask(b, { text: confirm, ok: label }))) return;
         b.disabled = true;
         say("");
         try {
@@ -158,7 +152,7 @@ export async function start(ctx) {
             el("div", { className: "row" }, act("Leave space", async () => {
               await (await ctx.require("space")).leave(server);
               left(server);
-            }, "danger", `leave ${server.name}`)),
+            }, "danger", `Leave ${server.name}? It goes from your list on every device.`)),
           );
         if (mine() === "owner") {
           const pick = el("select", {}, el("option", { value: "", textContent: "Hand ownership to…" }), ...r.members().filter(m => m.did !== me.id).map(m => el("option", { value: m.did, textContent: nameOf(m.did) })));
@@ -176,7 +170,7 @@ export async function start(ctx) {
                   await r.act({ act: "transfer", did: pick.value });
                 },
                 "danger",
-                "hand it on",
+                "Hand this space on? The new owner decides everything here, and only they can give it back.",
               ),
             ),
           );
@@ -249,7 +243,7 @@ export async function start(ctx) {
         main.append(el("h4", { textContent: "Waiting to join" }), asking);
         conversation.requestsOf(server).then(
           ({ waiting, admitted }) => {
-            const how = c => (c === "open" ? "the open door" : c === "ask" ? "a request" : c === "level" ? "their level" : c === "added" ? "an invite" : c ? `code ${c}` : "an invite");
+            const how = c => (c === "open" ? "the open door" : c === "ask" ? "a request" : c === "level" ? "their level" : c === "added" ? "an invite" : c === "code" ? "an invite code" : c ? `code ${c}` : "an invite");
             asking.replaceChildren(
               waiting.length
                 ? el("ul", { className: "asks" }, ...waiting.map(q => el("li", {}, directory.nameEl(q.did), ` · ${when(q.at)} · by ${how(q.code)}${q.out ? ` · ${q.out}` : ""} `, person.standing(q.did), act("Let in", () => conversation.letIn(server, q.did), "main"), " ", act("Reject", () => conversation.reject(server, q.did)))))
@@ -262,14 +256,15 @@ export async function start(ctx) {
           },
           e => asking.replaceChildren(el("p", { className: "note", textContent: `Could not read who asked: ${ctx.say(e)}` })),
         );
-        const who = el("input", { placeholder: "name#abc123 or their id", style: "flex:1;min-width:0" });
+        const who = person.pick({ label: "People to invite" });
         main.append(
-          el("div", { className: "row", style: "margin-top:var(--cw-space-3)" }, who, act("Invite this person", async () => {
-            const did = await conversation.person.strict(who.value);
-            await conversation.invite(server, did);
-            who.value = "";
+          el("h4", { textContent: "Invite someone you know" }),
+          el("div", { style: "display:grid;gap:var(--cw-space-2);justify-items:start" }, who.el, act("Invite", async () => {
+            const dids = await who.value();
+            if (!dids.length) throw new Error("choose who to invite first");
+            for (const did of dids) await conversation.invite(server, did).then(() => who.drop(did));
           }, "main")),
-          el("p", { className: "note", textContent: "Or make a code to share:" }),
+          el("h4", { textContent: "Or make a code to share" }),
         );
         const days = el("select", {}, ...[["1", "1 day"], ["7", "7 days"], ["30", "30 days"], ["0", "never"]].map(([v, t]) => el("option", { value: v, textContent: `expires: ${t}`, selected: v === "7" })));
         const uses = el("select", {}, ...[["0", "no limit"], ["1", "1 use"], ["5", "5 uses"], ["25", "25 uses"]].map(([v, t]) => el("option", { value: v, textContent: t })));

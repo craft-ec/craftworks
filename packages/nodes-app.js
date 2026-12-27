@@ -10,12 +10,12 @@ export async function mount(ctx, el) {
     .nd > div { display: grid; gap: calc(var(--cw-space-5) * 1.3); min-width: 0; }
     .nd section { display: grid; gap: var(--cw-space-3); min-width: 0; }
     .nd h3, .nd p { margin: 0; }
-    .nd h3 { font-size: 1.05rem; }
+    .nd h3 { font-size: var(--cw-text-lg); }
     .nd .note { color: var(--cw-muted); font-size: var(--cw-text-sm); max-width: 70ch; }
     /* ONE NODE: which it is, and its numbers. */
     .nd .node { display: grid; gap: var(--cw-space-4); padding: var(--cw-space-4); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); }
     .nd .node > header { display: flex; align-items: center; gap: var(--cw-space-3); flex-wrap: wrap; }
-    .nd .node > header .pic { width: 40px; height: 40px; border-radius: var(--cw-radius-sm); background: var(--cw-accent-soft); color: var(--cw-accent); display: grid; place-items: center; font-size: 1.2rem; }
+    .nd .node > header .pic { width: 40px; height: 40px; border-radius: var(--cw-radius-sm); background: var(--cw-accent-soft); color: var(--cw-accent); display: grid; place-items: center; font-size: var(--cw-text-lg); }
     .nd .node code { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .nd .tag { border-radius: var(--cw-radius-pill); padding: 2px 10px; background: var(--cw-accent-soft); color: var(--cw-accent); font-size: var(--cw-text-xs); font-weight: 600; }
     .nd .keep { display: grid; gap: var(--cw-space-2); }

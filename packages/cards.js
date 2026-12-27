@@ -24,10 +24,10 @@ export async function start(ctx) {
     .cw-book .cover { position: relative; aspect-ratio: 2 / 3; border-radius: var(--cw-radius-sm); overflow: hidden; background: var(--cw-hover); display: grid; box-shadow: 0 1px 2px rgba(0, 0, 0, .2), 0 6px 14px rgba(0, 0, 0, .14); }
     .cw-book .cover::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 7px; z-index: 1; background: linear-gradient(90deg, rgba(0,0,0,.22), rgba(255,255,255,.12) 60%, rgba(0,0,0,.12)); }
     .cw-book .cloth { background: var(--of); color: #fff; padding: 18% 12% 12% 16%; display: grid; grid-template-rows: 1fr auto; line-height: 1.25; }
-    .cw-book .cloth b { font-family: var(--cw-font-read); font-size: 1.1rem; font-weight: 600; overflow-wrap: anywhere; }
+    .cw-book .cloth b { font-family: var(--cw-font-read); font-size: var(--cw-text-lg); font-weight: 600; overflow-wrap: anywhere; }
     .cw-book .cloth span { font-size: var(--cw-text-xs); opacity: .85; }
     .cw-book .cover img { width: 100%; height: 100%; object-fit: cover; }
-    .cw-book .cover .kind { position: absolute; left: 6px; top: 6px; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: rgba(0, 0, 0, .7); color: #fff; }
+    .cw-book .cover .kind { position: absolute; left: 6px; top: 6px; font-size: var(--cw-text-xs); padding: 1px 6px; border-radius: 4px; background: rgba(0, 0, 0, .7); color: #fff; }
     .cw-pic { position: relative; display: block; border-radius: var(--cw-radius-sm); color: var(--cw-fg); text-decoration: none; }
     .cw-pic img { display: block; width: 100%; height: auto; border-radius: var(--cw-radius-sm); }
     .cw-pic:hover img { filter: brightness(.94); }
@@ -64,7 +64,7 @@ export async function start(ctx) {
     .cw-paste .s { font-size: var(--cw-text-xs); color: var(--cw-muted); margin: 0; }
     .cw-paste pre.code { margin: 0; padding: var(--cw-space-2); max-height: 14em; overflow: auto; background: var(--cw-hover); border-radius: var(--cw-radius-sm);
       font: 12.5px/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre; tab-size: 2; }
-    .cw-page .cw-paste pre.code { max-height: none; font-size: 13px; }
+    .cw-page .cw-paste pre.code { max-height: none; font-size: var(--cw-text-sm); }
     .cw-note .s { margin-top: 6px; font-size: var(--cw-text-xs); }
     .cw-note .acts { gap: 2px; margin-top: 6px; }
     .cw-note .acts button { border: 0; background: none; cursor: pointer; font-size: 15px; padding: var(--cw-space-1) 6px; border-radius: 50%; color: inherit; }
@@ -98,14 +98,14 @@ export async function start(ctx) {
     .cw-post.link:hover { background: var(--cw-hover); cursor: pointer; }
     .cw-post .in { padding: var(--cw-space-4) var(--cw-space-2) var(--cw-space-3); display: grid; gap: 6px; min-width: 0; }
     .cw-post.full .in { padding-top: var(--cw-space-2); gap: var(--cw-space-3); }
-    .cw-post h1 { margin: 0; font-size: 1.7rem; letter-spacing: -.01em; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
+    .cw-post h1 { margin: 0; font-size: var(--cw-text-2xl); letter-spacing: -.01em; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
     .cw-post .acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px; }
     .cw-post .meta { display: flex; flex-wrap: wrap; gap: 2px 7px; align-items: center; color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-post .meta .by { color: var(--cw-fg); font-weight: 600; }
     .cw-post .meta .cw-i { font-size: 1em; }
     .cw-post .meta .b { color: var(--cw-fg); font-weight: 700; }
     .cw-post .meta .by:hover { text-decoration: underline; cursor: pointer; }
-    .cw-post h3 { margin: 0; font-size: 1.2rem; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
+    .cw-post h3 { margin: 0; font-size: var(--cw-text-lg); line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
     .cw-post .text { overflow-wrap: anywhere; line-height: 1.55; margin: 0; }
     .cw-post.link .text { color: var(--cw-muted); }
     /* NOTHING HIDES UNTIL HOVER (a touch screen has none): what is there is shown. */
@@ -117,20 +117,20 @@ export async function start(ctx) {
     .cw-stack .vp img { object-fit: cover; }
     .cw-stack .vp video { object-fit: contain; background: #000; }
     .cw-stack .nav { position: absolute; top: calc(var(--stack-h) / 2); transform: translateY(-50%); background: rgba(0,0,0,.45); color: #fff; border: 0;
-      border-radius: 50%; width: 34px; height: 34px; font-size: 22px; line-height: 1; cursor: pointer; z-index: 3; }
+      border-radius: 50%; width: 34px; height: 34px; font-size: var(--cw-text-xl); line-height: 1; cursor: pointer; z-index: 3; }
     .cw-stack .nav.prev { left: 8px; } .cw-stack .nav.next { right: 8px; }
     .cw-stack .dots { display: flex; gap: 6px; justify-content: center; margin-top: 6px; }
     .cw-stack .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cw-line); cursor: pointer; }
     .cw-stack .dot.on { background: var(--cw-accent); }
     .cw-post.link .text .preview { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; margin: 0; }
     /* A TILE on a wall (Board): its picture first, edge to edge; its words; what can be done at its foot, level with its neighbours'. */
-    .cw-post.tile { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); border-radius: 18px; background: var(--cw-chrome); overflow: clip; cursor: pointer; box-shadow: inset 0 0 0 1px var(--cw-line); }
+    .cw-post.tile { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); border-radius: var(--cw-radius); background: var(--cw-chrome); overflow: clip; cursor: pointer; box-shadow: inset 0 0 0 1px var(--cw-line); }
     .cw-post.tile:hover { box-shadow: 0 0 0 2px var(--cw-line); }
     .cw-post.tile .cw-stack { margin: 0; --stack-h: 210px; }
     .cw-post.tile .cw-stack .vp { border: 0; border-radius: 0; }
     .cw-post.tile .cw-stack .dots { position: absolute; left: 0; right: 0; bottom: 8px; margin: 0; }
     .cw-post.tile .in { grid-row: 2; padding: var(--cw-space-4) var(--cw-space-4) var(--cw-space-3); display: flex; flex-direction: column; gap: 8px; }
-    .cw-post.tile h3 { font-size: 1.3rem; line-height: 1.25; font-weight: 650; letter-spacing: -.01em; }
+    .cw-post.tile h3 { font-size: var(--cw-text-xl); line-height: 1.25; font-weight: 650; letter-spacing: -.01em; }
     .cw-post.tile .text { color: var(--cw-muted); flex: 1 0 auto; }
     .cw-post.tile .text .preview { display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; margin: 0; }
     .cw-post.tile.pic .text .preview { -webkit-line-clamp: 2; }
@@ -433,8 +433,9 @@ export async function start(ctx) {
   }
   const LOOKS = { video: media, audio: media, book, note, file, image: file, document: file, text, caption, paste, wiki: text, vote: text, bundle: text };
   function card(it, { href = items.pageOf(it.ref, it.kind), actions = [], by = true, corner = null, below = null, open = null, lead = null, body = null, tile = false, where = true } = {}) {
-    const look = LOOKS[it.kind] ?? LOOKS[kinds.domain(it.kind)];
-    if (!look) throw new Error(`no look for ${it.kind} yet`);
+    // (A kind without a look of its own — a form, a document, a kind a later app brings — is its title and its words: one
+    // such item threw here, and the whole list it was in, a person's Latest, stayed empty; 12-27.)
+    const look = LOOKS[it.kind] ?? LOOKS[kinds.domain(it.kind)] ?? text;
     // Its marks: in the look's own place below it (a note, a file), else after it.
     const m = marks(it, { labels: !below });
     if (look === note || look === file) return look(it, { href, actions, by, corner, below: below ? h("div", {}, below, m) : m, open, lead, body });

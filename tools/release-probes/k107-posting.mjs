@@ -125,29 +125,29 @@ if (!levels) {
 n3 && check("a note for PRO only: kept so, with what was chosen on it", n3.level === "pro" && n3.write?.vote === "author", n3);
 const poll = await made("poll", "Poll after", async t => {
   await go("#/vote/new-poll");
-  await (await inAny("input[placeholder^='What do you want']")).fill(t);
-  await (await inAny("textarea[placeholder^='One option']")).fill("Yes\nNo");
+  await (await inAny("input[name=question]")).fill(t);
+  await (await inAny("textarea[name=options]")).fill("Yes\nNo");
   await pub();
-  await (await inAny("button:has-text('Create poll')")).click();
+  await (await inAny("form.cw-make button[type=submit]")).click();
 });
 want(poll, "followers", "a poll");
 want(await made("form", "Form after", async t => {
   await go("#/form/new");
-  await (await inAny("input[placeholder='Form title']")).fill(t);
+  await (await inAny("form.cw-make input[name=title]")).fill(t);
   await (await inAny("input[placeholder='Question']")).fill("Why?");
   await pub();
-  await (await inAny("button:has-text('Create form')")).click();
+  await (await inAny("form.cw-make button[type=submit]")).click();
 }), "followers", "a form");
 want(await made("wiki", "Page after", async t => {
   await go("#/wiki/new");
-  await (await inAny("input[placeholder=Title]")).fill(t);
+  await (await inAny("form.cw-make input[name=title]")).fill(t);
   await rich("", "words");
   await pub();
-  await (await inAny("button:text-is('Create')")).click();
+  await (await inAny("form.cw-make button[type=submit]")).click();
 }), "followers", "a wiki page");
 want(await made("file", "after.txt", async t => {
   await go("#/drive");
-  await inAny("text=Upload");
+  await inAny("button.cw-btn.primary:visible >> text=Upload");
   await until("the file taken", async () => {
     for (const x of A.p.frames()) if (await x.locator("input[type=file]").count().catch(() => 0)) return x.locator("input[type=file]").first().setInputFiles({ name: t, mimeType: "text/plain", buffer: Buffer.from("words") }).then(() => true);
     return null;
@@ -170,9 +170,9 @@ want(await made("image", "Picture after", async t => {
 for (const [kind, route] of [["doc", "docs"], ["sheet", "sheets"], ["deck", "slides"]]) {
   const it = await made(kind, `${route} after`, async t => {
     await go(`#/${route}/new`);
-    await (await inAny(".new input[placeholder=Title]")).fill(t);
-    await pub(".new");
-    await (await inAny(".new button:text-is('Create')")).click();
+    await (await inAny("form.cw-make input[name=title]")).fill(t);
+    await pub("form.cw-make");
+    await (await inAny("form.cw-make button[type=submit]")).click();
   });
   // (These keep no rule of their own: they follow the settings as they are.)
   it && check(`${route}: made, public`, it.audience === "public", it);

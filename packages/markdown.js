@@ -117,7 +117,7 @@ export async function start(ctx) {
       if (stack.length < it.level + 1) open(it.ordered);
       else if (stack.length && stack.at(-1) !== it.ordered && stack.length === it.level + 1) (close(), open(it.ordered));
       const task = /^\[( |x|X)\]\s+(.*)$/.exec(it.text);
-      out += task ? `<li class="task"><input type="checkbox" disabled${task[1] === " " ? "" : " checked"}> ${inline(task[2])}</li>` : `<li>${inline(it.text)}</li>`;
+      out += task ? `<li class="task"><input type="checkbox" disabled aria-label="${task[1] === " " ? "To do" : "Done"}"${task[1] === " " ? "" : " checked"}> ${inline(task[2])}</li>` : `<li>${inline(it.text)}</li>`;
     }
     while (stack.length) close();
     return out;

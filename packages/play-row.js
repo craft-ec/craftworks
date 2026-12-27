@@ -11,7 +11,7 @@ export async function start(ctx) {
   const style = document.createElement("style");
   style.textContent = `@layer components {
     .cw-plays { position: relative; min-width: 0; }
-    .cw-plays.cw-plays > .go { position: absolute; left: var(--cw-space-2); top: calc(50% - 22px); display: grid; place-items: center; width: 44px; height: 44px; min-height: 0; padding: 0; border: 0; border-radius: var(--cw-radius-sm); background: rgba(0, 0, 0, .45); color: #fff; font-size: 1.15rem; cursor: pointer; opacity: 0; }
+    .cw-plays.cw-plays > .go { position: absolute; left: var(--cw-space-2); top: calc(50% - 22px); display: grid; place-items: center; width: 44px; height: 44px; min-height: 0; padding: 0; border: 0; border-radius: var(--cw-radius-sm); background: rgba(0, 0, 0, .45); color: #fff; font-size: var(--cw-text-lg); cursor: pointer; opacity: 0; }
     .cw-plays.cw-plays:hover > .go, .cw-plays.cw-plays > .go:focus-visible, .cw-plays.cw-plays.on > .go { opacity: 1; }
     @media (hover: none) { .cw-plays.cw-plays > .go { opacity: 1; } }
     .cw-plays.on .n > b { color: var(--cw-accent); }

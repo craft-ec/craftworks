@@ -36,7 +36,7 @@ export async function start(ctx) {
       .blm .nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--cw-space-4); margin: 0; }
       .blm .nums div { display: grid; }
       .blm .nums dt { order: 2; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .blm .nums dd { margin: 0; font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .blm .nums dd { margin: 0; font-size: var(--cw-text-2xl); font-weight: 700; font-variant-numeric: tabular-nums; }
       .blm .scroll { overflow-x: auto; }
       .blm table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
       .blm th, .blm td { text-align: right; padding: var(--cw-space-2); border-bottom: 1px solid var(--cw-line); white-space: nowrap; }
@@ -273,6 +273,8 @@ export async function start(ctx) {
         free.length && cats.length < 12 ? h("div", { className: "tools" }, h("span", { className: "s", textContent: "From your tags:" }), ...free.map(([t, n]) => h("button", { type: "button", className: "cw-btn chip", textContent: `${t} ${n}`, onclick: () => (cats.push({ name: t[0].toUpperCase() + t.slice(1).replace(/-/g, " "), tag: t }), touched(), drawCats()) }))) : null].filter(Boolean));
     };
     drawCats();
+    // BOARD's POSTS here too, or only what was written in Blog.
+    const posts = h("input", { type: "checkbox", className: "cw-switch", checked: front.posts, onchange: touched });
     // ABOUT.
     const about = mdEditor.create({ value: front.about, label: "About" });
     about.el.addEventListener("input", touched);
@@ -280,7 +282,7 @@ export async function start(ctx) {
     const go = theme.action(save, async () => {
       said.textContent = "";
       try {
-        await press.setFront(at.space ?? null, { title: title.value, tagline: tagline.value, theme: looks.querySelector("input:checked")?.value, categories: cats, about: about.value(), cover });
+        await press.setFront(at.space ?? null, { title: title.value, tagline: tagline.value, theme: looks.querySelector("input:checked")?.value, categories: cats, about: about.value(), cover, posts: posts.checked });
       } catch (e) {
         said.textContent = (await ctx.say(e)) ?? "";
         throw e;
@@ -292,6 +294,7 @@ export async function start(ctx) {
       h("section", {}, h("h3", { textContent: "Theme" }), looks),
       h("section", {}, h("h3", { textContent: "Header picture" }), coverBox),
       h("section", {}, h("h3", { textContent: "Categories" }), h("p", { className: "s", textContent: "Shown in the blog's menu, in this order." }), catBox),
+      h("section", {}, h("h3", { textContent: "What it shows" }), theme.setting("Posts from Board too", "Off: only articles written in Blog, and everything here from before this choice existed.", posts)),
       h("section", {}, h("h3", { textContent: "About" }), h("p", { className: "s", textContent: "Its own page in the blog's menu." }), about.el),
       h("div", { className: "tools" }, save, link("See the blog", at.base), said))];
   }

@@ -50,8 +50,8 @@ async function register(u, pin, handle) {
   // LOGIN IS THE NODE'S: whoever is logged in there from before logs out first.
   // (LOGGED IN decided by auth, once it has started — 10-31, k86-mls: the button looked for before auth started missed a
   // session an earlier run left in a build registered again.)
-  if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out" }).count())) {
-    await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+  if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out", exact: true }).count())) {
+    await u.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
     await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
     await u.p.goto("about:blank");
     await u.p.goto(site(u.port) + "#/chat");
@@ -105,8 +105,8 @@ const F = await open(17692);
 const logs = { A: [], F: [] };
 A.p.on("console", m => /pins|not saved|sealed|tables|directory|k85/i.test(m.text()) && logs.A.push(m.text().slice(0, 200)));
 F.p.on("console", m => /pins|not saved|sealed|tables|directory|k85/i.test(m.text()) && logs.F.push(m.text().slice(0, 200)));
-if ((await F.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await F.f.getByRole("button", { name: "Log out" }).count())) {
-  await F.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+if ((await F.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await F.f.getByRole("button", { name: "Log out", exact: true }).count())) {
+  await F.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
   await until("logged out", () => F.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
   await F.p.goto("about:blank");
   await F.p.goto(site(17692) + "#/settings");

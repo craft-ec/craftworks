@@ -4,14 +4,14 @@
 // `directory`'s.
 //
 //   const list = await ctx.require("people-list");
-//   const shown = await list.show(host)   // { close }
+//   const shown = await list.show(host)   // { close }; `only`: one of them alone ("friend", "follow")
 export async function start(ctx) {
   const [edge, conversation, directory, person, theme] = await Promise.all(["edge", "conversation", "directory", "person", "theme"].map(n => ctx.require(n)));
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
     .cw-people { display: grid; gap: var(--cw-space-5); align-content: start; }
-    .cw-people h2 { margin: 0 0 var(--cw-space-1); font-size: 1.05rem; }
+    .cw-people h2 { margin: 0 0 var(--cw-space-1); font-size: var(--cw-text-lg); }
     .cw-people h2 span { color: var(--cw-muted); font-weight: 400; }
     .cw-people ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); column-gap: var(--cw-space-4); }
     .cw-people li { display: flex; align-items: center; gap: var(--cw-space-3); padding: 9px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
@@ -36,7 +36,7 @@ export async function start(ctx) {
     ["block", "Blocked", null],
   ];
 
-  async function show(host) {
+  async function show(host, { only = null } = {}) {
     const people = await edge.people();
     const box = el("div", { className: "cw-people" }, theme.loading("Loading people…"));
     host.replaceChildren(box);
@@ -47,7 +47,7 @@ export async function start(ctx) {
       const all = [...new Set([...asking, ...SECTIONS.flatMap(([rel]) => people.list(rel))])].filter(d => d.startsWith("did:"));
       if (!open) return;
       const parts = [];
-      if (asking.length)
+      if (asking.length && only !== "follow")
         parts.push(
           el("section", { className: "asking" }, el("h2", { textContent: "Friend requests" }), el("ul", {}, ...asking.map(d => {
             const yes = el("button", { type: "button", className: "cw-btn primary", textContent: "Accept", onclick: () => conversation.answerFriend(d, true).then(draw) });
@@ -58,6 +58,7 @@ export async function start(ctx) {
           }))),
         );
       for (const [rel, title, none] of SECTIONS) {
+        if (only && rel !== only) continue;
         const list = people.list(rel);
         if (!list.length && !none) continue;
         // A followed SHARED space (not a person): its name, and Unfollow.

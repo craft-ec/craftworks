@@ -18,7 +18,7 @@ export async function start(ctx) {
   style.textContent = `@layer components {
 
     .cw-att-pick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-    .cw-att-pick > button.clip { border: 0; background: none; font-size: 1.1rem; cursor: pointer; padding: 2px 4px; color: var(--cw-muted); }
+    .cw-att-pick > button.clip { border: 0; background: none; font-size: var(--cw-text-lg); cursor: pointer; padding: 2px 4px; color: var(--cw-muted); }
     .cw-att-pick > button.clip:hover { color: var(--cw-fg); }
     .cw-att-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-pill);
       padding: 2px 4px 2px 8px; font-size: var(--cw-text-xs); max-width: 260px; background: var(--cw-surface); }
@@ -45,7 +45,7 @@ export async function start(ctx) {
     .cw-att-drive li { display: flex; align-items: center; gap: var(--cw-space-2); padding: 6px; border-radius: var(--cw-radius-sm); cursor: pointer; }
     .cw-att-drive li:hover { background: var(--cw-hover); }
     .cw-att-drive li img { width: 40px; height: 40px; object-fit: cover; border-radius: 4px; }
-    .cw-att-drive li .ic { width: 40px; text-align: center; font-size: 1.4rem; }
+    .cw-att-drive li .ic { width: 40px; text-align: center; font-size: var(--cw-text-xl); }
     .cw-att-drive li .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cw-att-drive li .s { color: var(--cw-muted); font-size: var(--cw-text-xs); }
     .cw-att-drive > button { font: inherit; border: 1px solid var(--cw-line); background: none; color: var(--cw-fg); border-radius: var(--cw-radius-sm); padding: 4px 12px; cursor: pointer; }

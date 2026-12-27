@@ -15,8 +15,22 @@ export function mount(ctx, el) {
       .bar .inbox > button { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; height: 36px; font-size: 1rem; }
       .bar .name .close { border: 0; background: none; color: var(--cw-muted); font: inherit; font-size: 1.1em; line-height: 1; padding: 6px; border-radius: var(--cw-radius-sm); cursor: pointer; display: inline-grid; margin-left: -4px; }
       .bar .name .close .cw-i { width: 14px; height: 14px; }
+      @media (pointer: coarse) { .bar .name .close { min-width: 44px; min-height: 44px; place-content: center; } }
+      :root[data-trace="off"] .bar .trace { display: none; }
       .bar .name .close:hover, .bar .name .close:focus-visible { background: var(--cw-hover); color: var(--cw-fg); }
       .bar .end { margin-left: auto; }
+      /* A VISITOR: nothing of theirs to notify, mention or save — Log in and Create an account in that place. */
+      .bar.guest .inbox:not(.trace) { display: none; }
+      /* YOU: your picture, its list your card, Settings and Log out. */
+      .bar .me > button { display: grid; place-items: center; padding: 0; }
+      .bar .inbox.me .results { left: auto; width: min(16em, calc(100vw - 32px)); }
+      .bar .inbox.me .results > * { display: flex; align-items: center; gap: 10px; min-height: 40px; box-sizing: border-box; padding: 6px var(--cw-space-2); border-radius: var(--cw-radius-sm); color: inherit; text-decoration: none; }
+      .bar .inbox.me .results > a:hover { background: var(--cw-hover); }
+      .bar .inbox.me .results .who { min-width: 0; font-weight: 600; }
+      .bar .inbox.me .results .who > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bar .inbox.me .results .cw-i { width: 18px; height: 18px; color: var(--cw-muted); flex: none; margin-inline: 5px; }
+      .bar .end .login-go { margin-right: 4px; }
+      .bar .end .login-go button { white-space: nowrap; }
       .bar .find { position: relative; }
       .bar .find > input { font: inherit; padding: 5px 12px 5px 34px; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); width: 17em; background: var(--cw-surface); color: inherit; }
       .bar .find > .cw-i { position: absolute; left: 10px; top: 50%; translate: 0 -50%; color: var(--cw-muted); pointer-events: none; z-index: 62; }
@@ -38,6 +52,7 @@ export function mount(ctx, el) {
         .bar .find:focus-within > .cw-i, .bar .find:has(.results:not([hidden])) > .cw-i { left: 18px; }
         .bar .find:focus-within > input::placeholder { color: var(--cw-muted); }
         .bar .inbox > button { min-width: 40px; height: 40px; }
+        .bar .end .login-go button:not(.primary) { display: none; }
         .bar .tasks > button.failed { min-width: 40px; height: 32px; }
         .bar .tasks > button.failed .w { display: none; }
         .bar .find:focus-within > input, .bar .find:has(.results:not([hidden])) > input { position: absolute; inset: 6px 8px; z-index: 61; width: auto; height: auto; padding: 0 12px 0 36px; background: var(--cw-surface); border-color: var(--cw-line); font-size: 1rem; }
@@ -112,6 +127,7 @@ export function mount(ctx, el) {
       <span class="inbox tasks"><button type="button" class="cw-flat" title="Tasks" aria-label="Tasks"></button><span class="live" role="status"></span><div class="results" hidden></div></span>
       <span class="inbox trace"><button type="button" class="cw-flat" title="Trace: what this page did" aria-label="Trace: what this page did"></button></span>
       <span class="find"><input type="search" placeholder="Search or paste a link" aria-label="Search everything" autocomplete="off"><div class="results" hidden></div></span>
+      <span class="inbox me" hidden><button type="button" class="cw-flat" title="You: your card, Settings, Log out" aria-label="You: your card, Settings, Log out" aria-expanded="false"></button><div class="results" hidden></div></span>
     </nav>`;
   // Its icons, as soon as the theme is here (it is what every page starts with).
   ctx.background("header: icons", theme.then(t => {
@@ -121,6 +137,43 @@ export function mount(ctx, el) {
     }
     el.querySelector(".find")?.prepend(t.icon("search"));
   }));
+  // WHO IS HERE: a visitor's bar, until someone logs in (the page starts again then).
+  ctx.background("header: who", (async () => {
+    const s = await (await ctx.require("auth")).check.strict();
+    if (s) return you(s.did);
+    el.querySelector(".end").replaceChildren((await ctx.require("login")).buttons());
+    el.querySelector(".bar").classList.add("guest");
+    addEventListener("craftworks:auth", () => (el.querySelector(".end").replaceChildren(), el.querySelector(".bar").classList.remove("guest"), switcher(), ctx.background("header: you", ctx.require("auth").then(a => a.check.strict()).then(s => s && you(s.did)))), { once: true });
+    switcher();
+  })());
+  // YOU (the audit, 12-27: a person's own card, Settings and Log out were only reached from an app's side panel), where
+  // a visitor has Log in and Create an account.
+  async function you(did) {
+    const [directory, life, { h, icon }] = await Promise.all([ctx.require("directory"), ctx.require("lifecycle"), theme]);
+    const box = el.querySelector(".me");
+    const btn = box.querySelector("button");
+    const out = box.querySelector(".results");
+    const show = on => ((out.hidden = !on), btn.setAttribute("aria-expanded", String(on)));
+    const draw = () => {
+      btn.replaceChildren(directory.faceEl(did, 28));
+      out.replaceChildren(
+        h("button", { type: "button", className: "who", title: "Your card", onclick: () => (show(false), ctx.background("header: your card", ctx.require("person").then(p => p.open(btn, did)))) }, directory.faceEl(did, 28), directory.nameEl(did)),
+        h("a", { href: "#/settings", onclick: () => show(false) }, icon("settings"), "Settings"),
+        h("button", { type: "button", onclick: () => ctx.background("header: log out", ctx.require("auth").then(a => a.logout())) }, icon("out"), "Log out"));
+    };
+    draw();
+    box.hidden = false;
+    btn.onclick = () => (out.hidden && draw(), show(out.hidden)); // (drawn as it opens: their name may be newer)
+    addEventListener("mousedown", e => !box.contains(e.target) && show(false), true);
+    box.addEventListener("keydown", e => e.key === "Escape" && (show(false), btn.focus()));
+    // THE NAME CHOSEN AT SIGN-UP goes on their card now (kept until it is there: `life.chosenName`).
+    const called = life.chosenName();
+    if (!called) return;
+    await directory.publish({ handle: called });
+    life.chosenName(null);
+    draw();
+    dispatchEvent(new CustomEvent("craftworks:named"));
+  }
   // THE TRACE (the loader's: what this page did, what went wrong), beside the other three (owner 12-25). Its panel is the
   // loader's own, over the page: pressed again, closed.
   el.querySelector(".trace > button").onclick = () => document.getElementById("cw-trace")?.click();
@@ -325,11 +378,11 @@ export function mount(ctx, el) {
         const sps = [...mine, ...pub].filter(s => s?.name && s.name.toLowerCase().includes(t) && !seen.has(s.id) && seen.add(s.id)).slice(0, 5);
         if (sps.length) groups.push(["Spaces", sps.map(s => h("a", { href: `#/s/${s.id}`, textContent: `${s.name}`, onclick: e => (e.preventDefault(), go(`#/s/${s.id}`)) }))]);
         if (n !== asked) return;
-        const people = (await person.mentionable(t)).slice(0, 5);
+        const people = (await person.mentionable(t, { wide: true })).slice(0, 5);
         if (people.length) groups.push(["People", people.map(p => h("button", { type: "button", textContent: `${p.shown}`, onclick: e => person.open(e.currentTarget, p.did) }))]);
         out.replaceChildren(...groups.flatMap(([head, rows]) => [h("div", { className: "head", textContent: head }), ...rows]), h("p", { className: "none", textContent: "Looking in items…" }));
         out.hidden = false;
-        const shown = kinds.all().filter(k => !["channel", "folder", "delegation"].includes(k));
+        const shown = kinds.all().filter(k => !["channel", "folder", "delegation", "request"].includes(k));
         itemsHeld ??= Promise.all([
           items.list({ feed: true }, "new", shown, { window: "all" }),
           items.list({ discover: true }, "new", shown, { window: "all" }),
@@ -367,7 +420,9 @@ export function mount(ctx, el) {
       ? Object.assign(document.createElement("button"), { type: "button", className: "close", title: `Close ${app.name}`, ariaLabel: `Close ${app.name}`, onclick: () => (dispatchEvent(new CustomEvent("craftworks:close-app", { detail: { route: app.route } })), (location.hash = "#/")) })
       : null;
     close?.append(icon("close"));
-    box.replaceChildren(...(app ? [appIcon(app, 26)] : []), here, ...(close ? [close] : []));
+    // (A visitor's Home by the name of what they are visiting.)
+    const guest = el.querySelector(".bar").classList.contains("guest");
+    box.replaceChildren(...(app ? [appIcon(app, 26)] : []), guest && here === "Home" ? "Craftworks" : here, ...(close ? [close] : []));
   }
 
   // THE SPACE you are in: its name (logged in); a click opens the spaces panel. What is unread in your other spaces on it.

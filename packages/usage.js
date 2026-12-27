@@ -153,13 +153,14 @@ export async function start(ctx) {
   const flush = (leaving = false) =>
     (writing = writing.then(async () => {
       const t = await storage.table("usage");
+      if (t.guest) return; // (nobody's to keep)
       await t.settled;
       let failed = null;
       for (const k of [...dirty]) {
         dirty.delete(k);
         const a = mine.get(k);
         // (Refused, or no answer: still this page's to write — its whole count, at the next flush.)
-        await t.put(k, JSON.stringify({ ...a, s: Math.round(a.s * 10) / 10, at: Date.now() })).catch(e => (dirty.add(k), (failed = e)));
+        await t.put(k, JSON.stringify({ ...a, s: Math.round(a.s * 10) / 10, at: Date.now() }), false).catch(e => (dirty.add(k), (failed = e)));
       }
       const here = new Set([...mine.keys()].filter(k => k.startsWith("d:")).map(k => k.slice(k.indexOf(":", 2) + 1).replace(PAGED, "")).filter(ref => !ref.startsWith("file:")));
       const all = new Map(summed(t.rows(), "d:", k => PAGED.test(k)).map(a => [a.key, a]));
@@ -170,7 +171,7 @@ export async function start(ctx) {
         const cur = { s: Math.round(was.s + (all.get(ref)?.s ?? 0)), b: was.b + (all.get(ref)?.b ?? 0) };
         const due = grown(cur.s, was.gs, STEP) || (leaving && cur.s > was.gs);
         if (!due) continue;
-        await t.put(k, JSON.stringify({ ...was, gs: cur.s }));
+        await t.put(k, JSON.stringify({ ...was, gs: cur.s }), false);
         items.used(ref, cur);
       }
       if (failed) throw failed;

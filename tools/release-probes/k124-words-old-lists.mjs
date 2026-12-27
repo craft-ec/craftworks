@@ -131,7 +131,7 @@ if (FIRST) {
   await publish(NEW, [17691]);
   const o = await open(17693);
   // (The account is saved on this node now, its PIN known or not: the words again.)
-  if (await account(o)) { await o.f.getByRole("button", { name: "Log out" }).first().click({ force: true }); await until("logged out", async () => !(await account(o)), 60000); }
+  if (await account(o)) { await o.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true }); await until("logged out", async () => !(await account(o)), 60000); }
   await o.p.close();
 }
 const L = await open(17693);

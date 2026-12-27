@@ -25,7 +25,7 @@ export async function start(ctx) {
       flex-direction: column; gap: 1px; }
     /* Few messages sit at the bottom; many scroll all the way up (an end-aligned grid cut the top off, unreachable). */
     .cw-room .msgs > :first-child { margin-top: auto; }
-    .cw-room .earlier { align-self: center; display: block; margin: 0 auto; border: 1px solid var(--cw-line); background: none; color: var(--cw-fg); border-radius: 999px;
+    .cw-room .earlier { align-self: center; display: block; margin: 0 auto; border: 1px solid var(--cw-line); background: none; color: var(--cw-fg); border-radius: var(--cw-radius-pill);
       padding: 2px var(--cw-space-3); font-size: var(--cw-text-sm); cursor: pointer; }
     /* A person's messages in a row are one block: their mark and name on its first, the rest under it. */
     .cw-room .msg { position: relative; display: grid; grid-template-columns: 38px minmax(0, 1fr); column-gap: var(--cw-space-3); padding: 2px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
@@ -58,7 +58,7 @@ export async function start(ctx) {
     .cw-room .msg .tools button.danger { color: var(--cw-danger); }
     .cw-room .msg .pick { display: flex; gap: 2px; }
     .cw-room .msg .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-    .cw-room .msg .chips button { border: 1px solid var(--cw-line); background: var(--cw-surface); border-radius: 999px; padding: 0 8px; cursor: pointer;
+    .cw-room .msg .chips button { border: 1px solid var(--cw-line); background: var(--cw-surface); border-radius: var(--cw-radius-pill); padding: 0 8px; cursor: pointer;
       font-size: var(--cw-text-sm); color: var(--cw-fg); }
     .cw-room .msg .chips button.mine { border-color: var(--cw-accent); background: color-mix(in srgb, var(--cw-accent) 15%, var(--cw-surface)); }
     .cw-room .msg .editing { width: 100%; box-sizing: border-box; }
@@ -179,7 +179,7 @@ export async function start(ctx) {
       li.dataset.id = m.id;
       if (m.re) {
         const q = byId.get(m.re);
-        li.append(el("div", { className: "quote", textContent: q ? `↪ ${nameOf(q.by)}: ${markdown.plain(q.body)}` : "↪ a message not shown" }));
+        li.append(el("div", { className: "quote" }, theme.icon("reply"), q ? ` ${nameOf(q.by)}: ${markdown.plain(q.body)}` : " a message not shown"));
       }
       const card = e => m.by && person.then(p => p.open(e.currentTarget, m.by, { space: conversation }));
       if (first && m.by) {
@@ -319,7 +319,7 @@ export async function start(ctx) {
       if (!replyTo) return;
       replying.replaceChildren(
         el("span", { textContent: `Replying to ${nameOf(replyTo.by)}: ${markdown.plain(replyTo.body)}` }),
-        el("button", { type: "button", title: "Cancel the reply", textContent: "✕", onclick: () => ((replyTo = null), drawReplying()) }),
+        el("button", { type: "button", title: "Cancel the reply", ariaLabel: "Cancel the reply", onclick: () => ((replyTo = null), drawReplying()) }, theme.icon("close")),
       );
     }
 

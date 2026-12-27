@@ -11,7 +11,7 @@ export async function mount(ctx, el) {
     .ex > div { display: grid; gap: calc(var(--cw-space-5) * 1.3); min-width: 0; }
     .ex section { display: grid; gap: var(--cw-space-3); min-width: 0; }
     .ex h3, .ex p { margin: 0; }
-    .ex h3 { font-size: 1.05rem; }
+    .ex h3 { font-size: var(--cw-text-lg); }
     .ex .note { color: var(--cw-muted); font-size: var(--cw-text-sm); max-width: 70ch; }
     .ex code { font-size: var(--cw-text-sm); }
   }</style><div class="ex"><div data-x="body"></div></div>`;

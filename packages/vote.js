@@ -21,7 +21,7 @@ export async function mount(ctx, el) {
       .vt { padding: var(--cw-space-3) var(--cw-gutter); display: grid; gap: var(--cw-space-5); }
       .vt h2, .vt h3 { margin: 0; }
       .vt section { display: grid; gap: var(--cw-space-1); }
-      .vt section > h2, .vt h3 { font-size: 1.05rem; }
+      .vt section > h2, .vt h3 { font-size: var(--cw-text-lg); }
       /* ONE VOTE's page, and a maker: a reading column. */
       .vt .page { display: grid; gap: var(--cw-space-4); max-width: 680px; }
       .vt .page h1 { margin: 0; overflow-wrap: anywhere; }
@@ -48,9 +48,8 @@ export async function mount(ctx, el) {
       .vt label.choice { cursor: pointer; }
       .vt label.choice:hover, .vt .choice:has(input:checked) { border-color: var(--cw-accent); }
       .vt .cast { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--cw-space-2); }
-      .vt form { display: grid; gap: var(--cw-space-4); }
-      .vt form label:not(.opt, .choice) { display: grid; gap: 5px; font-weight: 600; font-size: var(--cw-text-sm); }
-      .vt input[type=text], .vt textarea, .vt select { width: 100%; box-sizing: border-box; padding: 10px 12px; font-weight: 400; }
+      .vt .box > select, .vt .parts label > select { width: 100%; box-sizing: border-box; padding: 9px 12px; }
+      .vt .parts { display: grid; gap: var(--cw-space-3); } .vt .parts:empty { display: none; }
       .vt .graph { overflow-x: auto; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); }
       .vt .graph svg text { font: 12px var(--cw-font); fill: var(--cw-fg); }
       .vt .graph .n rect { fill: var(--cw-bg); stroke: var(--cw-line); }
@@ -116,6 +115,7 @@ export async function mount(ctx, el) {
       const send = h("button", { type: "submit", className: "cw-btn primary", textContent: v.mine?.length ? "Change my vote" : "Vote" });
       const clear = v.mine?.length ? h("button", { type: "button", className: "cw-btn", textContent: "Withdraw my vote" }) : null;
       const fsaid = h("p", { className: "said" });
+      if (!me) (send.type = "button"), (send.textContent = "Log in to vote"), (send.onclick = () => void space.loginNeeded());
       const go = theme.action(send, () => V.vote(poll, ins.filter(i => i.checked).map(i => i.value)), { busy: "Voting…", done: "Voted ✓" });
       const f = h("form", {}, choices(m.options, counts, t.voters, ins), h("div", { className: "tools" }, send, clear), fsaid);
       f.onsubmit = e => (e.preventDefault(), go().then(() => draw(), x => fail(fsaid, x)));
@@ -138,17 +138,25 @@ export async function mount(ctx, el) {
       await r.settled;
       if (!(await r.allowsIn("post", me, "vote"))) return root.replaceChildren(theme.state(`${space.shown(sp)} does not let you make polls here (its policy).`));
     }
-    const q = h("input", { type: "text", placeholder: "What do you want to ask?", maxLength: 300 });
-    const opts = h("textarea", { rows: 5, placeholder: "One option per line (two or more)" });
+    const q = h("input", { type: "text", name: "question", maxLength: 300 });
+    const opts = h("textarea", { rows: 5, name: "options" });
     const multiple = h("input", { type: "checkbox" });
     const results = h("select", {}, h("option", { value: "live", textContent: "Results shown live" }), h("option", { value: "after", textContent: "Results shown after it closes" }));
     const who = await (await ctx.require("audience")).picker({ space: sp, kind: "poll" });
-    const save = h("button", { type: "submit", className: "cw-btn primary", textContent: "Create poll" });
+    const save = h("button", { type: "submit", className: "cw-btn primary" });
+    const words = theme.publishes(save, who);
     const said = h("p", { className: "said" });
-    const run = theme.action(save, () => V.createPoll({ board: sp?.id ?? null, question: q.value, options: opts.value.split("\n"), multiple: multiple.checked, results: results.value, audience: who.value(), write: who.write() }), { busy: "Saving…", done: "Saved ✓" });
-    const f = h("form", {}, h("label", {}, "Question", q), h("label", {}, "Options", opts), h("label", { className: "opt" }, multiple, "Let people choose several"), h("label", {}, "Results", results), h("p", { className: "help", textContent: "Whoever can see it and interact with it may vote. One vote per account; the newest counts." }), who.el, h("div", { className: "tools" }, save), said);
-    f.onsubmit = e => (e.preventDefault(), run().then(ref => (location.hash = at.href(`p/${encodeURIComponent(ref)}`)), x => fail(said, x)));
-    root.replaceChildren(h("div", { className: "page" }, back(at.base, "Votes"), head("New poll"), f));
+    const run = theme.action(save, () => V.createPoll({ board: sp?.id ?? null, question: q.value, options: opts.value.split("\n"), multiple: multiple.checked, results: results.value, audience: who.value(), write: who.write() }), words);
+    root.replaceChildren(theme.make({
+      back: [at.base, "Votes"],
+      title: "New poll",
+      sub: sp ? `In ${space.shown(sp)}` : null,
+      parts: [theme.field("Question", q), theme.field("Options", opts, "One on each line, two or more."), h("label", { className: "opt" }, multiple, "Let people choose several"), theme.field("Results", results), who.el, h("p", { className: "help", textContent: "Whoever can see it and interact with it may vote. One vote per account; the newest counts." })],
+      go: save,
+      cancel: at.base,
+      said,
+      submit: () => run().then(ref => (location.hash = at.href(`p/${encodeURIComponent(ref)}`)), x => fail(said, x)),
+    }));
   }
 
   // ── PROPOSALS ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -224,12 +232,12 @@ export async function mount(ctx, el) {
     const S = await V.inSpace(sp);
     if (!S.mayPropose) return root.replaceChildren(theme.state(`${space.shown(sp)} does not let you make proposals here (its policy).`));
     await learnNames(S.members);
-    const title = h("input", { type: "text", placeholder: "What is proposed", maxLength: 300 });
-    const body = h("textarea", { rows: 5, placeholder: "Optional" });
-    const quorum = h("input", { type: "number", min: 1, value: 1, style: "width:6em" });
+    const title = h("input", { type: "text", maxLength: 300 });
+    const body = h("textarea", { rows: 5 });
+    const quorum = h("input", { type: "number", min: 1, value: 1 });
     const memberSel = () => h("select", {}, ...S.members.map(d => h("option", { value: d, textContent: nameOf(d) })));
     const kind = h("select", {}, h("option", { value: "", textContent: "No outcome (a decision only)" }), h("option", { value: "grant", textContent: "Make a member an admin, or a member again" }), h("option", { value: "assign", textContent: "Give or take back one of the space's roles" }), h("option", { value: "policy", textContent: "Set who may do something (a policy)" }));
-    const parts = h("div", { style: "display:grid;gap:6px" });
+    const parts = h("div", { className: "parts" });
     let read = () => null;
     kind.onchange = () => {
       const k = kind.value;
@@ -237,29 +245,36 @@ export async function mount(ctx, el) {
       if (k === "grant") {
         const who = memberSel();
         const role = h("select", {}, h("option", { value: "admin", textContent: "an admin" }), h("option", { value: "member", textContent: "a member (not admin)" }));
-        parts.replaceChildren(h("label", {}, "Member ", who), h("label", {}, "Becomes ", role), h("p", { className: "help", textContent: "Applied by the space's owner (only the owner grants admin)." }));
+        parts.replaceChildren(theme.field("Member", who), theme.field("Becomes", role), h("p", { className: "help", textContent: "Applied by the space's owner (only the owner grants admin)." }));
         read = () => ({ act: "grant", did: who.value, role: role.value });
       } else if (k === "assign") {
         const who = memberSel();
         const rs = S.roles;
         const role = h("select", {}, ...rs.map(x => h("option", { value: x.id, textContent: x.name })));
         const on = h("select", {}, h("option", { value: "1", textContent: "give it" }), h("option", { value: "", textContent: "take it back" }));
-        parts.replaceChildren(rs.length ? h("div", {}, h("label", {}, "Member ", who), h("label", {}, "Role ", role), h("label", {}, on)) : h("p", { className: "none", textContent: "This space has no roles of its own yet (Settings → Roles)." }));
+        parts.replaceChildren(rs.length ? h("div", { className: "parts" }, theme.field("Member", who), theme.field("Role", role), theme.field("What to do", on)) : h("p", { className: "none", textContent: "This space has no roles of its own yet (Settings → Roles)." }));
         read = () => (rs.length ? { act: "assign", did: who.value, role: role.value, on: !!on.value } : null);
       } else {
         const path = h("select", {}, h("option", { value: "", textContent: "the whole space" }), ...S.domains.map(d => h("option", { value: d, textContent: d })));
         const action = h("select", {}, ...["post", "comment", "vote", "edit", "read", "join", "invite"].map(a => h("option", { value: a, textContent: a })));
         const who = h("select", {}, ...["members", "admins", "owner", "anyone", "nobody", ...S.roles.map(x => `role:${x.id}`)].map(w => h("option", { value: w, textContent: w })));
-        parts.replaceChildren(h("label", {}, "Where ", path), h("label", {}, "Who may ", action), h("label", {}, "Becomes ", who), h("p", { className: "help", textContent: "Applied by a member who may change the space's apps and policies (who may read: the owner)." }));
+        parts.replaceChildren(theme.field("Where", path), theme.field("Who may", action), theme.field("Becomes", who), h("p", { className: "help", textContent: "Applied by a member who may change the space's apps and policies (who may read: the owner)." }));
         read = () => ({ act: "policy", path: path.value, action: action.value, who: who.value });
       }
     };
-    const save = h("button", { type: "submit", className: "cw-btn primary", textContent: "Propose" });
+    const save = h("button", { type: "submit", className: "cw-btn primary", textContent: "Publish" });
     const said = h("p", { className: "said" });
-    const run = theme.action(save, () => S.propose({ title: title.value, body: body.value, quorum: quorum.value, action: read() }), { busy: "Saving…", done: "Saved ✓" });
-    const f = h("form", {}, h("label", {}, "Proposal", title), h("label", {}, "Why", body), h("label", {}, "How many must vote for it to count", quorum), h("label", {}, "If it passes", kind), parts, h("p", { className: "help", textContent: `The members of ${space.shown(sp)} who may vote there decide, themselves or through the member they delegate to.` }), h("div", { className: "tools" }, save), said);
-    f.onsubmit = e => (e.preventDefault(), run().then(ref => (location.hash = at.href(`p/${encodeURIComponent(ref)}`)), x => fail(said, x)));
-    root.replaceChildren(h("div", { className: "page" }, back(at.base, "Votes"), head("New proposal"), f));
+    const run = theme.action(save, () => S.propose({ title: title.value, body: body.value, quorum: quorum.value, action: read() }), { busy: "Publishing…", done: "Published ✓" });
+    root.replaceChildren(theme.make({
+      back: [at.base, "Votes"],
+      title: "New proposal",
+      sub: `In ${space.shown(sp)}`,
+      parts: [theme.field("What is proposed", title), theme.field("Why (optional)", body), theme.field("How many must vote for it to count", quorum), theme.field("If it passes", kind), parts, h("p", { className: "help", textContent: `The members of ${space.shown(sp)} who may vote there decide, themselves or through the member they delegate to.` })],
+      go: save,
+      cancel: at.base,
+      said,
+      submit: () => run().then(ref => (location.hash = at.href(`p/${encodeURIComponent(ref)}`)), x => fail(said, x)),
+    }));
   }
 
   // ── DELEGATION ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -374,6 +389,8 @@ export async function mount(ctx, el) {
       const cur = S.delegation;
       const props = await proposalCards(S, at);
       const polls = S.polls;
+      if (!props.length && !polls.length)
+        return body.replaceChildren(head(space.shown(at.space), { sub: "Polls and proposals", acts: at.outside ? [] : [made("New proposal", "new-proposal", false)] }), theme.state("No polls or proposals yet.", { icon: "vote", act: at.outside ? null : made("New poll", "new-poll") }));
       body.replaceChildren(
         ...[
           // (Read from outside — not a member, a guest: nothing of a member's to make or delegate.)
@@ -385,10 +402,11 @@ export async function mount(ctx, el) {
       );
       return;
     }
+    const mine = at.who === "mine" && !at.others && !at.shared;
     // YOURS (and those for your followers or friends: your circles' places), or a PERSON's.
     // (Saved: the proposals too, each opened in its space.)
     let polls = await at.read({ kinds: at.saved ? ["poll", "proposal"] : ["poll"] });
-    if (at.who === "mine" && !at.saved) {
+    if (mine) {
       const circles = (await space.mine()).filter(s => s.circle && space.madeBy(s, me));
       if (circles.length) polls = [...polls, ...(await items.inPlaces({ spaces: circles }, "poll", { withVotes: false }))];
     }
@@ -396,11 +414,11 @@ export async function mount(ctx, el) {
     polls = polls.filter(p => (p.kind === "poll" || at.saved) && !seen.has(p.ref) && seen.add(p.ref));
     if (!at.saved) polls.sort((a, b) => b.at - a.at);
     const parts = [
-      head(at.saved ? "Saved" : at.discover ? "Public polls" : at.who === "person" ? "Their polls" : "Your polls", { acts: at.who === "mine" && !at.saved ? [made("New poll", "new-poll")] : [] }),
-      polls.length ? section(null, polls.map(p => (p.kind === "proposal" ? savedProposal(p) : pollCard(p, at)))) : theme.state(at.who === "mine" && !at.saved ? "No polls yet. Ask a question with New poll." : "No polls."),
+      head(at.who === "person" ? "Their polls" : mine ? "Your polls" : at.title, { sub: at.discover ? "Public polls" : null, acts: mine && polls.length ? [made("New poll", "new-poll")] : [] }),
+      polls.length ? section(null, polls.map(p => (p.kind === "proposal" ? savedProposal(p) : pollCard(p, at)))) : theme.state(mine ? "You have asked nothing yet." : "No polls.", { icon: "vote", act: mine ? made("New poll", "new-poll") : null }),
     ];
     // The PERSONAL view gathers: every space you are in that uses Vote — its open proposals, your part in each.
-    if (at.who === "mine" && !at.saved) {
+    if (mine) {
       const withVote = [];
       for (const sp of (await space.mine()).filter(s => !s.circle)) {
         const r = await roles.of(sp);
@@ -413,7 +431,7 @@ export async function mount(ctx, el) {
         await learnNames([...S.delegations.values()].filter(Boolean));
         cards.push(...(await proposalCards(S, at, { openOnly: true })));
       }
-      parts.push(section("Open proposals in your spaces", cards, withVote.length ? "None open." : "None of your spaces uses Vote yet (a space adds it on its Home)."));
+      if (withVote.length) parts.push(section("Open proposals in your spaces", cards, "None open."));
     }
     body.replaceChildren(...parts);
   }

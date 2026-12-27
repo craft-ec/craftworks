@@ -24,7 +24,7 @@ export async function start(ctx) {
       .cw-page.audio > .cw-media { grid-column: 1; grid-row: 1 / span 30; }
       .cw-page.audio .line { justify-content: flex-start; }
     }
-    .cw-page h1 { font-size: 1.5rem; margin: 0; overflow-wrap: anywhere; }
+    .cw-page h1 { font-size: var(--cw-text-2xl); margin: 0; overflow-wrap: anywhere; }
     .cw-page .line { display: flex; gap: var(--cw-space-3); align-items: center; flex-wrap: wrap; justify-content: space-between; }
     .cw-page .line .who { display: flex; align-items: center; gap: 10px; }
     .cw-page .line .who > span:last-child { display: grid; }
@@ -34,7 +34,7 @@ export async function start(ctx) {
     .cw-page .about { background: var(--cw-surface-2); border-radius: var(--cw-radius); padding: var(--cw-space-3) var(--cw-space-4); overflow-wrap: anywhere; line-height: 1.55; }
     .cw-page .about p { margin: 0 0 var(--cw-space-2); } .cw-page .about p:last-child { margin: 0; }
     .cw-page .thread { border-top: 1px solid var(--cw-line); padding-top: var(--cw-space-4); max-width: 760px; }
-    .cw-page .thread > h3 { margin: 0 0 var(--cw-space-3); font-size: 1.125rem; }
+    .cw-page .thread > h3 { margin: 0 0 var(--cw-space-3); font-size: var(--cw-text-lg); }
     .cw-page .said { color: var(--cw-danger); margin: 0; }
     .cw-page .editing { display: grid; gap: var(--cw-space-2); }
     .cw-page .editing .row { display: flex; gap: var(--cw-space-2); justify-content: flex-end; align-items: center; }
@@ -104,8 +104,9 @@ export async function start(ctx) {
   const toGive = () => (kinds.LEVELS_OPEN ? h("a", { href: "#/wallet/contribute", textContent: "Contribute (Wallet)" }) : h("p", { className: "note", textContent: "PRO and VIP are not available yet." }));
 
   async function show(ref, { outside = null, app = null, back = null, discover = false, item = null, shown = false, list = null } = {}) {
+    outside ??= await items.outsideOf(ref); // (its space's public side, where this person is not in it)
     const it = item ?? (await items.get.strict(ref, { outside }));
-    if (!it) return (await ctx.require("theme")).state("This is not here: removed, or not found yet.");
+    if (!it) return (await ctx.require("where")).missing("This is not here: removed, or not found yet.");
     // ADULT CONTENT (tagged NSFW) for someone who did not choose to see it: said, and shown only on asking.
     if (!shown && items.isNsfw(it) && !(await items.nsfwShown())) {
       const space = await ctx.require("space");
@@ -173,7 +174,7 @@ export async function start(ctx) {
     let host = null; // where its text is, to edit in place
     // THE SAME ROW as in a list (Grid's): 💬 its count — here it goes down to the comments.
     let threadAt = null;
-    const bar = actions.bar(it, { outside, menu: [...queueing(it, outside), ...renaming(it, outside, () => redraw()), bundleAt], vote: parts.votes, comments: parts.comments, open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }), discover, removed, changed: redraw, edit: (parts.look === "card" || parts.look === "list") && parts.votes ? () => editIn(host, it, redraw) : ["audio", "video"].includes(kinds.domain(it.kind)) ? async () => (await (await ctx.require("media-details")).edit([it])) && redraw() : null });
+    const bar = actions.bar(it, { outside, menu: [...queueing(it, outside), ...renaming(it, outside, () => redraw()), bundleAt], vote: parts.votes, comments: parts.comments, open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }), discover, removed, changed: redraw, edit: (parts.look === "card" || parts.look === "list") && parts.votes ? () => editIn(host, it, redraw) : ["audio", "video", "image", "book"].includes(kinds.domain(it.kind)) ? async () => (await (await ctx.require("media-details")).edit([it])) && redraw() : null });
     // ITS LOOK, WHOLE.
     if (parts.look === "player" || parts.look === "picture" || parts.look === "reader") {
       const m = (await ctx.require("media-look")).full(it, { outside, list });

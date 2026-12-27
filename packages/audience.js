@@ -6,7 +6,8 @@
 //
 //   const audience = await ctx.require("audience");
 //   const a = await audience.picker({ space, kind, initial })   // space: null = yours; kind: what is made ("post",
-//                                                               // "movie", "note" …); initial: the choice it starts on
+//                                                               // "movie", "note" …); initial: the choice it starts on;
+//                                                               // write: the rule one made already has (Studio)
 //   form.append(a.el)
 //   a.value()      // "public" | "private" (yours) | "members" (a space's)
 //   await audience.initialFor(kind, space)   // the ONE default (the picker starts on it; code making an item uses it)
@@ -32,8 +33,8 @@ export async function start(ctx) {
   const css = document.createElement("style");
   css.textContent = `@layer components {
       .cw-aud, .cw-aud .in { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-3); }
-      .cw-aud label { display: grid; gap: var(--cw-space-1); font-size: var(--cw-text-sm); }
-      .cw-aud select { width: 100%; box-sizing: border-box; }
+      .cw-aud label { display: grid; gap: 6px; font-size: var(--cw-text-sm); font-weight: 600; }
+      .cw-aud select { width: 100%; box-sizing: border-box; padding: 9px 12px; font-weight: 400; font-size: .9375rem; }
       .cw-aud summary { cursor: pointer; font-size: var(--cw-text-sm); color: var(--cw-muted); }
       .cw-aud summary:hover { color: var(--cw-fg); }
       .cw-aud .in { padding-top: var(--cw-space-3); }
@@ -47,7 +48,7 @@ export async function start(ctx) {
     if (sp && sp.kind !== "account") return (await ctx.optional("audience: publicIn", items.publicIn(sp, kind), () => false)) ? "public" : "members";
     return (await ctx.require("kinds")).yoursStartsAs(kind);
   }
-  async function picker({ space: sp = null, kind = "post", initial = null, level = "" } = {}) {
+  async function picker({ space: sp = null, kind = "post", initial = null, level = "", write = null } = {}) {
     initial ??= await initialFor(kind, sp);
     // The choices here: yours, or what the space's policy allows for this kind.
     // A space's: everyone (where it may), its members — or fewer: a role's holders, the admins, the owner (sealed to
@@ -82,12 +83,15 @@ export async function start(ctx) {
     sel.onchange = async () => {
       if (sel.value !== "list:new") return void (was = sel.value);
       const picked = await choosePeople(sp, r, me);
-      if (!picked?.length) return void (sel.value = was);
+      // (Set by itself, not by a press: told as a change is, for who shows the choice elsewhere — `publisher`.)
+      const told = () => sel.dispatchEvent(new Event("change", { bubbles: true }));
+      if (!picked?.length) return (sel.value = was), told();
       const id = await node.newHex(6);
       await r.act({ act: "list", list: id, people: picked });
       const o = h("option", { value: `list:${id}`, textContent: picked.map(d => directory.shown(d)).join(", ").slice(0, 60) });
       sel.querySelector('option[value="list:new"]').before(o);
       sel.value = was = `list:${id}`;
+      told();
     };
     // Its starting choice is the select's DEFAULT: a form reset (a composer closing) returns to it, never to the first.
     for (const o of sel.options) o.defaultSelected = o.value === initial;
@@ -106,17 +110,23 @@ export async function start(ctx) {
     const ACTS = S.interactions().map(a => [a.action, a.label]);
     const wsel = h("select", { className: "field", name: "write" }, ...writes.map(([value, textContent]) => h("option", { value, textContent })));
     const each = Object.fromEntries(ACTS.map(([a]) => [a, h("select", { className: "field", name: `write.${a}` }, h("option", { value: "", textContent: "As above" }), ...writes.map(([value, textContent]) => h("option", { value, textContent })))]));
+    const start = (s, v) => { for (const o of s.options) o.defaultSelected = o.value === v; s.value = v; };
     // YOURS starts as your Settings say for this kind ("Permissions"), each action's own beside the one choice.
     if (!sp) {
       const domain = (await ctx.require("kinds")).policyDomain(kind);
       const roles = await ctx.require("roles");
       const mine = await Promise.all(ACTS.map(([a]) => ctx.optional("audience: personalPolicy", roles.personalPolicy(me, domain, a), () => null).then(x => x?.who ?? "anyone")));
-      const start = (s, v) => { for (const o of s.options) o.defaultSelected = o.value === v; s.value = v; };
       start(wsel, mine[0]);
       ACTS.forEach(([a], i) => start(each[a], mine[i] === mine[0] ? "" : mine[i]));
       // (The one choice made here is for every action: one still as the Settings set it apart follows it — "Only you"
       // chosen, and votes left at the Settings' "Anyone" in a fold, would not be what was asked.)
       wsel.addEventListener("change", () => { for (const s of Object.values(each)) if (s.selectedOptions[0]?.defaultSelected) s.value = ""; });
+    }
+    // ONE MADE ALREADY: as its own rule says.
+    if (write) {
+      const its = ACTS.map(([a]) => (writes.some(([v]) => v === write[a]) ? write[a] : ""));
+      start(wsel, its[0]);
+      ACTS.forEach(([a], i) => start(each[a], its[i] === its[0] ? "" : its[i]));
     }
     const custom = h("details", {}, h("summary", { textContent: "Set each one apart" }), h("div", { className: "in" }, ...ACTS.map(([a, label]) => h("label", {}, label, each[a]))));
     // WHO CAN OPEN IT: a contribution LEVEL (rewards §5a), on top of who sees it.

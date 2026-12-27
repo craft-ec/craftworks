@@ -28,7 +28,7 @@ export async function start(ctx) {
     .cw-mde .bar { display: flex; flex-wrap: wrap; height: auto; background: none; gap: 1px; align-items: center; }
     .cw-mde:not(.compact) .bar { padding: 4px 6px; border-bottom: 1px solid var(--cw-line); }
     .cw-mde .bar[hidden] { display: none; }
-    .cw-mde .bar button:not(.cw-att-menu *), .cw-mde .aa { display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: 14px; font-weight: 700; min-width: 32px; height: 32px; line-height: 1; padding: 0 7px; cursor: pointer;
+    .cw-mde .bar button:not(.cw-att-menu *), .cw-mde .aa { display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: var(--cw-text-sm); font-weight: 700; min-width: 32px; height: 32px; line-height: 1; padding: 0 7px; cursor: pointer;
       border: 0; border-radius: var(--cw-radius-sm); background: none; color: var(--cw-muted); }
     .cw-mde .bar button:not(.cw-att-menu *):hover, .cw-mde .bar button.on:not(.cw-att-menu *), .cw-mde .aa.on { background: var(--cw-hover); color: var(--cw-fg); }
     .cw-mde .bar button .cw-i { width: 18px; height: 18px; }
@@ -50,7 +50,7 @@ export async function start(ctx) {
     .cw-mde .none { color: var(--cw-muted); }
     .cw-mde .line-in { display: grid; grid-template-columns: auto 1fr; gap: 4px; align-items: start; }
     .cw-mde .tools-in { display: flex; gap: 3px; align-items: center; padding-top: 5px; }
-    .cw-mde .tools-in button:not(.cw-att-menu *) { font: inherit; font-size: 13px; min-width: 28px; line-height: 1.4; padding: 2px 6px; cursor: pointer; border: 1px solid var(--cw-line);
+    .cw-mde .tools-in button:not(.cw-att-menu *) { font: inherit; font-size: var(--cw-text-sm); min-width: 28px; line-height: 1.4; padding: 2px 6px; cursor: pointer; border: 1px solid var(--cw-line);
       border-radius: var(--cw-radius-sm); background: var(--cw-surface); color: var(--cw-fg); }
     .cw-mde.compact .tools-in { padding-top: 4px; gap: 0; }
     .cw-mde.compact .tools-in button:not(.cw-att-menu *) { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; background: none; color: var(--cw-muted); font-weight: 600; }
@@ -435,7 +435,7 @@ export async function start(ctx) {
         both(
           () => {
             if (!blockIs("ul")) exec("insertUnorderedList");
-            insertRich(h("input", { type: "checkbox" }));
+            insertRich(h("input", { type: "checkbox", ariaLabel: "Done" }));
             insertRich(document.createTextNode(" "));
           },
           () => linePrefix("- [ ] "),
@@ -577,8 +577,8 @@ export async function start(ctx) {
     const items = await ctx.require("items");
     mine ??= (async () => {
       const [own, saved] = await Promise.all([
-        items.list({ by: (await (await ctx.require("space")).account()).id }, "new", kinds.all(), { window: "all" }),
-        items.feed({ saved: true }, { kinds: kinds.all() }),
+        items.list({ by: (await (await ctx.require("space")).account()).id }, "new", kinds.all().filter(k => k !== "request"), { window: "all" }),
+        items.feed({ saved: true }, { kinds: kinds.all().filter(k => k !== "request") }),
       ]);
       const seen = new Set();
       return [...saved, ...own].filter(it => !seen.has(it.ref) && seen.add(it.ref));

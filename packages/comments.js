@@ -140,7 +140,7 @@ export async function start(ctx) {
           removed: refresh,
           changed: refresh,
           extra: mayComment
-            ? [h("button", { type: "button", textContent: "Reply", onclick: () => (replyAt.firstChild ? replyAt.replaceChildren() : replyAt.replaceChildren(replyForm(c.ref, "Reply", () => replyAt.replaceChildren()))) })]
+            ? [h("button", { type: "button", textContent: "Reply", onclick: () => !me ? void space.loginNeeded() : (replyAt.firstChild ? replyAt.replaceChildren() : replyAt.replaceChildren(replyForm(c.ref, "Reply", () => replyAt.replaceChildren()))) })]
             : [],
         }),
       );
@@ -199,7 +199,8 @@ export async function start(ctx) {
     const el = h(
       "div",
       { className: "cw-cm" },
-      mayComment ? replyForm(ref, "Comment") : outside ? h("p", { className: "none", textContent: "Only the space's members comment here." }) : h("p", { className: "none", textContent: ({ friends: `Only ${directory.shown(item.by)}'s friends comment here.`, followers: `Only ${directory.shown(item.by)}'s followers comment here.`, author: "Only its author comments here." })[closedBy] ?? "Comments are closed to you here." }),
+      // (A VISITOR writes nothing first to lose at the login: the button asks.)
+      mayComment && !me ? h("div", {}, h("button", { type: "button", className: "cw-btn", textContent: "Log in to comment", onclick: () => void space.loginNeeded() })) : mayComment ? replyForm(ref, "Comment") : outside ? h("p", { className: "none", textContent: "Only the space's members comment here." }) : h("p", { className: "none", textContent: ({ friends: `Only ${directory.shown(item.by)}'s friends comment here.`, followers: `Only ${directory.shown(item.by)}'s followers comment here.`, author: "Only its author comments here." })[closedBy] ?? "Comments are closed to you here." }),
       tree,
     );
     ctx.background("comments: refresh", refresh());

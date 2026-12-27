@@ -42,6 +42,7 @@ export async function mount(ctx, el) {
       .dc .said { color: var(--cw-danger); font-size: var(--cw-text-sm); padding: var(--cw-space-2) var(--cw-space-4); margin: 0; }
       .dc dialog.ask, .dc dialog.start { border: 0; border-radius: var(--cw-radius); padding: var(--cw-space-4); width: min(360px, calc(100vw - 32px));
         box-shadow: var(--cw-shadow-lg); }
+      .dc dialog.start p { margin: 0; color: var(--cw-muted); }
       .dc dialog.ask form, .dc dialog.start form { display: grid; gap: var(--cw-space-3); }
       .dc dialog.ask .row, .dc dialog.start .row { display: flex; gap: var(--cw-space-2); justify-content: flex-end; }
       @media (max-width: 940px) { .dc { grid-template-columns: minmax(0, 1fr); } .dc .people { display: none; } }
@@ -58,8 +59,8 @@ export async function mount(ctx, el) {
       <aside class="side"><h2>—</h2><div class="chans"></div><p class="said" hidden></p></aside>
       <section class="room"></section>
       <aside class="people"><h3>Members</h3><ul></ul></aside>
-      <dialog class="start"><form method="dialog"><label>Who? One person, or several separated by commas for a group — name#abc123 or did:craftec:… <input name="who" autocomplete="off" required></label>
-        <label>Group name (for several) <input name="group" autocomplete="off"></label>
+      <dialog class="start"><form method="dialog"><b>New conversation</b><p class="hint">Choose one person, or several for a group.</p><div class="who"></div>
+        <label class="group" hidden>Group name <input name="group" autocomplete="off"></label>
         <div class="row"><button value="cancel" formnovalidate>Cancel</button><button value="ok">Start</button></div></form></dialog>
       <dialog class="ask"><form method="dialog"><label><span></span><input name="answer" autocomplete="off" required></label>
         <div class="row"><button value="cancel" formnovalidate>Cancel</button><button value="ok">Create</button></div></form></dialog>
@@ -86,13 +87,13 @@ export async function mount(ctx, el) {
       field.focus();
     });
 
-  // THE SIDE PANEL's lines (`where.menu`): Home, Find spaces (the open ones), YOU — your conversations, wherever you are —, and beneath
+  // THE SIDE PANEL's lines (`where.menu`): Messages, Find spaces (the open ones), YOU — your conversations, wherever you are —, and beneath
   // the open space its channels.
   const where = await ctx.require("where");
   let talks = [];
   const menu = () =>
     where.menu([
-      { label: "Home", href: "#/chat", role: "home", on: !ctx.space && !ctx.sub },
+      { label: "Messages", icon: "comment", href: "#/chat", role: "home", on: !ctx.space && !ctx.sub },
       { label: "Find spaces", href: "#/discover/chat", role: "find" },
       ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}`, on: !ctx.space && ctx.sub === c.id, count: c.unread })),
       { label: "New conversation", run: start, role: "add" },
@@ -151,7 +152,7 @@ export async function mount(ctx, el) {
       if (!rs.apps().includes("chat")) {
         chans.replaceChildren();
         const p = Object.assign(document.createElement("p"), { className: "empty", textContent: `Chat is not on in ${s.name}. ` });
-        if (may("apps")) p.append(Object.assign(document.createElement("a"), { href: `#/s/${s.id}`, textContent: "Add it on its Home" }));
+        if (may("apps")) p.append(Object.assign(document.createElement("a"), { href: `#/spaces/${s.id}/capabilities`, textContent: "Turn it on in the space's settings" }));
         else p.append("Its owner or an admin adds it.");
         roomEl.replaceChildren(p);
         drawMembers(s);
@@ -171,24 +172,42 @@ export async function mount(ctx, el) {
         drawChannels();
         const c = (want && list().find(x => x.id.endsWith(`/${want}`))) || list()[0];
         if (c && !channel) openChannel(c);
+        else noChannel();
       });
       c.settled.finally(() => {
         if (server !== s) return;
         drawChannels();
         const c = (want && list().find(x => x.id.endsWith(`/${want}`))) || list()[0];
         if (c && (!channel || (want && channel.id !== c.id))) openChannel(c);
+        else noChannel();
       });
       drawChannels();
       drawMembers(s);
       const first = (want && list().find(x => x.id.endsWith(`/${want}`))) || list()[0];
       if (first) openChannel(first);
-      else roomEl.replaceChildren();
+      else noChannel();
     } catch (e) {
       say(`Could not open the space: ${ctx.say(e)}`);
     }
   }
 
   const list = () => chs?.list() ?? [];
+  // NO CHANNEL TO OPEN YET, said where the person looks (the list of channels is only on a phone: a computer showed a
+  // blank page until one came — onlyabrak, 12-27, a new login). Never "none" as a fact: this device may not have the
+  // space's keys yet, and what it cannot read looks the same as nothing.
+  const SLOW_MS = 10000;
+  function noChannel() {
+    if (channel || list().length) return;
+    if (!chs?.done) {
+      if (roomEl.querySelector(":scope > .cw-loading")) return;
+      const box = theme.loading("Loading channels…");
+      roomEl.replaceChildren(box);
+      setTimeout(() => box.isConnected && box.say("Still loading this space's channels. They open here by themselves; you can leave this page meanwhile."), SLOW_MS);
+      return;
+    }
+    const add = may("channels") ? theme.h("button", { type: "button", className: "cw-btn primary", onclick: addChannel }, theme.icon("plus"), "Add a channel") : null;
+    roomEl.replaceChildren(theme.state("No channels to show yet. If you just joined, or just logged in here, they appear by themselves once another member's device has sent this one the space's keys. That can take a few minutes.", { act: add }));
+  }
   // A rule's `who` in words (a role by its name).
   const whoName = w =>
     w?.startsWith("role:")
@@ -337,7 +356,7 @@ export async function mount(ctx, el) {
     const openAt = async (l = list) => {
       const sp = (ctx.sub && (await conversation.list()).find(c => c.id === ctx.sub)) || null;
       showOpen(!!sp);
-      if (!sp) return shownConv ? null : roomEl.replaceChildren(Object.assign(document.createElement("p"), { className: "empty", textContent: l.length ? "Pick a conversation, or start one." : "No conversations yet: start one." }));
+      if (!sp) return shownConv ? null : roomEl.replaceChildren(theme.h("div", { className: "empty" }, theme.h("p", { textContent: l.length ? "Pick a conversation, or start one." : "No conversations yet." }), theme.h("button", { type: "button", className: "cw-btn primary", textContent: "New conversation", onclick: start })));
       if (shownConv?.id === sp.id) return;
       shownConv = sp;
       server = sp;
@@ -353,24 +372,35 @@ export async function mount(ctx, el) {
   }
   let shownConv = null, personalDraw = null, personalView = null;
   // A NEW conversation: one person (direct) or several (a group), each listed and told.
-  function start() {
+  let who = null; // (the one people picker: `person.pick`)
+  async function start() {
     const d = $(".start");
-    d.querySelector('input[name="who"]').value = "";
-    d.querySelector('input[name="group"]').value = "";
-    d.onclose = async () => {
-      const who = d.returnValue === "ok" ? d.querySelector('input[name="who"]').value.trim() : "";
-      if (!who) return;
-      say("");
-      try {
-        const dids = await Promise.all(who.split(",").map(x => x.trim()).filter(Boolean).map(x => conversation.person(x)));
-        const sp = dids.length > 1 ? await conversation.group(dids, d.querySelector('input[name="group"]').value) : await conversation.direct(dids[0]);
-        location.hash = `#/chat/${sp.id}`;
-      } catch (e) {
-        say(`Could not start it: ${ctx.say(e)}`);
-      }
-    };
+    const group = d.querySelector(".group");
+    if (!who) {
+      who = (await ctx.require("person")).pick({ label: "Who to talk to", onChange: dids => (group.hidden = dids.length < 2) });
+      d.querySelector(".who").append(who.el);
+      const go = d.querySelector('button[value="ok"]');
+      go.onclick = async e => {
+        e.preventDefault();
+        go.disabled = true;
+        try {
+          const dids = await who.value();
+          if (!dids.length) return who.focus();
+          const sp = dids.length > 1 ? await conversation.group(dids, group.querySelector("input").value) : await conversation.direct(dids[0]);
+          d.close("ok");
+          location.hash = `#/chat/${sp.id}`;
+        } catch (err) {
+          d.querySelector(".hint").textContent = `Could not start it: ${ctx.say(err)}`;
+        } finally {
+          go.disabled = false;
+        }
+      };
+    }
+    who.clear();
+    group.querySelector("input").value = "";
+    d.querySelector(".hint").textContent = "Choose one person, or several for a group.";
     d.showModal();
-    d.querySelector("input").focus();
+    who.focus();
   }
   $(".start").addEventListener("click", e => e.target === e.currentTarget && e.currentTarget.close("cancel"));
 
@@ -398,6 +428,6 @@ export async function mount(ctx, el) {
 
 // CHAT's FIND SPACES: the page every app has (`find-spaces`), with Chat's own menu.
 async function openSpaces(ctx, el, { conversation }) {
-  (await ctx.require("where")).menu([{ label: "Home", href: "#/chat", role: "home" }, { label: "Find spaces", href: "#/discover/chat", role: "find", on: true }, ...(await conversation.list()).map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}` }))], "/chat");
+  (await ctx.require("where")).menu([{ label: "Messages", icon: "comment", href: "#/chat", role: "home" }, { label: "Find spaces", href: "#/discover/chat", role: "find", on: true }, ...(await conversation.list()).map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}` }))], "/chat");
   (await ctx.require("find-spaces")).page(el, "chat");
 }

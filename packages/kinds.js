@@ -66,6 +66,27 @@ const CATALOGS = {
   license: { label: "License", plural: "Licenses", parts: [{ of: ["license"], as: "text" }], split: true },
   camera: { label: "Camera", plural: "Cameras", parts: [{ of: ["camera"], as: "text" }] },
   medium: { label: "Medium", plural: "Media", parts: [{ of: ["medium"], as: "list" }] },
+  // WHAT IS ASKED FOR (`requests`): one list for each kind of thing — every request for a movie — and, in it, the uploads
+  // that are what one of them asks (`catalog`). `says`: its entries carry what they are about (`media-catalog` `askOf`), so
+  // the most wanted are counted without opening anybody's. Never a page to browse.
+  wanted: { label: "Wanted", plural: "Wanted", parts: [{ of: ["of"], as: "text" }], says: true },
+};
+// WHAT CAN BE ASKED FOR, and when two people ask for the same thing (`media-catalog` `wants`): its name, and —
+// - `by`: the field that says who made it, `year`: when. One that leaves it out may be any of that name.
+// - `part`: which one of several of that name (an issue, an episode). Left out, it is another thing: the whole of it.
+// - `whole`: the field that names it where no title is given (an album, a show).
+const ASKS = {
+  video: {},
+  movie: { by: "director", year: true },
+  episode: { whole: "show", part: ["season", "episode"], year: true },
+  "music-video": { by: "artist" },
+  short: {},
+  audio: {},
+  music: { by: "artist", whole: "album" },
+  podcast: { whole: "show", part: ["season", "episode"] },
+  audiobook: { by: "author" },
+  book: { by: "author" },
+  comic: { by: "writer", part: ["issue"] },
 };
 export async function start() {
   // (A kind, its domain, its name, its fields — and the catalogs it goes in.)
@@ -97,6 +118,9 @@ export async function start() {
     ["dataset", "file", "Dataset", ["format", "schema"], ["format"]],
     // Text
     ["post", "text", "Post", []],
+    // Request (`requests`: something somebody looks for — the kind of it in `meta.of`, and that kind's own fields. Each
+    // person's is their own; those for the same thing are counted together)
+    ["request", "request", "Request", [], ["wanted"]],
     // Bundle (a set of items of any kind, an item of its own — its members in `meta.members`, kept by the Bundle app)
     ["bundle", "bundle", "Bundle", []],
     // Note (Notes: a card of text, its own domain — its own policy)
@@ -213,6 +237,8 @@ export async function start() {
     // THE CATALOGS (above): all of them; those a kind goes in; the kinds that go in one.
     catalogs: () => CATALOGS,
     catalogsOf: kind => byKind.get(kind)?.catalogs ?? [],
+    // What can be asked for (`ASKS`): how two that ask for the same are told, or null; the kinds of a domain.
+    asks: kind => ASKS[kind] ?? null,
     inCatalog: by => CATALOG.filter(c => c[4]?.includes(by)).map(c => c[0]),
     fieldLabel: f => LABELS[f] ?? f,
     choices: (f, domain) => CHOICES[f]?.[domain] ?? [],

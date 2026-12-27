@@ -431,7 +431,8 @@ export async function run(boot) {
   // own page"): its Discover page where it has a public side, else its own. Every launcher opens an app here (Home, the
   // dock, the header's apps); "You" in the side panel is the person's own page.
   // (An app may name its own front door — `entry: "personal"`: Chat opens on your messages, owner 10-15.)
-  ctx.entryOf = a => (a?.entry !== "personal" && (a?.views ?? []).includes("public") ? `#/discover${a.route}` : `#${a.route}`);
+  // (A VISITOR, who has no messages: its public side there too — `guest`.)
+  ctx.entryOf = (a, { guest = false } = {}) => ((guest || a?.entry !== "personal") && (a?.views ?? []).includes("public") ? `#/discover${a.route}` : `#${a.route}`);
   // WHAT A PERSON READS for a failure: its kind's words (`fault.say`), never a stack.
   ctx.say = e => faultNow?.say(e) ?? String(e?.message ?? e);
 
@@ -843,17 +844,26 @@ export async function run(boot) {
         );
       }
     }
-    // ACCESS (the manifest's, per page, as any website's routes): a `login` page opens only for someone logged in — the
-    // login dialog if nobody is, home if it is closed. Every other page is public: what it shows is the access rules'.
-    // (Waiting on the PERSON — the login dialog — is not the page stuck: `login` while asked.)
-    if (page.access === "login" && rec.out === "loading") rec.out = "login";
-    if (page.access === "login" && !(await (await require("login")).session())) {
-      if (location.hash.replace(/^#/, "") === at) location.hash = "#/";
-      return;
+    // ACCESS (the manifest's, per page, as any website's routes): a `login` page is drawn only for someone logged in;
+    // for a visitor `login-page` stands in its place, saying what is there and how to log in — never a dialog by itself
+    // (owner 12-27). An app's DISCOVER is public whatever its own page is (Chat's, Contact's). Every other page is
+    // public: what it shows is the access rules'.
+    const app = (manifest.apps ?? []).find(a => a.route === route);
+    const open = page.access !== "login" || (ctx.space === "discover" && (app?.views ?? []).includes("public"));
+    const someone = open || (await (await require("auth")).check.strict());
+    // (An app's site from before `login-page` under this loader — the two sites arrive apart, and either may be first:
+    // the dialog, as that site knows it; closed, Home.)
+    if (!someone && !manifest.packages["login-page"]) {
+      if (rec.out === "loading") rec.out = "login"; // (waiting on the person: not the page stuck)
+      if (!(await (await require("login")).session())) {
+        if (location.hash.replace(/^#/, "") === at) location.hash = "#/";
+        return;
+      }
+      if (rec.out === "login") rec.out = "loading";
     }
+    const body = someone || !manifest.packages["login-page"] ? (page.body ?? []) : ["login-page"];
     if (left()) return;
-    if (rec.out === "login") rec.out = "loading";
-    await fill("body", page.body ?? []);
+    await fill("body", body);
     if (left()) return;
     first?.done();
     dispatchEvent(new CustomEvent("craftworks:route", { detail: route }));
@@ -1191,6 +1201,19 @@ export async function run(boot) {
   // TABLES OPENED AGAIN WITH THEIR KEYS (FOUNDATION §2 R3): shown again in place — never a reload (10-15: a reload
   // after a login made here read every contract again; the door's held copies are kept by staying).
   addEventListener("craftworks:reopen", () => showAgain("tables opened again with their keys"));
+  // A VISITOR REFUSED (a members' space, an app that is one's own): the same answer as a page, with the way to log in
+  // beside it — being logged in may change it. Whoever is logged in keeps the line as it is.
+  const toVisitor = text => {
+    if (!manifest.packages["login-page"]) return; // (a site from before it: the line stays)
+    const at = location.hash;
+    require("auth").then(a => a.check.strict()).then(s => {
+      if (s || location.hash !== at) return;
+      if (status.className === "said") (status.className = ""), (status.hidden = true);
+      ctx.refusal = text;
+      return fill("body", ["login-page"]);
+    }).catch(x => ctx.log("login page", { what: x?.message ?? String(x) }));
+  };
+  addEventListener("craftworks:refused", e => toVisitor(e.detail));
   function fail(e) {
     // Whatever was thrown, said (a rejection with no Error showed "undefined").
     const said = e?.message ?? (typeof e === "string" ? e : (() => { try { return JSON.stringify(e); } catch { return String(e); } })());
@@ -1203,9 +1226,11 @@ export async function run(boot) {
       else visit.routes.push({ r: ctx.route, out: "said" });
       ctx.log("page", { what: `${location.hash}: ${said}` });
       first?.done(); // (the page's answer, said on it)
-      status.textContent = faultNow?.say(e) ?? said;
+      const text = faultNow?.say(e) ?? said;
+      status.textContent = text;
       status.className = "said";
       status.hidden = false;
+      toVisitor(text);
       return;
     }
     const r = visit.routes.at(-1);

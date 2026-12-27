@@ -23,7 +23,7 @@ async function page(port, ctx) {
   u.go = async h => { await p.goto("about:blank"); await p.goto(`http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${Date.now()}${h}`); await pageReady(p); };
   await u.go("#/settings"); return u;
 }
-const out = async u => { if (await u.ev(async () => !!(await (await app.require("auth")).check.strict()))) { await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true }); await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000); await u.go("#/settings"); } };
+const out = async u => { if (await u.ev(async () => !!(await (await app.require("auth")).check.strict()))) { await u.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true }); await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000); await u.go("#/settings"); } };
 const [A, B] = await Promise.all([page(17691), page(17692)]);
 await Promise.all([out(A), out(B)]);
 let words = null;

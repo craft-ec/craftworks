@@ -32,8 +32,9 @@ export async function start(ctx) {
     .cw-feedbar .narrow select, .cw-feedbar .narrow button { font: inherit; font-size: var(--cw-text-sm); padding: 5px 6px; border-radius: var(--cw-radius-sm); border: 0; background: none; color: var(--cw-muted); cursor: pointer; }
     .cw-feedbar .narrow :is(select, button):hover { background: var(--cw-hover); color: var(--cw-fg); }
     .cw-feedbar .narrow option { background: var(--cw-surface); color: var(--cw-fg); }
+    @media (pointer: coarse) { .cw-feedbar .feeds button, .cw-feedbar .narrow :is(select, button) { min-height: 44px; min-width: 44px; } }
     @media (max-width: 640px) { .cw-feedbar { row-gap: 0; border-bottom: 0; } .cw-feedbar .feeds { flex: 1 0 100%; border-bottom: 1px solid var(--cw-line); margin: 0; } }
-    .cw-feedbar-older { display: block; margin: var(--cw-space-5) auto; font: inherit; font-size: var(--cw-text-sm); font-weight: 600; padding: 7px 18px; border-radius: 999px;
+    .cw-feedbar-older { display: block; margin: var(--cw-space-5) auto; font: inherit; font-size: var(--cw-text-sm); font-weight: 600; padding: 7px 18px; border-radius: var(--cw-radius-pill);
       border: 1px solid var(--cw-line); background: var(--cw-surface); color: var(--cw-fg); cursor: pointer; }
 }`;
   document.head.append(style);
@@ -48,6 +49,7 @@ export async function start(ctx) {
     const again = () => ((st.count = PAGE), (st.counts = []));
     const changed = () => onChange(st);
     const pick = (ariaLabel, options, value, set) => h("select", { ariaLabel, onchange: e => (set(e.target.value), again(), changed()) }, ...options.map(([v, t]) => h("option", { value: v, textContent: t, selected: v === value })));
+    let on = null; // the controls last drawn: gone while there is nothing at all to choose from or to order (12-27)
     return {
       state: st,
       sort: () => st.sort,
@@ -55,7 +57,7 @@ export async function start(ctx) {
       // The KIND chosen (null: all of the app's kinds).
       kind: () => st.kind,
       el: () =>
-        h(
+        (on = h(
           "div",
           { className: "cw-feedbar" },
           h("div", { className: "feeds", role: "group", ariaLabel: "Which ones" }, ...[["new", "New"], ["hot", "Hot"], ["best", "Best"], ["rising", "Rising"], ["top", "Top"], ["popular", "Popular"]].map(([v, t]) =>
@@ -67,10 +69,11 @@ export async function start(ctx) {
             pick("Order", [["ranked", "Default order"], ["time", "By time"], ["votes", "By votes"], ["comments", "By comments"], ["views", "By views"]], st.reorder, v => (st.reorder = v)),
             st.reorder === "ranked" ? null : h("button", { type: "button", title: st.desc ? "Most first" : "Least first", ariaLabel: st.desc ? "Most first" : "Least first", onclick: () => ((st.desc = !st.desc), changed()) }, icon(st.desc ? "arrowdown" : "arrowup")),
           ),
-        ),
+        )),
       reorder: list => {
         st.more = !!list.state?.more;
         st.arriving = !!list.state?.arriving;
+        if (on) on.hidden = !list.length && st.sort === "new" && !st.kind && !st.more && !st.arriving && (list.state?.s ?? "present") !== "unknown";
         const key = { time: p => p.at, votes: p => p.score ?? 0, comments: p => p.comments ?? 0, views: p => p.counts?.view ?? 0 }[st.reorder];
         const out = key ? [...list].sort((a, b) => (st.desc ? key(b) - key(a) : key(a) - key(b)) || b.at - a.at) : [...list];
         return list.state ? ctx.stated(out, { ...list.state, page: st.count }) : out;

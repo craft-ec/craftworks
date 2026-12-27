@@ -36,6 +36,7 @@ export const APPS = {
   image: ["#4a7519", "#a9d273", "M4 4.5h16v15H4zM4 16l5-5 4.5 4.5 2.5-2.5 4 4M15.5 8.5h.01"],
   book: ["#93402f", "#f0a593", "M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5zM5 20a1.5 1.5 0 0 0 1.5 1H19v-3M9 7.5h6"],
   caption: ["#0e6f8a", "#74cbe3", "M3 5h18v14H3zM10.5 10.3a2.2 2.2 0 1 0 0 3.4M17.5 10.3a2.2 2.2 0 1 0 0 3.4"],
+  studio: ["#8f3a9e", "#e0a3ec", "M6 3.5v7M6 14.5v6M12 3.5v2M12 9.5v11M18 3.5v9M18 16.5v4M4 10.5h4v4H4zM10 5.5h4v4h-4zM16 12.5h4v4h-4z"],
   spaces: ["#3d5a80", "#a3bfe0", "M3 20.5V10l5.5-5 5.5 5v10.5zM14 11.5l2.5-2 4.5 4v7h-7M7 20.5V15h3v5.5"],
   store: ["#2f4fc4", "#a0b3ff", "M5 8h14l1 12.5H4zM8.5 11V7a3.5 3.5 0 0 1 7 0v4"],
   settings: ["#525b66", "#bac3ce", "M3.5 8h8M16.5 8h4M3.5 16h4M12.5 16h8M14 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM10 13.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"],
@@ -87,6 +88,13 @@ const LINES = {
   palette: "M12 3.5a8.5 8.5 0 1 0 0 17c1.8 0 2-1.2 1.4-2.2-.8-1.5.2-2.8 1.8-2.8h2.3a3 3 0 0 0 3-3c0-5-3.8-9-8.5-9zM7.5 12h.01M10 7.8h.01M14.5 8h.01",
   queue: "M4 6h16M4 11h16M4 16h9M16 14.5v6l5-3z",
   shuffle: "M3 7h3.5c4.5 0 6.5 10 11 10H21M3 17h3.5c1.6 0 2.8-1.2 3.8-2.8M13.7 9.8C14.7 8.2 15.9 7 17.5 7H21M18 4l3 3-3 3M18 14l3 3-3 3",
+  copy: "M8.5 8.5h11v11h-11zM15.5 8.5v-4h-11v11h4",
+  fullscreen: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
+  alignleft: "M4 6h16M4 12h10M4 18h13",
+  aligncenter: "M4 6h16M7 12h10M5.5 18h13",
+  alignright: "M4 6h16M10 12h10M7 18h13",
+  sum: "M17.5 7V4.5h-11l6.5 7.5-6.5 7.5h11V17",
+  next: "M9 5l7 7-7 7",
   repeat: "M4 12V9.5A2.5 2.5 0 0 1 6.5 7H20M17 4l3 3-3 3M20 12v2.5a2.5 2.5 0 0 1-2.5 2.5H4M7 20l-3-3 3-3",
   play: "M7.5 4.5l12 7.5-12 7.5z",
   pause: "M8 5v14M16 5v14",
@@ -122,6 +130,9 @@ const LINES = {
 // A PERSON's (or a space's) MARK, by what names it: always the same one, of these.
 const FACES = ["#5b4bd6", "#1b66c4", "#0b7a75", "#1d7544", "#7d6000", "#9a5200", "#c0400f", "#a8325a", "#7a3fb5", "#3a6173"];
 
+// LIGHT OR DARK: as the system is, or as this person chose (`data-look` on the root: "light" or "dark"; Settings,
+// Appearance). What is dark is written once, for both.
+const night = (at, vars) => `@media (prefers-color-scheme: dark) { ${at}:not([data-look="light"]) { ${vars} } }\n    ${at}[data-look="dark"] { ${vars} }`;
 export async function start(ctx) {
   const style = document.createElement("style");
   style.dataset.theme = "craftworks";
@@ -137,6 +148,10 @@ export async function start(ctx) {
       --cw-font-mono: ui-monospace, "SF Mono", Menlo, monospace;
       --cw-text-sm: .875rem;
       --cw-text-xs: .75rem;
+      /* (THE SIZES, with the body's own .9375rem: a name that matters, a section's title, a page's.) */
+      --cw-text-lg: 1.125rem;
+      --cw-text-xl: 1.25rem;
+      --cw-text-2xl: 1.625rem;
       /* What is READ at length (an article, a document's page, a book). */
       --cw-font-read: Charter, "Bitstream Charter", "Iowan Old Style", "Source Serif 4", "Noto Serif", Georgia, serif;
 
@@ -168,8 +183,7 @@ export async function start(ctx) {
       --cw-shadow: 0 1px 2px #1b1c1f1f, 0 1px 6px #1b1c1f0f;
       --cw-shadow-lg: 0 10px 34px #1b1c1f33;
     }
-    @media (prefers-color-scheme: dark) {
-      :root {
+    ${night(":root", `
         --cw-bg: #17181b;
         --cw-fg: #e8eaed;
         --cw-muted: #a8adb4;
@@ -186,11 +200,10 @@ export async function start(ctx) {
         --cw-danger: #f2b8b5;
         --cw-shadow: 0 1px 3px #00000080;
         --cw-shadow-lg: 0 4px 24px #000000b3;
-      }
-    }
+    `)}
     /* WHAT IS AROUND AN APP takes a little of the app's colour; its SOFT accent marks what is chosen or on. */
     :root { --cw-chrome: color-mix(in srgb, var(--cw-accent) 4%, var(--cw-chrome-base)); --cw-accent-soft: color-mix(in srgb, var(--cw-accent) 13%, var(--cw-bg)); --cw-bg-sunken: var(--cw-chrome); --cw-surface-2: var(--cw-surface); --cw-ok: #1d7544; }
-    @media (prefers-color-scheme: dark) { :root { --cw-ok: #77d39d; } }
+    ${night(":root", "--cw-ok: #77d39d;")}
     html, body { accent-color: var(--cw-accent); background: var(--cw-bg); color: var(--cw-fg); font-family: var(--cw-font); }
     body { font-size: .9375rem; line-height: 1.5; }
     a { color: var(--cw-accent); }
@@ -218,8 +231,8 @@ export async function start(ctx) {
     /* THE SHARED PARTS — every app's, so a page looks the same wherever it is (an app adds only what is its own):
        one heading scale, one page width, one button family, one box. */
     :root { --cw-page: 860px; }
-    h1 { font-size: 1.625rem; line-height: 1.25; font-weight: 700; letter-spacing: -.015em; margin: 0 0 var(--cw-space-2); }
-    h2 { font-size: 1.25rem; line-height: 1.3; font-weight: 650; letter-spacing: -.01em; margin: 0 0 var(--cw-space-2); }
+    h1 { font-size: var(--cw-text-2xl); line-height: 1.25; font-weight: 700; letter-spacing: -.015em; margin: 0 0 var(--cw-space-2); }
+    h2 { font-size: var(--cw-text-xl); line-height: 1.3; font-weight: 650; letter-spacing: -.01em; margin: 0 0 var(--cw-space-2); }
     h3 { font-size: 1rem; line-height: 1.35; font-weight: 600; margin: 0 0 var(--cw-space-1); }
     .cw-page-w { max-width: var(--cw-page); margin-inline: auto; width: 100%; }
     .cw-box { background: var(--cw-surface); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3); }
@@ -262,7 +275,7 @@ export async function start(ctx) {
     a.cw-btn { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
     .cw-btn .cw-i { vertical-align: -.2em; }
     /* TOUCH: a control is as tall as a fingertip. */
-    @media (pointer: coarse) { .cw-btn:not(.chip) { min-height: 40px; } }
+    @media (pointer: coarse) { .cw-btn:not(.chip) { min-height: 44px; } .cw-back { min-height: 44px; } }
     /* A FLAT button: no border or fill until hovered (a header's, a toolbar's, a row's quiet action) — pressed shows. */
     .cw-flat { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; padding: 2px var(--cw-space-1); border-radius: var(--cw-radius-sm); }
     .cw-flat:hover:not(:disabled) { background: var(--cw-hover); }
@@ -339,7 +352,24 @@ export async function start(ctx) {
     .cw-state { display: grid; justify-items: center; gap: var(--cw-space-3); margin: 0; padding: var(--cw-space-5) var(--cw-space-4); text-align: center;
       color: var(--cw-muted); font-size: 1rem; }
     .cw-state p { margin: 0; max-width: 46ch; }
+    .cw-slow { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-state.failed p { color: var(--cw-danger); }
+    .cw-state:has(> .round) { padding-block: 48px; }
+    .cw-state > .round { width: 88px; height: 88px; border-radius: 50%; overflow: hidden; }
+    /* (Nothing here yet: the button that starts it is in the middle, not by the title too.) */
+    .cw-head:has(~ .cw-state > .cw-btn.primary) > .cw-btn.primary, .cw-head:has(~ * .cw-state > .cw-btn.primary) > .cw-btn.primary { display: none; }
+    /* A PAGE THAT MAKES something (theme.make): one column, each field under its name, what is done last at the start. */
+    .cw-make { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-4); width: 100%; max-width: 760px; margin: 0; }
+    .cw-make > .cw-back { margin-bottom: calc(-1 * var(--cw-space-2)); }
+    @media (pointer: coarse) { .cw-make > .cw-back { margin-block: calc(-1 * var(--cw-space-2)) calc(-1 * var(--cw-space-3)); } .cw-field > :is(input:not([type=checkbox], [type=radio]), select) { min-height: 44px; } }
+    .cw-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; margin: 0; }
+    .cw-field > b { font-size: var(--cw-text-sm); font-weight: 600; }
+    .cw-field > small { color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-field > :is(input:not([type=checkbox], [type=radio]), select, textarea) { width: 100%; box-sizing: border-box; padding: 9px 12px; }
+    .cw-make > .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-2); }
+    .cw-make > .foot > .cw-btn { padding: 9px 18px; }
+    .cw-make > .said { margin: 0; color: var(--cw-danger); }
+    .cw-make > .said:empty { display: none; }
     /* A name's code (#abc123: names are not unique): there, and quieter than the name. */
     .cw-code { color: var(--cw-muted); font-weight: 400; font-size: .85em; }
     /* VOUCHED FOR, beside a name (directory.nameEl): quiet; from several groups, in the accent. */
@@ -360,6 +390,12 @@ export async function start(ctx) {
     .cw-head > div { flex: 1 1 12rem; min-width: 0; }
     .cw-head h1 { margin: 0; }
     .cw-head p { margin: 2px 0 0; color: var(--cw-muted); }
+    /* (A phone: the main button beside the title, the others on the line under it.) */
+    @media (max-width: 640px) {
+      .cw-head > div { flex: 1 1 8rem; }
+      .cw-head > .cw-btn:not(.primary), .cw-head > :is(select, form) { order: 3; }
+      .cw-head:has(> .cw-btn.primary):has(> .cw-btn:not(.primary), > select)::after { content: ""; order: 2; flex: 1 0 100%; height: 0; margin-top: calc(-1 * var(--cw-space-2)); }
+    }
     .cw-back { display: inline-flex; align-items: center; gap: 4px; justify-self: start; padding: 6px 10px 6px 4px; margin-left: -4px; border-radius: var(--cw-radius-sm); color: var(--cw-muted); text-decoration: none; font-size: var(--cw-text-sm); font-weight: 600; }
     .cw-back:hover { background: var(--cw-hover); color: var(--cw-fg); }
     /* NO PICTURE of it (a track, a file, a book without a cover): its app's icon, on a soft ground. */
@@ -382,11 +418,12 @@ export async function start(ctx) {
     .cw-sheet { width: min(560px, calc(100vw - 32px)); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface);
       color: var(--cw-fg); padding: var(--cw-space-3); display: grid; gap: var(--cw-space-2); }
     .cw-sheet::backdrop { background: var(--cw-scrim); }
+    :root[data-look="light"] { color-scheme: light; }
+    :root[data-look="dark"] { color-scheme: dark; }
   }`;
   // Each app's accent, light and dark (`data-app` on the root: below).
-  const dark = Object.entries(APPS).map(([a, [, d]]) => `:root[data-app="${a}"] { --cw-accent: ${d}; }`).join("\n");
   style.textContent += `@layer base { ${Object.entries(APPS).map(([a, [l]]) => `:root[data-app="${a}"] { --cw-accent: ${l}; }`).join("\n")}
-    @media (prefers-color-scheme: dark) { ${dark} } }`;
+    ${Object.entries(APPS).map(([a, [, d]]) => night(`:root[data-app="${a}"]`, `--cw-accent: ${d};`)).join("\n")} }`;
   document.head.append(style);
   // THE APP ON SCREEN names itself on the root (its accent); Home and what is not an app's: the site's own.
   const mark = () => {
@@ -445,6 +482,32 @@ export async function start(ctx) {
   const back = (href, name) => h("a", { className: "cw-back", href }, icon("back"), name);
   // A PAGE's HEAD: its title, a line under it (`sub`), and its actions (`acts`: elements).
   const head = (title, { sub = null, acts = [] } = {}) => h("header", { className: "cw-head" }, h("div", {}, h("h1", { textContent: title }), sub ? h("p", { textContent: sub }) : null), ...acts);
+  // A FIELD: its name over it, always there to read (a hint inside it is gone once something is written), a note under it.
+  // `input`: the control, or a part holding several (then the part has the name, not a label's one control).
+  const field = (name, input, note = null) => {
+    const one = input.matches("input, select, textarea");
+    const f = h(one ? "label" : "div", { className: "cw-field" }, h("b", { textContent: name }), input, note ? h("small", { textContent: note }) : null);
+    if (!one) (f.ariaLabel = name), f.setAttribute("role", "group");
+    return f;
+  };
+  // A PAGE THAT MAKES something, or changes it — the one layout, whatever is made: the way `back` ([href, name]), its
+  // head, its `parts` in this order (its title, its content, what else it has, who sees it), then the button that does it
+  // (`go`) and Cancel (`cancel`: where to, or what to do), and what went wrong (`said`). `submit`: Enter or the button.
+  const make = ({ back: to = null, title = null, sub = null, parts = [], go, cancel = null, said = null, submit = null }) => {
+    const f = h("form", { className: "cw-make" }, to ? back(...to) : null, title ? head(title, { sub }) : null, ...parts,
+      h("div", { className: "foot" }, go, !cancel ? null : typeof cancel === "string" ? h("a", { className: "cw-btn", href: cancel, textContent: "Cancel" }) : h("button", { type: "button", className: "cw-btn", textContent: "Cancel", onclick: () => cancel() })), said);
+    if (submit) f.onsubmit = e => (e.preventDefault(), submit(e));
+    return f;
+  };
+  // ITS BUTTON's WORD, from who sees it (`who`: the audience's picker): "Publish" where others will, "Save" where only
+  // you do. Gives the words `action` says while it runs, as they are then.
+  const publishes = (btn, who) => {
+    const others = () => (who ? who.value() !== "private" : true);
+    const say = () => (btn.textContent = others() ? "Publish" : "Save");
+    who?.el.addEventListener("change", say);
+    say();
+    return () => (others() ? { busy: "Publishing…", done: "Published ✓" } : { busy: "Saving…", done: "Saved ✓" });
+  };
   // LOADING: what stands in place of something still on its way — a label and three shimmering lines. The one
   // placeholder: the loader's for a component, a component's for its own parts (a list, a room). `label` may change.
   function loading(label, lines = 3) {
@@ -463,18 +526,33 @@ export async function start(ctx) {
   // a second press while it runs joining the first (never a second send), "Sent ✓" a moment when done, the button back
   // on a failure (its error the caller's to say, from the promise).
   //   const send = theme.action(btn, () => mail.send(…), { busy: "Sending…", done: "Sent ✓" });  await send();
-  function action(btn, run, { busy = "Working…", done = "Done ✓" } = {}) {
+  // STILL NOT ANSWERED after SLOW_S: why, in a line under the button's row (12-27: a node that stopped answering showed only
+  // the seconds going up, as if stuck — and what was asked arrived once it answered). Said while it waits, gone with it.
+  const SLOW_S = 10;
+  const slowLine = btn => {
+    const row = btn.textContent.trim() && btn.closest(".row, .tools, .foot");
+    if (!row) return null;
+    const line = h("p", { className: "cw-slow", textContent: "Your node is taking a while to answer. This finishes by itself when it does: keep this window open." });
+    line.setAttribute("role", "status");
+    row.after(line);
+    return line;
+  };
+  // (`words`: these, or what gives them when it is pressed — `publishes`.)
+  function action(btn, run, words = {}) {
     let inFlight = null;
     return (...args) => {
       if (inFlight) return inFlight;
+      const { busy = "Working…", done = "Done ✓" } = typeof words === "function" ? words() : words;
       const label = btn.textContent;
       btn.disabled = true;
       btn.setAttribute("aria-busy", "true");
       btn.textContent = busy;
       const t0 = performance.now();
+      let slow = null;
       const tick = globalThis.app.every(btn, 1000, () => {
         const s = Math.round((performance.now() - t0) / 1000);
         if (s >= 3) btn.textContent = `${busy.replace(/…$/, "")}… ${s} s`;
+        if (s >= SLOW_S) slow ??= slowLine(btn);
       });
       inFlight = Promise.resolve()
         .then(() => run(...args))
@@ -492,6 +570,7 @@ export async function start(ctx) {
         )
         .finally(() => {
           tick();
+          slow?.remove();
           btn.removeAttribute("aria-busy");
           inFlight = null;
         });
@@ -526,8 +605,9 @@ export async function start(ctx) {
       asking = finish;
       box.onsubmit = e => (e.preventDefault(), finish(input ? input.value : true));
       no.onclick = () => finish(null);
-      box.onkeydown = e => void (e.key === "Escape" && finish(null)); // (never `false` back: that stops the key, so nothing could be typed)
-      document.body.append(box);
+      box.onkeydown = e => void (e.key === "Escape" && (e.preventDefault(), e.stopPropagation(), finish(null))); // (never `false` back: that stops the key, so nothing could be typed)
+      // (Over the window it was asked in: the page under an open dialog answers nothing.)
+      (anchor?.closest?.("dialog[open]") ?? document.body).append(box);
       box.style.left = `${Math.max(8, Math.min(at.left, innerWidth - box.offsetWidth - 8))}px`;
       addEventListener("pointerdown", outside, true);
       (input ?? yes).focus();
@@ -576,9 +656,10 @@ export async function start(ctx) {
     const [, name, code] = /^(.+)(#[^#\s]+)$/s.exec(String(shown ?? "")) ?? [null, String(shown ?? ""), ""];
     return [name, ...(code ? [h("span", { className: "cw-code", textContent: code })] : [])];
   };
-  // NOTHING THERE, or it FAILED: the one look (`cw-state`) — words, and what can be done about it.
-  const state = (text, { failed = false, act = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, h("p", { textContent: text }), act);
+  // NOTHING THERE, or it FAILED: the one look (`cw-state`) — words, and what can be done about it. A whole PAGE with
+  // nothing on it yet: with its picture too (`icon`: a route, or one of LINES).
+  const state = (text, { failed = false, act = null, icon: pic = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, pic ? h("span", { className: "round" }, blank(pic)) : null, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, when, at, time, named, state, size, cell, loading, action, ask };
+  return { h, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, field, make, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask };
 }

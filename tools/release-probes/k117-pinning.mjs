@@ -76,7 +76,7 @@ try {
   await u.go("#/settings");
   // (Logged in there from an earlier run: out first — the login is the node's.)
   if (await u.ev(async () => !!(await (await app.require("auth")).check.strict()))) {
-    await u.f.getByRole("button", { name: "Log out" }).first().click();
+    await u.f.getByRole("button", { name: "Log out", exact: true }).first().click();
     await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000);
     await u.go("#/settings");
   }

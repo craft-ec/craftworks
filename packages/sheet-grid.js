@@ -337,7 +337,7 @@ export async function start(ctx) {
 
     // ITS TOOLBAR GROUPS and MENUS (the office shell draws them).
     const btn = (label, title, run, style = "") => {
-      const b = h("button", { type: "button", textContent: label, title, ariaLabel: title, style });
+      const b = h("button", { type: "button", title, ariaLabel: title, style }, label);
       b.onclick = () => (run(), wrap.focus());
       return b;
     };
@@ -347,8 +347,8 @@ export async function start(ctx) {
     const tools = [
       [numSel],
       [toggles.b, toggles.i],
-      [btn("⇤", "Align left", () => format({ al: "left" })), btn("↔", "Align center", () => format({ al: "center" })), btn("⇥", "Align right", () => format({ al: "right" }))],
-      [btn("Σ", "Sum of the cells above", () => sumAbove()), btn("✕", "Clear cells (Delete)", () => clear())],
+      [btn(theme.icon("alignleft"), "Align left", () => format({ al: "left" })), btn(theme.icon("aligncenter"), "Align center", () => format({ al: "center" })), btn(theme.icon("alignright"), "Align right", () => format({ al: "right" }))],
+      [btn(theme.icon("sum"), "Sum of the cells above", () => sumAbove()), btn(theme.icon("clear"), "Clear cells (Delete)", () => clear())],
     ];
     function sumAbove() {
       if (readOnly || cur.r === 0) return;

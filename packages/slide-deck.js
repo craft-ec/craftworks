@@ -153,7 +153,7 @@ export async function start(ctx) {
       if (!ss.some(s => s.id === curId)) curId = ss[0]?.id ?? null;
       drawStrip();
       const s = ss.find(x => x.id === curId);
-      stage.replaceChildren(s ? slideEl(s, true) : h("p", { className: "none", textContent: readOnly ? "No slides yet." : "No slides yet: ＋ New slide." }));
+      stage.replaceChildren(s ? slideEl(s, true) : h("p", { className: "none", textContent: readOnly ? "No slides yet." : "No slides yet. Add one with “Slide” above." }));
       if (document.activeElement !== notes) notes.value = s?.notes ?? "";
       layoutSel.value = s?.layout ?? "content";
       themeSel.value = data["deck:theme"] ?? "light";
@@ -241,7 +241,7 @@ export async function start(ctx) {
 
     // ITS TOOLBAR GROUPS and MENUS (the office shell draws them).
     const btn = (label, title, run) => {
-      const b = h("button", { type: "button", textContent: label, title, ariaLabel: title });
+      const b = h("button", { type: "button", title, ariaLabel: title }, label);
       b.onclick = run;
       return b;
     };
@@ -250,10 +250,10 @@ export async function start(ctx) {
     const themeSel = h("select", { title: "Theme", ariaLabel: "Theme" }, ...Object.keys(THEMES).map(t => h("option", { value: t, textContent: `Theme: ${t[0].toUpperCase()}${t.slice(1)}` })));
     themeSel.onchange = () => !readOnly && (put("deck:theme", themeSel.value), draw());
     const tools = [
-      [btn("＋ Slide", "New slide", () => add()), layoutSel],
-      [btn("⧉", "Duplicate slide", () => duplicate()), btn("🗑", "Delete slide", () => remove()), btn("↑", "Move slide up", () => moveBy(-1)), btn("↓", "Move slide down", () => moveBy(1))],
+      [btn(h("span", { style: "white-space:nowrap" }, theme.icon("plus"), " Slide"), "New slide", () => add()), layoutSel],
+      [btn(theme.icon("copy"), "Duplicate slide", () => duplicate()), btn(theme.icon("trash"), "Delete slide", () => remove()), btn(theme.icon("arrowup"), "Move slide up", () => moveBy(-1)), btn(theme.icon("arrowdown"), "Move slide down", () => moveBy(1))],
       [themeSel],
-      [btn("▶ Present", "Present (full screen)", () => present())],
+      [btn(h("span", { style: "white-space:nowrap" }, theme.icon("play"), " Present"), "Present (full screen)", () => present())],
     ];
     const menus = {
       Insert: [{ label: "New slide", run: () => add(), keys: "Ctrl+M" }, ...LAYOUTS.map(([v, t]) => ({ label: `New slide: ${t}`, run: () => add(v) }))],

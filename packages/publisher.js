@@ -10,6 +10,7 @@
 //                                                                           // media one (files) or a written one
 //                                                                           // (`kinds.written()`: text, note, which take
 //                                                                           // `onPublished`)
+//                                                                           // (`asked`: a request it is for, its details filled in)
 //   const done = await publisher.dialog(file, { domain, space, initial, app })  // the same form over an editor (or null)
 //   const tg = publisher.tagFields(tags)     // its tags and "adult content": { el, tags, nsfw, value() }
 export async function start(ctx) {
@@ -18,13 +19,8 @@ export async function start(ctx) {
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
-    .cw-pub { display: grid; gap: 8px; }
     .cw-pub .s { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-pub input:not([type=checkbox]):not([type=file]), .cw-pub textarea, .cw-pub select { font: inherit; padding: 6px 8px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-surface); color: var(--cw-fg); }
-    .cw-pub .row { display: flex; gap: 8px; align-items: center; }
-    .cw-pub .said { color: var(--cw-danger); margin: 0; }
-    .cw-pub .go { border: 0; border-radius: var(--cw-radius-pill); padding: 6px 16px; background: var(--cw-accent); color: var(--cw-accent-fg); font-weight: 600; cursor: pointer; }
-    .cw-pub .ghost { border: 1px solid var(--cw-line); border-radius: var(--cw-radius-pill); padding: 6px 16px; background: none; color: var(--cw-fg); cursor: pointer; }
     /* THE UPLOAD: a place to drop files, then what was chosen beside its details, then how far each is. One column
        where it is narrow (a phone, an editor's dialog), whatever the window. */
     .cw-up { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-4); }
@@ -34,10 +30,10 @@ export async function start(ctx) {
     .cw-up label:has(> input[type=file]) { position: relative; cursor: pointer; justify-self: start; display: inline-flex; align-items: center; gap: 6px; }
     .cw-up label:has(> input[type=file]:focus-visible) { outline: 2px solid var(--cw-accent); outline-offset: 2px; }
     .cw-up label.drop:has(> input[type=file]) { display: grid; place-items: center; align-content: center; justify-self: stretch; gap: var(--cw-space-3); min-height: min(420px, 52vh); padding: var(--cw-space-5); box-sizing: border-box; text-align: center;
-      border: 2px dashed color-mix(in srgb, var(--cw-accent) 38%, var(--cw-line)); border-radius: 18px; background: color-mix(in srgb, var(--cw-accent) 4%, var(--cw-bg)); transition: background .15s, border-color .15s; }
+      border: 2px dashed color-mix(in srgb, var(--cw-accent) 38%, var(--cw-line)); border-radius: var(--cw-radius); background: color-mix(in srgb, var(--cw-accent) 4%, var(--cw-bg)); transition: background .15s, border-color .15s; }
     .cw-up .drop:hover, .cw-up.over .drop { background: var(--cw-accent-soft); border-color: var(--cw-accent); }
-    .cw-up .drop > b { font-size: 1.25rem; font-weight: 650; letter-spacing: -.01em; }
-    .cw-up .drop .tile { display: grid; place-items: center; width: 72px; height: 72px; border-radius: 22px; background: var(--cw-accent-soft); color: var(--cw-accent); font-size: 1.7rem; }
+    .cw-up .drop > b { font-size: var(--cw-text-xl); font-weight: 650; letter-spacing: -.01em; }
+    .cw-up .drop .tile { display: grid; place-items: center; width: 72px; height: 72px; border-radius: 22px; background: var(--cw-accent-soft); color: var(--cw-accent); font-size: var(--cw-text-2xl); }
     .cw-up .pickit { display: inline-flex; align-items: center; }
     .cw-up .cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-5); }
     .cw-up .cols > aside { order: -1; }
@@ -76,6 +72,9 @@ export async function start(ctx) {
     .cw-up .foot { position: sticky; margin-top: calc(-1px - var(--cw-space-4)); bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; padding: var(--cw-space-3) 0; background: var(--cw-bg); border-top: 1px solid var(--cw-line); }
     .cw-up .foot .said { flex: 1 0 100%; }
     .cw-up .foot .go { min-width: 140px; }
+    .cw-up .foot .seen { display: inline-flex; align-items: center; gap: var(--cw-space-1); min-height: 32px; border: 0; background: none; padding: 0 var(--cw-space-1); font: inherit; font-size: var(--cw-text-sm); color: var(--cw-fg); text-align: left; }
+    .cw-up .foot button.seen { cursor: pointer; }
+    .cw-up .foot button.seen:hover { text-decoration: underline; }
     .cw-up .list, .cw-up .jobs { display: grid; gap: var(--cw-space-3); }
     .cw-up .jobs:empty { display: none; }
     .cw-up .one, .cw-up .job { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--cw-space-3); }
@@ -107,7 +106,7 @@ export async function start(ctx) {
   // ITS TAGS (public: what it is, for everyone — `items.tagsOf`) and ADULT CONTENT (the `nsfw` tag: shown only to
   // whoever chose to see it): the same two fields in every form.
   const tagFields = (initial = []) => {
-    const tags = h("input", { name: "tags", placeholder: "Tags: cooking, travel", ariaLabel: "Tags", value: initial.filter(t => t !== "nsfw").join(", "), autocomplete: "off" });
+    const tags = h("input", { name: "tags", placeholder: "cooking, travel", ariaLabel: "Tags", value: initial.filter(t => t !== "nsfw").join(", "), autocomplete: "off" });
     const nsfw = h("input", { type: "checkbox", name: "nsfw", checked: initial.includes("nsfw") });
     return {
       tags,
@@ -120,7 +119,7 @@ export async function start(ctx) {
   // in the one editor (media inline, files, other items embedded), whom it is for. In a space this person is not in
   // (its policy lets anyone post): public, from outside, as `publish`.
   async function written({ domain, space, initial, app, onPublished, onCancel }) {
-    const [audience, attachments, mdEditor, spaces] = await Promise.all(["audience", "attachments", "md-editor", "space"].map(n => ctx.require(n)));
+    const [audience, attachments, mdEditor] = await Promise.all(["audience", "attachments", "md-editor"].map(n => ctx.require(n)));
     const outside = space && !(await items.boardOf.strict(space.id)) ? space : null;
     const ks = kinds.inDomain(domain);
     const kindSel = h("select", { name: "kind" }, ...ks.map(k => h("option", { value: k, textContent: kinds.of(k).label })));
@@ -128,30 +127,27 @@ export async function start(ctx) {
     const pick = attachments.picker({ space: outside ? null : space, from: { app }, media: true, publish: true, ...(outside ? { public: true } : { audience: () => who.value() }) });
     const ed = mdEditor.create({ pick, label: "Text" });
     const said = h("p", { className: "said", hidden: true });
-    const title = h("input", { name: "title", placeholder: kinds.titled(ks[0]) ? "Title" : "Title (optional)", required: kinds.titled(ks[0]), maxLength: 300, autocomplete: "off" });
+    const title = h("input", { name: "title", required: kinds.titled(ks[0]), maxLength: 300, autocomplete: "off" });
     const tg = tagFields();
-    const f = h(
-      "form",
-      { className: "cw-pub" },
-      space ? h("p", { className: "s", textContent: `In ${spaces.shown(space)}${outside ? " (public: you are not a member)" : ""}.` }) : null,
-      ks.length > 1 ? h("label", { className: "s" }, "What it is ", kindSel) : null,
-      title,
-      ed.el,
-      tg.el,
-      outside ? null : who.el,
-      h("div", { className: "row" }, h("button", { className: "go", textContent: domain === "text" ? "Post" : "Save" }), onCancel ? h("button", { type: "button", className: "ghost", textContent: "Cancel", onclick: () => onCancel() }) : null),
-      said,
-    );
-    // POSTED ONCE (`theme.action`): the button locked and saying "Posting…" from the first press.
-    const post = (await ctx.require("theme")).action(
-      f.querySelector("button.go"),
+    const go = h("button", { className: "cw-btn primary go" });
+    const words = theme.publishes(go, outside ? null : who);
+    // POSTED ONCE (`theme.action`): the button locked and saying "Publishing…" from the first press.
+    const post = theme.action(
+      go,
       async () => {
         const tags = tg.value();
         const item = await items.submit({ board: space?.id ?? null, outside, title: title.value.trim(), body: ed.value(), kind: kindSel.value, files: ed.files(), meta: { ...(tags.length ? { tags } : {}), ...(who.level() ? { level: who.level() } : {}) }, audience: outside ? "public" : who.value(), write: outside ? null : who.write() });
         onPublished({ item, title: title.value.trim() });
       },
-      { busy: domain === "text" ? "Posting…" : "Saving…", done: domain === "text" ? "Posted ✓" : "Saved ✓" },
+      words,
     );
+    const f = theme.make({
+      parts: [ks.length > 1 ? theme.field("What it is", kindSel) : null, theme.field(kinds.titled(ks[0]) ? "Title" : "Title (optional)", title), theme.field("Text", ed.el), theme.field("Tags", tg.el), outside ? null : who.el],
+      go,
+      cancel: onCancel,
+      said,
+    });
+    f.classList.add("cw-pub");
     f.onsubmit = e => {
       e.preventDefault();
       said.hidden = true;
@@ -164,7 +160,7 @@ export async function start(ctx) {
   // A MEDIA item's UPLOAD, whole: a place to drop files; then what was chosen, seen, beside its details; then how far
   // each one is, and a way to it. The work itself is the page's (`publishing`): it goes on when this app is left.
   // `many`: several at once, each with its title, the other details shared (its app's page).
-  async function upload({ spec, file, space, initial, app, onPublished, onCancel, many, page }) {
+  async function upload({ spec, file, space, initial, app, onPublished, onCancel, many, page, asked = null }) {
     const [publishing, audience, catalog, detailsUI] = await Promise.all(["publishing", "audience", "media-catalog", "media-details"].map(n => ctx.require(n)));
     const { icon, blank, setting, size } = theme;
     const av = spec.maker === "video-studio";
@@ -197,6 +193,7 @@ export async function start(ctx) {
       const x = { file: f, url: URL.createObjectURL(f), cover: null, thumb: null, about: null, facts: h("span", { textContent: size(f.size) }) };
       x.title = h("input", { value: f.name.replace(/\.[^.]+$/, ""), maxLength: 300, required: true, autocomplete: "off", ariaLabel: `Title of ${f.name}` });
       x.title.oninput = () => (x.typed = true);
+      if (want && !want.meta.whole && !chosen.length) (x.title.value = want.title), (x.typed = true);
       x.pic = h("span", { className: "pic" }, blank(spec.domain));
       x.ready = ctx.optional("publisher: read", read(x), () => null);
       return x;
@@ -283,6 +280,15 @@ export async function start(ctx) {
     const drawSubs = () => subsList.replaceChildren(...subs.map(s => h("span", { className: "sub" }, icon("file"), h("span", { textContent: s.name }), h("button", { type: "button", className: "cw-btn icon", ariaLabel: `Remove ${s.name}`, onclick: () => (subs.splice(subs.indexOf(s), 1), drawSubs()) }, icon("close")))));
     drawFields();
     wordsLabel();
+    // FOR A REQUEST (`requests`: an item): what it asks for is said already — its kind, its fields, its title.
+    const want = asked && ks.includes(asked.meta?.of) ? asked : null;
+    if (want) {
+      kindBox.querySelector(`[value="${want.meta.of}"]`).checked = kindSaid = true;
+      for (const f of kinds.of(want.meta.of).fields) if (typeof want.meta[f] === "string") inputOf(f).value = want.meta[f];
+      tg.nsfw.checked = items.isNsfw(want);
+      drawFields();
+      wordsLabel();
+    }
 
     // WHAT WAS CHOSEN, SEEN: played, shown, or its cover — another cover chosen on it.
     function preview(x) {
@@ -313,9 +319,17 @@ export async function start(ctx) {
     const several = () =>
       h("section", {}, h("div", { className: "row" }, h("h2", { textContent: `${chosen.length} ${own}s` }), again()), h("div", { className: "list" }, ...chosen.map(x => h("div", { className: "one" }, x.pic, h("div", {}, x.title, h("span", { className: "s" }, x.facts)), h("button", { type: "button", className: "cw-btn icon", ariaLabel: `Remove ${x.file.name}`, onclick: () => (URL.revokeObjectURL(x.url), chosen.splice(chosen.indexOf(x), 1), details()) }, icon("close"))))));
     const go = h("button", { className: "cw-btn primary big go" });
+    // WHO WILL SEE IT, beside the button that publishes it (12-27: the choice is below what is on the screen, and it starts
+    // public) — its own words, as chosen now; pressed, the choice itself.
+    const seenBy = h("span", {});
+    const seen = outside ? h("span", { className: "seen" }, icon("people"), seenBy) : h("button", { type: "button", className: "seen", title: "Change who sees it", onclick: () => (whoSel.scrollIntoView({ block: "center" }), whoSel.focus()) }, icon("people"), seenBy);
+    const whoSel = who.el.querySelector("select");
+    const saySeen = () => (seenBy.textContent = `Who sees it: ${outside ? "Everyone (public)" : whoSel.selectedOptions[0]?.textContent ?? ""}`);
+    who.el.addEventListener("change", () => setTimeout(saySeen));
     function details() {
       if (!chosen.length) return pick();
       el.dataset.at = "details";
+      saySeen();
       const one = chosen.length === 1 ? chosen[0] : null;
       go.textContent = one ? "Publish" : `Publish ${chosen.length} ${own}s`;
       if (one) one.title.name = "title";
@@ -329,7 +343,7 @@ export async function start(ctx) {
           ),
           one ? preview(one) : null,
         ),
-        h("div", { className: "foot" }, said, go, h("button", { type: "button", className: "cw-btn big", textContent: "Cancel", onclick: () => (letGo(), onCancel ? onCancel() : pick()) })),
+        h("div", { className: "foot" }, said, go, h("button", { type: "button", className: "cw-btn big", textContent: "Cancel", onclick: () => (letGo(), onCancel ? onCancel() : pick()) }), seen),
       );
     }
 
@@ -393,7 +407,7 @@ export async function start(ctx) {
     }
     function pick() {
       el.dataset.at = "pick";
-      el.replaceChildren(drop, said, jobsBox);
+      el.replaceChildren(...(want ? [h("p", { className: "s" }, "For a request: ", h("b", { textContent: want.title }), ". Its details are filled in once you choose the file.")] : []), drop, said, jobsBox);
       ctx.background("publisher: jobs", refresh());
     }
     async function refresh() {
@@ -463,11 +477,11 @@ export async function start(ctx) {
 
   // THE FORM — the ONE way in, wherever it is made: its app's page (`form`, in place) or an editor (`dialog`, over the
   // post being written). `file`: given (an editor's), else picked here.
-  async function form({ domain, file = null, space = null, initial = null, app = null, onPublished = null, onCancel = null, many = false, page = null } = {}) {
+  async function form({ domain, file = null, space = null, initial = null, app = null, onPublished = null, onCancel = null, many = false, page = null, asked = null } = {}) {
     if (!file && kinds.written().includes(domain)) return written({ domain, space, initial, app: app ?? domain, onPublished, onCancel });
     const spec = kinds.media().find(m => m.domain === (domain ?? kinds.mediaOf(file?.type)?.domain));
     if (!spec) throw new Error("not a kind that is published");
-    return upload({ spec, file, space, initial, app, onPublished, onCancel, many, page });
+    return upload({ spec, file, space, initial, app, onPublished, onCancel, many, page, asked });
   }
   // THE FORM OVER AN EDITOR: published ({ item, ref, title }) or cancelled (null). No file: a NEW item of `domain`
   // (Insert's New: written, or a file picked in the form).

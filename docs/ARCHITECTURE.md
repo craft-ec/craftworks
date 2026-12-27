@@ -264,6 +264,16 @@ uses the tokens, never its own colours or sizes — so a new look, or a second t
   of all: the film itself before another cut, the best picture the screen shows, the first made; never by views. One of
   another length than the rest is last. An album, a show or an audiobook is one uploader's whole, others' only for what
   it lacks.
+- **Requests: what people look for** (`requests`, `request-page`). A request is an item (kind `request`, public, in its
+  maker's profile) with what an upload of it would have (`meta.of`: the kind, and that kind's fields) and no file. Each
+  person's is their own; "I want this too" makes one's own, withdrawing removes it, and nobody owns the request for a film.
+  Those for the same thing (`media-catalog` `wants`: kind, name, part, and a maker and year that agree or are left out)
+  are one line, ordered by how many accounts ask. One list for each kind, `catalog/1/wanted/<kind>`, whose entries also
+  carry what they ask (`q`: `askOf`), so they are put in turn without opening anybody's; what is SHOWN is counted from the
+  requests themselves, reckoned from sixteen of them where more ask. It counts accounts, which one person can have several
+  of: a sign, never a vote. An upload that is what one of them asks is listed there too, by its uploader's own page, and
+  the request then says it is here; who asked may say it is not that (`meta.not`, in their own request) and counts as still
+  looking. The entry's format is permanent as the address is; the rule of what is the same thing is not.
 - **Who keeps the catalogs.** A list is on the network only while some node holds it, and a node drops what it was not
   asked for once it holds too many. So once a day each owner's page reads the lists its own items belong in, writes what is
   missing again (the names and the parts too), and hands their ids to its node to keep (`identity.keepOnNode`), which
@@ -405,6 +415,17 @@ the list. Audio is made like video (one AAC rendition, fragmented, streamed and 
 artist, album, year, genre, embedded lyrics — taken from the file). The timed text of an item is ONE capability named
 for what it is on: CAPTIONS on a video, LYRICS on a song or a music video, a TRANSCRIPT on a podcast or an audiobook
 (`kinds.attachLabel`); for audio it is shown in time beside the player (the line playing lit; a click plays from it).
+
+**Studio: where a person manages what they uploaded (built).** `studio` (`#/studio`), beside the media apps, which are
+where it is watched, heard and read. Every video, song, picture and book a person made is in one list, whatever place it
+is in (`items.feed` { yours }), found by a word and narrowed by who sees it, where it is and what it lacks. One opened:
+its details, cover, tags, who sees it and who may comment, its captions, its file REPLACED (`publishing` { replace }:
+the item stays, with its address, comments and counts), its numbers. Also what others wrote on them, answered there, and
+the numbers of all: the counts everyone sees, never who (owner 12-25). It has no way of its own to change anything: the
+form is `media-details`' (the same one the item's page and the library open), who sees it is `audience`'s and `share`'s.
+MANY AT ONCE are changed by `bulk`, in the page and not the app: an app's frame gets 16 writes for a click, and a press
+that deletes or shows much is confirmed by the page itself. Each item is read again before it is changed, for a list's
+copy may be cut short.
 
 **Settings are the CONTENT's, not the app's.** In a space, what may be read or written is set per DOMAIN (text,
 video, subtitle …: `kinds.policyDomain`), so any app — one per domain, or one showing every domain (a Handcraft-like

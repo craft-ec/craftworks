@@ -19,7 +19,7 @@ export async function mount(ctx, el) {
     .acc { padding: var(--cw-space-3) var(--cw-gutter) var(--cw-space-5); display: grid; gap: var(--cw-space-4); max-width: 860px; }
     .acc > * { min-width: 0; }
     .acc h1, .acc h3 { margin: 0; }
-    .acc h3 { font-size: 1.05rem; }
+    .acc h3 { font-size: var(--cw-text-lg); }
     .acc section { display: grid; gap: var(--cw-space-3); min-width: 0; }
     .acc section + section { padding-top: var(--cw-space-5); border-top: 1px solid var(--cw-line); }
     .acc p { margin: 0; }
@@ -51,6 +51,10 @@ export async function mount(ctx, el) {
   }` });
 
   // Each sub-page: made only when it is the one shown.
+  const idLine = (label, value) => {
+    const copy = h("button", { type: "button", className: "cw-btn", textContent: "Copy", onclick: () => theme.copy(value).then(() => (copy.textContent = "Copied"), e => (copy.textContent = ctx.say(e))) });
+    return h("div", { className: "id" }, h("b", { textContent: label }), h("code", { textContent: value }), copy);
+    };
   const sections = {
     // PERMISSIONS: who may comment and vote on what you post, by default (each post can say otherwise), and who may
     // follow you — the personal space's rules (`app-settings`, as a shared space's are).
@@ -66,16 +70,13 @@ export async function mount(ctx, el) {
         <form class="card-form"><label>Name <input name="handle" maxlength="40" autocomplete="off"></label> <button class="cw-btn primary">Save</button></form>
         <p class="line said note"></p><p class="note">Your card is public: anyone with your id sees it. Your name is only a name to show; your id is what makes you you.</p>`;
       box.append(card);
-      const idLine = (label, value) => {
-        const copy = h("button", { type: "button", className: "cw-btn", textContent: "Copy", onclick: () => theme.copy(value).then(() => (copy.textContent = "Copied"), e => (copy.textContent = ctx.say(e))) });
-        return h("div", { className: "id" }, h("b", { textContent: label }), h("code", { textContent: value }), copy);
-      };
-      box.append(h("section", {}, h("div", {}, idLine("Your id", s.did), idLine("This node's key", s.member))));
+      box.append(h("section", {}, h("div", {}, idLine("Your id", s.did))));
       const directory = await ctx.require("directory");
       const cardForm = card.querySelector(".card-form");
       const cardSaid = card.querySelector(".said");
       card.querySelector(".who").after((await ctx.require("person")).standing(s.did)); // (who vouches for them, as others see it)
-      card.querySelector(".who").append(directory.faceEl(s.did, 72), directory.nameEl(s.did, "b"));
+      const whoNow = () => card.querySelector(".who").replaceChildren(directory.faceEl(s.did, 72), directory.nameEl(s.did, "b"));
+      whoNow();
       directory
         .card(s.did)
         .then(c => {
@@ -89,6 +90,7 @@ export async function mount(ctx, el) {
         try {
           const c = await directory.publish({ handle: cardForm.elements.handle.value.trim() || null });
           cardSaid.textContent = `Published as ${directory.shown(s.did, c.handle)}.`;
+          whoNow();
         } catch (err) {
           cardSaid.textContent = `Could not publish: ${ctx.say(err)}`;
         }
@@ -109,7 +111,8 @@ export async function mount(ctx, el) {
       const nodesView = ctx.view(slot, {
         read: async () => {
           const list = await membership.nodes.strict();
-          return list === "removed" || list === null ? list : list.map(m => ({ key: m.key, me: !!m.me, index: m.index }));
+          const names = (await (await ctx.require("edge")).prefs()).get("nodes") ?? {};
+          return list === "removed" || list === null ? list : list.map(m => ({ key: m.key, me: !!m.me, index: m.index, name: names[m.key.slice(0, 16)] ?? "" }));
         },
         hold: () => asking,
         empty: () => false,
@@ -133,7 +136,14 @@ export async function mount(ctx, el) {
             for (const m of list) {
               const li = h("div");
               // A node is shown by its key: a name guessed from the browser was wrong (the browser is not the member).
-              const node = end => theme.row({ pic: icon("nodes"), name: `Node ${m.key.slice(0, 8)}`, sub: `Key ${m.key.slice(0, 16)}…`, end: [end] });
+              // (Named by its person, for themselves alone: `edge.prefs` "nodes", by the start of its key.)
+              const rename = h("button", { type: "button", className: "cw-btn icon", title: "Name it", ariaLabel: `Name ${m.name || `node ${m.key.slice(0, 8)}`}`, onclick: async () => {
+                const name = await theme.ask(rename, { text: "What do you call it? Only you see this.", value: m.name, ok: "Save" });
+                if (name === null) return;
+                const prefs = await (await ctx.require("edge")).prefs();
+                await prefs.set("nodes", { ...prefs.get("nodes"), [m.key.slice(0, 16)]: name.trim().slice(0, 40) || undefined }).then(() => nodesView.refresh(), e => theme.ask(rename, { text: ctx.say(e) }));
+              } }, icon("edit"));
+              const node = end => theme.row({ pic: icon("nodes"), name: m.name || `Node ${m.key.slice(0, 8)}`, sub: `Key ${m.key.slice(0, 16)}…`, end: [end, rename] });
               if (m.me) li.append(node(h("span", { className: "tag", textContent: "This node" })));
               else {
                 const rm = Object.assign(document.createElement("button"), { type: "button", textContent: "Remove", className: "cw-btn danger" });
@@ -224,7 +234,7 @@ export async function mount(ctx, el) {
       sto.innerHTML = `<p>Your data lives on the network. This node puts it back there about once a week while a page is open, and makes missing pieces again.</p>
         <p><button type="button" class="keep-now cw-btn primary">Keep everything now</button> <span class="note kept-said"></span></p>
         <p class="files-kept"></p>
-        <details><summary>Every table</summary><p class="note">Health: whole (all its pieces are there), degraded (enough to rebuild it) or damaged.</p>
+        <details><summary>Details, table by table</summary><p class="note">Health: whole (all its pieces are there), degraded (enough to rebuild it) or damaged.</p>
         <div style="overflow-x:auto"><table class="tables"><thead><tr><th>Table</th><th>Rows</th><th>Sealed</th><th>Where</th><th>Kept</th><th>Health</th><th>Address</th></tr></thead>
         <tbody><tr><td colspan="7">Reading…</td></tr></tbody></table></div><p class="note blocks"></p></details>`;
       box.append(sto);
@@ -240,7 +250,7 @@ export async function mount(ctx, el) {
         const k = last.get(t.name);
         for (const v of [label, String(t.rows), t.sealed ? (t.writes === "table" ? "table key" : t.writes ?? "yes") : "no key here", where, k ? ago(k.at) : "not yet", health(k)]) tr.append(Object.assign(document.createElement("td"), { textContent: v }));
         // Its network ADDRESS, whole (what another node asks for): selectable, to compare across nodes.
-        tr.append(Object.assign(document.createElement("td"), { textContent: t.address ?? "—", style: "font-family:monospace;font-size:11px;word-break:break-all;user-select:all" }));
+        tr.append(Object.assign(document.createElement("td"), { textContent: t.address ?? "—", style: "font-family:monospace;font-size: var(--cw-text-xs);word-break:break-all;user-select:all" }));
         return tr;
       };
       let last = new Map();
@@ -558,19 +568,64 @@ export async function mount(ctx, el) {
       await prefs.set("nsfw", box_.checked).then(() => (said.textContent = box_.checked ? " · shown" : " · hidden"), e => (said.textContent = ` Not saved: ${ctx.say(e)}`));
       box_.disabled = false;
     };
-    // DIAGNOSTICS (debugging only): each space's members' keys and what their pages cannot read, on Members & roles.
-    const dbg = Object.assign(document.createElement("input"), { type: "checkbox", className: "cw-switch", checked: !!prefs.get("diagnostics") });
-    const dsaid = Object.assign(document.createElement("span"), { className: "note" });
-    dbg.onchange = async () => {
-      dbg.disabled = true;
-      await prefs.set("diagnostics", dbg.checked).then(() => (dsaid.textContent = dbg.checked ? " · shown" : " · hidden"), e => (dsaid.textContent = ` Not saved: ${ctx.say(e)}`));
-      dbg.disabled = false;
-    };
-    sec.append(h("div", {}, theme.setting(h("span", {}, "Show adult content", said), "Off: hidden in lists, and asked about before it opens. Your own is always shown.", box_), theme.setting(h("span", {}, "Show diagnostics", dsaid), "For finding faults: who holds which keys, on a space's Members page.", dbg)));
+    sec.append(h("div", {}, theme.setting(h("span", {}, "Show adult content", said), "Off: hidden in lists, and asked about before it opens. Your own is always shown.", box_)));
     box.append(sec);
   };
-  const titles = { card: "Your card", reputation: "Reputation", permissions: "Permissions", nodes: "Nodes", security: "Security", storage: "Storage", apps: "Apps", content: "Content", recovery: "Recovery", moderation: "Moderation" };
-  const ICON = { card: "person", reputation: "vouched", permissions: "lock", nodes: "nodes", security: "shield", storage: "drive", apps: "apps", content: "hide", recovery: "key", moderation: "flag" };
+  // FOR DEVELOPERS: what helps to find a fault, out of everyone's way: the trace, the diagnostics, this node's key.
+  sections.developers = async () => {
+    const prefs = await (await ctx.require("edge")).prefs();
+    const turn = (name, note, on, set) => {
+      const b = h("input", { type: "checkbox", className: "cw-switch", checked: on });
+      const said = h("span", { className: "note", role: "status" });
+      b.onchange = async () => {
+        b.disabled = true;
+        await set(b.checked).then(() => (said.textContent = b.checked ? " · on" : " · off"), e => ((b.checked = !b.checked), (said.textContent = ` Not saved: ${ctx.say(e)}`)));
+        b.disabled = false;
+      };
+      return theme.setting(h("span", {}, name, said), note, b);
+    };
+    const open = h("button", { type: "button", className: "cw-btn", textContent: "Open the trace", onclick: () => document.getElementById("cw-trace")?.click() });
+    box.append(h("section", {}, h("div", {},
+      theme.setting("The trace", "What this page did and what went wrong, to send with a report.", open),
+      turn("Trace button in the top bar", "Keep it one press away.", prefs.get("trace") !== "off", on => prefs.set("trace", on ? undefined : "off")),
+      // (Each space's members' keys and what their pages cannot read, on Members & roles.)
+      turn("Show diagnostics", "Who holds which keys, on a space's Members page.", !!prefs.get("diagnostics"), on => prefs.set("diagnostics", on)),
+      idLine("This node's key", s.member),
+      h("p", { className: "note" }, "Every table your account keeps, and its health: ", h("a", { href: "#/settings/storage", textContent: "Storage" })),
+    )));
+  };
+  // APPEARANCE: light or dark, or as the device is set — the account's, on every device (`activity` puts it on the page, `theme` draws by it).
+  sections.look = async () => {
+    const prefs = await (await ctx.require("edge")).prefs();
+    const said = h("span", { className: "note", role: "status" });
+    const pick = h("select", { ariaLabel: "Colours" }, ...[["", "Like this device"], ["light", "Light"], ["dark", "Dark"]].map(([value, textContent]) => h("option", { value, textContent, selected: value === (prefs.get("look") ?? "") })));
+    pick.onchange = async () => {
+      pick.disabled = true;
+      await prefs.set("look", pick.value || undefined).then(() => (said.textContent = " · saved"), e => (said.textContent = ` Not saved: ${ctx.say(e)}`));
+      pick.disabled = false;
+    };
+    box.append(h("section", {}, theme.setting(h("span", {}, "Light or dark", said), "Goes with your account, on every device you log in on.", pick)));
+  };
+  // NOTIFICATIONS: which of them the browser shows (`edge.prefs` "quiet": the kinds turned off; `activity` asks it).
+  sections.notifications = async () => {
+    const prefs = await (await ctx.require("edge")).prefs();
+    const KINDS = [["messages", "Messages", "In your conversations and your spaces' channels."], ["mentions", "Mentions", "When someone writes your name."], ["posts", "Posts and comments", "On the boards of spaces you are in."]];
+    box.append(h("section", {},
+      h("p", { className: "note", textContent: "What your browser shows while Craftworks is open. The bell at the top always lists everything." }),
+      ...KINDS.map(([k, name, note]) => {
+        const on = h("input", { type: "checkbox", className: "cw-switch", checked: !prefs.get("quiet")?.[k] });
+        const said = h("span", { className: "note", role: "status" });
+        on.onchange = async () => {
+          on.disabled = true;
+          const quiet = { ...prefs.get("quiet"), [k]: !on.checked };
+          await prefs.set("quiet", quiet).then(() => (said.textContent = on.checked ? " · on" : " · off"), e => ((on.checked = !on.checked), (said.textContent = ` Not saved: ${ctx.say(e)}`)));
+          on.disabled = false;
+        };
+        return theme.setting(h("span", {}, name, said), note, on);
+      })));
+  };
+  const titles = { card: "Your card", look: "Appearance", notifications: "Notifications", reputation: "Reputation", permissions: "Permissions", nodes: "Nodes", security: "Security", storage: "Storage", apps: "Apps", content: "Content", recovery: "Recovery", moderation: "Moderation", developers: "For developers" };
+  const ICON = { card: "person", look: "palette", notifications: "bell", reputation: "vouched", permissions: "lock", nodes: "nodes", security: "shield", storage: "drive", apps: "apps", content: "hide", recovery: "key", moderation: "flag", developers: "code" };
   const [subName, focus] = String(ctx.sub ?? "").split("/");
   const sub = sections[subName] ? subName : "card";
   // The side panel: its parts, and Log out.

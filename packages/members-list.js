@@ -18,14 +18,14 @@ export async function start(ctx) {
     .cw-members .n { font-weight: 600; cursor: pointer; }
     .cw-members .chip.key.ok { color: var(--cw-muted); }
     .cw-members .chip.key.warn { color: var(--cw-danger); border-color: var(--cw-danger); }
-    .cw-members .chip { font-size: var(--cw-text-xs); border: 1px solid var(--cw-line); border-radius: 999px; padding: 1px 8px; color: var(--cw-muted); display: inline-flex; gap: 4px; align-items: center; }
+    .cw-members .chip { font-size: var(--cw-text-xs); border: 1px solid var(--cw-line); border-radius: var(--cw-radius-pill); padding: 1px 8px; color: var(--cw-muted); display: inline-flex; gap: 4px; align-items: center; }
     .cw-members .acts { margin-left: auto; }
     .cw-members .acts button { font: inherit; font-size: var(--cw-text-sm); cursor: pointer; border: 0; background: none; color: var(--cw-muted); padding: 2px 6px; }
     .cw-members .acts button:hover { color: var(--cw-danger); }
     .cw-members .said { color: var(--cw-danger); margin: 0; font-size: var(--cw-text-sm); }
 }`;
   document.head.append(style);
-  const h = (await ctx.require("theme")).h;
+  const { h, ask } = await ctx.require("theme");
 
   async function show(sp, { manage = false, who = null } = {}) {
     const [r, mod, me] = await Promise.all([roles.of.strict(sp), moderation.of(sp), space.account.strict()]);
@@ -34,13 +34,12 @@ export async function start(ctx) {
     const say = t => ((said.textContent = t ?? ""), (said.hidden = !t));
     const mine = () => r.role(me.id);
     const may = what => manage && r.can(me.id, what);
-    // A lasting act asks again on its own button ("Confirm: …") before it runs.
+    // A lasting act asks first (`theme.ask`: the one panel).
     const act = (label, run, confirm) => {
-      let armed = false;
       const b = h("button", { type: "button", textContent: label });
       b.onclick = async e => {
         e.stopPropagation();
-        if (!armed) return ((armed = true), (b.textContent = `Confirm: ${confirm}`), setTimeout(() => ((armed = false), (b.textContent = label)), 5000));
+        if (!(await ask(b, { text: confirm, ok: label }))) return;
         b.disabled = true;
         await run().then(() => r.refresh(), err => say(`${label}: ${ctx.say(err)}`));
         b.disabled = false;
@@ -106,7 +105,7 @@ export async function start(ctx) {
               if (mayGive) chips.push(tick(ro.name, held.has(ro.id), on => r.act({ act: "assign", did: m.did, role: ro.id, on })));
               else if (held.has(ro.id)) chips.push(h("span", { className: "chip", textContent: ro.name }));
             }
-          const remove = r.mayTakeOut(me.id, m.did) ? act("Remove", () => mod.remove(m.did), `remove ${directory.shown(m.did)}`) : null;
+          const remove = r.mayTakeOut(me.id, m.did) ? act("Remove", () => mod.remove(m.did), `Remove ${directory.shown(m.did)} from this space? They read nothing new here.`) : null;
           return h(
             "div",
             { className: "m", title: m.did },

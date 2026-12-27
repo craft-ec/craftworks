@@ -106,7 +106,7 @@ export async function start(ctx) {
     .cw-rep footer p { flex: 1 1 220px; margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-rep footer p.bad { color: var(--cw-danger); }
     .cw-rep .sent { display: grid; justify-items: start; gap: var(--cw-space-2); padding: var(--cw-space-3) 0; }
-    .cw-rep .sent > .cw-i { font-size: 1.75rem; color: var(--cw-ok); } .cw-rep .sent p { margin: 0; max-width: 52ch; }
+    .cw-rep .sent > .cw-i { font-size: var(--cw-text-2xl); color: var(--cw-ok); } .cw-rep .sent p { margin: 0; max-width: 52ch; }
     @media (max-width: 640px) { .cw-rep { width: 100%; max-width: 100%; margin: auto 0 0; border-radius: var(--cw-radius) var(--cw-radius) 0 0; border-width: 1px 0 0; max-height: 92dvh; }
       .cw-rep header { padding-left: var(--cw-gutter); } .cw-rep .in, .cw-rep footer { padding-inline: var(--cw-gutter); } .cw-rep footer .cw-btn { flex: 1; } .cw-rep footer p { flex-basis: 100%; } .cw-rep textarea { font-size: 1rem; } }
   }`;

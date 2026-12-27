@@ -31,7 +31,7 @@ const cardOf = async (u, did) => {
   await u.f.locator(".cw-person button", { hasText: "Message" }).waitFor({ timeout: 60000 });
 };
 const standing = u => u.f.locator(".cw-person .cw-standing").innerText().catch(() => "");
-const button = u => u.f.locator(".cw-person button", { hasText: /^(Vouch|Vouched ✓ · withdraw|Confirm: vouch.*)$/ });
+const button = u => u.f.locator(".cw-person button", { hasText: /^(Vouch|Vouched ✓ · withdraw)$/ });
 try {
   if (part === "make") {
     const who = {};
@@ -107,9 +107,9 @@ try {
       await cardOf(u, P[k].did);
       await button(u).click();
       if (on) {
-        await u.p.waitForTimeout(300);
-        if (!/^Confirm/.test(await button(u).innerText())) throw new Error("the button did not ask once more");
-        await button(u).click();
+        const yes = u.f.locator(".cw-ask button[type=submit]"); // (the one panel asks: `theme.ask`)
+        await yes.waitFor({ timeout: 10000 }).catch(() => { throw new Error("it did not ask first"); });
+        await yes.click();
       }
       await until(on ? "vouched" : "taken back", async () => (on ? /^Vouched/ : /^Vouch$/).test(await button(u).innerText().catch(() => "")), 90000);
     };

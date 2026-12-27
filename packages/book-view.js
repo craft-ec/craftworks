@@ -17,7 +17,7 @@ export async function start(ctx) {
       border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); }
     .cw-bv .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .cw-bv .cover .ic { position: absolute; inset: 0; display: grid; place-items: center; font-size: 2.5rem; opacity: .6; }
-    .cw-bv .cover .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 8px; font-size: 12px; text-align: left;
+    .cw-bv .cover .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 8px; font-size: var(--cw-text-xs); text-align: left;
       background: linear-gradient(transparent, rgba(0, 0, 0, .75)); }
     .cw-bv .bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-bv .bar button { font: inherit; cursor: pointer; border: 1px solid var(--cw-line); background: var(--cw-surface); color: var(--cw-fg); border-radius: var(--cw-radius-sm); padding: 3px 10px; }
@@ -71,14 +71,14 @@ export async function start(ctx) {
       const where = h("span");
       const pages = h("div", { className: "pages", tabIndex: 0 });
       const frame = flow ? h("iframe", { className: "flow", sandbox: "", title: "The book" }) : null;
-      const btn = (textContent, onclick, title = "") => h("button", { type: "button", textContent, onclick, title });
-      const prev = btn("◀", () => turn(place.rtl && !flow ? 1 : -1), "Back");
-      const next = btn("▶", () => turn(place.rtl && !flow ? -1 : 1), "On");
+      const btn = (label, onclick, title = "") => h("button", { type: "button", onclick, title, ariaLabel: title }, label);
+      const prev = btn(icon("back"), () => turn(place.rtl && !flow ? 1 : -1), "Back");
+      const next = btn(icon("next"), () => turn(place.rtl && !flow ? -1 : 1), "Next");
       const twoBtn = flow ? null : btn("Spread", () => ((place.two = !place.two), draw()), "Two pages side by side");
       const rtlBtn = flow || !comic ? null : btn("Right to left", () => ((place.rtl = !place.rtl), draw()), "Read right to left (manga)");
       const smaller = flow ? btn("A−", () => ((place.size = Math.max(60, place.size - 10)), draw())) : null;
       const larger = flow ? btn("A+", () => ((place.size = Math.min(220, place.size + 10)), draw())) : null;
-      const whole = btn("⛶", () => (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.()), "Full screen");
+      const whole = btn(icon("fullscreen"), () => (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.()), "Full screen");
       el.addEventListener("fullscreenchange", () => draw());
       const bar = h("div", { className: "bar" }, prev, where, next, h("span", { className: "grow" }), twoBtn, rtlBtn, smaller, larger, whole);
       const step = () => (!flow && place.two ? 2 : 1);

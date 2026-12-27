@@ -88,7 +88,7 @@ export async function start(ctx) {
       if (!shown.has(f)) shown.set(f, markdown.fileView(ref, { alt: "" }));
       return shown.get(f);
     };
-    const ed = docEditor.create({ ...docEditor.toDoc(was), without: ["underline"], embed, placeholder: "Write your article…", onSplice: typed, onMark: typed });
+    const ed = docEditor.create({ ...docEditor.toDoc(was), without: ["underline"], embed, placeholder: "Write your article…", label: "Your article", onSplice: typed, onMark: typed });
     const body = () => (rewritten ? docEditor.toMarkdown(ed.value()) : was);
     const insert = mdEditor.inserter({ pick, put: md => ed.insert(md) });
 

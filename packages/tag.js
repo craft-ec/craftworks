@@ -17,7 +17,7 @@ export async function mount(ctx, el) {
     <div class="tg"><h2></h2><div class="bar"></div><div class="results"></div></div>`;
   const grid = el.querySelector(".results");
   // Every kind that stands on its own and has a look (a channel is a place, a folder Drive's, a delegation Vote's record).
-  const shown = kinds.all().filter(k => !["channel", "folder", "delegation"].includes(k));
+  const shown = kinds.all().filter(k => !["channel", "folder", "delegation", "request"].includes(k));
   // THE RESULTS: a VIEW (`ctx.view` — loading, empty, redrawn when what it read changes); the tag's own cards.
   const cardsOf = feedBar.keeper();
   const results = ctx.view(grid, {
@@ -36,7 +36,7 @@ export async function mount(ctx, el) {
         })),
         bar.older("Older", list.length),
       ),
-    looks: { empty: () => h("div", {}, theme.state(`Nothing tagged #${tagNow()} ${bar.span()}.`), bar.older("Older", 0)), loading: () => theme.loading(`Finding #${tagNow()}…`) },
+    looks: { empty: () => h("div", {}, theme.state(`Nothing tagged #${tagNow()} ${bar.span()}.`, { icon: "tag" }), bar.older("Older", 0)), loading: () => theme.loading(`Finding #${tagNow()}…`) },
   });
   function draw() {
     el.querySelector("h2").textContent = `#${tagNow()}`;

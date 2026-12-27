@@ -68,7 +68,7 @@ export async function mount(ctx, el) {
       .ml dialog .to { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); padding: 3px; }
       .ml dialog .to input { flex: 1; min-width: 10em; border: 0; outline: none; }
       .ml dialog .chips { display: contents; }
-      .ml dialog .chip { display: inline-flex; gap: 4px; align-items: center; background: var(--cw-hover); color: var(--cw-fg); border-radius: 999px; padding: 2px 4px 2px 10px; font-size: var(--cw-text-sm); }
+      .ml dialog .chip { display: inline-flex; gap: 4px; align-items: center; background: var(--cw-hover); color: var(--cw-fg); border-radius: var(--cw-radius-pill); padding: 2px 4px 2px 10px; font-size: var(--cw-text-sm); }
       .ml dialog .chip button { font: inherit; border: 0; background: none; color: var(--cw-muted); cursor: pointer; padding: 0 4px; }
       @media (max-width: 760px) { .ml { grid-template-columns: minmax(0, 1fr); } .ml .side { border: 0; } .ml.reading .side { display: none; } .ml:not(.reading) .read { display: none; } .ml .read { padding: var(--cw-space-2) var(--cw-gutter) var(--cw-space-5); } .ml .read .cw-back { display: inline-flex; } }
     }</style>
@@ -246,7 +246,7 @@ export async function mount(ctx, el) {
     read: async () => ({ mails: await src.list(box), open: open?.id ?? null }),
     draw: drawList,
     empty: d => !d.mails.length,
-    looks: { empty: () => theme.state(box === "sent" ? "Nothing sent yet." : "No mail yet."), loading: () => theme.loading(box === "sent" ? "Loading sent mail…" : "Loading your mail…") },
+    looks: { empty: () => theme.state(box === "sent" ? "Nothing sent yet." : "No mail yet.", { icon: "mail" }), loading: () => theme.loading(box === "sent" ? "Loading sent mail…" : "Loading your mail…") },
   });
   // WRITE TO someone named in the address (`…/mail/to/<did | space:id>`: a card's ✉ Mail): the composer opened to them.
   if (String(ctx.sub ?? "").startsWith("to/")) compose(null, decodeURIComponent(ctx.sub.slice(3)));

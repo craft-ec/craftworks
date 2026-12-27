@@ -47,10 +47,11 @@ export async function mount(ctx, el) {
       .bl .mast .banner { width: 100%; aspect-ratio: 4 / 1; min-height: 120px; object-fit: cover; border-radius: var(--cw-radius); display: block; }
       .bl .mast .name { display: flex; gap: var(--cw-space-2) var(--cw-space-3); align-items: center; flex-wrap: wrap; }
       .bl .mast .name > div { flex: 1; min-width: min(16em, 100%); }
+      @media (max-width: 640px) { .bl .mast .name > div { min-width: 55%; } .bl .mast .name > .cw-btn:not(.primary) { order: 1; } }
       .bl .mast h1 { margin: 0; font-family: var(--cw-font-read); font-size: clamp(1.75rem, 5vw, 2.75rem); line-height: 1.1; overflow-wrap: anywhere; }
       .bl .mast h1 a { text-decoration: none; }
       .bl .mast .tagline { margin: var(--cw-space-1) 0 0; color: var(--cw-muted); }
-      .bl .mast.slim .name a { font-family: var(--cw-font-read); font-size: 1.15rem; font-weight: 700; color: var(--cw-fg); text-decoration: none; }
+      .bl .mast.slim .name a { font-family: var(--cw-font-read); font-size: var(--cw-text-lg); font-weight: 700; color: var(--cw-fg); text-decoration: none; }
       .bl .menu { display: flex; gap: var(--cw-space-2) var(--cw-space-4); align-items: center; flex-wrap: wrap; border-block: 1px solid var(--cw-line); padding: var(--cw-space-2) 0; }
       .bl .menu nav { flex: 1; display: flex; gap: var(--cw-space-4); overflow-x: auto; min-width: 0; }
       .bl .menu nav a { text-decoration: none; white-space: nowrap; color: var(--cw-muted); padding: var(--cw-space-1) 0; }
@@ -64,7 +65,7 @@ export async function mount(ctx, el) {
       .bl .classic { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: var(--cw-space-5) calc(2 * var(--cw-space-5)); }
       .bl .classic .posts { display: grid; gap: calc(2 * var(--cw-space-5)); align-content: start; min-width: 0; }
       .bl .classic .post { display: grid; gap: var(--cw-space-2); }
-      .bl .classic .post h3 { font-size: 1.6rem; }
+      .bl .classic .post h3 { font-size: var(--cw-text-2xl); }
       .bl .classic aside { display: grid; gap: var(--cw-space-5); align-content: start; font-size: var(--cw-text-sm); min-width: 0; }
       .bl .classic aside h4 { margin: 0 0 var(--cw-space-2); font-size: 1rem; }
       .bl .classic aside p { margin: 0; }
@@ -81,14 +82,14 @@ export async function mount(ctx, el) {
       .bl .mag .txt { display: grid; gap: var(--cw-space-2); align-content: start; min-width: 0; }
       .bl .mag .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: calc(1.5 * var(--cw-space-5)) var(--cw-space-5); }
       .bl .mag .grid .post { display: grid; gap: var(--cw-space-3); align-content: start; }
-      .bl .mag .grid h3 { font-size: 1.2rem; }
+      .bl .mag .grid h3 { font-size: var(--cw-text-lg); }
       @media (max-width: 700px) { .bl .mag .lead { grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-3); } }
 
       /* MINIMAL: titles and dates, by year. */
       .bl .min { display: grid; gap: var(--cw-space-5); max-width: 40rem; width: 100%; margin: 0 auto; }
       .bl .min h4 { margin: 0 0 var(--cw-space-1); color: var(--cw-muted); font-weight: 400; font-size: 1rem; }
       .bl .min .post { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--cw-space-3); align-items: baseline; padding: var(--cw-space-2) 0; }
-      .bl .min .post h3 { font-size: 1.1rem; }
+      .bl .min .post h3 { font-size: var(--cw-text-lg); }
       .bl .pg:has(.min) .mast { max-width: 40rem; width: 100%; margin: 0 auto; }
 
       /* A LIST across blogs (Discover, Following, Saved): one article a row. */
@@ -96,7 +97,7 @@ export async function mount(ctx, el) {
       .bl .list .post { display: grid; grid-template-columns: minmax(0, 1fr) 180px; gap: var(--cw-space-4); }
       .bl .list .post:not(:has(.pic)) { grid-template-columns: minmax(0, 1fr); }
       .bl .list .txt { display: grid; gap: var(--cw-space-1); align-content: start; min-width: 0; }
-      .bl .list .post h3 { font-size: 1.25rem; }
+      .bl .list .post h3 { font-size: var(--cw-text-xl); }
       .bl .list .pic { aspect-ratio: 4 / 3; align-self: start; }
       @media (max-width: 600px) { .bl .list .post { grid-template-columns: minmax(0, 1fr) 96px; gap: var(--cw-space-3); } .bl .list .pic { aspect-ratio: 1; } }
 
@@ -141,7 +142,7 @@ export async function mount(ctx, el) {
     const f = coverIn(it);
     return f?.preview ?? (f?.inline ? `data:${f.type};base64,${f.inline}` : null);
   };
-  const none = text => theme.state(text);
+  const none = (text, o) => theme.state(text, o);
   const link = (textContent, href, cls = "") => h("a", { className: `cw-btn${cls}`, href, textContent });
 
   let at = null;
@@ -159,7 +160,10 @@ export async function mount(ctx, el) {
   const articlesOf = ({ sp = null, did = null }) => {
     const key = sp?.id ?? did;
     if (held?.key !== key) {
-      const list = items.list.strict(sp ? { board: sp.id } : { by: did }, "new", "post", { window: "all" }).then(all => all.filter(it => press.isArticle(it) && !it.private));
+      const list = items.list.strict(sp ? { board: sp.id } : { by: did }, "new", "post", { window: "all" }).then(async all => {
+        const { posts } = await press.front(sp ? { space: sp } : { person: did });
+        return all.filter(it => press.isArticle(it, { posts }) && !it.private);
+      });
       held = { key, list };
       ctx.optional("blog: articles", list, () => (held?.list === list && (held = null)));
     }
@@ -263,7 +267,7 @@ export async function mount(ctx, el) {
     const [front, all] = await Promise.all([frontHere(), here()]);
     const [kind, raw = ""] = [sub.split("/")[0], sub.slice(sub.indexOf("/") + 1)];
     const arg = sub.includes("/") ? decodeURIComponent(raw) : "";
-    const page = (on, head, list, empty, opts) => h("div", { className: "pg" }, mast(front, on), head, ...(list.length ? themed(list, all, front, opts) : [none(empty)]));
+    const page = (on, head, list, empty, opts) => h("div", { className: "pg" }, mast(front, on), head, ...(list.length ? themed(list, all, front, opts) : [none(empty, { icon: "blog" })]));
     if (kind === "cat" || kind === "t") {
       const cat = front.categories.find(c => c.tag === arg);
       return page(cat ? `cat/${encodeURIComponent(arg)}` : null, h("h2", { textContent: cat?.name ?? `#${arg}` }), all.filter(it => items.tagsOf(it).includes(arg)), `Nothing in ${cat?.name ?? `#${arg}`} yet.`);
@@ -282,7 +286,7 @@ export async function mount(ctx, el) {
   // A LIST ACROSS BLOGS: what the feed bar picks; Discover and Following searched too.
   async function stream(sub) {
     const q = sub.startsWith("search/") ? decodeURIComponent(sub.slice(7)) : "";
-    const title = at.saved ? "Saved articles" : at.shared ? "Shared with you" : at.who === "discover" ? (q ? `“${q}”` : "Public articles") : /^friends/.test(sub) ? "Your friends' articles" : "Following";
+    const title = at.saved ? "Saved articles" : at.shared ? "Shared with you" : at.who === "discover" ? (q ? `“${q}”` : "Everyone") : /^friends/.test(sub) ? "Your friends' articles" : "Following";
     const read = at.saved || at.shared ? at.read.strict({ kinds: ["post"] }) : at.read.strict({ kinds: ["post"], ...(q ? { sort: "new", window: 365 } : { sort: bar.sort(), ...bar.options() }) });
     const all = q || at.saved || at.shared ? await read : bar.reorder(await read);
     const got = all.filter(it => press.isArticle(it) && (at.saved || at.shared || !it.private));
@@ -293,7 +297,7 @@ export async function mount(ctx, el) {
     return h("div", { className: "list" },
       h("div", { className: "head" }, h("h2", { textContent: title }), at.who === "discover" ? h("form", { className: "find", role: "search", onsubmit: e => (e.preventDefault(), find.blur(), (location.hash = find.value.trim() ? at.href(`search/${encodeURIComponent(find.value.trim())}`) : at.base)) }, theme.icon("search"), find) : null, at.who === "discover" && me ? h("a", { className: "cw-btn primary", href: "#/blog/write", textContent: "Write" }) : null),
       at.saved || at.shared || q ? null : bar.el(),
-      ...(list.length ? list.map(it => h("article", { className: "post" }, h("div", { className: "txt" }, heading(it, href(it)), excerpt(it), line(it, { where: true })), picture(it, href(it)))) : [none(say)]),
+      ...(list.length ? list.map(it => h("article", { className: "post" }, h("div", { className: "txt" }, heading(it, href(it)), excerpt(it), line(it, { where: true })), picture(it, href(it)))) : [none(say, { icon: "blog" })]),
       at.saved || at.shared || q ? null : bar.older("Older articles", list.length));
   }
 
