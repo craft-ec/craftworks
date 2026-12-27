@@ -180,6 +180,7 @@ export async function start(ctx) {
 
   // READ, before it is put: the file with its type, and what its reference says beside (its format, its pages, its cover,
   // its tags) — where the book is OPENED: an app's frame, never the page (`publishing` puts what this gives).
+  const NAMELESS = /^\(?(untitled|anonymous|unknown|unspecified|unnamed|no title|none|n\/a)( document| author)?\)?$/i;
   async function prepare(file) {
     const format = formatOf(file);
     if (!format) throw new Error(`${file.name}: not a book read here (a PDF, an EPUB or a CBZ)`);
@@ -187,7 +188,8 @@ export async function start(ctx) {
     const [preview, tags] = await Promise.all([cover(book), ctx.optional("book-studio: book.meta", book.meta(), () => ({}))]);
     const pages = book.pages ?? null;
     book.close();
-    const t = Object.fromEntries(Object.entries(tags ?? {}).filter(([, v]) => v));
+    // (What a program wrote for want of a name is none: the file's own name says more.)
+    const t = Object.fromEntries(Object.entries(tags ?? {}).filter(([, v]) => v && !NAMELESS.test(String(v).trim())));
     return { file: new File([file], file.name, { type: TYPES[format] }), about: { book: true, format, ...(pages ? { pages } : {}), ...(preview ? { preview } : {}), ...(Object.keys(t).length ? { tags: t } : {}) } };
   }
   async function make(file, { space = null, public: pub = false, app = "book", onProgress = () => {} } = {}) {

@@ -115,7 +115,7 @@ export async function start(ctx) {
     frame.style.cssText = "border:0;width:100%;min-height:120px;display:block;background:transparent";
     const csp = "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'";
     const theme = document.querySelector("style[data-theme]")?.textContent ?? "";
-    frame.srcdoc = `<!doctype html><html data-app="${document.documentElement.dataset.app ?? ""}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
+    frame.srcdoc = `<!doctype html><html data-app="${app}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
       <style>${theme.replace(/</g, "\\3c ")}</style>
       <style>body{margin:0;font-family:var(--cw-font);color:var(--cw-fg);background:transparent}.cw-app-card{display:grid;gap:4px;padding:var(--cw-space-3);text-decoration:none;color:inherit}
       .cw-excerpt{margin:0;white-space:pre-wrap;font:12px/1.4 var(--cw-font-mono);color:var(--cw-muted);max-height:6em;overflow:hidden}.cw-app-loading{color:var(--cw-muted)}</style></head>

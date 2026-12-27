@@ -64,6 +64,7 @@ export async function mount(ctx, el) {
   const desktop = async () => {
     el.innerHTML = `
       <style>@layer apps {
+        .cw-lost { max-width: 1040px; margin: var(--cw-space-4) auto 0; padding: 0 var(--cw-gutter); color: var(--cw-muted); }
         .space-pins { max-width: 1040px; margin-inline: auto; padding: 0 var(--cw-gutter) var(--cw-space-5); }
         .space-pins h3 { font-size: var(--cw-text-sm); color: var(--cw-muted); }
       }</style>
@@ -145,7 +146,10 @@ export async function mount(ctx, el) {
   const show = async s => {
     if (!s) return publicView();
     const who = (await ctx.require("where")).personOf();
-    return who && who !== s.did ? personHome(who) : desktop();
+    if (who && who !== s.did) return personHome(who);
+    await desktop();
+    // AN ADDRESS NO PAGE HAS opens Home (the loader's rule): said, never as if it had been asked for.
+    if (ctx.sub && !who) el.querySelector(".desk").before(Object.assign(document.createElement("p"), { className: "cw-lost", role: "status", textContent: "There is no page at that address, so this is your Home. The link may be old or incomplete." }));
   };
   // Home again at another address (yours ↔ a person's): drawn for it.
   let drawnFor = ctx.sub ?? "";

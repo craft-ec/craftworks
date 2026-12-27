@@ -84,7 +84,8 @@ export async function start(ctx) {
           .auth-dialog .accounts button:hover { background: var(--cw-hover); }
           .auth-dialog .accounts button > .n, .auth-dialog .whom .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
           .auth-dialog .whom { display: flex; align-items: center; gap: var(--cw-space-3); padding: var(--cw-space-2) var(--cw-space-3); background: var(--cw-hover); border-radius: var(--cw-radius-sm); }
-          .auth-dialog .shown { columns: 3; font-family: var(--cw-font-mono); margin: 0; }
+          /* (Two columns, each word clear of the next number: in three, a long one ran into it — "possible11.". 12-27.) */
+          .auth-dialog .shown { columns: 2; column-gap: var(--cw-space-5); font-family: var(--cw-font-mono); margin: 0; padding-left: 2.6em; line-height: 1.7; }
           .auth-dialog.busy .card { cursor: progress; }
           .auth-dialog .note { font-size: var(--cw-text-sm); color: var(--cw-muted); margin: 0; }
         }</style>

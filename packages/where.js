@@ -44,7 +44,7 @@ export async function start(ctx) {
       if (pr) await pr.settled;
       const domain = (await ctx.require("kinds")).policyDomain(kind);
       // (Both refusals are ANSWERS, not failures: `expected` — the loader says them, never as a fault.)
-      if (!desc) throw new Fault("refused-expected", "not in that space", { message: "you are not in that space (left, or not joined yet)" });
+      if (!desc) throw new Fault("refused-expected", "not in that space", { message: "You are not in this space, or this device has not received it yet. To join with an invite code, choose “Join or make a space”." });
       // Why not, said (its public rules: the app not on there, or who reads it) — the one rule (`opensFromOutside`).
       const { on, reads } = await outsideRule(pr, app, domain);
       if (!on || reads !== "anyone") throw new Fault("refused-expected", "members only", { message: `${space.shown(desc)}'s ${app} is for its members (${on ? `read by: ${reads ?? "members"}` : "not public there"}): join it to open it` });
