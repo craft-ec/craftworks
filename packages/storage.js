@@ -1671,10 +1671,15 @@ export async function start(ctx) {
   // member's device named without its account, or read in the list before and gone now; and, the list FULL, one not in
   // it at all whose catalog here is there (looked for once a page: elsewhere a device not listed has none, and a feed
   // nobody made is a 60 s not-found).
-  const seenListed = new Set(), mended = new Set(); // `space|writer`; `space|writer|did` put back by this page
+  // …AND READ AGAIN UNTIL IT IS SEEN THERE: put back while others are still being added, it can go out again before
+  // anyone read it there (12-27, k140: put back at the 14 bits its copy asked for, gone within half a second as the list
+  // rose to 15, and never tried again: a new device and a newcomer refused for good). Looked for 15 s after, each wait
+  // twice the last, 6 times; seen there, it is as new.
+  const seenListed = new Set(), mended = new Map(); // `space|writer`; `space|writer|did` put back by this page → { n, until }
+  const MEND_AGAIN = 15000, MEND_MOST = 6;
   const mending = new Map(); // space id → looks still to come (what a look needed was not read: again, 15 s to 2 min apart)
   async function mendList(sp, b) {
-    if (!sp.self || !b.set.has(sp.self)) return;
+    if (!sp.self || !(b.set.has(sp.self) || seenListed.has(`${sp.id}|${sp.self}`))) return; // (its own can be the one gone)
     for (const w of b.set) seenListed.add(`${sp.id}|${w}`);
     const [index, directory] = [await ctx.require("index"), await ctx.require("directory")];
     const name = sp.name ?? sp.id.slice(0, 8), short = [];
@@ -1688,16 +1693,21 @@ export async function start(ctx) {
       for (const w of devices) {
         const at = `${sp.id}|${w}|${did}`;
         if (b.named.has(`${w}|${did}`)) { mended.delete(at); continue; }
-        if (mended.has(at)) continue;
+        const waits = () => performance.now() < (mended.get(at)?.until ?? 0);
+        if (waits()) continue;
         if (!seenListed.has(`${sp.id}|${w}`)) {
           if (!b.full) continue;
           const st = await ctx.optional("storage: mend list", scopeOf(sp).catalogOf(w).then(c => c.decided()), () => null);
           if (st?.s !== "present") { short.push(`${w.slice(0, 8)}'s catalog (${st?.s ?? "unread"})`); continue; }
-          if (mended.has(at)) continue; // (another look at the same time)
+          if (waits()) continue; // (another look at the same time)
         }
-        mended.add(at);
+        const n = (mended.get(at)?.n ?? 0) + 1, wait = MEND_AGAIN * 2 ** (n - 1);
+        mended.set(at, { n, until: n < MEND_MOST ? performance.now() + wait : Infinity });
         await index.spacePoint(sp, "writers", { w, did, ...(b.list ? { list: true } : {}) }).then(
-          () => ctx.log("storage", { what: `${name}: ${w.slice(0, 8)} of ${did.slice(-8)} put back on its list` }),
+          () => {
+            ctx.log("storage", { what: `${name}: ${w.slice(0, 8)} of ${did.slice(-8)} put back on its list${n > 1 ? ` (time ${n}: it did not stay)` : ""}` });
+            if (n < MEND_MOST) setTimeout(() => mended.has(at) && bags.has(sp.id) && ctx.optional("storage: mend list", writersBag(sp, true), () => null), wait + 500);
+          },
           e => (mended.delete(at), short.push(`${w.slice(0, 8)}'s listing`), ctx.failed("storage", e, `${name}: putting ${w.slice(0, 8)} back on its list: ${e?.message ?? e}`)),
         );
       }
