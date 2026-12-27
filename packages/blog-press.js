@@ -23,7 +23,7 @@
 //   await press.publish(draft)                  // { ref, review } — published, or sent to the editors
 //   await press.publishDue()                    // the due ones published, the approved ones too (`upkeep`)
 //   await press.review(sp)  press.approve(ref, yes)  press.mayEdit(sp)  press.needsReview(sp)
-//   press.isArticle(it)                         // a post Blog lists as published (no draft, no review copy)
+//   press.isArticle(it, { posts })              // a post Blog lists as published (no draft, no review copy; `posts`: Board's too)
 //   await press.front({ space } | { person })   // HOW A BLOG LOOKS (below), its defaults where nothing is set
 //   await press.setFront(space | null, { theme, … })   // what changed, written (null: yours)
 // A BLOG's FRONT — its title, tagline, header picture, theme, categories and About — is a few values, one a row, never
@@ -123,7 +123,7 @@ export function frontOf(v = {}) {
     .filter(c => c.name && c.tag && c.tag !== "nsfw" && !seen.has(c.tag) && seen.add(c.tag))
     .slice(0, LIMIT.categories);
   const cover = typeof v?.cover === "string" && v.cover.length <= LIMIT.cover && /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(v.cover) ? v.cover : null;
-  return { title: words_(v?.title, LIMIT.title).trim(), tagline: words_(v?.tagline, LIMIT.tagline).trim(), about: words_(v?.about, LIMIT.about), theme: THEMES.includes(v?.theme) ? v.theme : THEMES[0], categories, cover };
+  return { title: words_(v?.title, LIMIT.title).trim(), tagline: words_(v?.tagline, LIMIT.tagline).trim(), about: words_(v?.about, LIMIT.about), theme: THEMES.includes(v?.theme) ? v.theme : THEMES[0], categories, cover, posts: v?.posts === true };
 }
 
 // SEARCH: the articles with every word asked for, in the title, the tags, the text or the writer's name (`nameOf`) — a
@@ -165,7 +165,11 @@ export function totals(list) {
 
 // A post's blog state, and whether Blog lists it as an article (a post neither a draft nor a review copy).
 const blogOf = it => (it?.meta?.blog && typeof it.meta.blog === "object" ? it.meta.blog : {});
-const isArticle = it => it?.kind === "post" && !blogOf(it).draft && !blogOf(it).review;
+// WRITTEN IN BLOG (`meta.blog.from`), so a short post on Board is not an article. Before SINCE a post said nothing of
+// where it was written: each stays an article, as its readers know it. `posts`: a blog that shows Board posts too (its
+// front's own choice).
+const SINCE = Date.UTC(2026, 11, 29);
+const isArticle = (it, { posts = false } = {}) => it?.kind === "post" && !blogOf(it).draft && !blogOf(it).review && (posts || !!blogOf(it).from || !(it.at >= SINCE));
 // IN AN APP's FRAME (FOUNDATION §3): the pure parts beside the host's proxy — drafts, publishing and who approves are
 // the host's.
 export function frame() {
@@ -314,7 +318,7 @@ export async function start(ctx) {
   // THE FRONT (the header above): a space's from its settings — from outside, its public ones —, a person's from their
   // table. `whole`: read whole, so what is shown is what is set (a form saves only then; nothing is written over values
   // still arriving).
-  const KEYS = ["title", "tagline", "about", "theme", "categories", "cover"];
+  const KEYS = ["title", "tagline", "about", "theme", "categories", "cover", "posts"];
   const TABLE = "blog";
   const front = ctx.total("blog-press.front", () => ({ ...frontOf(), whole: false, mayChange: false }), async ({ space: sp = null, person = null } = {}) => {
     if (sp) {

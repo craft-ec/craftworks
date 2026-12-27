@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
 const src = process.env.BLOG_PRESS_JS ?? new URL("../packages/blog-press.js", import.meta.url).href;
-const { readingTime, headingsOf, isDue, approvalOf, coverOf, WPM } = await import(src.startsWith("file:") ? src : pathToFileURL(src).href);
+const { readingTime, headingsOf, isDue, approvalOf, coverOf, WPM, frame } = await import(src.startsWith("file:") ? src : pathToFileURL(src).href);
 
 test("reading time: words at WPM a minute, rounded up, at least a minute; nothing to read is 0", () => {
   assert.deepEqual(readingTime(""), { words: 0, minutes: 0 });
@@ -145,13 +145,24 @@ test("an editor's draft, or one in a publication without approval, is published 
 const { frontOf, categoryTag, find, around, totals } = await import(src.startsWith("file:") ? src : pathToFileURL(src).href);
 
 test("front: a blog that set nothing has the defaults; what is not valid is as if unset", () => {
-  assert.deepEqual(frontOf(), { title: "", tagline: "", about: "", theme: "classic", categories: [], cover: null });
+  assert.deepEqual(frontOf(), { title: "", tagline: "", about: "", theme: "classic", categories: [], cover: null, posts: false });
   const f = frontOf({ theme: "neon", title: 7, cover: "https://example.org/x.png", categories: [{ name: "Field Notes" }, { name: "field  notes" }, { name: "" }, { name: "nsfw" }, null, { name: "Recipes", tag: "cooking" }] });
   assert.equal(f.theme, "classic");
   assert.equal(f.title, "");
   assert.equal(f.cover, null, "a header picture is held here, never fetched from an address");
   assert.deepEqual(f.categories, [{ name: "Field Notes", tag: "field-notes" }, { name: "Recipes", tag: "cooking" }]);
   assert.equal(categoryTag("  R&D / Café  "), "rd-café");
+});
+
+test("an article: written in Blog, or a post from before a post said where it was written; Board's too where the blog shows them", () => {
+  const { isArticle } = frame();
+  const [before, after] = [Date.UTC(2026, 10, 1), Date.UTC(2027, 1, 1)];
+  assert.equal(isArticle({ kind: "post", at: before }), true, "nothing published before is lost");
+  assert.equal(isArticle({ kind: "post", at: after }), false, "a short post on Board");
+  assert.equal(isArticle({ kind: "post", at: after }, { posts: true }), true);
+  assert.equal(isArticle({ kind: "post", at: after, meta: { blog: { from: "d1" } } }), true);
+  assert.equal(isArticle({ kind: "post", at: before, meta: { blog: { draft: true } } }, { posts: true }), false);
+  assert.equal(isArticle({ kind: "post", at: after, meta: { blog: { from: "d1", review: "pending" } } }), false);
 });
 
 test("search: every word asked for, a title's match first; the writer's name counts; accents and case do not", () => {

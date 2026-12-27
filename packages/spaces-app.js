@@ -19,6 +19,13 @@ export async function mount(ctx, el) {
     .sa .two form input { flex: 1; min-width: 0; padding: 9px 12px; }
     .sa .said { color: var(--cw-danger); margin: 0; }
     .sa .ok { margin: 0; }
+    .sa .made { display: grid; gap: var(--cw-space-4); grid-template-columns: minmax(0, 1fr); }
+    .sa .made section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-3); justify-items: start; background: var(--cw-chrome); border-radius: var(--cw-radius); padding: var(--cw-space-4); }
+    .sa .made section > * { max-width: 100%; }
+    .sa .made p { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .sa .made .code { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-2); }
+    .sa .made .code:empty { display: none; }
+    .sa .made code { font-size: 1.05rem; overflow-wrap: anywhere; user-select: all; }
   }</style><div class="sa"></div>`;
   const root = el.querySelector(".sa");
   const said = h("p", { className: "said", hidden: true });
@@ -36,7 +43,7 @@ export async function mount(ctx, el) {
       try {
         const s = await space.create("server", make.elements.name.value.trim());
         emptied(make.elements.name);
-        location.hash = `#/spaces/${s.id}`;
+        location.hash = `#/spaces/${s.id}/made`;
       } catch (err) {
         fail(err);
       }
@@ -48,7 +55,7 @@ export async function mount(ctx, el) {
       const s = before && said.className === "ok" && !said.hidden && mine.find(s => s.kind === "server" && !before.has(s.id));
       if (!s) return;
       before = null;
-      said.replaceChildren("You are in ✓ ", h("a", { href: `#/spaces/${s.id}`, textContent: `Open ${space.shown(s)}` }));
+      said.replaceChildren("You are in ✓ ", h("a", { href: `#/s/${s.id}`, textContent: `Open ${space.shown(s)}` }));
     };
     join.onsubmit = async e => {
       e.preventDefault();
@@ -78,7 +85,7 @@ export async function mount(ctx, el) {
           entered(mine);
           return mine.filter(s => s.kind === "server").map(s => ({ id: s.id, name: space.shown(s) }));
         },
-        draw: mine => h("div", { className: "cw-rows" }, ...mine.map(s => row({ pic: theme.face(s.name, s.id, { size: 44, square: true }), name: h("a", { href: `#/spaces/${s.id}`, textContent: s.name, style: "color:inherit;text-decoration:none" }), end: [h("a", { className: "cw-btn", href: `#/spaces/${s.id}` }, icon("settings"), "Settings")] }))),
+        draw: mine => h("div", { className: "cw-rows" }, ...mine.map(s => row({ pic: theme.face(s.name, s.id, { size: 44, square: true }), name: h("a", { href: `#/s/${s.id}`, textContent: s.name, style: "color:inherit;text-decoration:none" }), end: [h("a", { className: "cw-btn", href: `#/spaces/${s.id}` }, icon("settings"), "Settings")] }))),
         looks: { empty: "You are in no shared space yet." },
       }),
       ctx.view(requested, {
@@ -102,6 +109,7 @@ export async function mount(ctx, el) {
     });
     if (sp === undefined) return;
     if (!sp || sp.kind !== "server") return outside(id);
+    if (tab === "made") return made(sp);
     const host = h("div", { className: "set" });
     const settings = await ctx.require("server-settings");
     // ITS PARTS, in the side panel beneath the space (as your Settings' are).
@@ -110,6 +118,44 @@ export async function mount(ctx, el) {
     root.replaceChildren(host);
     await settings.render(host, sp, { tab, focus: focus || null, left: () => (location.hash = "#/spaces") });
   }
+  // JUST MADE: the first thing a space needs is people — someone known, or a code to send — then it is opened.
+  async function made(sp) {
+    const person = await ctx.require("person");
+    const who = person.pick({ label: "People to invite" });
+    const note = h("p", { className: "ok", role: "status" });
+    const code = h("div", { className: "code" });
+    const invite = h("button", { type: "button", className: "cw-btn primary", textContent: "Invite" });
+    invite.onclick = async () => {
+      const dids = await who.value();
+      if (!dids.length) return who.focus();
+      invite.disabled = true;
+      note.textContent = "Inviting…";
+      const failed = [];
+      for (const did of dids) await conversation.invite(sp, did).then(() => who.drop(did), e => failed.push(ctx.say(e)));
+      note.textContent = failed.length ? `Not everyone was invited: ${failed[0]}` : `Invited ✓ The space is in their list the next time they are online.`;
+      invite.disabled = false;
+    };
+    const make = h("button", { type: "button", className: "cw-btn", textContent: "Make an invite code" });
+    make.onclick = async () => {
+      make.disabled = true;
+      try {
+        const c = await conversation.createInvite(sp, { days: 7, uses: 0 });
+        const copy = h("button", { type: "button", className: "cw-btn", textContent: "Copy" });
+        copy.onclick = () => (theme.copy(c), (copy.textContent = "Copied ✓"));
+        code.replaceChildren(h("code", { textContent: c }), copy);
+        make.remove();
+      } catch (e) {
+        note.textContent = ctx.say(e);
+        make.disabled = false;
+      }
+    };
+    root.replaceChildren(h("div", { className: "narrow made" },
+      head(`${space.shown(sp)} is ready`, { sub: "Invite people now, or later from its settings.", acts: [h("a", { className: "cw-btn primary", href: `#/s/${sp.id}`, textContent: "Open the space" })] }),
+      h("section", {}, h("h2", { textContent: "Someone you know" }), who.el, h("div", {}, invite)),
+      h("section", {}, h("h2", { textContent: "Anyone else" }), h("p", { textContent: "Send them a code. They enter it in Spaces, under Join a space. It works for 7 days." }), make, code),
+      note,
+      h("p", {}, h("a", { href: `#/spaces/${sp.id}`, textContent: "Choose its apps and rules" }))));
+  }
   async function outside(id) {
     const desc = await (await ctx.require("items")).publicSpace(id);
     if (!desc) return root.replaceChildren(back("#/spaces", "Your spaces"), theme.state("This space is not listed. Join it with an invite code."));
@@ -117,7 +163,7 @@ export async function mount(ctx, el) {
     await pr.settled;
     const about = pr.config?.("space", "about", "") ?? "";
     const n = pr.members().length;
-    const join = await (await ctx.require("join-button")).control(desc, { open: `#/spaces/${desc.id}`, policy: pr.policy("", "join") });
+    const join = await (await ctx.require("join-button")).control(desc, { open: `#/s/${desc.id}`, policy: pr.policy("", "join") });
     root.replaceChildren(
       back("#/spaces", "Your spaces"),
       head(space.shown(desc), { sub: `${n} member${n === 1 ? "" : "s"} · you are not in it` }),

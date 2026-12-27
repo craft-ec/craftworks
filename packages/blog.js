@@ -159,7 +159,10 @@ export async function mount(ctx, el) {
   const articlesOf = ({ sp = null, did = null }) => {
     const key = sp?.id ?? did;
     if (held?.key !== key) {
-      const list = items.list.strict(sp ? { board: sp.id } : { by: did }, "new", "post", { window: "all" }).then(all => all.filter(it => press.isArticle(it) && !it.private));
+      const list = items.list.strict(sp ? { board: sp.id } : { by: did }, "new", "post", { window: "all" }).then(async all => {
+        const { posts } = await press.front(sp ? { space: sp } : { person: did });
+        return all.filter(it => press.isArticle(it, { posts }) && !it.private);
+      });
       held = { key, list };
       ctx.optional("blog: articles", list, () => (held?.list === list && (held = null)));
     }
