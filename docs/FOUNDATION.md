@@ -803,7 +803,10 @@ correlated request/response (an answer moves only the step that asked for it).
   ("its keys are not ready to write with"; k140, v481, 3 of 3). THREE RULES: (i) an OPEN entry's nonce comes from what it
   says (`bags::open_nonce`), so the same entry is the same bytes however often written; (ii) an entry into a full bag is
   given more work than the least held (`bags::over`: the page's writes and the node's door's), so it stays — a near-full list read again before each of a page's writes, which drop its copy (`bags.js` `drop`; k141); (iii) what was pushed out of a writers list is put
-  back by any member's page that knows whose device it is, from the list as it reads it or from its node's word (`Decided.accounts`: storage.js `mendList`).
+  back by any member's page that knows whose device it is, from the list as it reads it or from its node's word (`Decided.accounts`: storage.js `mendList`),
+  and AGAIN until it is read there (15 s after, then twice as long, 6 times: put back while others were still being added, it
+  went out before anyone read it — k140 STAYS=1). RESIDUAL: a page or node gives at most 18 bits (`bags::WORK_MOST`), so a
+  list whose least entry has 19 keeps nothing new; no version writes such entries.
   A BAG IS MADE ONLY BY ITS OWNER, before its address is handed out — the account its inbox (`makeInbox`, at
   registration), the inviter its invite's bag (`openRequests`, before the code is shown), a thing's owner its pointer
   bag (`openPointers`) — NEVER BY A READER: a bag read NOT THERE reads empty, and a reader that waits for it (a joiner

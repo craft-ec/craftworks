@@ -2,6 +2,8 @@
 // the most a bag holds, half of them one device's bare entry). A (fy) makes a space, B (fx) joins; A's new device (fz)
 // logs in by the words and its page is opened RELOADS times: entries against devices listed. FILL=n: before that, n bare
 // entries more, as the versions before wrote them (a random nonce each). Then C (fw) joins and writes: A and B read it.
+//   STAYS=1 (with FILL and BITS=17): only whether what went out while the list filled, put
+// back once in vain, is there again (5 min).
 //   BITS=15: as if 8 times as many were written. AWAY=1: B's page closed meanwhile, then opened again.
 // UPGRADE=<tree>: run on a build before the fix; its list broken, the site is published from <tree> and only one page is
 // opened again (WHO=a: A's; z: B's), the refused new device's left as it is: how long until that one writes.
@@ -36,7 +38,7 @@ const list = (u, sid) => u.ev(async sid => {
   const S = await app.require("space"), sp = (await S.mine()).find(s => s.id === sid), I = await app.require("index");
   const x = await I.spacePointers(sp, "writers"), by = new Map();
   for (const i of x) by.set(i.w, (by.get(i.w) ?? 0) + 1);
-  return { entries: x.length, devices: by.size, most: Math.max(...by.values()), ws: [...by.keys()] };
+  return { entries: x.length, devices: by.size, most: Math.max(...by.values()), ws: [...by.keys()], named: x.filter(i => i.did).map(i => i.w) };
 }, sid);
 const short = l => ({ entries: l.entries, devices: l.devices, most: l.most });
 try {
@@ -63,6 +65,11 @@ try {
     }, sid);
     const nonces = execFileSync(process.env.CARGO ?? "cargo", ["run", "-q", "--release", "--manifest-path", new URL("../../core/Cargo.toml", import.meta.url).pathname, "--example", "full_list", "--", ...at.map(String), String(FILL), String(BITS)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n");
     say("entries made:", nonces.length);
+    // (STAYS=1: the first put-back of each device goes nowhere, as one pushed out again before anyone read it there.)
+    if (process.env.STAYS) await a.ev(async sid => {
+      const I = await app.require("index"), put = I.spacePoint, lost = (window.lostListings = new Set());
+      I.spacePoint = async (sp, name, item, o) => (sp.id === sid && name === "writers" && item.did && !lost.has(item.w) ? void lost.add(item.w) : put(sp, name, item, o));
+    }, sid);
     // (Put by a core that holds no copy of the list: as the versions before put them, never with more work.)
     await a.ev(async ([at, nonces]) => {
       const N = await app.require("node"), code = await app.require("bag-wasm"), of = s => Uint8Array.from(s.match(/../g), x => parseInt(x, 16));
@@ -76,6 +83,17 @@ try {
     await sleep(20000);
     const l = await list(a, sid);
     say("filled:", JSON.stringify(short(l)), "devices lost:", before.ws.filter(w => !l.ws.includes(w)).length, "of", before.ws.length);
+    // STAYS=1: nothing more than this: every device is there WITH its account within two minutes, and still is after.
+    if (process.env.STAYS) {
+      const t0 = Date.now(), gone = async () => { const { named } = await list(a, sid); return before.ws.filter(w => !named.includes(w)).map(w => w.slice(0, 6)); };
+      let g, t = null;
+      while (Date.now() - t0 < 150000) { g = await gone(); if (g.length) t = null; else t ??= Math.round((Date.now() - t0) / 1000); await sleep(5000); }
+      const lost = await a.ev(() => window.lostListings.size);
+      if (!lost) { say("RESULT", "NOTHING WENT OUT: run it again"); process.exit(0); }
+      check("every device's listing with its account is back, and stays", !g.length, g.length ? g : `${t} s`);
+      say("RESULT", fails.length ? `FAIL ${fails.join("; ")}` : "PASS");
+      process.exit(0);
+    }
   }
   const back = async () => {
     const url = `http://127.0.0.1:${z.port}/v1/contract/web/${SITE}/#/settings`;
