@@ -487,6 +487,17 @@ pages of each app". So:
   form's answers) is not offered to a visitor; a button there asks.
 - Checked by `k142-visitor`.
 
+### A new account's start (12-27)
+The UI audit: a new account had no name, met every app at once, and found its own card only in an app's side panel. So:
+- A NAME AT SIGN-UP, which may be left empty. The page starts again right after the account is made, before its card can be
+  written: the name goes over that reload as the journal's moves do (`life.chosenName`, in `carry`; a name is public, no
+  secret goes that way), and `header` puts it on the card.
+- FIRST STEPS on Home for someone in no space: a name if there is none, join a space, make one, write a post. Each goes once
+  done, all of them in a space or when put away (the account's `stepsDone`). Read decided only: spaces still arriving on a
+  new device are not "no spaces".
+- YOU in the top bar (your picture): your card, Settings, Log out, where a visitor has Log in.
+- Checked by `k143-first-steps`.
+
 ### Large writes at once (12-25)
 
 Since 0.2.180 freenet runs 4 PUTs over 64 KiB of one connection at a time (state, contract code and params counted: every

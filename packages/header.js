@@ -19,6 +19,14 @@ export function mount(ctx, el) {
       .bar .end { margin-left: auto; }
       /* A VISITOR: nothing of theirs to notify, mention or save — Log in and Create an account in that place. */
       .bar.guest .inbox:not(.trace) { display: none; }
+      /* YOU: your picture, its list your card, Settings and Log out. */
+      .bar .me > button { display: grid; place-items: center; padding: 0; }
+      .bar .inbox.me .results { left: auto; width: min(16em, calc(100vw - 32px)); }
+      .bar .inbox.me .results > * { display: flex; align-items: center; gap: 10px; min-height: 40px; box-sizing: border-box; padding: 6px var(--cw-space-2); border-radius: var(--cw-radius-sm); color: inherit; text-decoration: none; }
+      .bar .inbox.me .results > a:hover { background: var(--cw-hover); }
+      .bar .inbox.me .results .who { min-width: 0; font-weight: 600; }
+      .bar .inbox.me .results .who > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bar .inbox.me .results .cw-i { width: 18px; height: 18px; color: var(--cw-muted); flex: none; margin-inline: 5px; }
       .bar .end .login-go { margin-right: 4px; }
       .bar .end .login-go button { white-space: nowrap; }
       .bar .find { position: relative; }
@@ -117,6 +125,7 @@ export function mount(ctx, el) {
       <span class="inbox tasks"><button type="button" class="cw-flat" title="Tasks" aria-label="Tasks"></button><span class="live" role="status"></span><div class="results" hidden></div></span>
       <span class="inbox trace"><button type="button" class="cw-flat" title="Trace: what this page did" aria-label="Trace: what this page did"></button></span>
       <span class="find"><input type="search" placeholder="Search or paste a link" aria-label="Search everything" autocomplete="off"><div class="results" hidden></div></span>
+      <span class="inbox me" hidden><button type="button" class="cw-flat" title="You: your card, Settings, Log out" aria-label="You: your card, Settings, Log out" aria-expanded="false"></button><div class="results" hidden></div></span>
     </nav>`;
   // Its icons, as soon as the theme is here (it is what every page starts with).
   ctx.background("header: icons", theme.then(t => {
@@ -128,12 +137,41 @@ export function mount(ctx, el) {
   }));
   // WHO IS HERE: a visitor's bar, until someone logs in (the page starts again then).
   ctx.background("header: who", (async () => {
-    if (await (await ctx.require("auth")).check.strict()) return;
+    const s = await (await ctx.require("auth")).check.strict();
+    if (s) return you(s.did);
     el.querySelector(".end").replaceChildren((await ctx.require("login")).buttons());
     el.querySelector(".bar").classList.add("guest");
-    addEventListener("craftworks:auth", () => (el.querySelector(".end").replaceChildren(), el.querySelector(".bar").classList.remove("guest"), switcher()), { once: true });
+    addEventListener("craftworks:auth", () => (el.querySelector(".end").replaceChildren(), el.querySelector(".bar").classList.remove("guest"), switcher(), ctx.background("header: you", ctx.require("auth").then(a => a.check.strict()).then(s => s && you(s.did)))), { once: true });
     switcher();
   })());
+  // YOU (the audit, 12-27: a person's own card, Settings and Log out were only reached from an app's side panel), where
+  // a visitor has Log in and Create an account.
+  async function you(did) {
+    const [directory, life, { h, icon }] = await Promise.all([ctx.require("directory"), ctx.require("lifecycle"), theme]);
+    const box = el.querySelector(".me");
+    const btn = box.querySelector("button");
+    const out = box.querySelector(".results");
+    const show = on => ((out.hidden = !on), btn.setAttribute("aria-expanded", String(on)));
+    const draw = () => {
+      btn.replaceChildren(directory.faceEl(did, 28));
+      out.replaceChildren(
+        h("button", { type: "button", className: "who", title: "Your card", onclick: () => (show(false), ctx.background("header: your card", ctx.require("person").then(p => p.open(btn, did)))) }, directory.faceEl(did, 28), directory.nameEl(did)),
+        h("a", { href: "#/settings", onclick: () => show(false) }, icon("settings"), "Settings"),
+        h("button", { type: "button", onclick: () => ctx.background("header: log out", ctx.require("auth").then(a => a.logout())) }, icon("out"), "Log out"));
+    };
+    draw();
+    box.hidden = false;
+    btn.onclick = () => (out.hidden && draw(), show(out.hidden)); // (drawn as it opens: their name may be newer)
+    addEventListener("mousedown", e => !box.contains(e.target) && show(false), true);
+    box.addEventListener("keydown", e => e.key === "Escape" && (show(false), btn.focus()));
+    // THE NAME CHOSEN AT SIGN-UP goes on their card now (kept until it is there: `life.chosenName`).
+    const called = life.chosenName();
+    if (!called) return;
+    await directory.publish({ handle: called });
+    life.chosenName(null);
+    draw();
+    dispatchEvent(new CustomEvent("craftworks:named"));
+  }
   // THE TRACE (the loader's: what this page did, what went wrong), beside the other three (owner 12-25). Its panel is the
   // loader's own, over the page: pressed again, closed.
   el.querySelector(".trace > button").onclick = () => document.getElementById("cw-trace")?.click();

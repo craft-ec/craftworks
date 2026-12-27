@@ -163,6 +163,8 @@ export async function start(ctx) {
             <form class="register">
               <h2>Create an account</h2>
               <p class="note">The PIN opens it on this node. Next, you are shown the recovery words that open it anywhere else.</p>
+              <label>Your name <input name="called" maxlength="40" autocomplete="off" placeholder="What people see"></label>
+              <p class="note">You can leave it empty and choose one later in Settings.</p>
               <label>Create a PIN (6 or more) <input name="pin" type="password" minlength="6" autocomplete="off" required></label>
               <label>Confirm the PIN <input name="again" type="password" minlength="6" autocomplete="off" required></label>
               <label><input type="checkbox" name="bring"> I bring my own recovery words</label>
@@ -447,7 +449,10 @@ export async function start(ctx) {
       });
       on(once, async () => {
         const r = await auth.join(fresh, register.pin.value, { fresh: true, own });
-        if (r.unlocked) once.querySelector(".shown").replaceChildren();
+        if (r.unlocked) {
+          once.querySelector(".shown").replaceChildren();
+          life.chosenName(register.called.value.trim()); // (put on their card once the account is open: `header`)
+        }
         return r;
       });
       box.querySelector(`[data-tab="${tab}"]`).click();

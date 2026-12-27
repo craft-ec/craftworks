@@ -45,6 +45,51 @@ export async function mount(ctx, el) {
     });
   };
 
+  // THE FIRST STEPS, over the apps of someone who is in no space yet (the audit, 12-27: a new account met 24 icons and
+  // nothing to begin with): a name if none was chosen, a space to join or to make, a first post. Each goes once it is
+  // done; all of them once they are in a space, or put away (`edge.prefs` "stepsDone").
+  const firstSteps = async host => {
+    const [{ h, icon }, space, edge, directory, items, kinds] = await Promise.all(["theme", "space", "edge", "directory", "items", "kinds"].map(n => ctx.require(n)));
+    const prefs = await edge.prefs();
+    const me = await space.account();
+    if (!me) return;
+    const none = () => document.createTextNode("");
+    const view = ctx.view(host, {
+      // (Decided reads only: an old account on a new device has its spaces still arriving, and is not new. Not read:
+      // nothing is shown, until the next change is.)
+      read: () => ctx.optional("home: first steps read", async () => {
+        if (prefs.get("stepsDone") || (await space.mine.strict()).some(s => s.kind === "server")) return [];
+        const [name, posts] = await Promise.all([directory.handle(me.id), items.list.strict({ person: me.id }, "new", kinds.all().filter(k => !["channel", "folder", "delegation", "request", "comment"].includes(k)), { window: "all" })]);
+        return [
+          !name && { pic: "person", name: "Choose your name", note: "What people see beside what you write.", href: "#/settings" },
+          { pic: "search", name: "Join a space", note: "Look through the open ones.", href: "#/discover/chat", also: { href: "#/spaces", textContent: "I have an invite code" } },
+          { pic: "spaces", name: "Make a space", note: "For a club, a team or a family.", href: "#/spaces" },
+          !posts.length && { pic: "edit", name: "Write a post", note: "On your own board, for anyone or only for you.", href: "#/board/submit" },
+        ].filter(Boolean);
+      }, () => []),
+      draw: steps => h("section", { className: "steps" },
+        h("style", { textContent: `@layer apps {
+          .steps { max-width: 1040px; margin-inline: auto; padding: var(--cw-space-5) var(--cw-gutter) 0; }
+          .steps header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--cw-space-3); }
+          .steps h2 { margin: 0; font-size: 1.125rem; }
+          .steps ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: var(--cw-space-3); }
+          .steps li { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 2px var(--cw-space-3); align-content: start; background: var(--cw-chrome); border-radius: var(--cw-radius); padding: var(--cw-space-4); }
+          .steps li:hover { background: var(--cw-hover); }
+          .steps li > .cw-i { width: 22px; height: 22px; color: var(--cw-accent); grid-row: 1; }
+          .steps li > :not(.cw-i) { grid-column: 2; }
+          .steps li .to { color: inherit; font-weight: 600; text-decoration: none; }
+          .steps li .to::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+          .steps li p { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
+          .steps li .also { position: relative; z-index: 1; justify-self: start; font-size: var(--cw-text-sm); padding-block: 4px; }
+        }` }),
+        h("header", {}, h("h2", { textContent: "First steps" }),
+          h("button", { type: "button", className: "cw-flat", title: "Hide the first steps", ariaLabel: "Hide the first steps", onclick: () => ctx.background("home: steps hidden", prefs.set("stepsDone", true).then(() => view.refresh())) }, icon("close"))),
+        h("ul", {}, ...steps.map(x => h("li", {}, icon(x.pic), h("a", { className: "to", href: x.href, textContent: x.name }), h("p", { textContent: x.note }), x.also ? h("a", { className: "also", ...x.also }) : null)))),
+      looks: { empty: none, loading: none, notRead: none, failed: none },
+    });
+    addEventListener("craftworks:named", () => view.refresh(), { signal: ctx.signal });
+  };
+
   const desktop = async () => {
     el.innerHTML = `
       <style>@layer apps {
@@ -52,7 +97,8 @@ export async function mount(ctx, el) {
         .space-pins { max-width: 1040px; margin-inline: auto; padding: 0 var(--cw-gutter) var(--cw-space-5); }
         .space-pins h3 { font-size: var(--cw-text-sm); color: var(--cw-muted); }
       }</style>
-      <div class="desk"></div><section class="space-pins" hidden></section>`;
+      <div class="first"></div><div class="desk"></div><section class="space-pins" hidden></section>`;
+    ctx.background("home: first steps", firstSteps(el.querySelector(".first")));
     // THE DESK (`app-icons`: the same layout as a space's Home): the PERSONAL space's apps (those with a personal view;
     // a shared space's are on its own Home), each with its pill (what is new: `activity`) and pinned as `app:<route>`.
     let activity = null;

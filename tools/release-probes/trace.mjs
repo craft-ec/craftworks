@@ -145,10 +145,11 @@ export const askLogin = u =>
 // loads again once the dialog resolves) and the account on the page after it — never a check that passes on the page
 // being torn down (11-25, k94: "Execution context was destroyed", read during that reload). `u`: { p, f, ev }.
 // The account's id.
-export async function register(u, pin, { ms = 300000, say = console.log } = {}) {
+export async function register(u, pin, { called = "", ms = 300000, say = console.log } = {}) {
   const dlg = u.f.locator(".auth-dialog");
   await askLogin(u);
   await dlg.locator("[data-tab=register]").click();
+  if (called) await dlg.locator("[data-panel=register] input[name=called]").fill(called);
   await dlg.locator("[data-panel=register] input[name=pin]").fill(pin);
   await dlg.locator("[data-panel=register] input[name=again]").fill(pin);
   await dlg.locator('[data-panel=register] button:has-text("Next")').click();
