@@ -56,29 +56,44 @@ export async function start(ctx) {
   // (worked out here, told to nobody).
   const SHOWN = 6; // vouchers named; the rest counted
   const COMMON = 20; // of this person's spaces, looked through at most
+  // (A VIEW: drawn again when a vouch arrives, never left as it stood when the card was opened.)
   function standing(did, { note = false } = {}) {
-    const line = el("p", { className: "say", textContent: "Reading who vouches for them…" });
-    const box = el("div", { className: "cw-standing" }, line);
+    const box = el("div", { className: "cw-standing" });
     const names = dids =>
       dids.flatMap((d, i) => [i ? ", " : "", directory.nameEl(d, "span", { role: "button", className: "voucher", onclick: e => open(e.currentTarget, d) })]);
-    const read = async () => {
-      const [r, me, people, spaces] = await Promise.all([reputation.of(did), space.me.strict(), edge.people(), space.mine()]);
-      const self = did === me;
-      const known = new Set([...people.list("friend"), ...people.list("follow"), ...spaces.filter(s => s.kind === "direct").map(s => s.with)]);
-      line.textContent = self && !r.by.length && !r.start && !r.unread ? "Nobody has vouched for you yet" : reputation.say(r);
-      if (r.by.some(b => b.did === me)) line.append(", you among them");
-      if (r.level) line.prepend(el("span", { className: `cw-vouched${r.level === "wide" ? " wide" : ""}` }, theme.icon(r.level === "wide" ? "vouchedwide" : "vouched")), " ");
-      const by = r.by.map(b => b.did);
-      const yours = by.filter(d => known.has(d));
-      const others = by.filter(d => !known.has(d) && d !== me);
-      if (yours.length) box.append(el("p", {}, "People you know: ", ...names(yours.slice(0, SHOWN)), yours.length > SHOWN ? ` and ${yours.length - SHOWN} more` : ""));
-      if (others.length) box.append(el("p", {}, yours.length || by.includes(me) ? "Others: " : "By ", ...names(others.slice(0, SHOWN)), others.length > SHOWN ? ` and ${others.length - SHOWN} more` : ""));
-      if (!note || self) return;
+    let shared = null; // the spaces both are in: worked out once a card
+    const common = async spaces => {
       const both = [];
       for (const s of spaces.filter(s => s.kind === "server").slice(0, COMMON)) if ((await conversation.members(s)).includes(did)) both.push(space.shown(s));
-      if (both.length) box.append(el("p", { textContent: `In ${both.length} space${both.length === 1 ? "" : "s"} with you: ${both.slice(0, 3).join(", ")}${both.length > 3 ? " and more" : ""}` }));
+      return both;
     };
-    read().catch(e => (line.textContent = `Could not read who vouches for them: ${ctx.say(e)}`));
+    ctx.view(box, {
+      read: async () => {
+        const [r, me, people, spaces] = await Promise.all([reputation.of(did), space.me.strict(), edge.people(), space.mine()]);
+        const self = did === me;
+        const known = new Set([...people.list("friend"), ...people.list("follow"), ...spaces.filter(s => s.kind === "direct").map(s => s.with)]);
+        const by = r.by.map(b => b.did);
+        return {
+          say: (self && !r.by.length && !r.start && !r.unread ? "Nobody has vouched for you yet" : reputation.say(r)) + (by.includes(me) ? ", you among them" : ""),
+          level: r.level,
+          yours: by.filter(d => known.has(d)),
+          others: by.filter(d => !known.has(d) && d !== me),
+          among: by.includes(me),
+          both: note && !self ? await (shared ??= common(spaces)) : [],
+          state: { s: r.unread ? "unknown" : "present" }, // (not everyone read: read again by itself)
+        };
+      },
+      draw: ({ say, level, yours, others, among, both }) => {
+        const some = (label, dids) => (dids.length ? [el("p", {}, label, ...names(dids.slice(0, SHOWN)), dids.length > SHOWN ? ` and ${dids.length - SHOWN} more` : "")] : []);
+        box.replaceChildren(
+          el("p", { className: "say" }, ...(level ? [el("span", { className: `cw-vouched${level === "wide" ? " wide" : ""}` }, theme.icon(level === "wide" ? "vouchedwide" : "vouched")), " "] : []), say),
+          ...some("People you know: ", yours),
+          ...some(yours.length || among ? "Others: " : "By ", others),
+          ...(both.length ? [el("p", { textContent: `In ${both.length} space${both.length === 1 ? "" : "s"} with you: ${both.slice(0, 3).join(", ")}${both.length > 3 ? " and more" : ""}` })] : []),
+        );
+      },
+      looks: { loading: () => el("p", { className: "say", textContent: "Reading who vouches for them…" }), failed: "Could not read who vouches for them" },
+    });
     return box;
   }
 

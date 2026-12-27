@@ -152,6 +152,10 @@ SHOWN, and decides nothing. No clock, no stakes, no storage proofs, no hand-over
   connected; all that hang below one fooled person are one group. **What it does not stop:** someone connected selling
   or giving away vouches; three people of separate groups doing so together give the higher level. A list flooded with
   false claims can hide a vouch from someone UNCONNECTED (20 are checked), never a connected one.
+- **An OLD copy of a card hides no vouch** (12-27, live: Wren's first vouch was saved and on both nodes, and not shown on the
+  one it was for, whose copy of Wren's card did not list `vouches` yet): the table of where trust starts, and of
+  anyone B's list names, is read by its NAME, whatever the card says. Someone connected whose card is old gets the
+  mark to those below them only once the profile of one of them is opened here, or the card arrives.
 - **Not read is not "nobody":** while some account's vouches have not been read, a person without a level reads "could not be read
   just now" (`unread`), and it is asked again.
 - **Limit:** a page reads at most 400 accounts out from Wren; past them a person reads as not connected. To be replaced
