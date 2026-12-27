@@ -168,7 +168,7 @@ const blogOf = it => (it?.meta?.blog && typeof it.meta.blog === "object" ? it.me
 // WRITTEN IN BLOG (`meta.blog.from`), so a short post on Board is not an article. Before SINCE a post said nothing of
 // where it was written: each stays an article, as its readers know it. `posts`: a blog that shows Board posts too (its
 // front's own choice).
-const SINCE = Date.UTC(2026, 11, 29);
+const SINCE = Date.UTC(2027, 0, 4);
 const isArticle = (it, { posts = false } = {}) => it?.kind === "post" && !blogOf(it).draft && !blogOf(it).review && (posts || !!blogOf(it).from || !(it.at >= SINCE));
 // IN AN APP's FRAME (FOUNDATION §3): the pure parts beside the host's proxy — drafts, publishing and who approves are
 // the host's.
