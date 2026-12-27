@@ -145,6 +145,27 @@ try {
   await B.go(`#/discover/board/t/${T1}`);
   check("edited: gone from the tag it no longer says", await B.sees(async () => { const t = await wall(); return /Rice that never/.test(t) && !/A soup for/.test(t); }, CROSS_DEVICE_MS), await wall());
   check("made private: gone", await B.sees(async () => !/Bread without/.test(await wall()), CROSS_DEVICE_MS), await wall());
+  // MARKED ADULT afterwards, and DELETED: each public, seen on the tag's page first.
+  const later = await make("Seen, then marked adult", "words", [T1]);
+  const gone = await make("Seen, then deleted", "words", [T1]);
+  const has = async t => (await wall()).includes(t);
+  check("two more, public: there", await B.sees(async () => (await has("then marked adult")) && (await has("then deleted")), CROSS_DEVICE_MS), await wall());
+  await A.ev(async ([later, gone]) => {
+    const items = await app.require("items");
+    const it = await items.get(later);
+    await items.editItem(later, it.body, { title: it.title, meta: { ...it.meta, tags: ["nsfw", ...it.meta.tags] } });
+    await items.remove(gone);
+  }, [later, gone]);
+  check("marked adult: gone", await B.sees(async () => !(await has("then marked adult")) && (await has("Rice that never")), CROSS_DEVICE_MS), await wall());
+  check("deleted: gone", await B.sees(async () => !(await has("then deleted")) && (await has("Rice that never")), CROSS_DEVICE_MS), await wall());
+  await B.p.reload();
+  await pageReady(B.p);
+  check("…and both still gone on a page loaded anew", (await B.sees(() => has("Rice that never"))) && !(await has("then marked adult")) && !(await has("then deleted")), await wall());
+  for (const h of [`#/tag/${T1}`, `#/discover/blog/t/${T1}`, "#/discover/board", "#/board/following"]) {
+    await B.go(h);
+    const seen = async () => (await B.texts("body")).join("\n");
+    check(`…nor on ${h}`, (await B.sees(async () => (await seen()).includes("Rice that never"))) && !/then marked adult|then deleted/.test(await seen()), (await seen()).slice(0, 400));
+  }
   const all = await B.ev(async () => { const t = await app.require("tags"); return [...(await t.suggest("secret")), ...(await t.suggest("nsf"))]; });
   check("nothing private or adult is ever suggested to B", !all.length, all);
 
