@@ -133,24 +133,25 @@ test("no store: a chosen account's login reads every build once (said), its PIN 
 // THE MEMBER FROM THE NEWEST BUILD HOLDING IT (FOUNDATION B1, B8, B9; 11-06, v458, the owner's first login): a login
 // that does not name its account. A node of builds, newest first, each as `{ lists | cannot, holds }`: what it answers
 // asked for its accounts, and the account whose member its PIN opens ("X": the one logging in).
-function routed(builds, { current = [], kept = [], ownPin = false } = {}) {
+function routed(builds, { current = [], kept = [], ownPin = false, inUse = async () => ({ inUse: [] }) } = {}) {
   run += 1;
   const prior = builds.map((_, i) => `r${run}q${i}:h${i}`);
   const by = new Map(prior.map((p, i) => [p, builds[i]]));
   const ev = []; // every act, in order: [what, build]
+  const marks = []; // the builds marked in use
   const parks = []; // the lists kept HERE for the earlier builds: [build, accounts]
   const id = {
     buildKey: () => NEW,
     who: async () => ({}),
     accounts: async () => ({ accounts: current }),
     accountsFrom: async p => (by.get(p).gone && !by.get(p).back ? { missing: true } : by.get(p).late > 0 ? ((by.get(p).late -= 1), { silent: true }) : "lists" in by.get(p) ? { accounts: by.get(p).lists } : {}),
-    parkedAccounts: async () => ({ parked: kept.map(([i, accounts]) => ({ prior: prior[i], accounts })) }),
+    parkedAccounts: async () => ({ parked: kept.map(([i, accounts]) => ({ prior: prior[i] ?? i(prior), accounts })) }),
     parkedFrom: async p => (by.get(p).keptLate > 0 ? ((by.get(p).keptLate -= 1), { silent: true }) : { parked: (by.get(p).kept ?? []).map(([i, accounts]) => ({ prior: prior[i], accounts })) }),
     lockFrom: async p => (ev.push(["lock", p]), { loggedOut: true }),
     // (`alone`: a build that finds a member by its PIN alone, v467 and older.)
     closePinFrom: async p => (by.get(p).alone ? (ev.push(["closePin", p]), { replaced: true }) : { kept: true }),
-    using: async () => ({}),
-    inUse: async () => ({ inUse: [] }),
+    using: async p => (marks.push(p), {}),
+    inUse: () => inUse(prior, ev),
     archived: async () => new Set(prior),
     registerPrior: async p => (by.get(p).gone ? ((by.get(p).back = true), ev.push(["register", p]), { registered: true }) : { said: "not in this test" }),
     unlock: async (_pin, did) => (current.includes(did) && ownPin ? { unlocked: { did: "aa" } } : { wrongPin: { triesLeft: 4 } }),
@@ -160,7 +161,7 @@ function routed(builds, { current = [], kept = [], ownPin = false } = {}) {
     retireFrom: async p => (ev.push(["retire", p]), by.get(p).refuse ? { said: "refused" } : by.get(p).holds === "X" ? { retired: true, witnessed: 0 } : { wrong: true, said: "not a member there" }),
     epochsFrom: async () => ({ kept: 0 }),
     park: async (p, accounts) => (parks.push([p, accounts]), { parked: true }),
-    unregisterPrior: async p => (ev.push(["unregister", p]), { gone: true }),
+    unregisterPrior: async p => (Object.assign(by.get(p), { gone: true, back: false }), ev.push(["unregister", p]), { gone: true }),
     lock: async () => ({}),
   };
   const ctx = {
@@ -175,7 +176,7 @@ function routed(builds, { current = [], kept = [], ownPin = false } = {}) {
       throw new Error(`no ${n}`);
     },
   };
-  return { ctx, ev, parks, prior };
+  return { ctx, ev, parks, marks, prior };
 }
 const firstOf = (ev, what, p) => ev.findIndex(([w, x]) => w === what && x === p);
 const notSweptBeforeRetired = (ev, p) => firstOf(ev, "unregister", p) < 0 || firstOf(ev, "unregister", p) > firstOf(ev, "retire", p);
@@ -511,8 +512,89 @@ test("a build kept as 'cannot say' that can (its list was never read): registere
   const n = routed([{ gone: true, lists: [DID, OTHER], holds: "X" }, { gone: true, cannot: true }, { gone: true, cannot: true }], { current: [DID], kept: [[0, null], [1, null], [2, null]] });
   const list = await (await authMod.start(n.ctx)).accounts();
   assert.deepEqual(list.map(a => [a.did, a.prior]), [[DID, null], [OTHER, n.prior[0]]]);
-  assert.deepEqual(n.parks, [[n.prior[0], [DID, OTHER]]]);
-  assert.deepEqual(n.ev.filter(e => e[0] === "register").map(e => e[1]), [n.prior[0], n.prior[1]]);
+  assert.deepEqual(n.parks[0], [n.prior[0], [DID, OTHER]]);
+  // …and put away again, each at once (B14), what it said kept; no mark, which only a login makes.
+  assert.deepEqual(n.ev, [["register", n.prior[0]], ["unregister", n.prior[0]], ["register", n.prior[1]], ["unregister", n.prior[1]]]);
+  assert.deepEqual(n.marks, []);
+  assert.deepEqual(n.parks.slice(-2), [[n.prior[1], null], [`asked:${n.prior[1]}`, []]]);
+});
+// B14: A BUILD STARTED ONLY TO BE ASKED (12-27, the publishing node: one from October ran on for hours after a dialog).
+const asked1 = [[0, null], [p => `asked:${p[0]}`, []]];
+test("one that truly could not say is not started again at the next opening; its PIN still opens an account only it holds", async () => {
+  const n = routed([{ gone: true, cannot: true, holds: "X" }], { kept: asked1 });
+  const auth = await authMod.start(n.ctx);
+  assert.deepEqual(await auth.accounts(), []);
+  assert.deepEqual(n.ev, []);
+  assert.ok(auth.unnamed(), "an account no list names may be here");
+  assert.ok((await auth.unlock("1234", null, { another: true })).unlocked, JSON.stringify(n.ev));
+  assert.ok(firstOf(n.ev, "register", n.prior[0]) < firstOf(n.ev, "handover", n.prior[0]));
+});
+test("one already running from before is put away as the dialog lists: only one put away once before, and not while a login uses it", async () => {
+  const of = (o = {}) => routed([{ lists: [OTHER], holds: "O" }, { cannot: true }], { kept: [[1, null]], ...o });
+  const n = of();
+  await (await authMod.start(n.ctx)).accounts();
+  assert.deepEqual(n.ev, [["unregister", n.prior[1]]]);
+  for (const [why, o] of [
+    ["never judged by a sweep", { kept: [] }],
+    ["another page's login uses it", { inUse: async p => ({ inUse: [p[1]] }) }],
+    ["who uses it is not answered", { inUse: async () => null }],
+  ]) {
+    const m = of(o);
+    await (await authMod.start(m.ctx)).accounts();
+    assert.equal(firstOf(m.ev, "unregister", m.prior[1]), -1, why);
+  }
+});
+test("two lists asked for at once start it once, and nothing older", async () => {
+  const n = routed([{ gone: true, cannot: true }, { gone: true, cannot: true }], { kept: [[0, null], [1, null]] });
+  const auth = await authMod.start(n.ctx);
+  await Promise.all([auth.accounts(), auth.accounts()]);
+  assert.deepEqual(n.ev, [["register", n.prior[0]], ["unregister", n.prior[0]]]);
+});
+test("a PIN given while it is being put away: this page's own login keeps it, or waits and starts it again", async () => {
+  // (Given as the uses are asked: the login's walk first, or the putting away first — either way the PIN is answered.)
+  for (const wait of [0, 5]) {
+    let walk;
+    const n = routed([{ gone: true, cannot: true, holds: "X" }], { kept: [[0, null]], inUse: async () => (await new Promise(r => setTimeout(r, wait)), { inUse: [] }) });
+    const auth = await authMod.start(n.ctx);
+    const listing = auth.accounts();
+    await new Promise(r => setTimeout(r, 2));
+    walk = auth.unlock("1234", null, { another: true });
+    await listing;
+    assert.ok((await walk).unlocked, JSON.stringify(n.ev));
+    const got = firstOf(n.ev, "handover", n.prior[0]);
+    const last = n.ev.slice(0, got).filter(([w]) => w === "register" || w === "unregister").at(-1);
+    assert.equal(last[0], "register", `on the node as its PIN is asked: ${JSON.stringify(n.ev)}`);
+  }
+});
+test("the housekeeping after a login whose own mark still holds a build: held back, and put away at the job's next run", async () => {
+  let marked = true;
+  const kept = [];
+  const builds = [{ lists: [OTHER] }, { lists: [OTHER, "did:key:zMoved"] }];
+  const n = routed(builds, { current: [DID, "did:key:zMoved"], ownPin: true, kept, inUse: async p => ({ inUse: marked ? [p[1]] : [] }) });
+  life.cameFromLogin = true;
+  const auth = await authMod.start(n.ctx);
+  auth.accept({ unlocked: { did: "aa", member: "m1", data: null } });
+  await auth.houseKeep();
+  assert.deepEqual(n.ev, [["unregister", n.prior[0]]]);
+  // (The login that used it moved an account out of it meanwhile: the list kept then stands.)
+  marked = false;
+  kept.push([1, [OTHER]]);
+  await auth.houseKeep();
+  assert.deepEqual(n.ev.at(-1), ["unregister", n.prior[1]]);
+  assert.deepEqual(n.parks.at(-1), [n.prior[1], [OTHER]]);
+  const done = n.ev.length;
+  await auth.houseKeep();
+  assert.equal(n.ev.length, done, "done");
+  life.cameFromLogin = false;
+});
+test("a visit that is no login puts away one still running that was put away before, older than the newest 8", async () => {
+  const n = routed([...Array.from({ length: 12 }, () => ({ gone: true })), { cannot: true }, { gone: true, cannot: true }], { current: [DID], ownPin: true, kept: [[12, null], [13, null]] });
+  const auth = await authMod.start(n.ctx);
+  auth.accept({ unlocked: { did: "aa", member: "m1", data: null } });
+  logs.length = 0;
+  await auth.houseKeep();
+  assert.deepEqual(n.ev, [["unregister", n.prior[12]]]);
+  assert.ok(!logs.some(l => /every build/.test(l)), JSON.stringify(logs));
 });
 test("the build before slow to say what it kept: asked again, never taken for 'nothing'", async () => {
   const builds = keptLate => [{ lists: [OTHER], holds: "O", kept: [[1, [DID]]], keptLate }, { gone: true, lists: [DID], holds: "X" }];
