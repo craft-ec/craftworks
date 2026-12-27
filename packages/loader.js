@@ -850,7 +850,18 @@ export async function run(boot) {
     // public: what it shows is the access rules'.
     const app = (manifest.apps ?? []).find(a => a.route === route);
     const open = page.access !== "login" || (ctx.space === "discover" && (app?.views ?? []).includes("public"));
-    const body = open || (await (await require("auth")).check.strict()) ? (page.body ?? []) : ["login-page"];
+    const someone = open || (await (await require("auth")).check.strict());
+    // (An app's site from before `login-page` under this loader — the two sites arrive apart, and either may be first:
+    // the dialog, as that site knows it; closed, Home.)
+    if (!someone && !manifest.packages["login-page"]) {
+      if (rec.out === "loading") rec.out = "login"; // (waiting on the person: not the page stuck)
+      if (!(await (await require("login")).session())) {
+        if (location.hash.replace(/^#/, "") === at) location.hash = "#/";
+        return;
+      }
+      if (rec.out === "login") rec.out = "loading";
+    }
+    const body = someone || !manifest.packages["login-page"] ? (page.body ?? []) : ["login-page"];
     if (left()) return;
     await fill("body", body);
     if (left()) return;
@@ -1193,6 +1204,7 @@ export async function run(boot) {
   // A VISITOR REFUSED (a members' space, an app that is one's own): the same answer as a page, with the way to log in
   // beside it — being logged in may change it. Whoever is logged in keeps the line as it is.
   const toVisitor = text => {
+    if (!manifest.packages["login-page"]) return; // (a site from before it: the line stays)
     const at = location.hash;
     require("auth").then(a => a.check.strict()).then(s => {
       if (s || location.hash !== at) return;
