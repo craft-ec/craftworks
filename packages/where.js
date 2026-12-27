@@ -103,11 +103,11 @@ export async function start(ctx) {
     const tabs = (extra = [], { yoursOn = true, before = [], create = null, feed = false } = {}) => {
       const draw = () => {
       const home = who === "mine" || who === "discover";
-      // THE SIDE PANEL, the same in every app (owner 10-21): HOME (the public items), YOU (yours, following,
+      // THE SIDE PANEL, the same in every app (owner 10-21): EVERYONE (the public items: "Home" is the desktop alone), YOU (yours, following,
       // friends, saved, shared, the app's own), then SPACES: this person's, and FIND SPACES — the public ones with this app
-      // (onlyabrak 12-25: it was "Discover", beside a Home that shows every public item already).
+      // (onlyabrak 12-25: it was "Discover", beside a page that shows every public item already).
       const top = [
-        { label: "Home", href: `#/discover/${app}`, on: who === "discover" && !/^spaces(\/|$)/.test(sub) && !extra.some(e => e.role === "home" && e.on), role: "home" },
+        { label: "Everyone", href: `#/discover/${app}`, on: who === "discover" && !/^spaces(\/|$)/.test(sub) && !extra.some(e => e.role === "home" && e.on), role: "home" },
         // (Only an app a space can have: a paste is a person's own.)
         ...((app_?.views ?? []).includes("shared") ? [{ label: "Find spaces", href: `#/discover/${app}/spaces`, on: who === "discover" && /^spaces(\/|$)/.test(sub), role: "find" }] : []),
       ];
@@ -145,7 +145,7 @@ export async function start(ctx) {
       return true;
     };
     // THE PLACE's NAME, for a page's head: the space's, the person's, or what this list is.
-    const title = sp ? space.shown(sp) : person ? await (await ctx.require("directory")).shown(person) : who === "discover" ? (app_?.name ?? "Home") : saved ? "Saved" : shared ? "Shared" : following ? "Following" : friends ? "Friends" : yours;
+    const title = sp ? space.shown(sp) : person ? await (await ctx.require("directory")).shown(person) : who === "discover" ? "Everyone" : saved ? "Saved" : shared ? "Shared" : following ? "Following" : friends ? "Friends" : yours;
     return { title, settings, who, saved, shared, following, friends, outside: !!sp?.outside, others: who === "person" || who === "discover" || saved || following || friends || !!sp?.outside, discover: who === "discover", guest: !me, space: sp, person, me, sub, base, href: s => (s ? `${base}/${s}` : base), read, tabs };
   }
   // A SPACE OPENED FROM OUTSIDE in an app (the one rule — opening it here, and Discover listing it): the app on there

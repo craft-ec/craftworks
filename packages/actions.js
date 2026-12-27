@@ -42,6 +42,7 @@ export async function start(ctx) {
     .cw-acts button.on .cw-i { fill: currentColor; }
     .cw-acts button .cw-i { width: 1.15em; height: 1.15em; margin-right: 5px; }
     @media (max-width: 480px) { .cw-acts button .w { display: none; } .cw-acts button { padding: 4px 6px; } }
+    @media (pointer: coarse) { .cw-acts button, .cw-votes button, .cw-reacts button { min-height: 44px; min-width: 40px; } }
     .cw-acts.short button .w { display: none; }
     .cw-acts.tight { flex-wrap: nowrap; }
     .cw-acts.tight > button { background: var(--cw-accent-soft); color: var(--cw-accent); padding: 7px 14px; white-space: nowrap; }
@@ -59,12 +60,12 @@ export async function start(ctx) {
     .cw-reacts .pick { position: absolute; bottom: 100%; left: 0; z-index: 20; display: flex; gap: 2px; background: var(--cw-surface); border: 1px solid var(--cw-line);
       border-radius: var(--cw-radius-pill); padding: 2px 6px; box-shadow: var(--cw-shadow-lg); }
     .cw-reacts .pick[hidden] { display: none; }
-    .cw-reacts .pick button { border: 0; background: none; cursor: pointer; font-size: 1.1rem; padding: 2px 4px; }
+    .cw-reacts .pick button { border: 0; background: none; cursor: pointer; font-size: var(--cw-text-lg); padding: 2px 4px; }
     .cw-reacts .more-menu { flex-direction: column; border-radius: var(--cw-radius); padding: 4px; right: 0; left: auto; }
     .cw-reacts .more-menu button { font-size: var(--cw-text-sm); text-align: left; white-space: nowrap; padding: 4px 10px; }
 }`;
   document.head.append(style);
-  const { h, icon } = await ctx.require("theme");
+  const { h, icon, ask } = await ctx.require("theme");
   // A ⋯ menu closes on a click anywhere outside it.
   document.addEventListener("pointerdown", e => document.querySelectorAll(".cw-reacts .more-menu:not([hidden])").forEach(m => m.parentElement.contains(e.target) || (m.hidden = true)));
 
@@ -291,7 +292,8 @@ export async function start(ctx) {
         ].filter(Boolean),
         last: it.mayRemove
           ? [btn(mine ? "Delete" : "Remove", async e => {
-              if (e.target.dataset.armed !== "1") return ((e.target.dataset.armed = "1"), (e.target.textContent = `Confirm: ${mine ? "delete" : "remove"}`));
+              menu.close();
+              if (!(await ask(menu.dots, { text: mine ? "Delete it? Its page and what was said on it go too." : "Remove it from this space, for everyone?", ok: mine ? "Delete" : "Remove" }))) return;
               await items.remove(it.ref).then(() => removed?.(), fail);
             }, { className: "danger" })]
           : [],

@@ -67,7 +67,7 @@ export async function mount(ctx, el) {
       .wk .heads { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--cw-space-2); }
       .wk .head { border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); padding: var(--cw-space-2); display: grid; gap: 6px; align-content: start; min-width: 0; }
       .wk .editing { display: grid; gap: var(--cw-space-2); }
-      .wk .editing input.title { font-family: var(--cw-font-read); font-size: 1.6rem; font-weight: 600; padding: 9px 12px; }
+      .wk .editing input.title { font-family: var(--cw-font-read); font-size: var(--cw-text-2xl); font-weight: 600; padding: 9px 12px; }
       .wk .links { display: flex; flex-wrap: wrap; gap: 6px 12px; }
       .wk details > summary { cursor: pointer; }
       dialog.wk-history { border: 0; border-radius: var(--cw-radius); padding: var(--cw-space-3) var(--cw-space-4); width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 32px);
@@ -121,8 +121,10 @@ export async function mount(ctx, el) {
         const box = h("div", { style: "display:contents" });
         root = box;
         // DISCOVER: every public wiki page (people's, public spaces'), each opened in its own wiki.
-        if (at.discover) await pages(at, "Public wiki pages", "No public wiki pages yet.");
+        if (at.discover) await pages(at, "Everyone", "No public wiki pages yet.", "Public wiki pages");
         else if (at.saved) await pages(at, "Saved", "Nothing saved: the star on a page keeps it here.");
+        // (Theirs, of many wikis: a list. 12-27: these three opened this person's own wiki.)
+        else if (at.shared || at.following || at.friends) await pages(at, at.title, at.shared ? "Nothing shared with you." : "No wiki pages from them yet.");
         else {
           const wiki = await W.of(at);
           const v = { at, wiki, n };
@@ -186,9 +188,10 @@ export async function mount(ctx, el) {
           ),
         ),
       );
+    find.hidden = !pages.length;
     const fill = () => {
       const q = find.value.trim().toLowerCase();
-      if (!pages.length) return list.replaceChildren(theme.state(wiki.may.edit ? "No pages yet. Make one with New page, or write [[Its title]] in a page and follow the link." : "No pages yet."));
+      if (!pages.length) return list.replaceChildren(theme.state("No pages yet.", { icon: "wiki", act: wiki.may.edit ? h("a", { className: "cw-btn primary", href: at.href("new") }, icon("plus"), "New page") : null }));
       if (!q) return list.replaceChildren(branch(W.tree(pages)));
       const hits = pages.filter(p => p.title.toLowerCase().includes(q) || p.text.toLowerCase().includes(q));
       list.replaceChildren(
@@ -208,11 +211,11 @@ export async function mount(ctx, el) {
   }
 
   // PAGES LISTED from many wikis (your Saved; Discover's public ones), each a link into its own wiki.
-  async function pages(at, title, none) {
+  async function pages(at, title, none, sub = null) {
     const list = (await at.read()).filter(p => p.kind === "wiki");
     root.replaceChildren(
-      head(title),
-      list.length ? h("div", { className: "cw-rows" }, ...list.map(p => theme.row({ pic: icon("wiki"), name: p.title || "Untitled", sub: [directory.nameEl(p.by)], end: [h("span", { textContent: when(p.edited || p.at) })], href: items.pageOf(p.ref, p.kind) }))) : theme.state(none),
+      head(title, { sub }),
+      list.length ? h("div", { className: "cw-rows" }, ...list.map(p => theme.row({ pic: icon("wiki"), name: p.title || "Untitled", sub: [directory.nameEl(p.by)], end: [h("span", { textContent: when(p.edited || p.at) })], href: items.pageOf(p.ref, p.kind) }))) : theme.state(none, { icon: "wiki" }),
     );
   }
 
@@ -240,24 +243,23 @@ export async function mount(ctx, el) {
   // ── A NEW PAGE ──
   async function create({ at, wiki }, title) {
     if (!wiki.may.edit) return root.replaceChildren(goBack(at.href(""), "All pages"), said(wiki.owner ? "Only its owner writes pages in this wiki." : "This space's rules do not let you write pages in its wiki."));
-    const t = h("input", { type: "text", className: "title", placeholder: "Title", maxLength: 200, value: W.cleanTitle(title) });
+    const t = h("input", { type: "text", name: "title", maxLength: 200, value: W.cleanTitle(title) });
     // Who sees it: yours, the one choice (a space's: as its wiki reads).
     const who = wiki.scope === "personal" ? await (await ctx.require("audience")).picker({ space: null, kind: "wiki" }) : null;
-    root.replaceChildren(
-      goBack(at.href(""), "All pages"),
-      head("New page"),
-      editorBox({
-        label: "Page",
-        saveLabel: "Create",
-        extra: [t, who?.el ?? null],
-        cancel: () => history.back(),
-        save: async text => {
-          const ref = await wiki.create(t.value, text, { audience: who?.value() ?? null, write: who?.write() ?? null });
-          location.hash = titleHref(at, t.value);
-          return ref;
-        },
-      }),
-    );
+    editing = true;
+    const ed = mdEditor.create({ placeholder: "Write in Markdown; link pages as [[Their title]]", label: "Page" });
+    const wrong = said("");
+    const go = h("button", { type: "submit", className: "cw-btn primary" });
+    const run = theme.action(go, () => wiki.create(t.value, ed.value(), { audience: who?.value() ?? null, write: who?.write() ?? null }), theme.publishes(go, who));
+    root.replaceChildren(theme.make({
+      back: [at.href(""), "All pages"],
+      title: "New page",
+      parts: [theme.field("Title", t), theme.field("Text", ed.el), who?.el],
+      go,
+      cancel: () => ((editing = false), history.back()),
+      said: wrong,
+      submit: () => ((wrong.textContent = ""), run().then(() => ((editing = false), (location.hash = titleHref(at, t.value))), e => (wrong.textContent = errText(e)))),
+    }));
     if (!t.value) t.focus();
   }
 

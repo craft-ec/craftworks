@@ -37,10 +37,10 @@ export async function start(ctx) {
       border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); }
     .cw-mv .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .cw-mv .cover .ic { font-size: 2rem; position: absolute; inset: 0; display: grid; place-items: center; opacity: 0.6; }
-    .cw-mv .cover .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 56px; height: 40px; border-radius: 12px;
-      background: rgba(0, 0, 0, 0.7); color: #fff; display: grid; place-items: center; font-size: 18px; }
+    .cw-mv .cover .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 56px; height: 40px; border-radius: var(--cw-radius);
+      background: rgba(0, 0, 0, 0.7); color: #fff; display: grid; place-items: center; font-size: var(--cw-text-lg); }
     .cw-mv .cover:hover .play { background: #e00; }
-    .cw-mv .cover .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 8px; font-size: 12px; text-align: left; color: #fff;
+    .cw-mv .cover .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 8px; font-size: var(--cw-text-xs); text-align: left; color: #fff;
       background: linear-gradient(transparent, rgba(0, 0, 0, 0.7)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .cw-mv .note { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-said { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-2); min-width: 0; }

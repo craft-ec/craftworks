@@ -10,7 +10,7 @@ export async function mount(ctx, el) {
     .sa { padding: var(--cw-space-3) var(--cw-gutter); display: grid; gap: var(--cw-space-5); align-content: start; }
     .sa > * { min-width: 0; }
     .sa .set { min-height: 0; }
-    .sa h2 { margin: 0 0 var(--cw-space-1); font-size: 1.05rem; }
+    .sa h2 { margin: 0 0 var(--cw-space-1); font-size: var(--cw-text-lg); }
     .sa .narrow { max-width: 860px; }
     .sa .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: var(--cw-space-4); }
     .sa .two form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-3); align-content: start; background: var(--cw-chrome); border-radius: var(--cw-radius); padding: var(--cw-space-4); }
@@ -25,7 +25,7 @@ export async function mount(ctx, el) {
     .sa .made p { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .sa .made .code { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-2); }
     .sa .made .code:empty { display: none; }
-    .sa .made code { font-size: 1.05rem; overflow-wrap: anywhere; user-select: all; }
+    .sa .made code { font-size: var(--cw-text-lg); overflow-wrap: anywhere; user-select: all; }
   }</style><div class="sa"></div>`;
   const root = el.querySelector(".sa");
   const said = h("p", { className: "said", hidden: true });

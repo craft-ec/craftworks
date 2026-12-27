@@ -88,6 +88,13 @@ const LINES = {
   palette: "M12 3.5a8.5 8.5 0 1 0 0 17c1.8 0 2-1.2 1.4-2.2-.8-1.5.2-2.8 1.8-2.8h2.3a3 3 0 0 0 3-3c0-5-3.8-9-8.5-9zM7.5 12h.01M10 7.8h.01M14.5 8h.01",
   queue: "M4 6h16M4 11h16M4 16h9M16 14.5v6l5-3z",
   shuffle: "M3 7h3.5c4.5 0 6.5 10 11 10H21M3 17h3.5c1.6 0 2.8-1.2 3.8-2.8M13.7 9.8C14.7 8.2 15.9 7 17.5 7H21M18 4l3 3-3 3M18 14l3 3-3 3",
+  copy: "M8.5 8.5h11v11h-11zM15.5 8.5v-4h-11v11h4",
+  fullscreen: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
+  alignleft: "M4 6h16M4 12h10M4 18h13",
+  aligncenter: "M4 6h16M7 12h10M5.5 18h13",
+  alignright: "M4 6h16M10 12h10M7 18h13",
+  sum: "M17.5 7V4.5h-11l6.5 7.5-6.5 7.5h11V17",
+  next: "M9 5l7 7-7 7",
   repeat: "M4 12V9.5A2.5 2.5 0 0 1 6.5 7H20M17 4l3 3-3 3M20 12v2.5a2.5 2.5 0 0 1-2.5 2.5H4M7 20l-3-3 3-3",
   play: "M7.5 4.5l12 7.5-12 7.5z",
   pause: "M8 5v14M16 5v14",
@@ -141,6 +148,10 @@ export async function start(ctx) {
       --cw-font-mono: ui-monospace, "SF Mono", Menlo, monospace;
       --cw-text-sm: .875rem;
       --cw-text-xs: .75rem;
+      /* (THE SIZES, with the body's own .9375rem: a name that matters, a section's title, a page's.) */
+      --cw-text-lg: 1.125rem;
+      --cw-text-xl: 1.25rem;
+      --cw-text-2xl: 1.625rem;
       /* What is READ at length (an article, a document's page, a book). */
       --cw-font-read: Charter, "Bitstream Charter", "Iowan Old Style", "Source Serif 4", "Noto Serif", Georgia, serif;
 
@@ -220,8 +231,8 @@ export async function start(ctx) {
     /* THE SHARED PARTS — every app's, so a page looks the same wherever it is (an app adds only what is its own):
        one heading scale, one page width, one button family, one box. */
     :root { --cw-page: 860px; }
-    h1 { font-size: 1.625rem; line-height: 1.25; font-weight: 700; letter-spacing: -.015em; margin: 0 0 var(--cw-space-2); }
-    h2 { font-size: 1.25rem; line-height: 1.3; font-weight: 650; letter-spacing: -.01em; margin: 0 0 var(--cw-space-2); }
+    h1 { font-size: var(--cw-text-2xl); line-height: 1.25; font-weight: 700; letter-spacing: -.015em; margin: 0 0 var(--cw-space-2); }
+    h2 { font-size: var(--cw-text-xl); line-height: 1.3; font-weight: 650; letter-spacing: -.01em; margin: 0 0 var(--cw-space-2); }
     h3 { font-size: 1rem; line-height: 1.35; font-weight: 600; margin: 0 0 var(--cw-space-1); }
     .cw-page-w { max-width: var(--cw-page); margin-inline: auto; width: 100%; }
     .cw-box { background: var(--cw-surface); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3); }
@@ -264,7 +275,7 @@ export async function start(ctx) {
     a.cw-btn { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
     .cw-btn .cw-i { vertical-align: -.2em; }
     /* TOUCH: a control is as tall as a fingertip. */
-    @media (pointer: coarse) { .cw-btn:not(.chip) { min-height: 40px; } }
+    @media (pointer: coarse) { .cw-btn:not(.chip) { min-height: 44px; } .cw-back { min-height: 44px; } }
     /* A FLAT button: no border or fill until hovered (a header's, a toolbar's, a row's quiet action) — pressed shows. */
     .cw-flat { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; padding: 2px var(--cw-space-1); border-radius: var(--cw-radius-sm); }
     .cw-flat:hover:not(:disabled) { background: var(--cw-hover); }
@@ -343,6 +354,22 @@ export async function start(ctx) {
     .cw-state p { margin: 0; max-width: 46ch; }
     .cw-slow { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-state.failed p { color: var(--cw-danger); }
+    .cw-state:has(> .round) { padding-block: 48px; }
+    .cw-state > .round { width: 88px; height: 88px; border-radius: 50%; overflow: hidden; }
+    /* (Nothing here yet: the button that starts it is in the middle, not by the title too.) */
+    .cw-head:has(~ .cw-state > .cw-btn.primary) > .cw-btn.primary, .cw-head:has(~ * .cw-state > .cw-btn.primary) > .cw-btn.primary { display: none; }
+    /* A PAGE THAT MAKES something (theme.make): one column, each field under its name, what is done last at the start. */
+    .cw-make { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-4); width: 100%; max-width: 760px; margin: 0; }
+    .cw-make > .cw-back { margin-bottom: calc(-1 * var(--cw-space-2)); }
+    @media (pointer: coarse) { .cw-make > .cw-back { margin-block: calc(-1 * var(--cw-space-2)) calc(-1 * var(--cw-space-3)); } .cw-field > :is(input:not([type=checkbox], [type=radio]), select) { min-height: 44px; } }
+    .cw-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; margin: 0; }
+    .cw-field > b { font-size: var(--cw-text-sm); font-weight: 600; }
+    .cw-field > small { color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-field > :is(input:not([type=checkbox], [type=radio]), select, textarea) { width: 100%; box-sizing: border-box; padding: 9px 12px; }
+    .cw-make > .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-2); }
+    .cw-make > .foot > .cw-btn { padding: 9px 18px; }
+    .cw-make > .said { margin: 0; color: var(--cw-danger); }
+    .cw-make > .said:empty { display: none; }
     /* A name's code (#abc123: names are not unique): there, and quieter than the name. */
     .cw-code { color: var(--cw-muted); font-weight: 400; font-size: .85em; }
     /* VOUCHED FOR, beside a name (directory.nameEl): quiet; from several groups, in the accent. */
@@ -363,6 +390,12 @@ export async function start(ctx) {
     .cw-head > div { flex: 1 1 12rem; min-width: 0; }
     .cw-head h1 { margin: 0; }
     .cw-head p { margin: 2px 0 0; color: var(--cw-muted); }
+    /* (A phone: the main button beside the title, the others on the line under it.) */
+    @media (max-width: 640px) {
+      .cw-head > div { flex: 1 1 8rem; }
+      .cw-head > .cw-btn:not(.primary), .cw-head > :is(select, form) { order: 3; }
+      .cw-head:has(> .cw-btn.primary):has(> .cw-btn:not(.primary), > select)::after { content: ""; order: 2; flex: 1 0 100%; height: 0; margin-top: calc(-1 * var(--cw-space-2)); }
+    }
     .cw-back { display: inline-flex; align-items: center; gap: 4px; justify-self: start; padding: 6px 10px 6px 4px; margin-left: -4px; border-radius: var(--cw-radius-sm); color: var(--cw-muted); text-decoration: none; font-size: var(--cw-text-sm); font-weight: 600; }
     .cw-back:hover { background: var(--cw-hover); color: var(--cw-fg); }
     /* NO PICTURE of it (a track, a file, a book without a cover): its app's icon, on a soft ground. */
@@ -449,6 +482,32 @@ export async function start(ctx) {
   const back = (href, name) => h("a", { className: "cw-back", href }, icon("back"), name);
   // A PAGE's HEAD: its title, a line under it (`sub`), and its actions (`acts`: elements).
   const head = (title, { sub = null, acts = [] } = {}) => h("header", { className: "cw-head" }, h("div", {}, h("h1", { textContent: title }), sub ? h("p", { textContent: sub }) : null), ...acts);
+  // A FIELD: its name over it, always there to read (a hint inside it is gone once something is written), a note under it.
+  // `input`: the control, or a part holding several (then the part has the name, not a label's one control).
+  const field = (name, input, note = null) => {
+    const one = input.matches("input, select, textarea");
+    const f = h(one ? "label" : "div", { className: "cw-field" }, h("b", { textContent: name }), input, note ? h("small", { textContent: note }) : null);
+    if (!one) (f.ariaLabel = name), f.setAttribute("role", "group");
+    return f;
+  };
+  // A PAGE THAT MAKES something, or changes it — the one layout, whatever is made: the way `back` ([href, name]), its
+  // head, its `parts` in this order (its title, its content, what else it has, who sees it), then the button that does it
+  // (`go`) and Cancel (`cancel`: where to, or what to do), and what went wrong (`said`). `submit`: Enter or the button.
+  const make = ({ back: to = null, title = null, sub = null, parts = [], go, cancel = null, said = null, submit = null }) => {
+    const f = h("form", { className: "cw-make" }, to ? back(...to) : null, title ? head(title, { sub }) : null, ...parts,
+      h("div", { className: "foot" }, go, !cancel ? null : typeof cancel === "string" ? h("a", { className: "cw-btn", href: cancel, textContent: "Cancel" }) : h("button", { type: "button", className: "cw-btn", textContent: "Cancel", onclick: () => cancel() })), said);
+    if (submit) f.onsubmit = e => (e.preventDefault(), submit(e));
+    return f;
+  };
+  // ITS BUTTON's WORD, from who sees it (`who`: the audience's picker): "Publish" where others will, "Save" where only
+  // you do. Gives the words `action` says while it runs, as they are then.
+  const publishes = (btn, who) => {
+    const others = () => (who ? who.value() !== "private" : true);
+    const say = () => (btn.textContent = others() ? "Publish" : "Save");
+    who?.el.addEventListener("change", say);
+    say();
+    return () => (others() ? { busy: "Publishing…", done: "Published ✓" } : { busy: "Saving…", done: "Saved ✓" });
+  };
   // LOADING: what stands in place of something still on its way — a label and three shimmering lines. The one
   // placeholder: the loader's for a component, a component's for its own parts (a list, a room). `label` may change.
   function loading(label, lines = 3) {
@@ -478,10 +537,12 @@ export async function start(ctx) {
     row.after(line);
     return line;
   };
-  function action(btn, run, { busy = "Working…", done = "Done ✓" } = {}) {
+  // (`words`: these, or what gives them when it is pressed — `publishes`.)
+  function action(btn, run, words = {}) {
     let inFlight = null;
     return (...args) => {
       if (inFlight) return inFlight;
+      const { busy = "Working…", done = "Done ✓" } = typeof words === "function" ? words() : words;
       const label = btn.textContent;
       btn.disabled = true;
       btn.setAttribute("aria-busy", "true");
@@ -544,8 +605,9 @@ export async function start(ctx) {
       asking = finish;
       box.onsubmit = e => (e.preventDefault(), finish(input ? input.value : true));
       no.onclick = () => finish(null);
-      box.onkeydown = e => void (e.key === "Escape" && finish(null)); // (never `false` back: that stops the key, so nothing could be typed)
-      document.body.append(box);
+      box.onkeydown = e => void (e.key === "Escape" && (e.preventDefault(), e.stopPropagation(), finish(null))); // (never `false` back: that stops the key, so nothing could be typed)
+      // (Over the window it was asked in: the page under an open dialog answers nothing.)
+      (anchor?.closest?.("dialog[open]") ?? document.body).append(box);
       box.style.left = `${Math.max(8, Math.min(at.left, innerWidth - box.offsetWidth - 8))}px`;
       addEventListener("pointerdown", outside, true);
       (input ?? yes).focus();
@@ -594,9 +656,10 @@ export async function start(ctx) {
     const [, name, code] = /^(.+)(#[^#\s]+)$/s.exec(String(shown ?? "")) ?? [null, String(shown ?? ""), ""];
     return [name, ...(code ? [h("span", { className: "cw-code", textContent: code })] : [])];
   };
-  // NOTHING THERE, or it FAILED: the one look (`cw-state`) — words, and what can be done about it.
-  const state = (text, { failed = false, act = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, h("p", { textContent: text }), act);
+  // NOTHING THERE, or it FAILED: the one look (`cw-state`) — words, and what can be done about it. A whole PAGE with
+  // nothing on it yet: with its picture too (`icon`: a route, or one of LINES).
+  const state = (text, { failed = false, act = null, icon: pic = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, pic ? h("span", { className: "round" }, blank(pic)) : null, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, when, at, time, named, state, size, cell, loading, action, ask };
+  return { h, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, field, make, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask };
 }

@@ -47,7 +47,7 @@ export async function mount(ctx, el) {
             look.tiles(bs, { href, by: others }),
             at.saved ? null : bar.older("Older bundles", bs.length),
           ),
-        looks: { empty: () => h("div", {}, theme.state(at.saved ? "Nothing saved: “Save” on a bundle keeps it here." : feed ? `Nothing ${bar.span()}: your spaces, the people you follow and your friends make bundles here.` : others ? `No public bundles ${bar.span()}.` : `No bundles ${bar.span()}.`), at.saved ? null : bar.older("Older bundles", 0)), loading: () => theme.loading("Reading the bundles…") },
+        looks: { empty: () => h("div", {}, theme.state(at.saved ? "Nothing saved: “Save” on a bundle keeps it here." : feed ? `Nothing ${bar.span()}: your spaces, the people you follow and your friends make bundles here.` : others ? `No public bundles ${bar.span()}.` : `No bundles ${bar.span()}.`, { icon: "bundle" }), at.saved ? null : bar.older("Older bundles", 0)), loading: () => theme.loading("Reading the bundles…") },
       }),
     );
   }

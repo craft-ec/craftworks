@@ -65,7 +65,7 @@ export async function start(ctx) {
     openBox = null;
   };
   addEventListener("keydown", e => e.key === "Escape" && close());
-  addEventListener("mousedown", e => openBox && !openBox.contains(e.target) && close(), true);
+  addEventListener("mousedown", e => openBox && !openBox.contains(e.target) && !e.target.closest?.(".cw-ask") && close(), true);
   addEventListener("hashchange", close);
 
   // WHERE A PERSON STANDS (docs/REPUTATION.md §8), an element filled in as it is read: their level in words, who vouches
@@ -140,16 +140,11 @@ export async function start(ctx) {
     const shared = sp && (sp.parent ?? sp).kind === "server" ? sp.parent ?? sp : null;
     const [people, r, handle] = await Promise.all([edge.people(), shared ? roles.of.strict(shared) : null, directory.handle.strict(did)]);
     const mod = shared ? await moderation.of(shared) : null;
-    // A button that does something, then redraws; `confirm`: a lasting act asks again on the button itself.
+    // A button that does something, then redraws; `confirm`: a lasting act asks first (`theme.ask`: the one panel).
     const act = (label, run, cls = "", confirm = null) => {
-      let armed = false;
       const b = el("button", { type: "button", className: cls, textContent: label });
       b.onclick = async () => {
-        if (confirm && !armed) {
-          armed = true;
-          b.textContent = `Confirm: ${confirm}`;
-          return;
-        }
+        if (confirm && !(await theme.ask(b, { ok: label, ...confirm }))) return;
         b.disabled = true;
         said.textContent = "";
         try {
@@ -190,14 +185,14 @@ export async function start(ctx) {
               act("Message", () => message(did), "main"),
               toggle("follow", "Follow", "Following ✓"),
               people.is("friend", did)
-                ? act("Friends ✓", () => conversation.unfriend(did), "on", "unfriend")
+                ? act("Friends ✓", () => conversation.unfriend(did), "on", { text: "Stop being friends? They stop being yours, and you theirs.", ok: "Stop" })
                 : people.is("asked", did)
                   ? el("button", { type: "button", textContent: "Friend request sent", disabled: true })
                   : act("Add friend", () => conversation.befriend(did)),
               // VOUCH (docs/REPUTATION.md §8): public, at most 10, taken back here too.
               vouch.has(did)
                 ? act("Vouched ✓ · withdraw", () => vouch.set(did, false), "on")
-                : act("Vouch", () => vouch.set(did, true), "", `vouch for someone you know? Everyone can see it. ${vouch.BUDGET} people at most`),
+                : act("Vouch", () => vouch.set(did, true), "", { text: `Do you know this person? Everyone can see that you vouch for them. You can vouch for ${vouch.BUDGET} people at most.` }),
               posts,
               moreButton,
             ),
@@ -209,7 +204,7 @@ export async function start(ctx) {
               // HIDE (private, everywhere) and FLAG (public: your list, Discover) — as on an item and a space.
               toggle("hide", "Hide everything they post", "Hidden · show again"),
               await flagToggle("person", did, "Flag author"),
-              people.is("block", did) ? act("Blocked · unblock", () => people.set("block", did, false), "on") : act("Block", () => people.set("block", did, true), "danger", "block them"),
+              people.is("block", did) ? act("Blocked · unblock", () => people.set("block", did, false), "on") : act("Block", () => people.set("block", did, true), "danger", { text: "Block them? You no longer see what they write, and their messages and requests do not reach you." }),
             ),
           ];
       const server = [];
@@ -223,8 +218,8 @@ export async function start(ctx) {
           rows.push(sel);
         } else if (theirs) rows.push(el("span", { textContent: `role: ${theirs}` }));
         if (r.mayTakeOut(me.id, did)) {
-          if (theirs) rows.push(act("Remove", () => mod.remove(did), "danger", "remove"));
-          rows.push(r.banned(did) ? act("Banned · unban", () => mod.unban(did), "on") : act("Ban", () => mod.ban(did), "danger", "ban"));
+          if (theirs) rows.push(act("Remove", () => mod.remove(did), "danger", { text: "Remove them from this space? They read nothing new here." }));
+          rows.push(r.banned(did) ? act("Banned · unban", () => mod.unban(did), "on") : act("Ban", () => mod.ban(did), "danger", { text: "Ban them from this space? They are removed, and cannot come back until you unban them." }));
         }
         if (rows.length) server.push(el("div", { className: "head", textContent: `In ${(sp.parent ?? sp).name}` }), el("div", { className: "grid" }, ...rows));
       }

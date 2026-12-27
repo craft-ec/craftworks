@@ -307,10 +307,10 @@ export async function start(ctx) {
   }`;
   document.head.append(css);
 
-  function create({ text = "", marks = [], readOnly = false, onSplice = () => {}, onMark = () => {}, without = [], embed = null, placeholder = "" } = {}) {
+  function create({ text = "", marks = [], readOnly = false, onSplice = () => {}, onMark = () => {}, without = [], embed = null, placeholder = "", label = "Text" } = {}) {
     let doc = { text, marks: marks.map(m => ({ ...m })) };
     let typing = 0;
-    const page = h("div", { className: "page", contentEditable: readOnly ? "false" : "true", spellcheck: true, role: "textbox", ariaMultiLine: "true" });
+    const page = h("div", { className: "page", contentEditable: readOnly ? "false" : "true", spellcheck: true, role: "textbox", ariaMultiLine: "true", ariaLabel: label });
     const desk = h("div", { className: "desk" }, page);
     const styleSel = h("select", { ariaLabel: "Paragraph style", title: "Paragraph style" }, ...BLOCKS.map(([v, t]) => h("option", { value: v, textContent: t })));
     const btn = (label, title, run, style = "") => {

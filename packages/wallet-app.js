@@ -14,7 +14,7 @@ export async function mount(ctx, el) {
     .wl.page { padding: var(--cw-space-3) var(--cw-gutter) var(--cw-space-5); max-width: 760px; }
     .wl.page > .note:empty { display: none; }
     .wl h2, .wl h3, .wl p { margin: 0; }
-    .wl h2, .wl h3 { font-size: 1.05rem; }
+    .wl h2, .wl h3 { font-size: var(--cw-text-lg); }
     .wl section { display: grid; gap: var(--cw-space-3); min-width: 0; }
     .wl .note { color: var(--cw-muted); font-size: var(--cw-text-sm); overflow-wrap: anywhere; }
     .wl .said { color: var(--cw-danger); font-size: var(--cw-text-sm); }
@@ -31,7 +31,7 @@ export async function mount(ctx, el) {
     .wl label input { width: 100%; box-sizing: border-box; padding: 10px 12px; font-weight: 400; }
     .wl .amount { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--cw-fg); font-size: 1rem; }
     .wl .amount.in { color: var(--cw-ok); }
-    .wl .chip { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: var(--cw-text-xs); background: var(--cw-hover); color: var(--cw-muted); white-space: nowrap; }
+    .wl .chip { display: inline-block; padding: 1px 9px; border-radius: var(--cw-radius-pill); font-size: var(--cw-text-xs); background: var(--cw-hover); color: var(--cw-muted); white-space: nowrap; }
     .wl .chip.accepted { color: var(--cw-ok); }
     .wl .line { display: grid; justify-items: end; gap: 2px; }
   }</style><div class="wl page"></div>`;
@@ -114,11 +114,7 @@ export async function mount(ctx, el) {
   }
 
   // WHEN, from wall-clock ms: "just now", "5 min ago", "3 h ago", or the date.
-  const when = at => {
-    if (!at) return "—";
-    const s = (Date.now() - at) / 1000;
-    return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : new Date(at).toLocaleDateString();
-  };
+  const when = at => (at ? theme.when(at) : "—");
   // A payment's STATUS as a chip (its reason, when waiting, in its title).
   const chip = st => {
     if (!st || st.stage === "missing") return h("span", { className: "chip settling", textContent: "not seen yet", title: st?.why ?? "" });

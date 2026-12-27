@@ -20,7 +20,7 @@
 // (Light or dark as this person chose, on a frame's root too: the theme there reads it — `theme`.)
 const look = () => (document.documentElement.dataset.look ? ` data-look="${document.documentElement.dataset.look}"` : "");
 export async function start(ctx) {
-  const [storage, items, kinds] = await Promise.all(["storage", "items", "kinds"].map(n => ctx.require(n)));
+  const [storage, items, kinds, { blank, dayOf, when }] = await Promise.all(["storage", "items", "kinds", "theme"].map(n => ctx.require(n)));
   const APPDATA = "appdata";
   const KEY = /^[a-z0-9][a-z0-9-]{0,31}$/;
   const LIBS = new Set(["highlight"]);
@@ -44,10 +44,15 @@ export async function start(ctx) {
     });
     const call = (op, ...args) => new Promise((resolve, reject) => { const id = ++n; waiting.set(id, { resolve, reject }); parent.postMessage({ id, op, args }, "*"); });
     const h = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null && k !== false)); return e; };
+    const dayOf = ${dayOf};
     const ui = {
       h,
+      // (A time, in the page's own words: \`theme.when\`.)
+      when: ${when},
       // (As the page's own way back.)
       back: (href, name) => h("a", { className: "cw-back", href }, "‹ ", name),
+      // (NOTHING THERE, as the page's own: \`theme.state\`; \`act\` given: with the app's picture.)
+      state: (text, { act = null } = {}) => h("div", { className: "cw-state", role: "status" }, act ? document.getElementById("cw-own").content.firstElementChild.cloneNode(true) : null, h("p", { textContent: text }), act),
       loading: text => h("p", { className: "cw-app-loading", textContent: text }),
       card: (it, { href } = {}) => h("a", { className: "cw-app-card cw-box", href: href ?? "#" },
         h("b", { textContent: it.title || String(it.body ?? "").split("\\n")[0].slice(0, 80) || "untitled" }),
@@ -117,12 +122,13 @@ export async function start(ctx) {
     frame.style.cssText = "border:0;width:100%;min-height:120px;display:block;background:transparent";
     const csp = "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'";
     const theme = document.querySelector("style[data-theme]")?.textContent ?? "";
+    const picture = blank(app).outerHTML; // (its picture, drawn here: an app's frame of this kind has no icons)
     frame.srcdoc = `<!doctype html><html data-app="${app}"${look()}><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
       <style>${theme.replace(/</g, "\\3c ")}</style>
       <style>body{margin:0;font-family:var(--cw-font);color:var(--cw-fg);background:transparent}.cw-app-card{display:grid;gap:4px;padding:var(--cw-space-3);text-decoration:none;color:inherit}
       .cw-excerpt{margin:0;white-space:pre-wrap;font:12px/1.4 var(--cw-font-mono);color:var(--cw-muted);max-height:6em;overflow:hidden}.cw-app-loading{color:var(--cw-muted)}</style></head>
       <style>html,body{height:auto!important;min-height:0!important}#cw-app{display:flow-root}</style>
-      <body><div id="cw-app"></div><script data-src="data:text/javascript;base64,${b64(bytes)}">${RUNTIME}</script></body></html>`;
+      <body><template id="cw-own"><span class="round">${picture}</span></template><div id="cw-app"></div><script data-src="data:text/javascript;base64,${b64(bytes)}">${RUNTIME}</script></body></html>`;
     // The SYSTEM's item page, under the frame (for `…/p/<ref>`).
     const system = document.createElement("div");
     el.replaceChildren(frame, system);
@@ -134,7 +140,7 @@ export async function start(ctx) {
 
     const where = async () => {
       const at = await (await ctx.require("where")).of({ kinds: own, app });
-      return { at, plain: { who: at.who, sub: at.sub, space: at.space ? { id: at.space.id, name: at.space.name ?? null } : null, saved: at.saved, others: at.others, base: at.base } };
+      return { at, plain: { who: at.who, sub: at.sub, space: at.space ? { id: at.space.id, name: at.space.name ?? null } : null, saved: at.saved, others: at.others, title: at.title, shared: at.shared, base: at.base } };
     };
     // A WRITE (make, edit, remove, copy) only on the person's own gesture: this page's user activation — a click or a key
     // inside the frame activates its ancestors too, so the app cannot fake it.

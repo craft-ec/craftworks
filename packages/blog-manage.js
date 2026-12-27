@@ -36,7 +36,7 @@ export async function start(ctx) {
       .blm .nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--cw-space-4); margin: 0; }
       .blm .nums div { display: grid; }
       .blm .nums dt { order: 2; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .blm .nums dd { margin: 0; font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .blm .nums dd { margin: 0; font-size: var(--cw-text-2xl); font-weight: 700; font-variant-numeric: tabular-nums; }
       .blm .scroll { overflow-x: auto; }
       .blm table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
       .blm th, .blm td { text-align: right; padding: var(--cw-space-2); border-bottom: 1px solid var(--cw-line); white-space: nowrap; }

@@ -22,7 +22,7 @@ export async function start(ctx) {
     .cw-req .rows { display: grid; }
     .cw-req .row { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; align-items: center; gap: var(--cw-space-2) var(--cw-space-4); padding: var(--cw-space-4) 0; border-bottom: 1px solid var(--cw-line); }
     .cw-req .n { display: grid; justify-items: center; align-self: start; padding: 10px 4px; border-radius: var(--cw-radius); background: var(--cw-accent-soft); color: var(--cw-accent); text-align: center; }
-    .cw-req .n b { font-size: 1.5rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+    .cw-req .n b { font-size: var(--cw-text-2xl); line-height: 1.1; font-variant-numeric: tabular-nums; }
     .cw-req .n span { font-size: var(--cw-text-xs); font-weight: 600; }
     .cw-req .what { display: grid; gap: 4px; min-width: 0; }
     .cw-req .what > b { font-size: 1.08rem; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }

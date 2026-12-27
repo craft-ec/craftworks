@@ -30,7 +30,7 @@ export async function start(ctx) {
         out.push({ id: sp.id, label: space.shown(sp), short: space.shown(sp), href: `#/s/${sp.id}${app.route}`, on: ctx.space === sp.id, count: activity && ["chat", "board"].includes(key) ? activity.of(sp.id, key) : 0 });
       }
     }
-    if (views.includes("public")) out.push({ id: "discover", label: "Home", short: "🌐", href: `#/discover${app.route}`, on: ctx.space === "discover" });
+    if (views.includes("public")) out.push({ id: "discover", label: "Everyone", short: "🌐", href: `#/discover${app.route}`, on: ctx.space === "discover" });
     return out;
   }
 
@@ -42,13 +42,13 @@ export async function start(ctx) {
   // follow"). Three sections, a VIEW (`ctx.view`: drawn when read, again when the app's entries, its places or the
   // spaces change):
   // THE SAME IN EVERY APP (onlyabrak 12-24: "rework on the sidebar navigation so that it is consistent across"):
-  //   HOME; YOU — what is yours in this app; SPACES — each of yours that has the app, the open one with its own lines
+  //   EVERYONE (the public items; "Home" is the desktop alone); YOU — what is yours in this app; SPACES — each of yours that has the app, the open one with its own lines
   //   beneath it (channels, Delegation …, its Settings last), then Find spaces and Join or make one; at the foot, your Settings (a guest: Log in).
   // An app gives only its lines (`ctx.actions`, through `where`): { label, href | run, on, icon, count, role, menu }.
   //   role: "home" | "find" (public spaces to join) | "you" (default) | "here" (the open space's) | "add" (makes a line of the panel:
   //     a conversation, a channel) | "foot" | "create" (making an item is the page's own button: not drawn here)
   //   menu: lines beneath it, shown while it or one of them is open     who: a person's id, for their face and name
-  const ICONS = { home: "home", find: "search", Following: "follow", Friends: "people", Saved: "bookmark", Shared: "shared", Archive: "archive", Sent: "send", Inbox: "inbox", Manage: "list", Settings: "settings", Delegation: "reply", Graph: "shared" };
+  const ICONS = { home: "globe", find: "search", Following: "follow", Friends: "people", Saved: "bookmark", Shared: "shared", Archive: "archive", Sent: "send", Inbox: "inbox", Manage: "list", Settings: "settings", Delegation: "reply", Graph: "shared" };
   function side(host) {
     host.classList.add("cw-side");
     const entry = a => ({ label: a.label, href: a.href ?? null, on: !!a.on, role: a.role ?? (a.end ? "create" : "you"), icon: a.icon ?? null, who: a.who ?? null, face: a.face ?? null, count: a.count ?? 0, menu: a.menu ? a.menu.map(entry) : null });
@@ -61,7 +61,7 @@ export async function start(ctx) {
         const own = acts.map(entry);
         // (Chat's public side is its Find spaces: its Home is your messages.)
         const finds = appOf(ctx.route)?.entry === "personal";
-        const app = own.some(a => a.role !== "here" && a.role !== "foot") ? own : [...ps.filter(p => p.id === "" || p.id === "discover").map(p => entry(p.id !== "discover" ? { label: p.label, href: p.href, on: p.on } : finds ? { label: "Find spaces", href: p.href, on: p.on, role: "find" } : { label: "Home", href: p.href, on: p.on, role: "home" })), ...own];
+        const app = own.some(a => a.role !== "here" && a.role !== "foot") ? own : [...ps.filter(p => p.id === "" || p.id === "discover").map(p => entry(p.id !== "discover" ? { label: p.label, href: p.href, on: p.on } : finds ? { label: "Find spaces", href: p.href, on: p.on, role: "find" } : { label: "Everyone", href: p.href, on: p.on, role: "home" })), ...own];
         const of = (...roles) => app.filter(a => roles.includes(a.role));
         const me = await space.account();
         const inIt = ps.filter(p => p.id && p.id !== "discover").map(p => ({ label: p.label, id: p.id, href: p.href, on: p.on, count: p.count ?? 0 }));

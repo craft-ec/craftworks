@@ -70,7 +70,7 @@ export async function mount(ctx, el) {
     <div class="keep">
       <div class="top"><h1></h1><div class="labelbar"></div><span class="view"></span></div>
       <form class="composer">
-        <input class="title" name="title" placeholder="Title" hidden>
+        <input class="title" name="title" placeholder="Title" aria-label="Title" hidden>
         <div class="body"></div>
         <div class="row" hidden><button type="button" class="palette" title="Background" aria-label="Background" data-i="palette"></button>
           <span class="audience-slot"></span>
@@ -79,7 +79,7 @@ export async function mount(ctx, el) {
       <p class="said"></p>
       <div class="notes"></div>
       <dialog class="editor">
-        <input class="title" name="title" placeholder="Title">
+        <input class="title" name="title" placeholder="Title" aria-label="Title">
         <div class="body"></div>
         <div class="label-slot"></div>
         <p class="who"></p>
@@ -90,7 +90,7 @@ export async function mount(ctx, el) {
       </dialog>
       <dialog class="labels-editor">
         <h3>Edit labels</h3>
-        <form class="line new-label"><input name="name" placeholder="Create new label" maxlength="50"><button title="Create" aria-label="Create" data-i="check"></button></form>
+        <form class="line new-label"><input name="name" placeholder="Create new label" aria-label="New label" maxlength="50"><button title="Create" aria-label="Create" data-i="check"></button></form>
         <div class="label-lines"></div>
         <button type="button" class="done-l">Done</button>
       </dialog>
@@ -409,7 +409,7 @@ export async function mount(ctx, el) {
     cs.append(...rest.map(n => card(n)));
     others_.append(cs);
     box.append(others_);
-    if (!all.length) box.append(state(archive ? "Notes you archive are kept here." : label ? "No notes with this label yet." : at.others ? "No notes here yet." : "Notes you add appear here."));
+    if (!all.length) box.append(state(archive ? "Notes you archive are kept here." : label ? "No notes with this label yet." : at.others ? "No notes here yet." : "Notes you add appear here.", { icon: archive ? "archive" : label ? "tag" : "note" }));
     return box;
   };
 

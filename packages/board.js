@@ -60,12 +60,13 @@ export async function mount(ctx, el) {
       .bd .wall > * { align-self: start; }
       .bd > .read { width: 100%; max-width: 760px; margin-inline: auto; box-sizing: border-box; }
       /* A SPACE's board: its colour, its face, who is in it. */
-      .bd .top { border-radius: 18px; background: var(--cw-chrome); overflow: clip; display: grid; grid-template-columns: minmax(0, 1fr); }
+      .bd .top { border-radius: var(--cw-radius); background: var(--cw-chrome); overflow: clip; display: grid; grid-template-columns: minmax(0, 1fr); }
+      .bd .top:has(~ * .cw-state > .cw-btn.primary) .cw-btn.primary { display: none; }
       .bd .top .band { height: 92px; background: linear-gradient(120deg, var(--of), color-mix(in srgb, var(--of) 55%, #000)); }
       .bd .top .who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-3) var(--cw-space-4); padding: 0 var(--cw-space-5) var(--cw-space-4); }
       .bd .top .pic { margin-top: -30px; border: 4px solid var(--cw-chrome); border-radius: 20px; background: var(--cw-chrome); align-self: start; line-height: 0; }
       .bd .top .words { flex: 1 1 200px; min-width: 0; padding-top: var(--cw-space-3); }
-      .bd .top h1 { margin: 0; font-size: 1.7rem; line-height: 1.2; letter-spacing: -.02em; overflow-wrap: anywhere; }
+      .bd .top h1 { margin: 0; font-size: var(--cw-text-2xl); line-height: 1.2; letter-spacing: -.02em; overflow-wrap: anywhere; }
       .bd .top p { margin: 4px 0 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
       .bd .rules { margin: 0; padding: var(--cw-space-3) var(--cw-space-5); border-top: 1px solid var(--cw-line); }
       .bd .rules summary { cursor: pointer; font-weight: 600; }
@@ -162,7 +163,7 @@ export async function mount(ctx, el) {
     // ITS HEAD: whose posts these are, and Create post where this person may.
     const mayPost = !sp || (await (await roles.of(sp)).allowsIn("post", me, "text"));
     const create = !w.pub && mayPost && (!w.by || w.by === me) && !w.via && me ? [h("a", { className: "cw-btn primary", href: at.space ? `${base()}/submit` : "#/board/submit" }, theme.icon("plus"), "Create post")] : [];
-    const head = sp || outside ? spaceTop({ sp, d: outside }, create) : theme.head(w.pub ? "A public board" : w.discover ? "Public posts" : w.board ? "A space" : w.by === me ? "Your posts" : (at.title ?? "Posts"), { acts: create });
+    const head = sp || outside ? spaceTop({ sp, d: outside }, create) : theme.head(w.pub ? "A public board" : w.discover ? "Everyone" : w.board ? "A space" : w.by === me ? "Your posts" : (at.title ?? "Posts"), { acts: create, sub: w.discover && !w.pub ? "Public posts, from people and spaces" : null });
     if (w.by && w.by !== me) {
       head.querySelector("h1").replaceChildren(who(w.by));
       head.prepend(directory.faceEl(w.by, 44));
@@ -186,7 +187,7 @@ export async function mount(ctx, el) {
         return w.saved ? at.read() : w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await posts.list(w.discover ? { discover: true } : outside ? { outside } : w.board ? { board: w.board } : w.feed ? { feed: true } : { by: w.by }, bar.sort(), "post", bar.options()));
       },
       draw: list => h("div", {}, wallOf(cardsOf(list, p => postCard(p))), w.saved ? null : bar.older("Older posts", list.length)),
-      looks: { empty: () => h("div", { style: "display:contents" }, theme.state(empty()), w.saved ? null : bar.older("Older posts", 0)), loading: () => theme.loading("Reading the posts…") },
+      looks: { empty: () => h("div", { style: "display:contents" }, theme.state(empty(), { icon: "board", act: bar.sort() === "new" && create.length ? h("a", { className: "cw-btn primary", href: create[0].getAttribute("href") }, theme.icon("plus"), "Create post") : null }), w.saved ? null : bar.older("Older posts", 0)), loading: () => theme.loading("Reading the posts…") },
     });
     return [head, w.saved ? null : sortBar(), host].filter(Boolean);
   }
@@ -210,9 +211,9 @@ export async function mount(ctx, el) {
   // CREATE: the one composer (`publisher.form`, the text domain's) — in this space, or from outside a public board.
   async function submitPage(board) {
     const sp = board ? (await posts.boardOf(board)) ?? (await descOf(board)) : null;
-    const f = await (await ctx.require("publisher")).form({ domain: "text", space: sp, app: "board", onPublished: ({ item }) => (location.hash = `${base()}/p/${item}`) });
+    const f = await (await ctx.require("publisher")).form({ domain: "text", space: sp, app: "board", onPublished: ({ item }) => (location.hash = `${base()}/p/${item}`), onCancel: () => (location.hash = base()) });
     const own = board ? await posts.boardOf(board) : null;
-    return [h("div", { className: "read" }, theme.back(base(), sp ? space.shown(sp) : "Your posts"), theme.head("Create a post"), own ? rulesOf(await (await roles.of(own)).config("board", "rules", ""), true) : null, f)];
+    return [h("div", { className: "cw-make" }, theme.back(base(), sp ? space.shown(sp) : "Your posts"), theme.head("Create a post", { sub: sp ? `In ${space.shown(sp)}${own ? "" : ", for everyone: you are not a member"}` : null }), own ? rulesOf(await (await roles.of(own)).config("board", "rules", ""), true) : null, f)];
   }
 
   // What is drawn (its route): the loader's route event right after mounting names the same page — drawing it again

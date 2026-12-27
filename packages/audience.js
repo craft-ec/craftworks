@@ -33,8 +33,8 @@ export async function start(ctx) {
   const css = document.createElement("style");
   css.textContent = `@layer components {
       .cw-aud, .cw-aud .in { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-3); }
-      .cw-aud label { display: grid; gap: var(--cw-space-1); font-size: var(--cw-text-sm); }
-      .cw-aud select { width: 100%; box-sizing: border-box; }
+      .cw-aud label { display: grid; gap: 6px; font-size: var(--cw-text-sm); font-weight: 600; }
+      .cw-aud select { width: 100%; box-sizing: border-box; padding: 9px 12px; font-weight: 400; font-size: .9375rem; }
       .cw-aud summary { cursor: pointer; font-size: var(--cw-text-sm); color: var(--cw-muted); }
       .cw-aud summary:hover { color: var(--cw-fg); }
       .cw-aud .in { padding-top: var(--cw-space-3); }

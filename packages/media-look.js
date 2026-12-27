@@ -18,7 +18,7 @@ export async function start(ctx) {
     .cw-media .level { font-size: var(--cw-text-xs); color: var(--cw-muted); }
     .cw-media .stage { position: relative; }
     .cw-media .stage .start { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: pointer; }
-    .cw-media .stage .start span { display: grid; place-items: center; width: 72px; height: 52px; border-radius: 14px; background: rgba(0, 0, 0, 0.65); color: #fff; font-size: 24px; }
+    .cw-media .stage .start span { display: grid; place-items: center; width: 72px; height: 52px; border-radius: var(--cw-radius); background: rgba(0, 0, 0, 0.65); color: #fff; font-size: 24px; }
     .cw-media .stage .start:focus-visible span { outline: 2px solid var(--cw-accent); }
     .cw-media.pic .frame { display: grid; place-items: center; background: #111; border-radius: var(--cw-radius); overflow: auto; max-height: 80vh; cursor: zoom-in; }
     .cw-media.pic .frame img { max-width: 100%; max-height: 80vh; object-fit: contain; }
@@ -86,7 +86,7 @@ export async function start(ctx) {
     const video = view.media;
     if (!audio && f?.preview) video.poster = f.preview;
     // The whole poster is the ▶ (a click anywhere on it starts the player).
-    const start = h("button", { type: "button", className: "start", title: "Play", "aria-label": "Play" }, h("span", { textContent: "▶" }));
+    const start = h("button", { type: "button", className: "start", title: "Play", "aria-label": "Play" }, h("span", {}, theme.icon("play")));
     const stage = audio ? null : chrome.frame(h("div", { className: "stage" }, video, start), { width: f?.width, height: f?.height });
     if (!audio) video.controls = false;
     const scrubStrip = async () => {

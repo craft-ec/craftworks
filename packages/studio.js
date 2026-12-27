@@ -26,7 +26,7 @@ export async function mount(ctx, el) {
       .st { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-4); padding: var(--cw-space-3) var(--cw-gutter) var(--cw-space-5); max-width: 1240px; margin-inline: auto; }
       .st .s { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; overflow-wrap: anywhere; }
       .st .said { color: var(--cw-danger); margin: 0; } .st .said:empty { display: none; }
-      .st h2 { margin: 0; font-size: 1.125rem; }
+      .st h2 { margin: 0; font-size: var(--cw-text-lg); }
       .st .row { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
       .st .types { display: flex; gap: var(--cw-space-2); overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--cw-gutter)); padding: 2px var(--cw-gutter); }
       .st .types :is(a, button) { flex: none; padding: 7px 14px; border: 0; font: inherit; cursor: pointer; border-radius: var(--cw-radius-pill); background: var(--cw-hover); color: var(--cw-fg); text-decoration: none; font-size: var(--cw-text-sm); font-weight: 600; }
@@ -83,9 +83,9 @@ export async function mount(ctx, el) {
       .st .nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: var(--cw-space-4); margin: 0; width: 100%; }
       .st .nums div { display: grid; }
       .st .nums dt { order: 2; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .st .nums dd { margin: 0; font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .st .nums dd { margin: 0; font-size: var(--cw-text-2xl); font-weight: 700; font-variant-numeric: tabular-nums; }
       .st aside .nums { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--cw-space-3); }
-      .st aside .nums dd { font-size: 1.125rem; }
+      .st aside .nums dd { font-size: var(--cw-text-lg); }
       .st label.file { position: relative; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
       .st label.file > input { position: absolute; width: 1px; height: 1px; opacity: 0; }
       .st label.file:focus-within { outline: 2px solid var(--cw-accent); outline-offset: 2px; }

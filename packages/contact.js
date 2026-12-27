@@ -12,13 +12,11 @@ export async function mount(ctx, el) {
   el.innerHTML = `
     <style>@layer apps {
       .ct { padding: var(--cw-space-3) var(--cw-gutter); display: grid; gap: var(--cw-space-5); max-width: 860px; }
-      .ct form { display: flex; gap: var(--cw-space-2); }
-      .ct form input { flex: 1; min-width: 0; padding: 10px var(--cw-space-3); border-radius: var(--cw-radius-sm); }
       .ct .said { color: var(--cw-danger); font-size: var(--cw-text-sm); margin: 0; }
       .ct .listed { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--cw-space-3); align-items: center; cursor: pointer; border-top: 1px solid var(--cw-line); padding-top: var(--cw-space-4); }
       .ct .listed input { width: 18px; height: 18px; margin: 0; accent-color: var(--cw-accent); }
       .ct .listed span { grid-column: 2; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .ct .spaces h2 { margin: 0 0 var(--cw-space-1); font-size: 1.05rem; }
+      .ct .spaces h2 { margin: 0 0 var(--cw-space-1); font-size: var(--cw-text-lg); }
       .ct details { border-bottom: 1px solid var(--cw-line); }
       .ct summary { display: flex; align-items: center; gap: var(--cw-space-3); padding: 10px var(--cw-space-2); cursor: pointer; font-weight: 600; list-style: none; border-radius: var(--cw-radius-sm); }
       .ct summary:hover { background: var(--cw-hover); }
@@ -28,26 +26,17 @@ export async function mount(ctx, el) {
       .ct details .inside { padding: 0 0 var(--cw-space-3) var(--cw-space-4); }
     }</style>
     <div class="ct">
-      <form><input name="who" autocomplete="off" placeholder="Find someone: name#abc123 or their id" aria-label="Find someone"><button class="cw-btn primary">Find</button></form>
+      <div class="cw-field find"><b>Find someone</b></div>
       <p class="said" hidden></p>
       <div class="list"></div>
       <div class="spaces"></div>
-      <label class="listed"><input type="checkbox"><b>Let people find me</b><span>Shows you on Contact's Home. Anyone can find your name, your id and your public posts.</span></label>
+      <label class="listed"><input type="checkbox"><b>Let people find me</b><span>Shows you under Everyone in Contact. Anyone can find your name, your id and your public posts.</span></label>
     </div>`;
-  el.querySelector(".ct").prepend(theme.head("Your people"));
+  el.querySelector(".ct").prepend(theme.head(at.title));
   const said = el.querySelector(".said");
-  const form = el.querySelector("form");
-  form.onsubmit = async e => {
-    e.preventDefault();
-    said.hidden = true;
-    try {
-      const did = await conversation.person(form.elements.who.value);
-      person.open(form.elements.who, did);
-    } catch (err) {
-      said.textContent = ctx.say(err);
-      said.hidden = false;
-    }
-  };
+  // (Chosen, their card opens; the field empty again for the next.)
+  const find = person.pick({ label: "Find someone", many: false, onChange: ([did]) => did && (find.clear(), person.open(el.querySelector(".find"), did)) });
+  el.querySelector(".find").append(find.el);
   // LET PEOPLE FIND ME: this person's own choice (their card says it).
   const box = el.querySelector(".listed input");
   ctx.background("contact: directory.isListed", directory.isListed().then(on => (box.checked = on)));
@@ -57,7 +46,11 @@ export async function mount(ctx, el) {
       said.textContent = ctx.say(e);
       said.hidden = false;
     });
-  await list.show(el.querySelector(".list"));
+  // (Following, Friends: that list alone.)
+  const only = at.following ? "follow" : at.friends ? "friend" : null;
+  if (only) for (const x of el.querySelectorAll(".spaces, .listed")) x.remove();
+  await list.show(el.querySelector(".list"), { only });
+  if (only) return;
   // EVERY SPACE's PEOPLE, here too (owner 10-13: contact is in every space — its members — so Contact shows them all,
   // as it chooses: each space its own section, opened when wanted; no switching between spaces).
   const [ml, space] = await Promise.all([ctx.require("members-list"), ctx.require("space")]);
@@ -118,7 +111,7 @@ async function people(ctx, el, { directory, person }) {
       .ppl .card .s { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     }</style>
     <div class="ppl"><div class="grid"></div></div>`;
-  el.querySelector(".ppl").prepend(theme.head("People", { sub: "People who chose to be shown here. Show yourself from your own people page." }));
+  el.querySelector(".ppl").prepend(theme.head("Everyone", { sub: "People who chose to be shown here. Show yourself from your own people page." }));
   const grid = el.querySelector(".grid");
   const h = (await ctx.require("theme")).h;
   // A VIEW: who chose to be shown, drawn again when that changes.

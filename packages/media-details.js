@@ -14,7 +14,7 @@ export async function start(ctx) {
   const [kinds, items, catalog, theme, space] = await Promise.all(["kinds", "items", "media-catalog", "theme", "space"].map(n => ctx.require(n)));
   const { h, blank } = theme;
   const style = h("style", { textContent: `@layer components {
-    .cw-mdet { width: min(620px, calc(100vw - 24px)); max-height: calc(100dvh - 40px); box-sizing: border-box; overflow: auto; border: 1px solid var(--cw-line); border-radius: 18px; background: var(--cw-surface); color: var(--cw-fg); padding: var(--cw-space-5); }
+    .cw-mdet { width: min(620px, calc(100vw - 24px)); max-height: calc(100dvh - 40px); box-sizing: border-box; overflow: auto; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); color: var(--cw-fg); padding: var(--cw-space-5); }
     .cw-mdet::backdrop { background: var(--cw-scrim); }
     .cw-mdet h2 { margin: 0; overflow-wrap: anywhere; }
     .cw-mdf { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-4); }

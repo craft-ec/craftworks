@@ -25,7 +25,7 @@ export async function start(ctx) {
       .os .top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 10px; padding: 8px var(--cw-space-3) 4px; background: var(--cw-surface); }
       .os .icon { text-decoration: none; line-height: 1; display: grid; }
       .os .line { display: flex; align-items: center; gap: var(--cw-space-2); min-width: 0; }
-      .os .name { font: inherit; font-size: 1.125rem; font-weight: 650; letter-spacing: -.01em; border: 1px solid transparent; border-radius: var(--cw-radius-sm); padding: 1px 8px; background: none; color: var(--cw-fg); min-width: 8ch; max-width: 100%; field-sizing: content; text-overflow: ellipsis; }
+      .os .name { font: inherit; font-size: var(--cw-text-lg); font-weight: 650; letter-spacing: -.01em; border: 1px solid transparent; border-radius: var(--cw-radius-sm); padding: 1px 8px; background: none; color: var(--cw-fg); min-width: 8ch; max-width: 100%; field-sizing: content; text-overflow: ellipsis; }
       .os .name:hover:not(:read-only), .os .name:focus { border-color: var(--cw-line); outline: none; }
       .os .state { color: var(--cw-muted); font-size: var(--cw-text-xs); white-space: nowrap; }
       .os .acts { display: flex; gap: 6px; align-items: center; }
@@ -42,6 +42,7 @@ export async function start(ctx) {
       .os .tools { z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px var(--cw-space-3); background: var(--cw-surface); border-block: 1px solid var(--cw-line); }
       .os .tools button, .os .tools select { border: 0; background: none; color: var(--cw-fg); padding: 5px 8px; border-radius: var(--cw-radius-sm); cursor: pointer; font: inherit; font-size: var(--cw-text-sm); min-width: 32px; min-height: 32px; }
       .os .tools button .cw-i { width: 18px; height: 18px; display: block; margin: auto; }
+      .os .tools button span .cw-i { display: inline-block; width: 16px; height: 16px; margin: 0; vertical-align: -.2em; }
       .os .tools button:hover, .os .tools select:hover { background: var(--cw-hover); }
       .os .tools button[aria-pressed="true"] { background: var(--cw-accent-soft); color: var(--cw-accent); }
       .os .tools .sep { width: 1px; height: 20px; background: var(--cw-line); margin: 0 6px; }

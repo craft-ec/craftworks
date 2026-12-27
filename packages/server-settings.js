@@ -17,7 +17,7 @@ export async function start(ctx) {
     .cw-set .role-form .perms { display: flex; flex-wrap: wrap; }
     .cw-set .role-form .row { display: flex; gap: var(--cw-space-2); }
     .cw-set main { min-width: 0; max-width: 760px; }
-    .cw-set main h3 { margin: 0 0 var(--cw-space-3); font-size: 1.1rem; }
+    .cw-set main h3 { margin: 0 0 var(--cw-space-3); font-size: var(--cw-text-lg); }
     .cw-set main p.note { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0 0 var(--cw-space-3); }
     .cw-set .said { color: var(--cw-danger); font-size: var(--cw-text-sm); min-height: 1.2em; margin: 0 0 var(--cw-space-2); }
     .cw-set table { width: 100%; border-collapse: collapse; font-size: var(--cw-text-sm); }
@@ -28,7 +28,7 @@ export async function start(ctx) {
     .cw-set select, .cw-set input { font: inherit; }
     .cw-set button.act.danger { color: var(--cw-danger); }
     .cw-set .row { display: flex; gap: var(--cw-space-2); align-items: center; flex-wrap: wrap; margin-bottom: var(--cw-space-3); }
-    .cw-set code.code { font-size: 1.1rem; letter-spacing: .06em; padding: 4px 8px; border-radius: var(--cw-radius-sm); background: var(--cw-hover); }
+    .cw-set code.code { font-size: var(--cw-text-lg); letter-spacing: .06em; padding: 4px 8px; border-radius: var(--cw-radius-sm); background: var(--cw-hover); }
     .cw-set dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px var(--cw-space-4); margin: 0 0 var(--cw-space-4); }
     .cw-set dt { color: var(--cw-muted); }
     .cw-set dd { margin: 0; }
@@ -97,17 +97,11 @@ export async function start(ctx) {
     host.append(d);
     const said = el("p", { className: "said" });
     const say = m => (said.textContent = m ? String(m) : "");
-    // An action button. `confirm`: a lasting act asks again on the button itself ("Confirm: …") before it runs.
+    // An action button. `confirm`: a lasting act asks first (`theme.ask`: the one panel).
     const act = (label, run, cls = "", confirm = null) => {
-      let armed = false;
       const b = el("button", { type: "button", className: `act cw-btn ${cls === "main" ? "primary" : cls}`, textContent: label });
       b.onclick = async () => {
-        if (confirm && !armed) {
-          armed = true;
-          b.textContent = `Confirm: ${confirm}`;
-          setTimeout(() => ((armed = false), (b.textContent = label)), 5000);
-          return;
-        }
+        if (confirm && !(await theme.ask(b, { text: confirm, ok: label }))) return;
         b.disabled = true;
         say("");
         try {
@@ -158,7 +152,7 @@ export async function start(ctx) {
             el("div", { className: "row" }, act("Leave space", async () => {
               await (await ctx.require("space")).leave(server);
               left(server);
-            }, "danger", `leave ${server.name}`)),
+            }, "danger", `Leave ${server.name}? It goes from your list on every device.`)),
           );
         if (mine() === "owner") {
           const pick = el("select", {}, el("option", { value: "", textContent: "Hand ownership to…" }), ...r.members().filter(m => m.did !== me.id).map(m => el("option", { value: m.did, textContent: nameOf(m.did) })));
@@ -176,7 +170,7 @@ export async function start(ctx) {
                   await r.act({ act: "transfer", did: pick.value });
                 },
                 "danger",
-                "hand it on",
+                "Hand this space on? The new owner decides everything here, and only they can give it back.",
               ),
             ),
           );

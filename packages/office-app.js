@@ -14,7 +14,8 @@ export async function open(ctx, el, spec) {
   const nouns = spec.nouns ?? `${noun}s`;
   const Nouns = nouns[0].toUpperCase() + nouns.slice(1);
   const [items, where, codoc, actionsCap] = await Promise.all(["items", "where", "codoc", "actions"].map(n => ctx.require(n)));
-  const { h, icon: line, head, state, time } = await ctx.require("theme");
+  const theme = await ctx.require("theme");
+  const { h, icon: line, head, state, time } = theme;
   el.innerHTML = `
     <style>@layer apps {
       .oa { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--cw-space-5); padding: var(--cw-space-5) var(--cw-gutter); max-width: 1120px; margin-inline: auto; box-sizing: border-box; }
@@ -28,16 +29,13 @@ export async function open(ctx, el, spec) {
       .oa .paper { display: block; box-sizing: border-box; border: 1px solid var(--cw-line); border-radius: 4px; background: var(--cw-surface); overflow: hidden; color: var(--cw-muted); font-size: 7.5px; line-height: 1.55; }
       .oa .list a:hover .paper, .oa .list a:focus-visible .paper { border-color: var(--cw-accent); box-shadow: var(--cw-shadow); }
       .oa .paper.doc { aspect-ratio: 4 / 5; padding: 12% 11%; font-family: var(--cw-font-read); white-space: pre-wrap; overflow-wrap: anywhere; }
-      .oa .paper.doc strong { display: block; color: var(--cw-fg); font-size: 11px; line-height: 1.3; margin-bottom: 5px; }
+      .oa .paper.doc strong { display: block; color: var(--cw-fg); font-size: var(--cw-text-xs); line-height: 1.3; margin-bottom: 5px; }
       .oa .paper.sheet { aspect-ratio: 4 / 3; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(8, 1fr); }
       .oa .paper.sheet > span { border: solid var(--cw-line); border-width: 0 1px 1px 0; padding: 0 3px; overflow: hidden; white-space: nowrap; color: var(--cw-fg); font-size: 8px; line-height: 2; }
       .oa .paper.deck { aspect-ratio: 16 / 9; display: grid; place-content: center; text-align: center; padding: 8%; }
-      .oa .paper.deck strong { color: var(--cw-fg); font-size: 13px; line-height: 1.25; }
+      .oa .paper.deck strong { color: var(--cw-fg); font-size: var(--cw-text-sm); line-height: 1.25; }
       .oa .when { color: var(--cw-muted); font-size: var(--cw-text-xs); }
       .oa .said { color: var(--cw-danger); margin: 0; }
-      .oa .new { display: grid; gap: var(--cw-space-3); max-width: 560px; }
-      .oa .new input { font-size: 1.125rem; padding: 10px 12px; }
-      .oa .new .cw-btn { justify-self: start; }
     }</style>
     <div class="oa"></div>`;
   const root = el.querySelector(".oa");
@@ -54,15 +52,22 @@ export async function open(ctx, el, spec) {
 
   // NEW: its title and who sees it (the one picker); made, it opens.
   async function create(box) {
-    const title = h("input", { className: "field", placeholder: "Title", ariaLabel: "Title", maxLength: 300 });
+    const title = h("input", { name: "title", maxLength: 300 });
     const who = await (await ctx.require("audience")).picker({ space: at.space, kind });
-    const go = h("button", { type: "button", className: "cw-btn primary", textContent: "Create", onclick: async () => {
-      go.disabled = true;
-      const ref = await codoc.create({ board: at.space?.id ?? null, title: title.value, audience: who.value(), kind }).catch(e => (fail(e), null));
-      go.disabled = false;
-      if (ref) location.hash = at.href(`p/${encodeURIComponent(ref)}`);
-    } });
-    box.replaceChildren(head(`New ${noun}`), h("div", { className: "new" }, title, who.el, go), said);
+    // (Made, it opens to be written: never "Publish" for a page with nothing on it.)
+    const go = h("button", { type: "submit", className: "cw-btn primary", textContent: "Create" });
+    const run = theme.action(go, () => codoc.create({ board: at.space?.id ?? null, title: title.value, audience: who.value(), kind }), { busy: "Creating…", done: "Created ✓" });
+    said.textContent = "";
+    box.replaceChildren(theme.make({
+      back: [at.base, Nouns],
+      title: `New ${noun}`,
+      parts: [theme.field("Title (optional)", title), who.el],
+      go,
+      cancel: at.base,
+      said,
+      submit: () => ((said.textContent = ""), run().then(ref => (location.hash = at.href(`p/${encodeURIComponent(ref)}`)), fail)),
+    }));
+    title.focus();
   }
 
   // AN ITEM OPEN: its editor in the shell; every edit sent in order; others' changes drawn when this page is quiet.
@@ -127,7 +132,7 @@ export async function open(ctx, el, spec) {
     const list = (await at.read({ whole: true }).catch(e => (at.saved ? Promise.reject(e) : (fail(e), [])))).filter(x => x.kind === kind);
     if (!at.saved) list.sort((a, b) => (b.edited || b.at) - (a.edited || a.at)); // (Saved: as saved.)
     const mayMake = !at.guest && !at.discover && !at.saved && !at.shared && !at.others;
-    const title = at.shared ? `Shared ${nouns}` : at.saved ? `Saved ${nouns}` : at.following ? `${Nouns} of people you follow` : at.friends ? `Your friends' ${nouns}` : at.space || at.discover || at.others ? Nouns : `Your ${nouns}`;
+    const title = at.shared || at.saved || at.following || at.friends || at.discover ? at.title : at.space || at.others ? Nouns : `Your ${nouns}`;
     const make = mayMake ? h("a", { className: "cw-btn primary", href: at.href("new") }, line("plus"), `New ${noun}`) : null;
     const tiles = list.map(d => {
       const paper = h("span", { className: `paper ${kind}`, ariaHidden: "true" });
@@ -137,7 +142,7 @@ export async function open(ctx, el, spec) {
     });
     box.replaceChildren(
       head(title, { acts: make && list.length ? [make] : [] }),
-      list.length ? h("div", { className: "list" }, ...tiles.map(t => t.el)) : state(`No ${nouns} here yet.`, { act: make }),
+      list.length ? h("div", { className: "list" }, ...tiles.map(t => t.el)) : state(`No ${nouns} here yet.`, { act: make, icon: route }),
       said,
     );
     // THE NEWEST ONES' FIRST WORDS on their tiles, one at a time after the list is drawn (each read opens that item).

@@ -15,6 +15,8 @@ export function mount(ctx, el) {
       .bar .inbox > button { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; height: 36px; font-size: 1rem; }
       .bar .name .close { border: 0; background: none; color: var(--cw-muted); font: inherit; font-size: 1.1em; line-height: 1; padding: 6px; border-radius: var(--cw-radius-sm); cursor: pointer; display: inline-grid; margin-left: -4px; }
       .bar .name .close .cw-i { width: 14px; height: 14px; }
+      @media (pointer: coarse) { .bar .name .close { min-width: 44px; min-height: 44px; place-content: center; } }
+      :root[data-trace="off"] .bar .trace { display: none; }
       .bar .name .close:hover, .bar .name .close:focus-visible { background: var(--cw-hover); color: var(--cw-fg); }
       .bar .end { margin-left: auto; }
       .bar .find { position: relative; }

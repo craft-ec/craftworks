@@ -29,7 +29,7 @@ export async function mount(ctx, el) {
     .rps .list .s { display: flex; justify-content: space-between; gap: var(--cw-space-3); color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .rps .read { overflow-y: auto; padding: var(--cw-space-4) var(--cw-space-5) var(--cw-space-5); min-width: 0; }
     .rps .problem { max-width: 760px; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-5); }
-    .rps .problem h1 { margin: 0 0 4px; overflow-wrap: anywhere; } .rps .problem h2 { font-size: 1.05rem; margin: 0 0 var(--cw-space-2); }
+    .rps .problem h1 { margin: 0 0 4px; overflow-wrap: anywhere; } .rps .problem h2 { font-size: var(--cw-text-lg); margin: 0 0 var(--cw-space-2); }
     .rps .problem .s { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; overflow-wrap: anywhere; }
     .rps form { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--cw-space-3); align-items: start; }
     .rps form label { display: grid; gap: 5px; font-weight: 600; font-size: var(--cw-text-sm); } .rps form label.wide { grid-column: 1 / -1; }

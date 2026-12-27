@@ -26,16 +26,16 @@ export async function start(ctx) {
     .cw-ra .text button:focus-visible, .cw-ra .text [role=button]:focus-visible { outline: 2px solid var(--cw-accent); outline-offset: 2px; }
     .cw-ra .top [hidden] + input { margin-left: 0; max-width: none; }
     /* (A song's: over its words, so that nothing moves as it comes.) */
-    .cw-ra.lyrics .top { padding: 0 10px 0 0; border: 1px solid var(--cw-line); border-radius: 999px; background: var(--cw-surface); box-shadow: 0 2px 8px rgba(0, 0, 0, .12); }
+    .cw-ra.lyrics .top { padding: 0 10px 0 0; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-pill); background: var(--cw-surface); box-shadow: 0 2px 8px rgba(0, 0, 0, .12); }
     .cw-ra.lyrics .top[hidden] { display: none; }
     /* LYRICS. (Room above and below, so the first line and the last can stand in the middle too.) */
-    .cw-ra.lyrics .text { max-height: 440px; padding: var(--cw-space-4) var(--cw-space-5); font-size: 1.5rem; line-height: 1.35; font-weight: 650; }
+    .cw-ra.lyrics .text { max-height: 440px; padding: var(--cw-space-4) var(--cw-space-5); font-size: var(--cw-text-2xl); line-height: 1.35; font-weight: 650; }
     .cw-ra.lyrics .text > * { display: block; width: 100%; padding: 7px 0; white-space: pre-line; overflow-wrap: anywhere; }
     .cw-ra.lyrics.timed .text > * { color: var(--cw-muted); transition: color .2s; }
     .cw-ra.lyrics.timed .text > *:hover { color: var(--cw-fg); }
     .cw-ra.lyrics.timed .text > .on { color: var(--cw-accent); }
     .cw-ra.lyrics .text > .gap { margin-top: var(--cw-space-4); }
-    .cw-ra.lyrics:not(.timed) .text { font-size: 1.125rem; font-weight: 500; line-height: 1.5; }
+    .cw-ra.lyrics:not(.timed) .text { font-size: var(--cw-text-lg); font-weight: 500; line-height: 1.5; }
     .cw-ra.lyrics:not(.timed) .text > * { padding: 1px 0; }
     /* A TRANSCRIPT. (What is out of sight is not laid out: an hour's is long.) */
     .cw-ra.talk .text { line-height: 1.65; }
@@ -56,14 +56,14 @@ export async function start(ctx) {
     .cw-ra .foot { position: absolute; left: 8px; right: 8px; bottom: 12px; z-index: 1; display: flex; justify-content: center; align-items: center; gap: 8px; pointer-events: none; }
     .cw-ra .foot > * { pointer-events: auto; }
     .cw-ra .back { box-shadow: 0 4px 14px rgba(0, 0, 0, .18); white-space: nowrap; }
-    .cw-ra .back.back, .cw-ra .back.back:hover { background: var(--cw-surface); border-radius: 999px; }
+    .cw-ra .back.back, .cw-ra .back.back:hover { background: var(--cw-surface); border-radius: var(--cw-radius-pill); }
     .cw-ra .back.back[hidden] { display: none; }
     /* SMALL: inside a post or a comment. */
     .cw-ra.small .text { max-height: 300px; }
-    .cw-ra.small.lyrics .text { font-size: 1.125rem; padding: var(--cw-space-3); }
+    .cw-ra.small.lyrics .text { font-size: var(--cw-text-lg); padding: var(--cw-space-3); }
     @media (max-width: 640px) {
       .cw-ra .text { max-height: 440px; }
-      .cw-ra.lyrics .text { padding: var(--cw-space-3); font-size: 1.375rem; }
+      .cw-ra.lyrics .text { padding: var(--cw-space-3); font-size: var(--cw-text-xl); }
       .cw-ra.talk .text > div { grid-template-columns: auto minmax(0, 1fr); }
       .cw-ra.talk .text p { grid-column: 1 / -1; }
       .cw-ra.talk .text p.who { grid-column: 1; }

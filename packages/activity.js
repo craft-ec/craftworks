@@ -199,7 +199,8 @@ export async function start(ctx) {
     const show = v => (["light", "dark"].includes(v) ? (document.documentElement.dataset.look = v) : delete document.documentElement.dataset.look);
     if (!me) return show(null);
     const prefs = await (await ctx.require("edge")).prefs();
-    const read = () => looks === prefs && show(prefs.get("look"));
+    // (And whether the trace has its button in the bar: Settings, For developers.)
+    const read = () => looks === prefs && (show(prefs.get("look")), (document.documentElement.dataset.trace = prefs.get("trace") === "off" ? "off" : "on"));
     if (looks !== prefs) (looks = prefs).onChange(read);
     read();
   }

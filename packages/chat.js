@@ -87,13 +87,13 @@ export async function mount(ctx, el) {
       field.focus();
     });
 
-  // THE SIDE PANEL's lines (`where.menu`): Home, Find spaces (the open ones), YOU — your conversations, wherever you are —, and beneath
+  // THE SIDE PANEL's lines (`where.menu`): Messages, Find spaces (the open ones), YOU — your conversations, wherever you are —, and beneath
   // the open space its channels.
   const where = await ctx.require("where");
   let talks = [];
   const menu = () =>
     where.menu([
-      { label: "Home", href: "#/chat", role: "home", on: !ctx.space && !ctx.sub },
+      { label: "Messages", icon: "comment", href: "#/chat", role: "home", on: !ctx.space && !ctx.sub },
       { label: "Find spaces", href: "#/discover/chat", role: "find" },
       ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}`, on: !ctx.space && ctx.sub === c.id, count: c.unread })),
       { label: "New conversation", run: start, role: "add" },
@@ -428,6 +428,6 @@ export async function mount(ctx, el) {
 
 // CHAT's FIND SPACES: the page every app has (`find-spaces`), with Chat's own menu.
 async function openSpaces(ctx, el, { conversation }) {
-  (await ctx.require("where")).menu([{ label: "Home", href: "#/chat", role: "home" }, { label: "Find spaces", href: "#/discover/chat", role: "find", on: true }, ...(await conversation.list()).map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}` }))], "/chat");
+  (await ctx.require("where")).menu([{ label: "Messages", icon: "comment", href: "#/chat", role: "home" }, { label: "Find spaces", href: "#/discover/chat", role: "find", on: true }, ...(await conversation.list()).map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}` }))], "/chat");
   (await ctx.require("find-spaces")).page(el, "chat");
 }

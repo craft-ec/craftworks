@@ -27,7 +27,7 @@ export async function mount(ctx, el) {
   el.innerHTML = `
     <style>@layer apps {
       .fm { padding: var(--cw-space-3) var(--cw-gutter); display: grid; gap: var(--cw-space-4); }
-      .fm h2 { margin: 0; font-size: 1.05rem; }
+      .fm h2 { margin: 0; font-size: var(--cw-text-lg); }
       /* ONE FORM, answered or built: a reading column. */
       .fm .page { display: grid; gap: var(--cw-space-5); max-width: 680px; }
       .fm .page h1 { margin: 0; overflow-wrap: anywhere; }
@@ -40,12 +40,12 @@ export async function mount(ctx, el) {
       .fm .said:empty, .fm .err:empty { display: none; }
       .fm .tools { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
       .fm .tools .cw-back { margin-right: auto; }
-      .fm .answer, .fm .meta { display: grid; gap: var(--cw-space-5); }
+      .fm .answer { display: grid; gap: var(--cw-space-5); }
       .fm .q { display: grid; gap: 8px; }
       .fm .q .label { font-weight: 600; font-size: 1.0625rem; }
       .fm .q .req { color: var(--cw-danger); }
       .fm .q.bad :is(input, textarea) { border-color: var(--cw-danger); }
-      .fm :is(.q, .ed, .meta) :is(input:not([type=checkbox], [type=radio], [type=file]), textarea, select) { width: 100%; box-sizing: border-box; padding: 10px 12px; }
+      .fm :is(.q, .ed) :is(input:not([type=checkbox], [type=radio], [type=file]), textarea, select) { width: 100%; box-sizing: border-box; padding: 10px 12px; }
       .fm .opt { display: flex; gap: 10px; align-items: center; }
       .fm .opt input { width: 18px; height: 18px; margin: 0; accent-color: var(--cw-accent); flex: none; }
       /* A CHOICE in a question: the whole row chooses it. */
@@ -58,8 +58,8 @@ export async function mount(ctx, el) {
       .fm .ed .row > select { flex: 0 1 190px; width: auto; }
       .fm .ed .row .end { margin-left: auto; display: flex; gap: 2px; }
       .fm .ed textarea { min-height: 5em; }
-      .fm .meta > input[type=text] { font-size: 1.35rem; font-weight: 600; }
       .fm .add { justify-self: start; }
+      .fm .asks, .fm .asks > div:first-child { display: grid; gap: var(--cw-space-3); }
       .fm .rules { display: grid; gap: var(--cw-space-3); padding-top: var(--cw-space-4); border-top: 1px solid var(--cw-line); }
       .fm .sums { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: var(--cw-space-4); }
       .fm .sums .q { padding: var(--cw-space-4); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); align-content: start; }
@@ -277,8 +277,8 @@ export async function mount(ctx, el) {
     }
     const m = metaOf(was);
     const place = was ? await placeOf(was) : sp;
-    const title = h("input", { type: "text", placeholder: "Form title", maxLength: 300, value: was?.title ?? "" });
-    const about = h("textarea", { placeholder: "Description (optional)", rows: 3, value: was?.body ?? "" });
+    const title = h("input", { type: "text", name: "title", maxLength: 300, value: was?.title ?? "" });
+    const about = h("textarea", { name: "about", rows: 3, value: was?.body ?? "" });
     const open = h("input", { type: "checkbox", checked: m.open !== false });
     const once = h("input", { type: "checkbox", checked: !!m.once });
     const editable = h("input", { type: "checkbox", checked: m.editable !== false });
@@ -286,15 +286,15 @@ export async function mount(ctx, el) {
     let fields = m.fields.map(f => ({ ...f }));
     // (A new form starts with its first question to write.)
     if (!was && !fields.length) fields.push({ type: "short", label: "", required: false });
-    const list = h("div", { style: "display:grid;gap:var(--cw-space-3)" });
+    const list = h("div", {});
     const drawFields = () =>
       list.replaceChildren(
         ...fields.map((f, i) => {
-          const type = h("select", {}, ...F.TYPES.map(t => h("option", { value: t.type, textContent: t.label, selected: t.type === f.type })));
-          const label = h("input", { type: "text", placeholder: "Question", value: f.label ?? "", maxLength: F.LIMITS.label, oninput: e => (f.label = e.target.value) });
+          const type = h("select", { ariaLabel: `Kind of answer to question ${i + 1}` }, ...F.TYPES.map(t => h("option", { value: t.type, textContent: t.label, selected: t.type === f.type })));
+          const label = h("input", { type: "text", placeholder: "Question", ariaLabel: `Question ${i + 1}`, value: f.label ?? "", maxLength: F.LIMITS.label, oninput: e => (f.label = e.target.value) });
           const req = h("input", { type: "checkbox", checked: !!f.required, onchange: e => (f.required = e.target.checked) });
-          const help = h("input", { type: "text", placeholder: "Help text (optional)", value: f.help ?? "", oninput: e => (f.help = e.target.value) });
-          const choices = h("textarea", { placeholder: "One option per line", value: (f.choices ?? []).join("\n"), oninput: e => (f.choices = e.target.value.split("\n")) });
+          const help = h("input", { type: "text", placeholder: "Help text (optional)", ariaLabel: `Help text for question ${i + 1}`, value: f.help ?? "", oninput: e => (f.help = e.target.value) });
+          const choices = h("textarea", { placeholder: "One option per line", ariaLabel: `Options of question ${i + 1}`, value: (f.choices ?? []).join("\n"), oninput: e => (f.choices = e.target.value.split("\n")) });
           const hasChoices = () => !!F.TYPES.find(t => t.type === f.type)?.choices;
           choices.hidden = !hasChoices();
           type.onchange = () => ((f.type = type.value), (choices.hidden = !hasChoices()));
@@ -316,7 +316,8 @@ export async function mount(ctx, el) {
       );
     drawFields();
     const add = h("button", { type: "button", className: "cw-btn add", onclick: () => (fields.push({ type: "short", label: "", required: false }), drawFields()) }, icon("plus"), " Add a question");
-    const save = h("button", { type: "submit", className: "cw-btn primary", textContent: was ? "Save" : "Create form" });
+    const save = h("button", { type: "submit", className: "cw-btn primary", textContent: "Save" });
+    const words = was ? { busy: "Saving…", done: "Saved ✓" } : theme.publishes(save, who);
     const said = h("p", { className: "said" });
     const run = theme.action(
       save,
@@ -332,25 +333,25 @@ export async function mount(ctx, el) {
         }
         return items.submit({ board: sp?.id ?? null, kind: "form", title: title.value, body: about.value, meta, audience: who.value(), write: who.write() });
       },
-      { busy: "Saving…", done: "Saved ✓" },
+      words,
     );
-    const form = h(
-      "form",
-      { className: "meta" },
-      title,
-      about,
-      list,
-      add,
-      h("div", { className: "rules" }, h("label", { className: "opt" }, open, "Accepting responses"), h("label", { className: "opt" }, once, "One response per account"), h("label", { className: "opt" }, editable, "People may change their response while the form is open"), h("p", { className: "help", textContent: F.toSpace(place) ? `Responses arrive as ${space.shown(place)}'s mail: its owner and admins read them (an admin added later reads them all).` : "Responses arrive as mail to you (in Mail too)." })),
-      who?.el,
-      h("div", { className: "tools" }, save),
+    const form = theme.make({
+      back: [at.base, "Forms"],
+      title: was ? "Edit form" : "New form",
+      sub: !was && sp ? `In ${space.shown(sp)}` : null,
+      parts: [
+        theme.field("Title", title),
+        theme.field("Description (optional)", about),
+        theme.field("Questions", h("div", { className: "asks" }, list, add)),
+        h("div", { className: "rules" }, h("label", { className: "opt" }, open, "Accepting responses"), h("label", { className: "opt" }, once, "One response per account"), h("label", { className: "opt" }, editable, "People may change their response while the form is open"), h("p", { className: "help", textContent: F.toSpace(place) ? `Responses arrive as ${space.shown(place)}'s mail: its owner and admins read them (an admin added later reads them all).` : "Responses arrive as mail to you (in Mail too)." })),
+        who?.el,
+      ],
+      go: save,
+      cancel: was ? at.href(`p/${encodeURIComponent(ref)}`) : at.base,
       said,
-    );
-    form.onsubmit = e => {
-      e.preventDefault();
-      run().then(r => (location.hash = at.href(`p/${encodeURIComponent(r)}`)), err => fail(said, err));
-    };
-    root.replaceChildren(h("div", { className: "page" }, back(at.base, "Forms"), head(was ? "Edit form" : "New form"), form));
+      submit: () => run().then(r => (location.hash = at.href(`p/${encodeURIComponent(r)}`)), err => fail(said, err)),
+    });
+    root.replaceChildren(form);
   }
 
   // RESULTS (who reads them): the mailbox's responses to this form — fetched first (as Mail does), checked — a table,
@@ -437,7 +438,7 @@ export async function mount(ctx, el) {
       head("Your responses", { sub: "Forms you answered" }),
       rows.length
         ? h("div", { className: "cw-rows" }, ...rows.map(x => row({ pic: icon("form"), name: x.title || "Untitled form", sub: `${Object.keys(x.answers ?? {}).length} answers`, end: [h("span", { textContent: theme.when(x.at) })], href: items.pageOf(x.form, "form") })))
-        : theme.state("You have not answered a form yet."),
+        : theme.state("You have not answered a form yet.", { icon: "form" }),
     );
   }
 
@@ -445,24 +446,25 @@ export async function mount(ctx, el) {
   // person's, Discover, Saved.
   async function place(at) {
     const list = h("div", { className: "cw-rows" }, theme.loading("Forms…"));
-    const title = at.saved ? "Saved forms" : at.who === "discover" ? "Public forms" : at.who === "person" ? "Their forms" : at.who === "space" ? space.shown(at.space) : "Your forms";
-    root.replaceChildren(head(title, { sub: at.who === "space" ? "Forms" : null, acts: (at.who === "mine" && !at.saved) || (at.who === "space" && !at.outside) ? [h("a", { className: "cw-btn primary", href: at.who === "space" ? at.href("new") : "#/form/new" }, icon("plus"), "New form")] : [] }), list);
+    const title = at.saved || at.shared || at.following || at.friends || at.who === "discover" ? at.title : at.who === "person" ? "Their forms" : at.who === "space" ? space.shown(at.space) : "Your forms";
+    root.replaceChildren(head(title, { sub: at.who === "space" ? "Forms" : at.who === "discover" ? "Public forms" : null, acts: (at.who === "mine" && !at.others && !at.shared) || (at.who === "space" && !at.outside) ? [h("a", { className: "cw-btn primary", href: at.who === "space" ? at.href("new") : "#/form/new" }, icon("plus"), "New form")] : [] }), list);
     let all = await at.read({ kinds: ["form"] });
-    if (at.who === "mine" && !at.saved) {
+    if (at.who === "mine" && !at.others && !at.shared) {
       const circles = (await space.mine()).filter(s => s.circle && space.madeBy(s, me));
       if (circles.length) all = [...all, ...(await items.inPlaces({ spaces: circles }, "form", { withVotes: false }))];
     }
     const seen = new Set();
     all = all.filter(f => f.kind === "form" && !seen.has(f.ref) && seen.add(f.ref));
     if (!at.saved) all.sort((a, b) => b.at - a.at);
-    const none = at.saved ? "Nothing saved." : at.who === "discover" ? "No public forms yet." : at.who === "mine" || at.who === "space" ? "No forms yet. Make one with New form." : "No forms.";
+    const none = at.saved ? "Nothing saved." : at.who === "discover" ? "No public forms yet." : at.who === "space" || (at.who === "mine" && !at.others && !at.shared) ? "No forms yet." : "No forms.";
+    const make = all.length || at.saved ? null : root.querySelector(".cw-head > a.cw-btn.primary")?.cloneNode(true);
     list.replaceChildren(
       ...(all.length
         ? all.map(f => {
             const m = metaOf(f);
             return row({ pic: icon("form"), name: f.title || "Untitled form", sub: [`${m.fields.length} question${m.fields.length === 1 ? "" : "s"}`, at.others ? h("span", {}, " · ", directory.nameEl(f.by)) : null].filter(Boolean), end: [h("span", { className: `chip${m.open ? " open" : ""}`, textContent: m.open ? "Open" : "Closed" })], href: at.href(`p/${encodeURIComponent(f.ref)}`) });
           })
-        : [theme.state(none)]),
+        : [theme.state(none, { icon: "form", act: make })]),
     );
   }
 

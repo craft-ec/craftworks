@@ -7,7 +7,7 @@ export async function mount(ctx, el) {
   el.innerHTML = `
     <style>@layer apps {
       .dv { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); }
-      .dv.over::after { content: "Drop to upload here"; position: absolute; inset: var(--cw-space-2); z-index: 8; display: grid; place-items: center; border: 2px dashed var(--cw-accent); border-radius: var(--cw-radius); background: var(--cw-accent-soft); color: var(--cw-accent); font-size: 1.25rem; font-weight: 650; }
+      .dv.over::after { content: "Drop to upload here"; position: absolute; inset: var(--cw-space-2); z-index: 8; display: grid; place-items: center; border: 2px dashed var(--cw-accent); border-radius: var(--cw-radius); background: var(--cw-accent-soft); color: var(--cw-accent); font-size: var(--cw-text-xl); font-weight: 650; }
       .dv { position: relative; min-height: 100%; box-sizing: border-box; align-content: start; }
       .dv h1 a { color: inherit; text-decoration: none; }
       .dv h1 a:not(:last-child) { color: var(--cw-muted); font-weight: 500; }
@@ -23,7 +23,7 @@ export async function mount(ctx, el) {
       .dv .folders { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--cw-space-2); }
       .dv .folders a { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: var(--cw-radius); background: var(--cw-surface-2); color: inherit; text-decoration: none; font-weight: 550; min-width: 0; }
       .dv .folders a:hover { background: var(--cw-accent-soft); }
-      .dv .folders .cw-i { color: var(--cw-accent); font-size: 1.15rem; }
+      .dv .folders .cw-i { color: var(--cw-accent); font-size: var(--cw-text-lg); }
       .dv .folders span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .dv .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--cw-space-3); }
       @media (max-width: 640px) { .dv .grid, .dv .folders { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--cw-space-2); } }
@@ -49,7 +49,9 @@ export async function mount(ctx, el) {
   const discover = place.discover;
   const opts = { discover, person: them };
   const base = () => place.base;
-  const folder = () => (place.saved ? "/" : `/${decodeURIComponent(place.sub.replace(/^f\/?/, ""))}`.replace(/\/+$/, "") || "/");
+  // (Lists of anyone's files, not folders: Saved, Shared, Following, Friends.)
+  const listed_ = place.saved || place.shared || place.following || place.friends;
+  const folder = () => (listed_ ? "/" : `/${decodeURIComponent(place.sub.replace(/^f\/?/, ""))}`.replace(/\/+$/, "") || "/");
   const hrefOf = f => (f === "/" ? base() : `${base()}/f/${f.slice(1).split("/").map(encodeURIComponent).join("/")}`);
   const said = h("p", { className: "said", hidden: true });
   // ASK for a name or a path, in the app (not the browser's prompt): the text, or null.
@@ -121,10 +123,10 @@ export async function mount(ctx, el) {
       return root.replaceChildren(h("nav", { className: "crumbs" }, theme.back(row ? hrefOf(row.folder) : base(), row && row.folder !== "/" ? row.folder.split("/").pop() : "Drive"), ...tools.filter(Boolean)), page);
     }
     const at = folder();
-    // SAVED: `where`'s (the files you saved, of anyone's) — one folder.
+    // SAVED (and those of others): `where`'s — one folder.
     const savedRows = () => place.read().then(list => list.filter(it => it.files?.[0]).map(it => ({ id: it.ref, ref: it.files[0], at: it.at, folder: "/", by: it.by, readOnly: true, others: true })));
     // The path, each step a link.
-    const crumbs = h("h1", {}, h("a", { href: hrefOf("/"), textContent: sp ? `${space.shown(sp)} Drive` : discover ? "Public files" : place.saved ? "Saved" : them ? `${directory.shown(them)}'s Drive` : place.title }));
+    const crumbs = h("h1", {}, h("a", { href: hrefOf("/"), textContent: sp ? `${space.shown(sp)} Drive` : them ? `${directory.shown(them)}'s Drive` : place.title }));
     at.split("/").filter(Boolean).reduce((path, part) => {
       const p = `${path}/${part}`;
       crumbs.append(h("i", { textContent: "/" }), h("a", { href: hrefOf(p), textContent: part }));
@@ -150,7 +152,7 @@ export async function mount(ctx, el) {
     grid?.stop();
     grid = ctx.view(host, {
       read: async () => {
-        const [rows, folders] = place.saved ? [await savedRows(), ["/"]] : await Promise.all([drive.list(sp, opts), drive.folders(sp, opts)]);
+        const [rows, folders] = listed_ ? [await savedRows(), ["/"]] : await Promise.all([drive.list(sp, opts), drive.folders(sp, opts)]);
         return { asList, here: rows.filter(r => r.folder === at), subs: folders.filter(f => f !== at && f.startsWith(at === "/" ? "/" : `${at}/`) && !f.slice(at === "/" ? 1 : at.length + 1).includes("/")) };
       },
       empty: d => !d.here.length && !d.subs.length,
@@ -162,7 +164,7 @@ export async function mount(ctx, el) {
           here.length && subs.length ? h("h2", { textContent: "Files" }) : null,
           here.length ? h("div", { className: asList ? "cw-rows" : "grid" }, ...here.map(asList ? listed : tile)) : null,
         ),
-      looks: { empty: others ? "No files here yet." : at === "/" ? "No files yet. Upload one, or drop it anywhere on this page." : "This folder is empty. Drop files here to add them.", loading: () => theme.loading("Opening Drive…") },
+      looks: { empty: () => theme.state(others ? "No files here yet." : at === "/" ? "No files yet. Upload one, or drop it anywhere on this page." : "This folder is empty. Drop files here to add them.", { icon: at === "/" ? "drive" : "folder", act: others ? null : h("button", { type: "button", className: "cw-btn primary", onclick: () => input.click() }, icon("upload"), " Upload") }), loading: () => theme.loading("Opening Drive…") },
     });
   }
   let grid = null;

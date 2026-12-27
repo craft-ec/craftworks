@@ -17,7 +17,7 @@ export async function start(ctx) {
   style.textContent = `@layer apps {
 
     .cw-appset { display: grid; min-width: 0; }
-    .cw-appset h3 { margin: 0; font-size: 1.05rem; }
+    .cw-appset h3 { margin: 0; font-size: var(--cw-text-lg); }
     .cw-appset h4 { margin: var(--cw-space-3) 0 var(--cw-space-2); font-size: var(--cw-text-sm); color: var(--cw-muted); }
     .cw-appset .row { display: flex; gap: var(--cw-space-2); justify-content: flex-end; align-items: center; margin-top: var(--cw-space-3); }
     .cw-appset .channels { display: grid; gap: var(--cw-space-2); }

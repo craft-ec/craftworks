@@ -30,7 +30,7 @@ export async function start(ctx) {
     .cw-lib-nav a { flex: none; padding: 7px 14px; border-radius: var(--cw-radius-pill); background: var(--cw-hover); color: var(--cw-fg); text-decoration: none; font-size: var(--cw-text-sm); font-weight: 600; }
     .cw-lib-nav a:hover { background: var(--cw-pressed); }
     .cw-lib-nav a[aria-current] { background: var(--cw-fg); color: var(--cw-bg); }
-    .cw-lib h2 { margin: 0; font-size: 1.3rem; letter-spacing: -.01em; }
+    .cw-lib h2 { margin: 0; font-size: var(--cw-text-xl); letter-spacing: -.01em; }
     .cw-lib .bar { display: flex; align-items: center; min-height: 34px; gap: var(--cw-space-3); min-width: 0; }
     .cw-lib .bar > h2 { flex: 1; min-width: 0; }
     .cw-lib .bar > a { color: var(--cw-muted); font-size: var(--cw-text-sm); font-weight: 600; text-decoration: none; }
@@ -68,12 +68,12 @@ export async function start(ctx) {
     /* A GENRE, a category, a year: its name on a colour of its own. */
     .cw-lib .words { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(46%, 180px), 1fr)); gap: var(--cw-space-3); }
     .cw-lib .word { position: relative; overflow: hidden; min-height: 92px; box-sizing: border-box; padding: 12px 14px; border-radius: var(--cw-radius); background: var(--of); color: #fff; text-decoration: none; display: grid; align-content: space-between; gap: 2px; }
-    .cw-lib .word b { font-size: 1.1rem; line-height: 1.2; overflow-wrap: anywhere; max-width: 72%; }
+    .cw-lib .word b { font-size: var(--cw-text-lg); line-height: 1.2; overflow-wrap: anywhere; max-width: 72%; }
     .cw-lib .word span { font-size: var(--cw-text-sm); }
-    .cw-lib .word img { position: absolute; right: -16px; bottom: -10px; width: 74px; height: 74px; object-fit: cover; border-radius: 8px; transform: rotate(18deg); box-shadow: 0 4px 14px rgba(0, 0, 0, .35); }
+    .cw-lib .word img { position: absolute; right: -16px; bottom: -10px; width: 74px; height: 74px; object-fit: cover; border-radius: var(--cw-radius-sm); transform: rotate(18deg); box-shadow: 0 4px 14px rgba(0, 0, 0, .35); }
     .cw-lib .word:hover { filter: brightness(1.08); }
     /* ONE of them: its picture, what it is, what can be done — on its own picture, blurred. */
-    .cw-lib .top { position: relative; isolation: isolate; overflow: hidden; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: end; gap: var(--cw-space-5); padding: var(--cw-space-5); border-radius: 18px; background: #26282e; color: #fff; }
+    .cw-lib .top { position: relative; isolation: isolate; overflow: hidden; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: end; gap: var(--cw-space-5); padding: var(--cw-space-5); border-radius: var(--cw-radius); background: #26282e; color: #fff; }
     .cw-lib .top > .back { position: absolute; inset: -40px; z-index: -1; opacity: .55; }
     .cw-lib .top > .back img { width: 100%; height: 100%; object-fit: cover; filter: blur(36px) saturate(1.3); }
     .cw-lib .top::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, rgba(0, 0, 0, .3), rgba(0, 0, 0, .62)); }
@@ -971,7 +971,7 @@ export async function start(ctx) {
       },
       looks: {
         loading: () => theme.loading("Reading the library…"),
-        empty: () => theme.state(at.who === "mine" ? `Nothing in ${yours.toLowerCase()} yet.` : "Nothing here yet.", { act: at.guest || (at.others && at.who !== "discover") ? null : h("a", { className: "cw-btn primary", href: at.who === "discover" ? `#/${app}/up` : at.href("up") }, icon("upload"), " Upload") }),
+        empty: () => theme.state(at.who === "mine" ? `Nothing in ${yours.toLowerCase()} yet.` : "Nothing here yet.", { icon: app, act: at.guest || (at.others && at.who !== "discover") ? null : h("a", { className: "cw-btn primary", href: at.who === "discover" ? `#/${app}/up` : at.href("up") }, icon("upload"), " Upload") }),
       },
     });
     return { el, stop: () => (view.stop(), near.disconnect(), reached.disconnect(), told.then(off => typeof off === "function" && off())) };

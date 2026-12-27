@@ -352,7 +352,7 @@ export async function start(ctx) {
     const t = String(text ?? "").trim();
     if (t.startsWith("did:craftec:")) return t;
     const m = t.match(/^([^#]*)#([1-9A-HJ-NP-Za-km-z]{6})$/);
-    if (!m) throw new Error("give their id (did:craftec:…) or name#abc123");
+    if (!m) throw new Error("give their full id, or their name with its code (name#abc123)");
     const mine = await space.mine.strict();
     const known = new Set(mine.filter(s => s.kind === "direct" && s.with).map(s => s.with));
     for (const sp of mine.filter(s => s.kind === "server")) for (const d of await members(sp)) known.add(d);
@@ -360,7 +360,7 @@ export async function start(ctx) {
     const named = m[1] ? (await Promise.all(prefix.map(async d => ((await directory.handle.strict(d)) === m[1] ? d : null)))).filter(Boolean) : prefix;
     const found = named.length ? named : prefix;
     if (found.length === 1) return found[0];
-    if (!found.length) throw new Error(`${t} is nobody you know yet: give their full id (did:craftec:…)`);
+    if (!found.length) throw new Error(`${t} is nobody you know yet: give their full id`);
     throw new Error(`${t} matches ${found.length} people: give their full id`);
   }
 

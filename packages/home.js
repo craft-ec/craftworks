@@ -15,7 +15,7 @@ export async function mount(ctx, el) {
         .welcome { display: grid; gap: calc(var(--cw-space-5) * 1.5); padding: calc(var(--cw-space-5) * 2) var(--cw-gutter); max-width: 1040px; margin-inline: auto; box-sizing: border-box; }
         .welcome .hero { display: grid; gap: var(--cw-space-2); }
         .welcome h1 { margin: 0; font-size: clamp(2.2rem, 7vw, 3.6rem); line-height: 1.02; letter-spacing: -.035em; max-width: 14ch; }
-        .welcome .lead { margin: 0; font-size: 1.125rem; color: var(--cw-muted); max-width: 56ch; }
+        .welcome .lead { margin: 0; font-size: var(--cw-text-lg); color: var(--cw-muted); max-width: 56ch; }
         .welcome .go { display: flex; gap: var(--cw-space-2); flex-wrap: wrap; margin-top: var(--cw-space-2); }
         .welcome .go button { padding: 10px 18px; font-weight: 600; }
         .welcome .apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--cw-space-4) var(--cw-space-5); }
@@ -134,7 +134,7 @@ export async function mount(ctx, el) {
         .them .words { flex: 1 1 240px; min-width: 0; display: grid; gap: var(--cw-space-1); }
         .them h1 { margin: 0; overflow-wrap: anywhere; }
         .them .acts { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); }
-        .them h2 { margin: 0 0 var(--cw-space-3); font-size: 1.05rem; }
+        .them h2 { margin: 0 0 var(--cw-space-3); font-size: var(--cw-text-lg); }
         .them .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: var(--cw-space-4); align-items: start; }
         .them .said { margin: 0; color: var(--cw-danger); font-size: var(--cw-text-sm); }
         .them .said:empty { display: none; }

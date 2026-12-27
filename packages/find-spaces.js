@@ -14,7 +14,7 @@ export async function start(ctx) {
     .cw-find .seek .cw-i { position: absolute; left: 13px; top: 50%; translate: 0 -50%; color: var(--cw-muted); pointer-events: none; }
     .cw-find .seek input { width: 100%; box-sizing: border-box; padding: 9px 14px 9px 38px; border-radius: var(--cw-radius-pill); }
     .cw-find .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: var(--cw-space-5) var(--cw-space-4); }
-    .cw-find .space { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; border-radius: 18px; background: var(--cw-chrome); overflow: hidden; }
+    .cw-find .space { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; border-radius: var(--cw-radius); background: var(--cw-chrome); overflow: hidden; }
     /* Its newest covers side by side, or its own colour. */
     .cw-find .art { position: relative; display: flex; height: 124px; overflow: hidden; background: linear-gradient(135deg, var(--of), color-mix(in srgb, var(--of) 62%, #000)); }
     .cw-find .art img { flex: 1 1 0; min-width: 0; height: 100%; object-fit: cover; transition: transform .25s; }
@@ -22,7 +22,7 @@ export async function start(ctx) {
     .cw-find .art > .cw-i { position: absolute; right: -14px; bottom: -22px; width: 116px; height: 116px; color: #fff; opacity: .2; }
     .cw-find .what { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 4px; padding: 0 var(--cw-space-4); min-width: 0; }
     .cw-find .what > .cw-face { justify-self: start; position: relative; margin: -28px 0 4px; box-shadow: 0 0 0 4px var(--cw-chrome); }
-    .cw-find .name { color: var(--cw-fg); text-decoration: none; font-size: 1.15rem; font-weight: 650; line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
+    .cw-find .name { color: var(--cw-fg); text-decoration: none; font-size: var(--cw-text-lg); font-weight: 650; line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
     .cw-find .name:hover { text-decoration: underline; }
     .cw-find .what p { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-find .what p.about { color: var(--cw-fg); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }

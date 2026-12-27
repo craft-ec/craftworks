@@ -36,7 +36,7 @@ export async function mount(ctx, el) {
         })),
         bar.older("Older", list.length),
       ),
-    looks: { empty: () => h("div", {}, theme.state(`Nothing tagged #${tagNow()} ${bar.span()}.`), bar.older("Older", 0)), loading: () => theme.loading(`Finding #${tagNow()}…`) },
+    looks: { empty: () => h("div", {}, theme.state(`Nothing tagged #${tagNow()} ${bar.span()}.`, { icon: "tag" }), bar.older("Older", 0)), loading: () => theme.loading(`Finding #${tagNow()}…`) },
   });
   function draw() {
     el.querySelector("h2").textContent = `#${tagNow()}`;
