@@ -1,64 +1,48 @@
 // HOME: public and private in one page.
-// - PUBLIC (nobody logged in): a welcome, and Log in / Register, which open auth's dialog.
+// - PUBLIC (nobody logged in): the same desktop, each app opening its public side, under a welcome with Log in / Create an account.
 // - PRIVATE (logged in): the DESKTOP: the site's apps as icons; the ones this account pinned are in the dock. Pins are the
 //   account's (the `edge` capability's pins, made by dragging: `pin-drag`), so they are the same on every node of the account.
 // - A PERSON's HOME (`#/u/<did>`: someone else's personal space, from the spaces panel): their name, what you can do
 //   with them (the one `person` menu), and their apps that show someone's space (the manifest's `person` view).
 // It asks auth quietly (`check`, never a dialog) which view to show, and switches when someone logs in or out.
 export async function mount(ctx, el) {
-  const [auth, login, theme] = await Promise.all([ctx.require("auth"), ctx.require("login"), ctx.require("theme")]);
+  const [auth, login] = await Promise.all([ctx.require("auth"), ctx.require("login")]);
 
-  // The WELCOME: what Craftworks is, for someone who has not logged in (or never has).
-  const publicView = () => {
+  // A VISITOR's Home (nobody logged in): THE SAME DESK as anyone's (owner 12-27: "the home when logout need to be change
+  // the same as logged in layout with login / register because current logged out home can't navigate to public pages of
+  // each app"), under a few words on what this is. Each app opens its public side; one that has none says so itself
+  // (`login-page`).
+  const visitor = async () => {
     el.innerHTML = `
       <style>@layer apps {
-        .welcome { display: grid; gap: calc(var(--cw-space-5) * 1.5); padding: calc(var(--cw-space-5) * 2) var(--cw-gutter); max-width: 1040px; margin-inline: auto; box-sizing: border-box; }
-        .welcome .hero { display: grid; gap: var(--cw-space-2); }
-        .welcome h1 { margin: 0; font-size: clamp(2.2rem, 7vw, 3.6rem); line-height: 1.02; letter-spacing: -.035em; max-width: 14ch; }
-        .welcome .lead { margin: 0; font-size: 1.125rem; color: var(--cw-muted); max-width: 56ch; }
-        .welcome .go { display: flex; gap: var(--cw-space-2); flex-wrap: wrap; margin-top: var(--cw-space-2); }
-        .welcome .go button { padding: 10px 18px; font-weight: 600; }
-        .welcome .apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--cw-space-4) var(--cw-space-5); }
-        .welcome .app { display: grid; grid-template-columns: auto 1fr; gap: 0 var(--cw-space-3); align-items: start; }
-        .welcome .app > span { grid-row: span 2; }
-        .welcome .app p, .welcome li { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-        .welcome h3 { margin: 0 0 var(--cw-space-2); font-size: 1rem; }
-        .welcome ul { margin: 0; padding-left: 1.2em; display: grid; gap: var(--cw-space-1); }
+        .welcome { max-width: 1040px; margin-inline: auto; padding: var(--cw-space-5) var(--cw-gutter) 0; display: grid; gap: var(--cw-space-2); }
+        .welcome h1 { margin: 0; font-size: clamp(1.7rem, 5vw, 2.4rem); line-height: 1.08; letter-spacing: -.03em; }
+        .welcome .lead { margin: 0; color: var(--cw-muted); max-width: 64ch; }
+        /* (On a computer both buttons are in the top bar already.) */
+        @media (min-width: 641px) { .welcome .login-go { display: none !important; } }
+        .how { max-width: 1040px; margin-inline: auto; padding: 0 var(--cw-gutter) var(--cw-space-5); color: var(--cw-muted); font-size: var(--cw-text-sm); }
+        .how h3 { margin: 0 0 var(--cw-space-2); font-size: 1rem; color: var(--cw-fg); }
+        .how ul { margin: 0; padding-left: 1.2em; display: grid; gap: var(--cw-space-1); }
       }</style>
       <div class="welcome">
-        <div class="hero">
-          <h1>Your apps, on nobody's server.</h1>
-          <p class="lead">Craftworks is chat, mail, documents, files and more on the Freenet network itself: no server in between, no company holding your data.</p>
-          <div class="go"><button type="button" class="main" data-tab="register">Create an account</button>
-            <button type="button" data-tab="login">Log in</button></div>
-        </div>
-        <div>
-          <h3>What is here</h3>
-          <div class="apps"></div>
-        </div>
-        <div>
-          <h3>How it works</h3>
-          <ul>
-            <li>Your account is yours: twelve recovery words make it, and bring it back on any machine.</li>
-            <li>Your data is sealed for your account and kept on Freenet, on whichever of your nodes you use.</li>
-            <li>Every part of this app is fetched from Freenet and checked by its hash before it runs.</li>
-            <li>You are shown as <code>name#abc123</code>. Someone new reaches you by your full id (on your Card page), never by a phone number or email.</li>
-          </ul>
-        </div>
-      </div>`;
-    // The site's own apps, as its manifest describes them.
-    el.querySelector(".apps").replaceChildren(
-      ...ctx.apps.map(a => {
-        const card = document.createElement("div");
-        card.className = "app";
-        card.innerHTML = "<b></b><p></p>";
-        card.prepend(theme.appIcon(a, 40));
-        card.querySelector("b").textContent = a.name;
-        card.querySelector("p").textContent = a.about ?? "";
-        return card;
-      }),
-    );
-    for (const b of el.querySelectorAll("[data-tab]")) b.onclick = () => login.session({ tab: b.dataset.tab });
+        <h1>Your apps, on nobody's server.</h1>
+        <p class="lead">Craftworks is chat, mail, documents, videos and more on the Freenet network itself: no server in between, no company holding your data. Open any app to look around. You need an account only to post, upload or keep something of your own.</p>
+      </div>
+      <div class="desk"></div>
+      <section class="how">
+        <h3>How it works</h3>
+        <ul>
+          <li>Your account is yours: twelve recovery words make it, and bring it back on any machine.</li>
+          <li>Your data is sealed for your account and kept on Freenet, on whichever of your nodes you use.</li>
+          <li>Every part of this app is fetched from Freenet and checked by its hash before it runs.</li>
+        </ul>
+      </section>`;
+    el.querySelector(".welcome").append(login.buttons());
+    const icons = await ctx.require("app-icons");
+    icons.desk(el.querySelector(".desk"), {
+      items: () => ctx.apps.filter(a => (a.views ?? ["personal"]).includes("personal")).map(a => ({ app: a, href: ctx.entryOf(a, { guest: true }) })),
+      pinKey: a => `app:${a.route}`,
+    });
   };
 
   const desktop = async () => {
@@ -194,12 +178,11 @@ export async function mount(ctx, el) {
     });
   };
   const show = async s => {
-    if (!s) return publicView();
     const who = (await ctx.require("where")).personOf();
-    if (who && who !== s.did) return personHome(who);
-    await desktop();
+    if (who && who !== s?.did) return personHome(who); // (a visitor too: a person's page is public)
+    await (s ? desktop() : visitor());
     // AN ADDRESS NO PAGE HAS opens Home (the loader's rule): said, never as if it had been asked for.
-    if (ctx.sub && !who) el.querySelector(".desk").before(Object.assign(document.createElement("p"), { className: "cw-lost", role: "status", textContent: "There is no page at that address, so this is your Home. The link may be old or incomplete." }));
+    if (ctx.sub && !who) el.querySelector(".desk").before(Object.assign(document.createElement("p"), { className: "cw-lost", role: "status", textContent: "There is no page at that address, so this is Home. The link may be old or incomplete." }));
   };
   // Home again at another address (yours ↔ a person's): drawn for it.
   let drawnFor = ctx.sub ?? "";

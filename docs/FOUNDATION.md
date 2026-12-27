@@ -470,6 +470,23 @@ are sent (`identity.js` `keepLacking`), several at a time, and the dialog says s
 Past 5 s the dialog says what it is waiting for and since when. A login build waiting on the network answers no PIN for up
 to 75 s a wait ("A busy login build"): the page can only say that.
 
+### A visitor (12-27)
+Owner: "for public pages, the popup for login is obstructive … Login only to post / upload", and the logged-out Home "need to
+be change the same as logged in layout with login / register because current logged out home can't navigate to public
+pages of each app". So:
+- NO PAGE OPENS THE LOGIN DIALOG BY ITSELF. It opens from a Log in button (`login.buttons`, `login.enter`) or when a visitor
+  does what needs an account (`space.loginNeeded`, on their click or key). A write of the page's own asks nobody: a table's
+  write says whether it is the person's (`put(key, value, user)`), a visitor's table (`guestTable`) too. (Counting what was
+  watched is one: every 30 s, it opened the dialog on whoever had just clicked.)
+- WHAT IS PUBLIC OPENS. The manifest's `access: "login"` names only apps with nothing for a visitor, and Chat's and
+  Contact's own pages (their Discover is public). There, and where a page answers that it is for members
+  (`refused-expected`), `login-page` stands in the page's place: what it is, Log in, Create an account.
+- A VISITOR's HOME is the same desk; `ctx.entryOf(app, { guest })` opens each app's public side. The top bar has the two
+  buttons where notifications, mentions and tasks are for someone logged in.
+- NOTHING TYPED IS LOST AT A LOGIN: it starts the page again at the same address, so what would be typed first (a comment, a
+  form's answers) is not offered to a visitor; a button there asks.
+- Checked by `k142-visitor`.
+
 ### Large writes at once (12-25)
 
 Since 0.2.180 freenet runs 4 PUTs over 64 KiB of one connection at a time (state, contract code and params counted: every

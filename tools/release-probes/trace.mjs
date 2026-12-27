@@ -77,8 +77,13 @@ export async function until(what, check, ms = 120000, { every = 500, each = null
 export const pageReady = (p, ms = 180000) =>
   until("the page settled", () => p.frames().find(f => f !== p.mainFrame() && f.url() !== "about:srcdoc")?.evaluate(async () => {
     if (!globalThis.app?.require) return false;
-    await (await app.require("auth")).check.strict();
-    return true;
+    if (await (await app.require("auth")).check.strict()) return true;
+    // (Since 12-27 no page opens the dialog by itself: one that is only for someone logged in says so, with Log in on it —
+    // pressed here, so a probe finds the dialog as it did.)
+    if (!/^#\/(settings|store|docs|sheets|slides|chat|mail|contact|nodes|usage|wallet|spaces)(\/|$)/.test(location.hash) || /^#\/spaces\/./.test(location.hash)) return true;
+    if (document.querySelector(".auth-dialog")) return true;
+    document.querySelector(".slot-body .login-go button")?.click();
+    return !!document.querySelector(".auth-dialog");
   }), ms);
 
 // THE NODE's TRACE WITH NO PAGE (`tools/node-io` `node_trace`: the identity's `UpkeepTrace` over the node's local socket)
@@ -125,6 +130,15 @@ export async function pinOnListing(dir, ev, port) {
   return lines.filter(l => listing.some(k => l.includes(`${k}…`)));
 }
 
+// THE LOGIN DIALOG, asked for as a person does where it is not open: the page's Log in button (a release before 12-27
+// opens it by itself, and has no such button).
+export const askLogin = u =>
+  until("the login dialog, or a button that opens it", async () => {
+    if (await u.f.locator(".auth-dialog").count()) return true;
+    await u.f.locator(".login-go button").first().click({ timeout: 2000 }).catch(() => null);
+    return u.f.locator(".auth-dialog").count();
+  }, 180000);
+
 // REGISTER on a page showing the login dialog (logged out), as a person does: the PIN twice, "Next", the words step
 // once it SHOWS (an old build compiles its delegate on its first registration: minutes — 11-25, k93/k94 timed out at
 // 60 s ticking a box not yet visible), "Create my account"; then the RELOAD the registration makes (`login`: the page
@@ -133,6 +147,7 @@ export async function pinOnListing(dir, ev, port) {
 // The account's id.
 export async function register(u, pin, { ms = 300000, say = console.log } = {}) {
   const dlg = u.f.locator(".auth-dialog");
+  await askLogin(u);
   await dlg.locator("[data-tab=register]").click();
   await dlg.locator("[data-panel=register] input[name=pin]").fill(pin);
   await dlg.locator("[data-panel=register] input[name=again]").fill(pin);
@@ -175,6 +190,7 @@ export async function wordsForm(dlg, ms = 120000) {
 export async function loginForm(u, pin, choose = () => undefined, { ms = 600000, say = console.log } = {}) {
   const dlg = u.f.locator(".auth-dialog");
   const form = dlg.locator("form.device");
+  await askLogin(u);
   await dlg.waitFor({ state: "visible", timeout: 180000 });
   const listed = await u.ev(async () => (await (await app.require("auth")).accounts()).map(a => a.did));
   let preset = null;

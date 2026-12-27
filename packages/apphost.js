@@ -502,7 +502,12 @@ export async function start(ctx) {
       log: async (step, detail) => (ctx.log(`${app}: ${String(step).slice(0, 40)}`, detail), true),
       // A COPY (the bar's Share): the host writes the clipboard, on the person's gesture, capped — never the frame.
       copy: async text => (gesture("copying"), await (await ctx.require("theme")).copy(String(text).slice(0, 100000)), true),
-      say: async (message, kind) => ctx.say(Object.assign(new Error(message), { kind })),
+      // (An app that did not open for whoever is here says why; to a visitor the page says it, with Log in — the loader's.)
+      say: async (message, kind) => {
+        const text = ctx.say(Object.assign(new Error(message), { kind }));
+        if (kind === "refused-expected" || kind === "login-needed") dispatchEvent(new CustomEvent("craftworks:refused", { detail: text }));
+        return text;
+      },
       // A SYSTEM PAGE the host draws in the app's place: its SETTINGS in a space (`where.settings`, the same page an
       // app in the page shows) — the frame hidden while the address stays there.
       system: async (page, { kind, yours, ref, outside = null, q = "", playlist = false } = {}) => {

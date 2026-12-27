@@ -54,14 +54,12 @@ for (const u of [A, B]) {
   await u.p.reload();
   await pageReady(u.p);
 }
-// A VISITOR is told in the page, and logs in from there. (Any page may itself ask a visitor to log in some seconds after it
-// opens: closed, where it comes.)
+// A VISITOR is told in the page (`login-page`), and logs in from there.
 const G = await open(17692, "#/studio");
-let t = await shows(G, null, ["Log in to open yours"], 60000, ".cw-state");
-check("a visitor is told", t.includes("Log in to open yours"), t);
-await G.f.locator(".auth-dialog button.close").first().click({ timeout: 8000 }).catch(() => {});
+let t = await shows(G, null, ["Log in to open your uploads"], 60000, ".cw-login-page");
+check("a visitor is told", t.includes("Log in to open your uploads"), t);
 await shot(G, "visitor");
-await (await frameWith(G, ".cw-state button")).locator(".cw-state button").first().click();
+await (await frameWith(G, ".cw-login-page button")).locator(".cw-login-page button").first().click();
 check("... and can log in from there", await G.f.locator(".auth-dialog").waitFor({ timeout: 20000 }).then(() => true, () => false), null);
 await G.p.close();
 [A.did, B.did] = await Promise.all([register(A, `${fresh}-a1`, { say }), register(B, `${fresh}-b2`, { say })]);

@@ -103,7 +103,7 @@ export async function mount(ctx, el) {
   // WHAT THE LIST LAST READ of this person's pins and labels (its view's read: awaited, the same in the page and in an
   // app's frame) — what it is drawn from.
   let now = { pinned: new Set(), labels: [] };
-  const meId = (await (await ctx.require("space")).account()).id;
+  const meId = await (await ctx.require("space")).me(); // (null: a visitor, at a public note)
   try {
     edge = await ctx.require("edge");
     // WHERE (`where`: yours, a space's, a person's, Discover) — a space's notes by its policies.
@@ -343,7 +343,8 @@ export async function mount(ctx, el) {
       { ...(n.mayEdit ? { href: null } : {}), actions: [], by: others, below: labelUI.chips(ref(n.key), { onPick: show }), open: n.mayEdit ? () => edit(n) : null },
     );
     // PINNED by dragging it to Pinned, unpinned by dragging it out (the archive has no Pinned).
-    if (!archive) c.append(drag.item(c, { ref: ref(n.key), name: n.title || "Note", on: n.pinned, kept, ghost: () => ghostOf(c) }));
+    // (A VISITOR keeps no pins and no labels: neither is drawn for them.)
+    if (!archive && meId) c.append(drag.item(c, { ref: ref(n.key), name: n.title || "Note", on: n.pinned, kept, ghost: () => ghostOf(c) }));
     return c;
   };
 
@@ -395,7 +396,7 @@ export async function mount(ctx, el) {
     const pinned = all.filter(n => n.pinned && !archive);
     const rest = all.filter(n => !n.pinned || archive);
     const box = document.createElement("div");
-    if (all.length && !archive) {
+    if (all.length && !archive && meId) {
       const sec = Object.assign(document.createElement("div"), { className: "pinned-section" });
       sec.append(Object.assign(document.createElement("div"), { className: "section", textContent: "Pinned" }), Object.assign(document.createElement("div"), { className: "cards pinned" }));
       if (pinned.length) sec.lastChild.append(...pinned.map(n => card(n, true)));
@@ -404,7 +405,7 @@ export async function mount(ctx, el) {
       box.append(sec);
     }
     const others_ = Object.assign(document.createElement("div"), { className: "others-section" });
-    if (rest.length && !archive) others_.append(Object.assign(document.createElement("div"), { className: "section others-label", textContent: "Others" }));
+    if (rest.length && !archive && meId) others_.append(Object.assign(document.createElement("div"), { className: "section others-label", textContent: "Others" }));
     const cs = Object.assign(document.createElement("div"), { className: "cards others" });
     cs.append(...rest.map(n => card(n)));
     others_.append(cs);
@@ -422,6 +423,7 @@ export async function mount(ctx, el) {
   }
   function bar() {
     const b = root.querySelector(".labelbar");
+    if (!meId) return b.replaceChildren();
     const chip = (text, on, run, cls = "") => {
       const x = Object.assign(document.createElement("button"), { type: "button", textContent: text, className: cls });
       if (cls !== "edit-labels") x.setAttribute("aria-pressed", String(on));

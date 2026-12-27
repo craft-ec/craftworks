@@ -3,6 +3,11 @@
 //
 //   const login = await ctx.require("login");
 //   const s = await login.session({ tab: "login" | "register" })   // the person; the dialog if nobody is; null if closed
+//   login.enter("login" | "register")    // the same, from a button: once in, the page starts again where it is
+//   host.append(login.buttons())         // the two buttons, Log in and Create an account, as every page shows them
+//
+// ASKED FOR, NEVER BY ITSELF (owner 12-27: "Login only to post / upload"): the dialog opens from a Log in button, or when
+// a visitor does what needs an account (`space.loginNeeded`: a comment, a vote, an upload). Opening a page never opens it.
 //
 // WHO FIRST, THEN THE PROOF (owner 12-24: "saved account on the node is selectable then only enter the correct pin"):
 // one screen at a time —
@@ -31,20 +36,24 @@ export async function start(ctx) {
     if (s && location.hash !== at) again();
     return s;
   }
+  const enter = tab => ctx.background("login: enter", session({ tab }).then(s => s && again()));
+  const buttons = () => theme.h("div", { className: "login-go", style: "display: flex; flex-wrap: wrap; gap: var(--cw-space-2)" },
+    theme.h("button", { type: "button", className: "cw-btn primary", textContent: "Log in", onclick: () => enter("login") }),
+    theme.h("button", { type: "button", className: "cw-btn", textContent: "Create an account", onclick: () => enter("register") }));
   // A GUEST tried what needs someone logged in (`space.loginNeeded`): the dialog, once at a time; logged in, the page
   // starts again (as at Log out: nothing made for the guest reaches the session).
   let asking = null;
   addEventListener("craftworks:login-needed", () => {
-    asking ??= ctx.background("login: async", (async () => (await auth.check.strict()) ?? dialog("login"))().then(s => s && again())).finally(() => (asking = null));
+    asking ??= ctx.background("login: async", (async () => (await auth.check.strict()) ?? dialog("login", { why: "You need an account to do that. You can keep looking around without one." }))().then(s => s && again())).finally(() => (asking = null));
   });
 
   // ONE DIALOG at a time, whichever path asks (`session`, a guest's login-needed): a second asker is given the one open
   // (10-31, remove-control-bk: two dialogs on one page, each with its own Register tab).
   let open = null;
-  function dialog(tab) {
-    return (open ??= dialogOnce(tab).finally(() => (open = null)));
+  function dialog(tab, opts) {
+    return (open ??= dialogOnce(tab, opts).finally(() => (open = null)));
   }
-  function dialogOnce(tab) {
+  function dialogOnce(tab, { why: asked = "" } = {}) {
     return new Promise(resolve => {
       const box = document.createElement("div");
       box.className = "auth-dialog";
@@ -60,6 +69,8 @@ export async function start(ctx) {
             box-shadow: var(--cw-shadow-lg); box-sizing: border-box; width: min(26em, calc(100vw - 32px));
             max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); display: grid; grid-template-rows: auto minmax(0, 1fr);
             gap: .7em; }
+          .auth-dialog .card:has(> .asked:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
+          .auth-dialog .card:focus { outline: none; }
           .auth-dialog [data-panel] { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
           .auth-dialog .tabs { display: flex; gap: var(--cw-space-1); align-items: center; }
           .auth-dialog .tabs button { border: 0; background: none; color: var(--cw-muted); padding: 6px var(--cw-space-2); }
@@ -90,6 +101,7 @@ export async function start(ctx) {
           .auth-dialog .note { font-size: var(--cw-text-sm); color: var(--cw-muted); margin: 0; }
         }</style>
         <div class="card">
+          <p class="note asked" hidden></p>
           <div class="tabs" role="tablist">
             <button type="button" role="tab" data-tab="login" aria-selected="true">Log in</button>
             <button type="button" role="tab" data-tab="register" aria-selected="false">Create account</button>
@@ -178,6 +190,10 @@ export async function start(ctx) {
         s.classList.toggle("bad", bad);
       };
       q(".close").append(theme.icon("close"));
+      // (The keyboard here, not in the page behind — an app's frame kept it, and Escape with it.)
+      q(".card").tabIndex = -1;
+      q(".card").focus();
+      if (asked) (q(".asked").textContent = asked), (q(".asked").hidden = false);
       // The first thing to fill in or press on what shows.
       const focusIn = el => [...el.querySelectorAll("input, textarea, .accounts button")].find(x => x.offsetParent)?.focus();
       for (const t of box.querySelectorAll("[data-tab]")) {
@@ -203,11 +219,15 @@ export async function start(ctx) {
         for (const x of box.querySelectorAll("button, input, textarea")) x.disabled = on;
         box.classList.toggle("busy", on);
       };
-      q(".close").addEventListener("click", () => {
+      const shut = () => {
         if (busy) return;
+        removeEventListener("keydown", onKey);
         box.remove();
         resolve(null);
-      });
+      };
+      const onKey = e => (box.isConnected ? e.key === "Escape" && shut() : removeEventListener("keydown", onKey));
+      addEventListener("keydown", onKey);
+      q(".close").addEventListener("click", shut);
       const why = r =>
         r.choose ? "Go back and choose your account first."
         : r.slow ? "Your node is still loading the new version of your login (a minute, after an update): try again shortly — this did not count as a wrong PIN here."
@@ -434,5 +454,5 @@ export async function start(ctx) {
     });
   }
 
-  return { session };
+  return { session, enter, buttons };
 }

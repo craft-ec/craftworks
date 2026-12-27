@@ -59,11 +59,11 @@ export async function start(ctx) {
         const acts = ctx.actions?.[ctx.route] ?? [];
         runs = new Map(acts.filter(a => a.run && !a.href).map(a => [a.label, a.run]));
         const own = acts.map(entry);
+        const me = await space.account();
         // (Chat's public side is its Find spaces: its Home is your messages.)
         const finds = appOf(ctx.route)?.entry === "personal";
-        const app = own.some(a => a.role !== "here" && a.role !== "foot") ? own : [...ps.filter(p => p.id === "" || p.id === "discover").map(p => entry(p.id !== "discover" ? { label: p.label, href: p.href, on: p.on } : finds ? { label: "Find spaces", href: p.href, on: p.on, role: "find" } : { label: "Home", href: p.href, on: p.on, role: "home" })), ...own];
+        const app = own.some(a => a.role !== "here" && a.role !== "foot") ? own : [...ps.filter(p => (p.id === "" && me) || p.id === "discover").map(p => entry(p.id !== "discover" ? { label: p.label, href: p.href, on: p.on } : finds ? { label: "Find spaces", href: p.href, on: p.on, role: "find" } : { label: "Home", href: p.href, on: p.on, role: "home" })), ...own];
         const of = (...roles) => app.filter(a => roles.includes(a.role));
-        const me = await space.account();
         const inIt = ps.filter(p => p.id && p.id !== "discover").map(p => ({ label: p.label, id: p.id, href: p.href, on: p.on, count: p.count ?? 0 }));
         const open = inIt.find(p => p.on);
         // THE OPEN SPACE's own lines, then its settings (the Space app's page, at this app's own section where it has one).
@@ -72,7 +72,9 @@ export async function start(ctx) {
         // A SPACE SEEN FROM OUTSIDE (in it nowhere: Discover's, a link): Join / Follow there.
         const here = ctx.space && ctx.space !== "discover" && !open ? ctx.space : null;
         if (app.length + inIt.length + (here ? 1 : 0) < 2 && !here) return [];
-        const foot = of("foot").length ? of("foot") : me ? [entry({ label: "Settings", href: "#/settings" })] : [];
+        // (A VISITOR's foot, the same in every app: Log in.)
+        const foot = of("foot").length ? of("foot") : [me ? entry({ label: "Settings", href: "#/settings" }) : entry({ label: "Log in", icon: "person", run: true })];
+        if (!me) runs.set("Log in", () => ctx.require("login").then(l => l.enter("login")));
         const shared = ctx.route === "/settings" || ctx.route === "/spaces" || (appOf(ctx.route)?.views ?? []).includes("shared");
         return { shared, main: of("home"), find: of("find"), you: of("you", "add"), spaces: inIt, within, here, foot, guest: !me };
       },

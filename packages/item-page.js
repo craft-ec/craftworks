@@ -104,8 +104,9 @@ export async function start(ctx) {
   const toGive = () => (kinds.LEVELS_OPEN ? h("a", { href: "#/wallet/contribute", textContent: "Contribute (Wallet)" }) : h("p", { className: "note", textContent: "PRO and VIP are not available yet." }));
 
   async function show(ref, { outside = null, app = null, back = null, discover = false, item = null, shown = false, list = null } = {}) {
+    outside ??= await items.outsideOf(ref); // (its space's public side, where this person is not in it)
     const it = item ?? (await items.get.strict(ref, { outside }));
-    if (!it) return (await ctx.require("theme")).state("This is not here: removed, or not found yet.");
+    if (!it) return (await ctx.require("where")).missing("This is not here: removed, or not found yet.");
     // ADULT CONTENT (tagged NSFW) for someone who did not choose to see it: said, and shown only on asking.
     if (!shown && items.isNsfw(it) && !(await items.nsfwShown())) {
       const space = await ctx.require("space");

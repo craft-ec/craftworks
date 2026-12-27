@@ -17,6 +17,10 @@ export function mount(ctx, el) {
       .bar .name .close .cw-i { width: 14px; height: 14px; }
       .bar .name .close:hover, .bar .name .close:focus-visible { background: var(--cw-hover); color: var(--cw-fg); }
       .bar .end { margin-left: auto; }
+      /* A VISITOR: nothing of theirs to notify, mention or save — Log in and Create an account in that place. */
+      .bar.guest .inbox:not(.trace) { display: none; }
+      .bar .end .login-go { margin-right: 4px; }
+      .bar .end .login-go button { white-space: nowrap; }
       .bar .find { position: relative; }
       .bar .find > input { font: inherit; padding: 5px 12px 5px 34px; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); width: 17em; background: var(--cw-surface); color: inherit; }
       .bar .find > .cw-i { position: absolute; left: 10px; top: 50%; translate: 0 -50%; color: var(--cw-muted); pointer-events: none; z-index: 62; }
@@ -38,6 +42,7 @@ export function mount(ctx, el) {
         .bar .find:focus-within > .cw-i, .bar .find:has(.results:not([hidden])) > .cw-i { left: 18px; }
         .bar .find:focus-within > input::placeholder { color: var(--cw-muted); }
         .bar .inbox > button { min-width: 40px; height: 40px; }
+        .bar .end .login-go button:not(.primary) { display: none; }
         .bar .tasks > button.failed { min-width: 40px; height: 32px; }
         .bar .tasks > button.failed .w { display: none; }
         .bar .find:focus-within > input, .bar .find:has(.results:not([hidden])) > input { position: absolute; inset: 6px 8px; z-index: 61; width: auto; height: auto; padding: 0 12px 0 36px; background: var(--cw-surface); border-color: var(--cw-line); font-size: 1rem; }
@@ -121,6 +126,14 @@ export function mount(ctx, el) {
     }
     el.querySelector(".find")?.prepend(t.icon("search"));
   }));
+  // WHO IS HERE: a visitor's bar, until someone logs in (the page starts again then).
+  ctx.background("header: who", (async () => {
+    if (await (await ctx.require("auth")).check.strict()) return;
+    el.querySelector(".end").replaceChildren((await ctx.require("login")).buttons());
+    el.querySelector(".bar").classList.add("guest");
+    addEventListener("craftworks:auth", () => (el.querySelector(".end").replaceChildren(), el.querySelector(".bar").classList.remove("guest"), switcher()), { once: true });
+    switcher();
+  })());
   // THE TRACE (the loader's: what this page did, what went wrong), beside the other three (owner 12-25). Its panel is the
   // loader's own, over the page: pressed again, closed.
   el.querySelector(".trace > button").onclick = () => document.getElementById("cw-trace")?.click();
@@ -367,7 +380,9 @@ export function mount(ctx, el) {
       ? Object.assign(document.createElement("button"), { type: "button", className: "close", title: `Close ${app.name}`, ariaLabel: `Close ${app.name}`, onclick: () => (dispatchEvent(new CustomEvent("craftworks:close-app", { detail: { route: app.route } })), (location.hash = "#/")) })
       : null;
     close?.append(icon("close"));
-    box.replaceChildren(...(app ? [appIcon(app, 26)] : []), here, ...(close ? [close] : []));
+    // (A visitor's Home by the name of what they are visiting.)
+    const guest = el.querySelector(".bar").classList.contains("guest");
+    box.replaceChildren(...(app ? [appIcon(app, 26)] : []), guest && here === "Home" ? "Craftworks" : here, ...(close ? [close] : []));
   }
 
   // THE SPACE you are in: its name (logged in); a click opens the spaces panel. What is unread in your other spaces on it.

@@ -79,6 +79,7 @@ async function mountDock(ctx, el) {
 
   let pinned = new Set();
   let installed = null;
+  let guest = false; // (nobody logged in: an app opens its public side)
   const icon = (a, { href, here, isOpen, label }) =>
     h("a", { href, className: `${isOpen ? "open" : ""} ${here ? "here" : ""}`.trim(), ariaLabel: label ?? a.name }, h("span", { className: "up" }, a.line ? line(a.line) : appIcon(a)), h("span", { className: "tip", textContent: label ?? a.name }));
 
@@ -125,7 +126,7 @@ async function mountDock(ctx, el) {
     const openList = [...open.entries()].reverse().map(([route, o]) => [appOf(route), o]).filter(([a]) => a);
     // ALL APPS, BY CATEGORY (`app-icons.byCategory`: the one grouping — Home's and the App Store's too).
     const grid = h("div", { className: "cats" });
-    const tileOf = a => h("a", { href: open.get(a.route)?.hash ?? ctx.entryOf(a) }, appIcon(a, 52), h("span", { textContent: a.name }));
+    const tileOf = a => h("a", { href: open.get(a.route)?.hash ?? ctx.entryOf(a, { guest }) }, appIcon(a, 52), h("span", { textContent: a.name }));
     const fill = all => grid.replaceChildren(...(byCategory ? byCategory([...all]) : [["", [...all].sort((x, y) => x.name.localeCompare(y.name))]]).flatMap(([c, apps]) => [c ? h("h4", { textContent: c }) : null, h("div", { className: "all" }, ...apps.map(tileOf))]));
     fill(ctx.apps ?? []);
     v.append(
@@ -150,6 +151,7 @@ async function mountDock(ctx, el) {
   // Your Home's pins (the account's: the same on every device).
   const readPins = async () => {
     const p = await (await ctx.require("edge")).pins();
+    guest = !!p.guest;
     if (p.guest || drag) return;
     drag = await ctx.require("pin-drag");
     drag.area(pinsEl, { over: el.querySelector(".cw-dock-bar") });

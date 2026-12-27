@@ -1841,6 +1841,7 @@ export async function start(ctx) {
   }
 
   async function comment(post, re, body, { files = [], outside = null } = {}) {
+    if (!(await me())) throw space.loginNeeded();
     // Its files where the item it is about is, public exactly when that item is (what attaches follows its item).
     if (files?.length && !outside) {
       const at = await placeOf(post);
@@ -1888,6 +1889,8 @@ export async function start(ctx) {
     );
     const adding = [...want.values()].some(Boolean);
     const self = await me();
+    // (A visitor's: asked to log in — a link they only copied is just not counted.)
+    if (!self) throw space.loginNeeded(id !== "share");
     const inSpace = String(post).startsWith("space:");
     const sp = inSpace ? await boardOf(post) : null;
     if (inSpace && !sp) {
