@@ -53,8 +53,8 @@ async function register(u, pin, handle) {
   // LOGIN IS THE NODE'S: whoever is logged in there from before logs out first.
   // (LOGGED IN decided by auth, once it has started — 10-31, k86-mls: the button looked for before auth started missed a
   // session an earlier run left in a build registered again.)
-  if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out" }).count())) {
-    await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+  if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out", exact: true }).count())) {
+    await u.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
     await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
     await u.p.goto("about:blank");
     await u.p.goto(site(u.port) + "#/chat");
@@ -104,8 +104,8 @@ import { execSync } from "node:child_process";
 async function unlockAs(u, port, pin, did) {
   await pinned(u, port);
   if ((await u.ev(async () => (await (await app.require("space")).account())?.id ?? null).catch(() => null)) === did) return true;
-  if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out" }).count())) {
-    await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+  if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out", exact: true }).count())) {
+    await u.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
     await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
     await pinned(u, port);
   }
@@ -170,8 +170,8 @@ say("fz right after registering (old build):", JSON.stringify(e0));
 // it).
 const BP = 17694;
 const F = await open(BP);
-if ((await F.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await F.f.getByRole("button", { name: "Log out" }).count())) {
-  await F.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+if ((await F.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await F.f.getByRole("button", { name: "Log out", exact: true }).count())) {
+  await F.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
   await until("logged out", () => F.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
   await F.p.goto("about:blank");
   await F.p.goto(site(BP) + "#/settings");

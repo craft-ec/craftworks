@@ -44,8 +44,8 @@ async function register(u, pin, handle) {
   // LOGIN IS THE NODE'S: whoever is logged in there from before logs out first.
   // (LOGGED IN decided by auth, once it has started — 10-31, k86-mls: the button looked for before auth started missed a
   // session an earlier run left in a build registered again.)
-  if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out" }).count())) {
-    await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+  if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out", exact: true }).count())) {
+    await u.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
     await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
     await u.p.goto("about:blank");
     await u.p.goto(site(u.port) + "#/chat");
@@ -97,8 +97,8 @@ await A.p.goto("about:blank");
 say("fx's page closed");
 // fy by the WORDS: writes its leaf; nobody with a page open can add it.
 const F = await open(17692);
-if ((await F.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await F.f.getByRole("button", { name: "Log out" }).count())) {
-  await F.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+if ((await F.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await F.f.getByRole("button", { name: "Log out", exact: true }).count())) {
+  await F.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
   await until("logged out", () => F.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
   await F.p.goto("about:blank");
   await F.p.goto(site(17692) + "#/settings");

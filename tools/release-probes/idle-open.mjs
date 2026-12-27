@@ -20,7 +20,7 @@ const f = p.frameLocator("#app");
 const fr = () => p.frames().find(x => x !== p.mainFrame() && x.url() !== "about:srcdoc");
 const ev = fn => fr().evaluate(fn);
 if (await ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) {
-  await f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+  await f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
   await until("logged out", () => ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
   await p.goto("about:blank");
   await p.goto(site(17691) + "#/chat");

@@ -21,7 +21,7 @@ async function page(port, ctx) {
   u.go = async h => { await p.goto("about:blank"); await p.goto(`http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${Date.now()}${h}`); await pageReady(p); };
   await u.go("#/settings"); return u;
 }
-const out = async u => { if (await u.ev(async () => !!(await (await app.require("auth")).check.strict()))) { await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true }); await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000); await u.go("#/settings"); } };
+const out = async u => { if (await u.ev(async () => !!(await (await app.require("auth")).check.strict()))) { await u.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true }); await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000); await u.go("#/settings"); } };
 const [A, B] = await Promise.all([page(17691), page(17692)]);
 await Promise.all([out(A), out(B)]);
 let words = null;
@@ -31,7 +31,7 @@ say("registered", aDid?.slice?.(12, 20), bDid?.slice?.(12, 20), !!words);
 const refs = await B.ev(async () => { const i = await app.require("items"); const o = []; for (const n of ["one", "two", "three"]) o.push(await i.submit({ title: n, body: "text " + n, kind: "post", audience: "public" })); return o; });
 say("B posted", refs);
 // B leaves fy; A's second device comes in there
-await B.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+await B.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
 await until("logged out", () => B.ev(async () => !(await (await app.require("auth")).check.strict())), 60000);
 await B.go("#/settings");
 const d = B.f.locator(".auth-dialog"); await wordsForm(d);
