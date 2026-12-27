@@ -149,6 +149,7 @@ export async function mount(ctx, el) {
   let view = null;
   // WHAT A LIST ACROSS BLOGS READS AND HOW IT IS ORDERED: the one feed bar (Board's, Videos'). A blog itself is in the
   // order it was written.
+  const tags = await ctx.require("tags");
   const bar = (await ctx.require("feed-bar")).create({ onChange: () => draw(), onMore: () => view?.refresh() });
   // Where an article opens: its space's blog, else its author's (yours: yours).
   const placeBase = it => (it.board?.id ? `#/s/${it.board.id}/blog` : it.by === me ? "#/blog" : `#/blog/u/${it.by}`);
@@ -285,20 +286,33 @@ export async function mount(ctx, el) {
 
   // A LIST ACROSS BLOGS: what the feed bar picks; Discover and Following searched too.
   async function stream(sub) {
+    // (`…/t/<tag>`: those with that tag alone.)
+    const [, root = "", tagged] = /^(?:(.*?)\/)?t\/([^/]+)$/.exec(sub) ?? [null, sub];
+    const tag = tagged ? decodeURIComponent(tagged).toLowerCase() : null;
     const q = sub.startsWith("search/") ? decodeURIComponent(sub.slice(7)) : "";
     const title = at.saved ? "Saved articles" : at.shared ? "Shared with you" : at.who === "discover" ? (q ? `“${q}”` : "Everyone") : /^friends/.test(sub) ? "Your friends' articles" : "Following";
-    const read = at.saved || at.shared ? at.read.strict({ kinds: ["post"] }) : at.read.strict({ kinds: ["post"], ...(q ? { sort: "new", window: 365 } : { sort: bar.sort(), ...bar.options() }) });
+    const read = at.saved || at.shared ? at.read.strict({ kinds: ["post"] }) : at.read.strict({ kinds: ["post"], ...(q ? { sort: "new", window: 365 } : { sort: bar.sort(), ...bar.options(), ...(tag ? { tag } : {}) }) });
     const all = q || at.saved || at.shared ? await read : bar.reorder(await read);
     const got = all.filter(it => press.isArticle(it) && (at.saved || at.shared || !it.private));
     const list = q ? press.find(got, q) : got;
     const find = h("input", { type: "search", placeholder: "Search public articles", ariaLabel: "Search public articles", value: q });
     const href = it => (at.who === "discover" ? at.href(`p/${it.ref}`) : pageOf(it));
-    const say = at.saved ? "Nothing saved yet. Save on an article keeps it here." : at.shared ? "Nothing shared with you." : q ? "No public article of the last year has all of those words." : at.who === "discover" ? `No public articles ${bar.span()}.` : `Nothing ${bar.span()}. What the people and spaces you follow publish shows here.`;
+    const say = at.saved ? "Nothing saved yet. Save on an article keeps it here." : at.shared ? "Nothing shared with you." : q ? "No public article of the last year has all of those words." : tag ? `No articles tagged #${tag} ${bar.span()}.` : at.who === "discover" ? `No public articles ${bar.span()}.` : `Nothing ${bar.span()}. What the people and spaces you follow publish shows here.`;
+    // ITS TAGS over it (`tags`): yours first, chosen and put in order there, and a row of the newest of each of the first few.
+    const listed = !(at.saved || at.shared || q);
+    const front = listed && !!me && (at.who === "discover" || at.following);
+    const mine = front ? await ctx.optional("blog: your tags", tags.yours(), () => []) : [];
+    const place = `blog ${at.who} ${root}`;
+    const hrefOf = t => { const base = root ? at.href(root) : at.base; return t ? `${base}/t/${encodeURIComponent(t)}` : base; };
+    if (listed) tags.saw(place, list);
+    const rows = at.who === "discover" && listed && !tag && mine.length ? await tags.rows(mine, { kinds: ["post"], only: press.isArticle }) : [];
     return h("div", { className: "list" },
       h("div", { className: "head" }, h("h2", { textContent: title }), at.who === "discover" ? h("form", { className: "find", role: "search", onsubmit: e => (e.preventDefault(), find.blur(), (location.hash = find.value.trim() ? at.href(`search/${encodeURIComponent(find.value.trim())}`) : at.base)) }, theme.icon("search"), find) : null, at.who === "discover" && me ? h("a", { className: "cw-btn primary", href: "#/blog/write", textContent: "Write" }) : null),
-      at.saved || at.shared || q ? null : bar.el(),
+      listed ? tags.bar(place, { mine, now: tag, href: hrefOf, chosen: front ? () => draw() : null }) : null,
+      rows.length ? tags.shelves(rows, { href: hrefOf, open: href }) : null,
+      listed ? bar.el() : null,
       ...(list.length ? list.map(it => h("article", { className: "post" }, h("div", { className: "txt" }, heading(it, href(it)), excerpt(it), line(it, { where: true })), picture(it, href(it)))) : [none(say, { icon: "blog" })]),
-      at.saved || at.shared || q ? null : bar.older("Older articles", list.length));
+      listed ? bar.older("Older articles", list.length) : null);
   }
 
   // AN ARTICLE whole.
@@ -341,7 +355,7 @@ export async function mount(ctx, el) {
       ),
     );
     // ITS TEXT whole (`markdown`), its other files below (its cover shown above).
-    const md = markdown.render(it.body, it.files ?? [], { item: it.ref });
+    const md = markdown.render(it.body, it.files ?? [], { item: it.ref, tags: items.tagsOf(it) });
     const rest = (it.files ?? []).filter(f => !inlined.has(markdown.keyOf(f)) && f !== cover);
     col.append(h("div", { className: "body" }, md, rest.length ? attachments.show(rest, { item: it.ref }) : null));
     // ITS CONTENTS: each heading drawn (top level, in order) given its slug; a click scrolls there (the address is the app's).

@@ -6,6 +6,7 @@
 // a FEED — New (by date, a month at a time, older as the end is scrolled to), Hot, Best, Rising or Top (votes or
 // comments) over TODAY, THIS WEEK or THIS MONTH, their counts over the same window — and a SORT reordering what is
 // shown. What is read is that window of the board, never all of it.
+// Any list by one TAG: `…/t/<tag>` (`tags`: the chips over it, and on Everyone a row of the newest of each of yours).
 // UI only: posts are `posts`', names `directory`'s, and a name opens the one `person` menu (follow; in a space, its
 // role and removal). The space itself (its members, settings, invites) is its Home's.
 export async function mount(ctx, el) {
@@ -14,6 +15,7 @@ export async function mount(ctx, el) {
   const me = await space.me();
   // The FEED BAR (shared by every content app, as Grid's): the feed, its window, and a sort of what is shown.
   const feedBar = await ctx.require("feed-bar");
+  const tags = await ctx.require("tags");
   const bar = feedBar.create({ onChange: () => draw(), onMore: () => listView?.refresh() });
   // WHERE Board is (`where`: the one reading of an address — yours, a space's, a person's, Discover), read at each draw.
   const whereCap = await ctx.require("where");
@@ -21,8 +23,10 @@ export async function mount(ctx, el) {
   const discovering = () => at.who === "discover";
   const base = () => at.base;
   // The route: what is shown.
-  const route = () => {
-    const s = at.sub;
+  // (`…/t/<tag>`, in any of its lists: those with that tag alone.)
+  const parted = () => { const m = /^(?!p\/)(?:(.*)\/)?t\/([^/]+)$/.exec(at.sub); return m ? { s: m[1] ?? "", tag: decodeURIComponent(m[2]).toLowerCase() } : { s: at.sub, tag: null }; };
+  const route = () => ({ ...routeOf(parted().s), tag: parted().tag });
+  const routeOf = s => {
     // DISCOVER (the public view): every public board, one space's (`b/<id>`), or a public post (`p/<ref>`).
     if (discovering()) {
       // A public board's composer, for one not in it whose policy lets anyone post.
@@ -58,6 +62,7 @@ export async function mount(ctx, el) {
       .bd .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); column-gap: var(--cw-space-4); grid-auto-rows: 8px; }
       /* (Each tile as tall as what it holds, the next one close under it: its rows counted as it is drawn: wallOf.) */
       .bd .wall > * { align-self: start; }
+      .bd > div:empty { display: none; }
       .bd > .read { width: 100%; max-width: 760px; margin-inline: auto; box-sizing: border-box; }
       /* A SPACE's board: its colour, its face, who is in it. */
       .bd .top { border-radius: var(--cw-radius); background: var(--cw-chrome); overflow: clip; display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -171,11 +176,24 @@ export async function mount(ctx, el) {
     }
     const empty = () => {
       const span = bar.span();
+      if (w.tag) return `No posts tagged #${w.tag} ${span}.`;
       if (w.saved) return "Nothing saved: “Save” on a post keeps it here.";
       return pub ? `No public posts ${span}.` : w.board ? `No posts ${span}.` : w.by === me ? `You have not posted ${span}.` : `No posts ${span}.`;
     };
     const host = h("div", {});
     const cardsOf = feedBar.keeper();
+    // ITS TAGS over it (`tags`): on the front pages yours first, chosen and put in order there; elsewhere those in use.
+    const front = !!me && (w.discover || at.following);
+    const mine = front ? await ctx.optional("board: your tags", tags.yours(), () => []) : [];
+    const [{ s }, chips] = [parted(), h("div", {})];
+    const root = s ? `${base()}/${s}` : base();
+    const hrefOf = t => (t ? `${root}/t/${encodeURIComponent(t)}` : root);
+    const drawChips = () => chips.replaceChildren(...[w.saved ? null : tags.bar(`board ${root}`, { mine, now: w.tag, href: hrefOf, chosen: front ? () => draw() : null })].filter(Boolean));
+    drawChips();
+    // …and a row of the newest of each of the first few of yours.
+    const rows = w.discover && !w.pub && !w.tag && mine.length ? h("div", {}) : null;
+    if (rows) ctx.background("board: your tags' rows", tags.rows(mine, { kinds: ["post"] }).then(r => r.length && rows.replaceChildren(tags.shelves(r, { href: hrefOf, open: it => `#/discover/board/p/${it.ref}` }))));
+    const opts = () => ({ ...bar.options(), ...(w.tag ? { tag: w.tag } : {}) });
     listView = ctx.view(host, {
       // SAVED: `where`'s (what you saved, of Board's kinds).
       read: async () => {
@@ -184,12 +202,12 @@ export async function mount(ctx, el) {
           if (await descOf(w.pub)) return ctx.background("board: a space found", draw()), ctx.stated([], { s: "unknown" });
           return ctx.stated([], { s: "unknown" });
         }
-        return w.saved ? at.read() : w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await posts.list(w.discover ? { discover: true } : outside ? { outside } : w.board ? { board: w.board } : w.feed ? { feed: true } : { by: w.by }, bar.sort(), "post", bar.options()));
+        return w.saved ? at.read() : w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...opts() })) : bar.reorder(await posts.list(w.discover ? { discover: true } : outside ? { outside } : w.board ? { board: w.board } : w.feed ? { feed: true } : { by: w.by }, bar.sort(), "post", opts()));
       },
-      draw: list => h("div", {}, wallOf(cardsOf(list, p => postCard(p))), w.saved ? null : bar.older("Older posts", list.length)),
+      draw: list => (tags.saw(`board ${root}`, list), drawChips(), h("div", {}, wallOf(cardsOf(list, p => postCard(p))), w.saved ? null : bar.older("Older posts", list.length))),
       looks: { empty: () => h("div", { style: "display:contents" }, theme.state(empty(), { icon: "board", act: bar.sort() === "new" && create.length ? h("a", { className: "cw-btn primary", href: create[0].getAttribute("href") }, theme.icon("plus"), "Create post") : null }), w.saved ? null : bar.older("Older posts", 0)), loading: () => theme.loading("Reading the posts…") },
     });
-    return [head, w.saved ? null : sortBar(), host].filter(Boolean);
+    return [head, chips, rows, w.saved ? null : sortBar(), host].filter(Boolean);
   }
 
   // A public space's description (Discover): `items.publicSpace`.
