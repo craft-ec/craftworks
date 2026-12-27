@@ -70,7 +70,8 @@ const LIST = "#/discover/book/requests";
 const listed = u => until("listed", () => u.ev(async () => (await (await app.require("catalog")).run()) === 0), 120000, { every: 3000 }).catch(() => null);
 
 // A ASKS, in the form.
-let t = await shows(A, LIST, ["Make a request"]);
+// (Its list comes after its heading: waited for, whichever it is, rows or none.)
+let t = await shows(A, LIST, ["Make a request", /Nothing is asked for yet|wants? it/]);
 check("nothing asked for says so", (await rows(A)).length > 0 || t.includes("Nothing is asked for yet"), t);
 await go(A, `${LIST}/ask`);
 let f = await until("the form", () => frameWith(A, ".cw-req form"), 60000);
