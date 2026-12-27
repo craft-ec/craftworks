@@ -205,3 +205,23 @@ test("made-up items in the month's list: one's own are listed all the same", asy
   await a.run();
   assert.deepEqual(missing(net, a, [it]), []);
 });
+test("what is asked for is listed by its kind, with what it asks; an upload that is it joins it, one that is not does not", async () => {
+  const net = network();
+  const [a, b] = [await person(net, "did:a"), await person(net, "did:b")];
+  const wish = publish(net, "did:a", "request", "The Tide", { of: "movie", director: "Mara Voss" });
+  const other = publish(net, "did:b", "movie", "Salt", {});
+  await b.run();
+  assert.deepEqual(await b.catalog.wanted.strict("movie"), { claims: [], more: false });
+  await a.run();
+  const refs = async () => (await b.catalog.wanted.strict("movie")).claims.map(x => [x.ref, x.kind, x.q.t]);
+  assert.deepEqual(await refs(), [[wish.ref, "request", "The Tide"]]);
+  const it = publish(net, "did:b", "movie", "the tide", { director: "MARA VOSS", year: "1998" });
+  await b.run();
+  assert.deepEqual((await refs()).sort(), [[wish.ref, "request", "The Tide"], [it.ref, "movie", "the tide"]].sort());
+  assert.ok(!(await refs()).some(x => x[0] === other.ref));
+  assert.deepEqual((await b.catalog.wanted.strict("book")).claims, []);
+  // (Taken from its bag: put back within a day, as any other list's.)
+  net.lists.set("catalog/1/wanted/movie", [[]]);
+  for (const p of [a, b]) p.tomorrow(), await p.run();
+  assert.equal((await refs()).length, 2);
+});

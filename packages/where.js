@@ -107,7 +107,7 @@ export async function start(ctx) {
       // friends, saved, shared, the app's own), then SPACES: this person's, and FIND SPACES — the public ones with this app
       // (onlyabrak 12-25: it was "Discover", beside a Home that shows every public item already).
       const top = [
-        { label: "Home", href: `#/discover/${app}`, on: who === "discover" && !/^spaces(\/|$)/.test(sub), role: "home" },
+        { label: "Home", href: `#/discover/${app}`, on: who === "discover" && !/^spaces(\/|$)/.test(sub) && !extra.some(e => e.role === "home" && e.on), role: "home" },
         // (Only an app a space can have: a paste is a person's own.)
         ...((app_?.views ?? []).includes("shared") ? [{ label: "Find spaces", href: `#/discover/${app}/spaces`, on: who === "discover" && /^spaces(\/|$)/.test(sub), role: "find" }] : []),
       ];
