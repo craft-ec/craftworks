@@ -1540,6 +1540,7 @@ export async function start(ctx) {
     const next = [...new Set(dids)].sort();
     if (rosters.get(id)?.join(",") === next.join(",")) return;
     rosters.set(id, next);
+    if (bags.has(id)) ctx.optional("storage: mend list", bags.get(id).then(b => b.mend()), () => null);
     dispatchEvent(new CustomEvent("craftworks:roster", { detail: { space: id } }));
   }
   // THE TABLES JUDGED ROW BY ROW (the acts by the replay, key operations by our check): read from every device the
@@ -1663,6 +1664,50 @@ export async function start(ctx) {
   const bags = new Map(); // space id → Promise<{ set }>
   const copied = new Set(); // `space|writer` listed again with the space's own key
   const workListed = new Set(); // space ids whose work list this page made for a space from before work lists
+  // AN ENTRY PUSHED OUT OF A FULL LIST IS PUT BACK (12-27: a bag keeps 1,024 entries, the most worked, and says nothing of
+  // what goes). Gone with a device's `{ w, did }`: whose device it is, so a device or a member new here never read that
+  // account's `join` — "not saved: its keys are not ready to write with", for good, its bare entry there or not. Whoever
+  // reads the list and knows the space's members puts it back (the same bytes from everyone: `index.spacePoint`): each
+  // member's device named without its account, or read in the list before and gone now; and, the list FULL, one not in
+  // it at all whose catalog here is there (looked for once a page: elsewhere a device not listed has none, and a feed
+  // nobody made is a 60 s not-found).
+  const seenListed = new Set(), mended = new Set(); // `space|writer`; `space|writer|did` put back by this page
+  const mending = new Map(); // space id → looks still to come (what a look needed was not read: again, 15 s to 2 min apart)
+  async function mendList(sp, b) {
+    if (!sp.self || !b.set.has(sp.self)) return;
+    for (const w of b.set) seenListed.add(`${sp.id}|${w}`);
+    const [index, directory] = [await ctx.require("index"), await ctx.require("directory")];
+    const name = sp.name ?? sp.id.slice(0, 8), short = [];
+    // (WHO: the list as replayed here, and, the list full, whom the node's tree places: a page opened since reads no
+    // `join` of an account pushed out either, but its node placed it while it could.)
+    const placed = b.full ? await ctx.optional("storage: mend list", ctx.require("members").then(m => m.group(sp).accounts()), () => []) : [];
+    if (b.full && !placed.length) short.push("whom its node places");
+    for (const did of new Set([...(rosters.get(sp.id) ?? []), ...placed])) {
+      const devices = await directory.devices(did);
+      if (!devices.length) short.push(`the devices of ${did.slice(-8)}`);
+      for (const w of devices) {
+        const at = `${sp.id}|${w}|${did}`;
+        if (b.named.has(`${w}|${did}`)) { mended.delete(at); continue; }
+        if (mended.has(at)) continue;
+        if (!seenListed.has(`${sp.id}|${w}`)) {
+          if (!b.full) continue;
+          const st = await ctx.optional("storage: mend list", scopeOf(sp).catalogOf(w).then(c => c.decided()), () => null);
+          if (st?.s !== "present") { short.push(`${w.slice(0, 8)}'s catalog (${st?.s ?? "unread"})`); continue; }
+          if (mended.has(at)) continue; // (another look at the same time)
+        }
+        mended.add(at);
+        await index.spacePoint(sp, "writers", { w, did, ...(b.list ? { list: true } : {}) }).then(
+          () => ctx.log("storage", { what: `${name}: ${w.slice(0, 8)} of ${did.slice(-8)} put back on its list` }),
+          e => (mended.delete(at), short.push(`${w.slice(0, 8)}'s listing`), ctx.failed("storage", e, `${name}: putting ${w.slice(0, 8)} back on its list: ${e?.message ?? e}`)),
+        );
+      }
+    }
+    const left = mending.get(sp.id) ?? 4;
+    if (!b.full || !short.length || left <= 0) return;
+    ctx.log("storage", { what: `${name}: its full list looked over short: ${short.slice(0, 4).join(", ")}` });
+    mending.set(sp.id, left - 1);
+    setTimeout(() => bags.has(sp.id) && ctx.optional("storage: mend list", bags.get(sp.id).then(b => b.mend()), () => null), 15000 * 2 ** (4 - left));
+  }
   // A FRESH read shared: one in flight, or one done in the last few seconds, answers every table that asks (each open
   // table asked on every key or device change: a dozen identical reads at once).
   const freshAt = new Map(); // space id → when its last fresh read began
@@ -1678,7 +1723,8 @@ export async function start(ctx) {
           const items = await index.spacePointers.strict(sp, "writers");
           // `blind`: entries no key here opens — who they name is unknown here, so they are skipped and said (never
           // "read every device": a feed nobody made is a 60 s not-found, owner 10-25).
-          const b = { set: new Set(items.map(i => i?.w).filter(w => typeof w === "string")), blind: (items.unread ?? 0) > 0, pub: new Set(items.filter(i => typeof i?.w === "string" && typeof i?.pub === "string").map(i => `${i.w}|${i.pub}`)), dids: new Map(items.filter(i => typeof i?.w === "string" && typeof i?.did === "string").map(i => [i.w, i.did])) };
+          const b = { set: new Set(items.map(i => i?.w).filter(w => typeof w === "string")), blind: (items.unread ?? 0) > 0, pub: new Set(items.filter(i => typeof i?.w === "string" && typeof i?.pub === "string").map(i => `${i.w}|${i.pub}`)), dids: new Map(items.filter(i => typeof i?.w === "string" && typeof i?.did === "string").map(i => [i.w, i.did])), named: new Set(items.filter(i => typeof i?.did === "string").map(i => `${i.w}|${i.did}`)), list: items.some(i => i?.list), full: items.length + (items.unread ?? 0) >= 1000, mend: () => ctx.background("storage: mend list", mendList(sp, b)) };
+          b.mend();
           ctx.log("storage", { what: `${sp.name ?? sp.id.slice(0, 8)}: writers bag — ${b.set.size} writer(s)${b.blind ? `, ${items.unread} entr(ies) not opened here: skipped` : ""}`, ms: Math.round(performance.now() - t0) });
           // A writer listed only under an EPOCH (before the list was sealed with the space's own key): listed again as
           // every member reads it, by whoever reads it now — once per page and writer.
@@ -1689,7 +1735,7 @@ export async function start(ctx) {
             }
           // A SPACE MADE BEFORE WORK LISTS: no listing says its list is there (`list`), and a node's ask on a list not
           // there is lost (a delegate never makes a bag). A member's page makes it, once per page and space.
-          if (sp.self && b.set.has(sp.self) && !items.some(i => i?.list) && !workListed.has(sp.id)) {
+          if (sp.self && b.set.has(sp.self) && !b.list && !workListed.has(sp.id)) {
             workListed.add(sp.id);
             ctx.background("storage: work list", listSelf(index, sp, sp.self, null));
           }

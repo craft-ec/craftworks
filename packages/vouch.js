@@ -8,7 +8,9 @@
 //
 //   const vouch = await ctx.require("vouch");
 //   vouch.has(did)  await vouch.set(did, on)  await vouch.mine() → [did]  vouch.BUDGET
-//   await vouch.of(did) → [item bytes]        // whom they vouch for (and whom no longer)
+//   await vouch.of(did, { named }) → [item bytes]   // whom they vouch for (and whom no longer). `named`: read by the
+//                                             // table's name, whatever their card lists (below)
+//   vouch.onChange(fn)                        // a table read here changed
 //   await vouch.claims(did) → [did]           // who SAYS they vouch for them: to be checked with `of`
 export async function start(ctx) {
   const [directory, space, auth, node, membership, index, idlogCode] = await Promise.all(["directory", "space", "auth", "node", "membership", "index", "idlog-wasm"].map(n => ctx.require(n)));
@@ -62,9 +64,17 @@ export async function start(ctx) {
     const me = await auth.check.strict();
     if (on) await index.pointAbout(listOf(did), { from: glue.did_of(me.didBytes) }).catch(e => ctx.failed("vouch", e, `their list: ${e.message ?? e}`));
   }
-  async function of(did) {
+  // BY NAME (`named`): a card names its person's tables, and a node may hold an OLD copy of the card (12-27, live: Wren's
+  // first vouch saved, on both nodes and in the list — and never looked for on one, whose copy of Wren's card was two
+  // steps behind). So where a vouch is KNOWN to be — where trust starts, or by someone the list names — it is read
+  // whatever the card says. The rest by the card: a table nobody made gets no answer. (One's own: as it is written.)
+  const followed = new Set();
+  const fns = new Set();
+  async function of(did, { named = false } = {}) {
+    const me = await space.account.strict();
+    const t = await (me?.id === did ? mine() : directory.publicOf.strict(did, TABLE, named ? { unlisted: true } : {}));
+    if (t && !followed.has(t)) followed.add(t), t.onChange?.(() => fns.forEach(f => f()));
     // (DECIDED: a table the network has not answered for is not one without vouches.)
-    const t = await directory.publicOf.strict(did, TABLE);
     const s = t ? ((await t.decided?.()) ?? t.state)?.s : "unknown";
     if (s === "unknown") throw new Error("whom they vouch for has not been read yet");
     return t.absent ? [] : items(t).map(v => v.item);
@@ -82,6 +92,7 @@ export async function start(ctx) {
     has,
     set,
     mine: ctx.total("vouch.mine", () => [], async () => items(await mine()).filter(v => v.on).map(v => v.to)),
+    onChange: f => fns.add(f),
     of: ctx.total("vouch.of", () => [], of),
     claims: ctx.total("vouch.claims", () => [], claims),
   };
