@@ -76,6 +76,9 @@ export async function start(ctx) {
     .cw-up .foot { position: sticky; margin-top: calc(-1px - var(--cw-space-4)); bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; padding: var(--cw-space-3) 0; background: var(--cw-bg); border-top: 1px solid var(--cw-line); }
     .cw-up .foot .said { flex: 1 0 100%; }
     .cw-up .foot .go { min-width: 140px; }
+    .cw-up .foot .seen { display: inline-flex; align-items: center; gap: var(--cw-space-1); min-height: 32px; border: 0; background: none; padding: 0 var(--cw-space-1); font: inherit; font-size: var(--cw-text-sm); color: var(--cw-fg); text-align: left; }
+    .cw-up .foot button.seen { cursor: pointer; }
+    .cw-up .foot button.seen:hover { text-decoration: underline; }
     .cw-up .list, .cw-up .jobs { display: grid; gap: var(--cw-space-3); }
     .cw-up .jobs:empty { display: none; }
     .cw-up .one, .cw-up .job { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--cw-space-3); }
@@ -313,9 +316,17 @@ export async function start(ctx) {
     const several = () =>
       h("section", {}, h("div", { className: "row" }, h("h2", { textContent: `${chosen.length} ${own}s` }), again()), h("div", { className: "list" }, ...chosen.map(x => h("div", { className: "one" }, x.pic, h("div", {}, x.title, h("span", { className: "s" }, x.facts)), h("button", { type: "button", className: "cw-btn icon", ariaLabel: `Remove ${x.file.name}`, onclick: () => (URL.revokeObjectURL(x.url), chosen.splice(chosen.indexOf(x), 1), details()) }, icon("close"))))));
     const go = h("button", { className: "cw-btn primary big go" });
+    // WHO WILL SEE IT, beside the button that publishes it (12-27: the choice is below what is on the screen, and it starts
+    // public) — its own words, as chosen now; pressed, the choice itself.
+    const seenBy = h("span", {});
+    const seen = outside ? h("span", { className: "seen" }, icon("people"), seenBy) : h("button", { type: "button", className: "seen", title: "Change who sees it", onclick: () => (whoSel.scrollIntoView({ block: "center" }), whoSel.focus()) }, icon("people"), seenBy);
+    const whoSel = who.el.querySelector("select");
+    const saySeen = () => (seenBy.textContent = `Who sees it: ${outside ? "Everyone (public)" : whoSel.selectedOptions[0]?.textContent ?? ""}`);
+    who.el.addEventListener("change", () => setTimeout(saySeen));
     function details() {
       if (!chosen.length) return pick();
       el.dataset.at = "details";
+      saySeen();
       const one = chosen.length === 1 ? chosen[0] : null;
       go.textContent = one ? "Publish" : `Publish ${chosen.length} ${own}s`;
       if (one) one.title.name = "title";
@@ -329,7 +340,7 @@ export async function start(ctx) {
           ),
           one ? preview(one) : null,
         ),
-        h("div", { className: "foot" }, said, go, h("button", { type: "button", className: "cw-btn big", textContent: "Cancel", onclick: () => (letGo(), onCancel ? onCancel() : pick()) })),
+        h("div", { className: "foot" }, said, go, h("button", { type: "button", className: "cw-btn big", textContent: "Cancel", onclick: () => (letGo(), onCancel ? onCancel() : pick()) }), seen),
       );
     }
 

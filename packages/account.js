@@ -75,7 +75,8 @@ export async function mount(ctx, el) {
       const cardForm = card.querySelector(".card-form");
       const cardSaid = card.querySelector(".said");
       card.querySelector(".who").after((await ctx.require("person")).standing(s.did)); // (who vouches for them, as others see it)
-      card.querySelector(".who").append(directory.faceEl(s.did, 72), directory.nameEl(s.did, "b"));
+      const whoNow = () => card.querySelector(".who").replaceChildren(directory.faceEl(s.did, 72), directory.nameEl(s.did, "b"));
+      whoNow();
       directory
         .card(s.did)
         .then(c => {
@@ -89,6 +90,7 @@ export async function mount(ctx, el) {
         try {
           const c = await directory.publish({ handle: cardForm.elements.handle.value.trim() || null });
           cardSaid.textContent = `Published as ${directory.shown(s.did, c.handle)}.`;
+          whoNow();
         } catch (err) {
           cardSaid.textContent = `Could not publish: ${ctx.say(err)}`;
         }

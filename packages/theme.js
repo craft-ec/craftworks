@@ -339,6 +339,7 @@ export async function start(ctx) {
     .cw-state { display: grid; justify-items: center; gap: var(--cw-space-3); margin: 0; padding: var(--cw-space-5) var(--cw-space-4); text-align: center;
       color: var(--cw-muted); font-size: 1rem; }
     .cw-state p { margin: 0; max-width: 46ch; }
+    .cw-slow { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-state.failed p { color: var(--cw-danger); }
     /* A name's code (#abc123: names are not unique): there, and quieter than the name. */
     .cw-code { color: var(--cw-muted); font-weight: 400; font-size: .85em; }
@@ -463,6 +464,17 @@ export async function start(ctx) {
   // a second press while it runs joining the first (never a second send), "Sent ✓" a moment when done, the button back
   // on a failure (its error the caller's to say, from the promise).
   //   const send = theme.action(btn, () => mail.send(…), { busy: "Sending…", done: "Sent ✓" });  await send();
+  // STILL NOT ANSWERED after SLOW_S: why, in a line under the button's row (12-27: a node that stopped answering showed only
+  // the seconds going up, as if stuck — and what was asked arrived once it answered). Said while it waits, gone with it.
+  const SLOW_S = 10;
+  const slowLine = btn => {
+    const row = btn.textContent.trim() && btn.closest(".row, .tools, .foot");
+    if (!row) return null;
+    const line = h("p", { className: "cw-slow", textContent: "Your node is taking a while to answer. This finishes by itself when it does: keep this window open." });
+    line.setAttribute("role", "status");
+    row.after(line);
+    return line;
+  };
   function action(btn, run, { busy = "Working…", done = "Done ✓" } = {}) {
     let inFlight = null;
     return (...args) => {
@@ -472,9 +484,11 @@ export async function start(ctx) {
       btn.setAttribute("aria-busy", "true");
       btn.textContent = busy;
       const t0 = performance.now();
+      let slow = null;
       const tick = globalThis.app.every(btn, 1000, () => {
         const s = Math.round((performance.now() - t0) / 1000);
         if (s >= 3) btn.textContent = `${busy.replace(/…$/, "")}… ${s} s`;
+        if (s >= SLOW_S) slow ??= slowLine(btn);
       });
       inFlight = Promise.resolve()
         .then(() => run(...args))
@@ -492,6 +506,7 @@ export async function start(ctx) {
         )
         .finally(() => {
           tick();
+          slow?.remove();
           btn.removeAttribute("aria-busy");
           inFlight = null;
         });

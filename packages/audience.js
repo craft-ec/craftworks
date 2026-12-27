@@ -82,12 +82,15 @@ export async function start(ctx) {
     sel.onchange = async () => {
       if (sel.value !== "list:new") return void (was = sel.value);
       const picked = await choosePeople(sp, r, me);
-      if (!picked?.length) return void (sel.value = was);
+      // (Set by itself, not by a press: told as a change is, for who shows the choice elsewhere — `publisher`.)
+      const told = () => sel.dispatchEvent(new Event("change", { bubbles: true }));
+      if (!picked?.length) return (sel.value = was), told();
       const id = await node.newHex(6);
       await r.act({ act: "list", list: id, people: picked });
       const o = h("option", { value: `list:${id}`, textContent: picked.map(d => directory.shown(d)).join(", ").slice(0, 60) });
       sel.querySelector('option[value="list:new"]').before(o);
       sel.value = was = `list:${id}`;
+      told();
     };
     // Its starting choice is the select's DEFAULT: a form reset (a composer closing) returns to it, never to the first.
     for (const o of sel.options) o.defaultSelected = o.value === initial;

@@ -171,24 +171,42 @@ export async function mount(ctx, el) {
         drawChannels();
         const c = (want && list().find(x => x.id.endsWith(`/${want}`))) || list()[0];
         if (c && !channel) openChannel(c);
+        else noChannel();
       });
       c.settled.finally(() => {
         if (server !== s) return;
         drawChannels();
         const c = (want && list().find(x => x.id.endsWith(`/${want}`))) || list()[0];
         if (c && (!channel || (want && channel.id !== c.id))) openChannel(c);
+        else noChannel();
       });
       drawChannels();
       drawMembers(s);
       const first = (want && list().find(x => x.id.endsWith(`/${want}`))) || list()[0];
       if (first) openChannel(first);
-      else roomEl.replaceChildren();
+      else noChannel();
     } catch (e) {
       say(`Could not open the space: ${ctx.say(e)}`);
     }
   }
 
   const list = () => chs?.list() ?? [];
+  // NO CHANNEL TO OPEN YET, said where the person looks (the list of channels is only on a phone: a computer showed a
+  // blank page until one came — onlyabrak, 12-27, a new login). Never "none" as a fact: this device may not have the
+  // space's keys yet, and what it cannot read looks the same as nothing.
+  const SLOW_MS = 10000;
+  function noChannel() {
+    if (channel || list().length) return;
+    if (!chs?.done) {
+      if (roomEl.querySelector(":scope > .cw-loading")) return;
+      const box = theme.loading("Loading channels…");
+      roomEl.replaceChildren(box);
+      setTimeout(() => box.isConnected && box.say("Still loading this space's channels. They open here by themselves; you can leave this page meanwhile."), SLOW_MS);
+      return;
+    }
+    const add = may("channels") ? theme.h("button", { type: "button", className: "cw-btn primary", onclick: addChannel }, theme.icon("plus"), "Add a channel") : null;
+    roomEl.replaceChildren(theme.state("No channels to show yet. If you just joined, or just logged in here, they appear by themselves once another member's device has sent this one the space's keys. That can take a few minutes.", { act: add }));
+  }
   // A rule's `who` in words (a role by its name).
   const whoName = w =>
     w?.startsWith("role:")

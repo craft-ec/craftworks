@@ -137,7 +137,9 @@ export async function start(ctx) {
     for (const el of fields) {
       const k = keyOf(el);
       if (bound.get(k) === el || sent.has(k) || owed.get(k) === null) continue;
-      const v = m.get(k);
+      // (As it is NOW: what was read once at the start is out of date for a draft written or dropped since — a name used was
+      // put back into the box it was made from, and kept again. 12-27.)
+      const v = written.has(k) ? written.get(k) : m.get(k);
       if (v && !valueOf(el)) {
         bound.set(k, el);
         setValue(el, v);

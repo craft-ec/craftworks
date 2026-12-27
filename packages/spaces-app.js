@@ -22,30 +22,45 @@ export async function mount(ctx, el) {
   }</style><div class="sa"></div>`;
   const root = el.querySelector(".sa");
   const said = h("p", { className: "said", hidden: true });
-  const fail = e => ((said.textContent = ctx.say(e)), (said.hidden = false));
+  const fail = e => ((said.textContent = ctx.say(e)), (said.className = "said"), (said.hidden = false));
 
   // THE LIST: two VIEWS (`ctx.view`: loading, empty, redrawn when what they read changes — a space made or joined on
   // another device appears here with no page change) and the two forms, drawn once (never redrawn under the typing).
   let views = [];
+  // (Used: the box empty again and its draft dropped — `drafts`. A name or a code left there was pressed a second time.)
+  const emptied = input => ((input.value = ""), input.dispatchEvent(new Event("input", { bubbles: true })));
   async function list() {
     const make = h("form", {}, h("h2", { textContent: "Make a space" }), h("p", { textContent: "For a club, a team or a family: its own chat, board, wiki and more." }), h("div", {}, h("input", { name: "name", placeholder: "Its name", autocomplete: "off", required: true, ariaLabel: "New space" }), h("button", { className: "cw-btn primary", textContent: "Make" })));
     make.onsubmit = async e => {
       e.preventDefault();
       try {
         const s = await space.create("server", make.elements.name.value.trim());
+        emptied(make.elements.name);
         location.hash = `#/spaces/${s.id}`;
       } catch (err) {
         fail(err);
       }
     };
-    const join = h("form", {}, h("h2", { textContent: "Join a space" }), h("p", { textContent: "With the code someone in it gave you. A member lets you in." }), h("div", {}, h("input", { name: "code", placeholder: "Invite code", autocomplete: "off", required: true, ariaLabel: "Invite code" }), h("button", { className: "cw-btn primary", textContent: "Join" })));
+    const join = h("form", {}, h("h2", { textContent: "Join a space" }), h("p", { textContent: "With the invite code someone in it gave you." }), h("div", {}, h("input", { name: "code", placeholder: "Invite code", autocomplete: "off", required: true, ariaLabel: "Invite code" }), h("button", { className: "cw-btn primary", textContent: "Join" })));
+    // IN: said, with the way there (the spaces before the code was sent; null: none sent).
+    let before = null;
+    const entered = mine => {
+      const s = before && said.className === "ok" && !said.hidden && mine.find(s => s.kind === "server" && !before.has(s.id));
+      if (!s) return;
+      before = null;
+      said.replaceChildren("You are in ✓ ", h("a", { href: `#/spaces/${s.id}`, textContent: `Open ${space.shown(s)}` }));
+    };
     join.onsubmit = async e => {
       e.preventDefault();
       try {
+        said.hidden = true;
+        before = new Set((await space.mine()).map(s => s.id));
         await conversation.join(join.elements.code.value);
+        emptied(join.elements.code);
         said.hidden = false;
         said.className = "ok";
-        said.textContent = "Requested ✓ A member who may invite lets you in; the space appears here when you are in.";
+        said.textContent = "Code sent ✓ The space appears in the list above when you are in. It can take a few minutes.";
+        entered(await space.mine());
       } catch (err) {
         fail(err);
       }
@@ -58,7 +73,11 @@ export async function mount(ctx, el) {
     const person = await ctx.require("person");
     views = [
       ctx.view(mineEl, {
-        read: async () => (await space.mine()).filter(s => s.kind === "server").map(s => ({ id: s.id, name: space.shown(s) })),
+        read: async () => {
+          const mine = await space.mine();
+          entered(mine);
+          return mine.filter(s => s.kind === "server").map(s => ({ id: s.id, name: space.shown(s) }));
+        },
         draw: mine => h("div", { className: "cw-rows" }, ...mine.map(s => row({ pic: theme.face(s.name, s.id, { size: 44, square: true }), name: h("a", { href: `#/spaces/${s.id}`, textContent: s.name, style: "color:inherit;text-decoration:none" }), end: [h("a", { className: "cw-btn", href: `#/spaces/${s.id}` }, icon("settings"), "Settings")] }))),
         looks: { empty: "You are in no shared space yet." },
       }),
