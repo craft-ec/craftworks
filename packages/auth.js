@@ -222,19 +222,47 @@ export async function start(ctx) {
   // A BUILD KEPT AS "CANNOT SAY" THAT CAN (B12: unregistered while its list was never read — v467's logins did so, and
   // its accounts were on no list): registered again, read, its list kept. Newest first, and no further than the first
   // that truly cannot say: the question came with one build, and every newer one answers it.
-  async function readKeptUnread(seen = () => {}) {
+  // STARTED ONLY TO BE ASKED, IT IS PUT AWAY AT ONCE (B14, 12-27, the publishing node: a build from October registered by
+  // the login dialog, nobody logging in, was still waking and writing hours later), and one that truly cannot say is
+  // asked once, not at every opening of the dialog (`askedKey`, kept beside the lists).
+  // (Once at a time: a second list asked for meanwhile waits for the first's, or it would pass on to an older build.)
+  let askingKept = null;
+  const readKeptUnread = seen => (askingKept ??= readKeptUnread_(seen).finally(() => (askingKept = null)));
+  async function readKeptUnread_(seen) {
+    const kept = await (keptOnce ??= keptHere());
     for (const prior of ctx.identityPrior) {
-      if (at(prior).s === "CANNOT_SAY") return;
+      if (at(prior).s === "CANNOT_SAY") return void (await putAgain(prior));
       if (at(prior).s !== "UNREGISTERED" || accountsAt(prior) || !(await id.archived()).has(prior)) continue;
-      // (Reached for its list alone — what `reach` says of a PIN is not asked: one naming accounts takes none unnamed.)
-      await reach(prior, null);
-      if (at(prior).s === "CANNOT_SAY") return;
+      if (kept.has(askedKey(prior))) return;
+      // (Never marked in use: a mark is a login's, and says that this one must stay.)
+      if (!(await revive(prior, { did: null }))) continue;
+      if (at(prior).s === "CANNOT_SAY") return void (await putAgain(prior));
       const accounts = accountsAt(prior);
       if (!accounts) continue;
       await ctx.optional("auth: park", id.park(prior, accounts), () => null);
       ctx.log("earlier build", { what: `${keyOf(prior).slice(0, 12)}…: kept as one that cannot say, it lists ${accounts.length} account(s)` });
       seen();
+      await putAgain(prior);
     }
+  }
+  // B14: A BUILD PUT AWAY ONCE AND ON THE NODE AGAIN goes again when no login uses it (`Using`, any page's — this one's
+  // PIN walk too, `markedHere`): only one something is kept for (never one no sweep has judged), by the sweep's own rules.
+  // A walk that wants it meanwhile waits (`reach`), and registers it again.
+  const askedKey = prior => `asked:${prior}`;
+  const going = new Map();
+  function putAgain(prior) {
+    if (going.has(prior)) return going.get(prior);
+    const work = (async () => {
+      const kept = await keptFor(prior, await (keptOnce ??= keptHere()));
+      if (!kept || kept.silent) return;
+      const says = at(prior).s === "CANNOT_SAY";
+      const used = (await ctx.optional("auth: in use", id.inUse(), () => null))?.inUse;
+      if (!used) return; // (not known: it stays)
+      const gone = await sweepOne(prior, { archive: await id.archived(), inUse: () => used.includes(prior) || markedHere.has(prior) });
+      if (gone && says && (await ctx.optional("auth: park", id.park(askedKey(prior), []), () => null))?.parked) (await keptOnce).set(askedKey(prior), []);
+    })().catch(e => ctx.log("earlier build", { what: `${keyOf(prior).slice(0, 12)}…: not put away again: ${e?.message ?? e}` })).finally(() => going.delete(prior));
+    going.set(prior, work);
+    return work;
   }
   // NO STORE OF ITS OWN (FOUNDATION B7): the page runs in the node shell's frame, sandboxed without allow-same-origin —
   // localStorage, sessionStorage, IndexedDB, cookies and the Cache API all refuse (measured 11-25 on fx). What a login
@@ -250,19 +278,24 @@ export async function start(ctx) {
   const PIN_FROM = life.MACHINES.build.events.pin.from;
   async function reach(prior, did, may = {}) {
     const d = { did, ...may };
+    await going.get(prior);
     // (Nothing to ask there — not on the node, nothing kept: no mark, no ask. 10-31, fy: every walk marked every one
     // of ~160 builds in use, a call to the identity each — 13k page→delegate messages an hour.)
     if (!PIN_FROM.includes(at(prior).s)) return false;
     if (at(prior).s !== "UNREGISTERED" && !move(prior, "pin", d)) return false;
-    await ctx.optional("auth: in use", id.using(prior), () => null);
     markedHere.add(prior);
+    await ctx.optional("auth: in use", id.using(prior), () => null);
     if (at(prior).s !== "UNREGISTERED") return true;
-    const archived = (await id.archived()).has(prior);
-    if (!move(prior, "revive", { did, gather: !!may.gather, archived })) return false;
+    if (!(await revive(prior, { did, gather: !!may.gather }))) return false;
+    return at(prior).s !== "UNREGISTERED" && PIN_FROM.includes(at(prior).s) && move(prior, "pin", d);
+  }
+  // REGISTERED AGAIN from the archive (B5), and read.
+  async function revive(prior, d) {
+    if (!move(prior, "revive", { ...d, archived: (await id.archived()).has(prior) })) return false;
     if (!(await id.registerPrior(prior)).registered) return false;
     move(prior, "revived");
     await read(prior, await (keptOnce ??= keptHere()));
-    return at(prior).s !== "UNREGISTERED" && PIN_FROM.includes(at(prior).s) && move(prior, "pin", d);
+    return true;
   }
   // WHAT AN EARLIER BUILD HOLDS of the account, its session open there on `pin`: its keys (`moved`: null — not read yet;
   // else whether the handover read them whole), then each space's earlier epochs. Whether ALL of it was read (B11).
@@ -366,25 +399,39 @@ export async function start(ctx) {
   // AFTER A LOGIN, in the page it loads again, behind everything (FOUNDATION "A login ends at its PIN"): every build read,
   // the sweep. Cut short, it goes on at the next visit: the sweep takes the oldest builds first, so while any of the
   // newest 8 is still registered it is not done — 8 asks a visit, not 160.
+  // (NOT DONE while a login's mark holds one back — this very login's, its page gone with the reload: the sweep again at
+  // the job's next run. 12-27, private nodes: tried once a page, it left the build it had registered for good.)
   let housekept = false;
+  let heldBack = [];
   async function houseKeep() {
     if (housekept || !current) return;
     housekept = true;
     const did = current.did;
-    if (!life.cameFromLogin) {
+    if (!life.cameFromLogin && !heldBack.length) {
       const newest = ctx.identityPrior.slice(0, 8);
       await readList(newest, "whether an earlier build is still on this node");
+      // (…and the one a login's list registers again to ask it: the newest kept as "cannot say", older than those.)
+      const kept = await (keptOnce ??= keptHere());
+      const unsaid = ctx.identityPrior.find(p => kept.has(p) && kept.get(p) === null);
+      if (unsaid) {
+        await readList([unsaid], "the newest one kept as \"cannot say\"");
+        if (at(unsaid).s === "CANNOT_SAY") await putAgain(unsaid);
+      }
       if (newest.every(p => ["ABSENT", "UNREGISTERED"].includes(at(p).s))) return;
     }
+    // (Held back at the run before: read again — the login using it may have changed what is kept for it.)
+    if (heldBack.length) keptOnce = null;
+    for (const p of heldBack) reads.delete(p);
     await readAll("the housekeeping: every build");
     await readAgain();
     // NEVER PASSED OVER QUIETLY: one that still holds this account — silent as the PIN was given — is the next login's.
     for (const prior of ctx.identityPrior.filter(p => holdsStill(p, did))) move(prior, "owed", { why: "it still holds keys of this account: the next login reads them" });
-    await sweep(did);
+    heldBack = await sweep(did);
+    housekept = !heldBack.length;
   }
   life.job("earlier builds put away", { every: 600e3, delay: 45e3, needs: () => !!current || "nobody is logged in", run: houseKeep });
   // THE SWEEP (FOUNDATION B2–B5): every earlier build the machine lets go, unregistered — its accounts (or "cannot
-  // say") kept here first; eight at a time. Measured 10-30 on fz: 41 builds nobody retired, 670 ms a wake-up each, starved
+  // say") kept here first; eight at a time. Answers those a login's mark held back. Measured 10-30 on fz: 41 builds nobody retired, 670 ms a wake-up each, starved
   // every build on the node.
   // (`retired`: only those this login's walk retired. Oldest first: `houseKeep` tells by the newest whether it is done.)
   async function sweep(did = null, { retired = false } = {}) {
@@ -394,18 +441,27 @@ export async function start(ctx) {
     if (!retired) await readAll("the sweep: every build");
     const todo = ctx.identityPrior.filter(p => (retired ? at(p).s === "RETIRED" : life.MACHINES.build.events.sweep.from.includes(at(p).s)));
     let gone = 0;
-    const one = async prior => {
-      const accounts = accountsAt(prior);
-      // (Not read: nothing is kept for it — "cannot say" kept in its place would hide whom it holds.)
-      const unread = !!at(prior).detail?.unread || !!(parkedAsked.has(prior) && (await parkedAsked.get(prior))?.silent);
-      const kept = !unread && !!(await ctx.optional("auth: park", id.park(prior, accounts), () => null))?.parked;
-      if (!move(prior, "sweep", { unread, archived: archive.has(prior), inUse: busy.has(prior), kept, did })) return;
-      if ((await id.unregisterPrior(prior)).gone) (move(prior, "unregistered", { accounts }), (gone += 1));
-    };
+    const held = [];
     await Promise.all(Array.from({ length: 8 }, async () => {
-      while (todo.length) await one(todo.pop());
+      while (todo.length) {
+        const prior = todo.pop();
+        if (await sweepOne(prior, { archive, inUse: () => busy.has(prior), did })) gone += 1;
+        else if (busy.has(prior) && archive.has(prior)) held.push(prior);
+      }
     }));
     ctx.log("earlier build", { what: `${gone} earlier build(s) unregistered in ${((performance.now() - t) / 1000).toFixed(1)} s (${archive.size} archived)` });
+    return held;
+  }
+  // ONE BUILD UNREGISTERED, as the machine allows — the sweep's, and `putAgain`'s. Whether it went.
+  async function sweepOne(prior, { archive, inUse, did = null }) {
+    const accounts = accountsAt(prior);
+    // (Not read: nothing is kept for it — "cannot say" kept in its place would hide whom it holds.)
+    const unread = !!at(prior).detail?.unread || !!(parkedAsked.has(prior) && (await parkedAsked.get(prior))?.silent);
+    const kept = !unread && !!(await ctx.optional("auth: park", id.park(prior, accounts), () => null))?.parked;
+    if (!move(prior, "sweep", { unread, archived: archive.has(prior), inUse: inUse(), kept, did })) return false;
+    if (!(await id.unregisterPrior(prior)).gone) return false;
+    move(prior, "unregistered", { accounts });
+    return true;
   }
   // THE ACCOUNTS ON THIS NODE, each with the build holding it (`prior`: null — this one): what a login lists, so a PIN
   // goes only to the build that holds the account chosen (10-30, measured on fy: one login asked ~30 earlier builds
@@ -437,7 +493,7 @@ export async function start(ctx) {
       return !!a && !silentNow().some(p => !a.prior || ctx.identityPrior.indexOf(p) < ctx.identityPrior.indexOf(a.prior));
     };
     if (!found()) await readAgain(found, tell);
-    if (!found()) await readKeptUnread(tell);
+    if (!found()) (await readKeptUnread(tell), tell());
     return listed();
   }
   const ownAccounts = async () => (await ownRead()) ?? [];

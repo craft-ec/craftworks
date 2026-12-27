@@ -655,6 +655,16 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
 - **B13** an account THIS build holds is opened by this build alone: its member is never taken from an earlier one, picked
   or not (its words may have cancelled the PIN an earlier build still has). This build's own list not answered is not
   "not here": the login says to try again, and asks no earlier build for the member.
+- **B14** a build started only to be ASKED is put away at once (12-27, the publishing node: the login dialog, opened by a
+  visitor, registered a build from October to ask whom it holds; nobody logged in, and it was still waking and writing
+  hours later. Private nodes: after a login too — the housekeeping 45 s on found the list's own mark on it, B3, and ran
+  once a page). The list registers it with NO mark (a mark is a login's), reads it, keeps its list or "cannot say", and
+  unregisters it (`auth.putAgain`, by the sweep's own rules). One that truly cannot say is asked ONCE by each identity
+  build, not at every opening (kept beside the lists as `asked:<build>`). **One left running is put away too** — by the
+  list, and by a visit that is no login: the newest build kept as "cannot say" (what a list registers again; none older is
+  asked), only when it was put away before, and not while any login's mark is on it, this page's or another's, nor when
+  who uses it is not answered. A PIN walk that wants it meanwhile waits, and registers it again. **A sweep held back by a
+  mark goes again** at the housekeeping's next run (10 minutes), until nothing is.
 
 **Events** (the walk's answers and its acts; `—` impossible, `·` nothing). `take` (the member moved here from it) is a
 step of `LISTS`, `CANNOT_SAY` and `SILENT`, refused where a newer build names the account (B8):
