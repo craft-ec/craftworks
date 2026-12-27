@@ -35,6 +35,14 @@ const HERE: u64 = 15_000;
 const QUIET: u64 = 1_500;
 const ANSWER: u64 = 5_000;
 const HEARD_EVERY: u64 = 300;
+/// WHILE A READ OF THIS DELEGATE's OWN IS ON THE NETWORK IT HEARS NOBODY: a page's word waits behind it, and behind the
+/// next one its answer's run sends (freenet runs a wait's answers before what queued behind it). (12-27, the live v481,
+/// Wren's first login by words: the page taken as gone once, then 9 minutes of reads one after the other, four at a
+/// time, 60 s each, every request of the open page behind them.) So the silence of a wait of `ANSWER` or more is not the
+/// page's: one heard within `LATELY` is asked anew (`got`), what is wanted left to it meanwhile — the run ends, and what
+/// it said is heard. Still silent, it is gone as before, and the next run reads on.
+const WAITING: &[u8] = b"first/waiting";
+const LATELY: u64 = 180_000;
 fn since<H: Host>(h: &H, key: &[u8]) -> Option<u64> {
     let at = h.get_secret(key).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes)?;
     Some(crate::door::now_ms().saturating_sub(at))
@@ -102,6 +110,7 @@ pub fn there<H: Host>(h: &mut H, id: &[u8; 32], held: bool) -> Option<Io> {
     a.retain(|(x, _)| x != id);
     a.push((*id, false));
     put_away(h, &a);
+    h.set_secret(WAITING, &crate::door::now_ms().to_le_bytes());
     Some(Io::Get { id: *id, subscribe: false })
 }
 type Away = Vec<([u8; 32], bool)>;
@@ -163,6 +172,7 @@ pub fn sends<H: Host>(h: &mut H, io: Vec<Io>, local: impl Fn(&H, &[u8; 32]) -> b
         identity::upkeep_set_first(h, &first);
     }
     if !far.is_empty() {
+        h.set_secret(WAITING, &crate::door::now_ms().to_le_bytes());
         let mut a = away(h);
         a.retain(|(id, _)| !far.contains(id) && crate::door::waits(h, id));
         let follow: Vec<[u8; 32]> = far.into_iter().filter(|id| crate::door::waits(h, id)).collect();
@@ -185,6 +195,12 @@ pub enum Next {
 }
 /// A GET answered (`state`): asked before the door takes it.
 pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> Next {
+    if let Some(ms) = since(h, WAITING) {
+        h.set_secret(WAITING, &[]);
+        if ms >= ANSWER && since(h, PAGE).is_some_and(|ms| ms < LATELY) {
+            h.set_secret(ASKED, &[]);
+        }
+    }
     let mut a = away(h);
     let at = a.iter().position(|(x, _)| x == id);
     let follow = crate::door::to_subscribe(h, id);
@@ -282,6 +298,44 @@ mod tests {
         assert_eq!(tells(&mut h, &[], false), Some(vec![B]));
         crate::door::set_now_ms(t + 100 * HERE + 2 * ANSWER + HEARD_EVERY);
         assert!(!here(&h));
+    }
+
+    /// A page taken as gone and still open: the delegate's own read heard nobody for a minute, so it asks the page anew
+    /// before it reads on; one closed is gone again `ANSWER` later, and one long gone, or a quick read, is not asked.
+    #[test]
+    fn a_wait_of_its_own_is_not_the_pages_silence() {
+        let t = 1_000_000;
+        let c = [3; 32];
+        let gone = |quick: u64| {
+            let mut h = Map::default();
+            crate::door::set_now_ms(t);
+            heard(&mut h);
+            let io = asked(&mut h, &[A]);
+            sends(&mut h, io, none);
+            crate::door::set_now_ms(t + QUIET);
+            assert!(tells(&mut h, &[A], false).is_some());
+            crate::door::set_now_ms(t + QUIET + ANSWER);
+            assert_eq!(sends(&mut h, Vec::new(), none).len(), 1, "taken as gone: read here");
+            crate::door::set_now_ms(t + QUIET + ANSWER + quick);
+            got(&mut h, &A, None);
+            crate::door::got(&mut h, &A, None);
+            h
+        };
+        let mut h = gone(60_000);
+        let io = asked(&mut h, &[B, c]);
+        assert!(sends(&mut h, io, none).is_empty(), "no second wait before the page was heard");
+        assert_eq!(tells(&mut h, &[], false), Some(vec![B, c]), "asked anew");
+        let mut open = h.clone();
+        heard(&mut open);
+        crate::door::set_now_ms(t + 80_000);
+        assert!(sends(&mut open, Vec::new(), none).is_empty(), "open: the page reads");
+        assert_eq!(sends(&mut h, Vec::new(), none).len(), 2, "closed: read here");
+        // A quick answer, or a page not heard for long: read on at once.
+        for (ms, why) in [(1_000, "quick"), (LATELY, "long gone")] {
+            let mut h = gone(ms);
+            let io = asked(&mut h, &[B]);
+            assert_eq!(sends(&mut h, io, none).len(), 1, "{why}");
+        }
     }
 
     /// Nothing wanted: a wake-up alone asks a silent page, so that one closed is known gone before it is needed.

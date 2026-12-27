@@ -205,6 +205,9 @@ t.onState(fn)
   - A PAGE SAYS IT IS HERE FROM ITS LOGIN ON (12-27, `upkeep.js`, every 3 s), not only once its device is placed: a login
     by the words on v481 spoke only while it got something, was taken as gone after a read not answered in time, and waited
     9 minutes behind the login build's own reads (k139: 300 s of 420; with it, none).
+  - THE DELEGATE'S OWN WAIT IS NOT THE PAGE'S SILENCE (12-27, `first::got`): it hears nobody while it waits, so after one
+    of 5 s or more a page heard within 3 minutes is asked anew before anything more is read here. A tool's request asks
+    no page: what it is answered reaches none.
   - THERE IS THE NODE'S WORD, not the page's (`first::there`): a contract the page got and its node did not keep is got
     again, twice; only then is the network asked here.
   - NO PAGE: the network is asked as before, nobody waiting behind it; what a page that left did not say is let out by

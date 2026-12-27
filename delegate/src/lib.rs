@@ -392,10 +392,14 @@ mod entry {
             };
             let was = identity::upkeep_first(&Ctx(ctx));
             let woke = matches!(inbound, InboundDelegateMsg::WakeupFired { .. });
+            // (A TOOL's request, no page's: what it is answered reaches no page, so none is told or asked there — its
+            // silence would count from a question it never got.)
+            let tool = matches!(inbound, InboundDelegateMsg::ApplicationMessage(_)) && !matches!(origin, Some(MessageOrigin::WebApp(_)));
             let mut out = run(ctx, origin, inbound);
             // (NEW READS FOR THE PAGE, said in the run that wants them: its page has them with the answer, `first`.)
             // (Or the page asked whether it is still there.)
-            if let (Some(wanted), Ok(o)) = (crate::first::tells(&mut Ctx(ctx), &was, woke), &mut out) {
+            let told = if tool { None } else { crate::first::tells(&mut Ctx(ctx), &was, woke) };
+            if let (Some(wanted), Ok(o)) = (told, &mut out) {
                 o.push(reply(identity::encode_answer(identity::FIRST_ID, &identity::Answer::FirstReads { wanted })));
             }
             #[cfg(feature = "spend")]
