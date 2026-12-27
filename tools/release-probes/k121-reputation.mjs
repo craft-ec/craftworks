@@ -43,7 +43,8 @@ try {
       const v = await open(17691);
       const pin = `77${Object.keys(who).length}391`;
       const did = await register(v, pin, { say });
-      await v.ev(async name => (await app.require("directory")).publish({ handle: name }), name);
+      // (Refused until the account's tree places this device, seconds after it is made: asked again, as k85-two does.)
+      await until("the card written", () => v.ev(async name => ((await (await app.require("directory")).publish({ handle: name })), true), name).catch(() => null), 180000);
       await v.p.waitForTimeout(6000);
       who[k] = { name, pin, did };
       say(name, did);
