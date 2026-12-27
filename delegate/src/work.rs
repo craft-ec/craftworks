@@ -169,6 +169,8 @@ pub struct Listed {
     /// The entries that did NOT open here, each with why (never dropped unsaid — k88 on 9e709b2, 12-23: B's ask on the
     /// list read by A's node three times, and nothing said of it).
     pub unopened: Vec<String>,
+    /// Entries sealed at an epoch not held here: dones may be among them, so an item that looks open may be closed.
+    pub unread: bool,
 }
 
 impl Listed {
@@ -210,7 +212,10 @@ pub fn read(address: &[u8; 32], state: &[u8], keys: &Keys) -> Listed {
                     l.answers.push((id, to, sealed));
                 }
             }
-            None => l.unopened.push(unopened_why(keys, payload)),
+            None => {
+                l.unread |= matches!(keys, Keys::Space(_, held) if identity::bag_item_epoch(payload).is_some_and(|e| e != identity::BAG_OPEN && !held.iter().any(|(x, _)| *x == e as u64)));
+                l.unopened.push(unopened_why(keys, payload));
+            }
         }
     }
     (l.closed, l.open) = std::mem::take(&mut l.open).into_iter().partition(|(id, _)| l.done.contains_key(id));

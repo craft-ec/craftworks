@@ -1068,6 +1068,11 @@ one item. Whoever CAUSES work posts it, in the same run as its cause (a removal 
 posts its history ask on its space's list instead of in one node's inbox). **Done** = a done entry with the item's id
 and the id of its result; a node that reads it skips the item.
 
+**No joiner is closed blind, and all in one write** (12-27): a new device whose history is still coming cannot read the
+dones sealed at earlier epochs, so every joiner others had closed looked open to it: one done each, one write each, past
+freenet's 60 background writes a minute into one contract. It closes none while an entry's epoch is not held here
+(`Listed::unread`), and what one reading of the list closes goes as one write.
+
 **A re-key's item names its salt itself**, by a hash, not by its number (12-23): two nodes that each saw one removal their
 own way make two salts of one number until their trees merge. By number, the done of the re-key under the losing salt
 closed the one under the salt that won, and the row stayed on a key whose pieces one node held.

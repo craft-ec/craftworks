@@ -748,6 +748,31 @@ fn an_unlisted_askers_device_is_read_from_its_writers_bag_copy() {
     assert_eq!(item.target.split('|').nth(2), Some(hex(w.member).as_str()), "the ask names this node's device: {item:?}");
 }
 
+/// MANY JOINERS TO CLOSE ON A LIST (12-27, live v481, Wren's new device: over 60 background writes a minute into one
+/// contract, 101 refused — not proven to be these): closed in ONE write; and none while entries there are sealed at an epoch not held here,
+/// for their dones may be among them (a device whose history is still coming saw every item others had closed as open).
+#[test]
+fn many_joiners_are_closed_in_one_write_and_none_while_dones_are_unread() {
+    let c = person(0x77);
+    let mut w = bee_world(&[json!({ "act": "added", "did": c.id(), "at": 10 })], &c);
+    c.publish_member_with(&mut w.net, &[], true);
+    w.run();
+    let list = crate::work::list_address(&SPACE);
+    let epochs = identity::epochs_below(&w.h, &w.member, SPACE, u64::MAX);
+    let admits: Vec<crate::work::Entry> = (0..161u8).map(|i| crate::work::Entry::Item(crate::history_round::admit_item(&c.id(), &[i; 32]))).collect();
+    let dones: Vec<crate::work::Entry> = admits.iter().map(|e| if let crate::work::Entry::Item(i) = e { crate::work::Entry::Done { item: i.id(), result: *blake3::hash(i.target.as_bytes()).as_bytes(), gave: vec![] } } else { unreachable!() }).collect();
+    let items = |es: &[crate::work::Entry], how: crate::work::Seal| match crate::work::post_all(&list, es, how) { Io::Put { state, .. } => craftworks_bag_contract::read(&list, &state).unwrap(), _ => unreachable!() };
+    let open = items(&admits, crate::work::Seal::Open(&SPACE));
+    let closed = items(&dones, crate::work::Seal::Epoch(9_999, &[0x99; 32]));
+    let read = |its: Vec<Vec<u8>>| { let mut its = its; its.sort_by_key(|i| craftworks_bag_contract::hash(&list, i)); crate::work::read(&list, &craftworks_bag_contract::encode(&list, &its), &crate::work::Keys::Space(&SPACE, &epochs)) };
+    let l = read([open.clone(), closed].concat());
+    assert_eq!((l.open.len(), l.unopened.len()), (161, 161), "all look open here");
+    let io = crate::history_round::work_listed(&mut w.h, &w.member, &SPACE, &l, true);
+    let blind = io.len();
+    let io = crate::history_round::work_listed(&mut w.h, &w.member, &SPACE, &read(open), true);
+    assert_eq!((blind, io.len()), (0, 1));
+}
+
 /// A HISTORY ASK AND AN ADMIT ON THE SPACE's WORK LIST (FOUNDATION §3 "Work lists"): a member's node that reads the list
 /// takes C's ask as an inbox's (pending), answers it on the list, sealed to C, and posts its DONE with it; the admit, C on the list kept
 /// here, closed by a done. Another member's node reading that done drops the ask. NEGATIVE CONTROL: the same list

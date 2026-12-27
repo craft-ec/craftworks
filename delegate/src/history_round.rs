@@ -358,6 +358,11 @@ pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate
             }
             "admit" => {
                 if t.next().is_some_and(|from| roster.iter().any(|x| x == from)) {
+                    // (NOT WHILE DONES HERE ARE UNREAD: a new device, its history still coming, sees every admit others
+                    // closed as open and closes each again, one write each — 12-27, the likely cause of Wren's refused writes.)
+                    if l.unread {
+                        continue;
+                    }
                     io.extend(post_done(h, m, space, *id, *blake3::hash(item.target.as_bytes()).as_bytes(), Vec::new()));
                 } else if !new.contains(&(*m, *space)) {
                     new.push((*m, *space));
@@ -384,7 +389,8 @@ pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate
     if !new.is_empty() {
         crate::upkeep::mark(h, new);
     }
-    io
+    // (ONE WRITE, however many: freenet refuses a contract's writes past 60 a minute from a background run.)
+    crate::work::one_put(&crate::work::list_address(space), io)
 }
 
 /// A history answer in this account's inbox, kept: its space's epochs not held here yet, held for reading — for a space
