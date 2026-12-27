@@ -46,14 +46,14 @@ test("what a list says that is no request is passed over", () => {
 });
 
 // ---- THE SERVICE, over items and a public list
-async function world(me, its, { listed = its, forged = [] } = {}) {
+async function world(me, its, { listed = its, forged = [], known = [] } = {}) {
   const all = new Map(its.map(it => [it.ref, it]));
   const rows = new Map();
   let bell = () => [];
   let job;
   const services = {
     kinds, "media-catalog": M,
-    catalog: { known: async () => [], wanted: { strict: async k => ({ claims: [...listed.map(claim), ...forged].filter(x => x.q.of === k), more: false }) }, read: async () => ({ items: [...all.values()].filter(x => x.kind !== "request") }) },
+    catalog: { known: async () => known, wanted: { strict: async k => ({ claims: [...listed.map(claim), ...forged].filter(x => x.q.of === k), more: false }) }, read: async () => ({ items: [...all.values()].filter(x => x.kind !== "request") }) },
     space: { me: async () => me && DID(me), account: async () => me },
     storage: { table: async () => ({ settled: Promise.resolve(), rows: () => [...rows].map(([key, value]) => ({ key, value })), putRows: async xs => xs.forEach(([k, v]) => rows.set(k, v)) }) },
     items: {
@@ -79,6 +79,11 @@ test("the most wanted first, counted once for each account; a claim with nothing
   const { groups, next } = await r.list({ kinds: ["movie"], show: "most" });
   assert.deepEqual(groups.map(g => [g.name, g.n, g.wanting]), [["Tide", 2, 2], ["Salt", 1, 1]]);
   assert.equal(next, null);
+});
+test("a list full of made-up entries never hides what whom you know asks for", async () => {
+  const forged = Array.from({ length: 2000 }, (_, i) => ({ ref: `${DID(`f${i}`)}/1`, kind: "request", at: 1, q: { of: "movie", t: `Nonsense ${i % 400}`, f: {} } }));
+  const { r } = await world(null, [wish("friend", "movie", "Tide", FILM)], { forged, known: [DID("friend")] });
+  assert.deepEqual((await r.list({ kinds: ["movie"], show: "most" })).groups.map(g => g.name), ["Tide"]);
 });
 test("many who ask are reckoned from some of them", async () => {
   const { r } = await world(null, Array.from({ length: 200 }, (_, i) => wish(`p${i}`, "movie", "Tide", FILM)));

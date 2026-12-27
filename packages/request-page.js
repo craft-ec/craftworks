@@ -7,7 +7,7 @@
 //   const v = page.open({ at, app, domain });    host.append(v.el);   v.stop()
 export async function start(ctx) {
   const [requests, M, kinds, theme, directory, details, items] = await Promise.all([ctx.require("requests"), ctx.require("media-catalog"), ctx.require("kinds"), ctx.require("theme"), ctx.require("directory"), ctx.require("media-details"), ctx.require("items")]);
-  const { h, icon, blank } = theme;
+  const { h, icon } = theme;
   document.head.append(h("style", { textContent: `@layer components {
     .cw-req { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-4); }
     .cw-req p { margin: 0; }
@@ -29,8 +29,8 @@ export async function start(ctx) {
     .cw-req .note { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: var(--cw-text-sm); }
     .cw-req .do { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); justify-content: flex-end; }
     .cw-req .here { display: grid; gap: 4px; margin-top: 4px; }
-    .cw-req .here a { display: inline-flex; align-items: center; gap: 8px; justify-self: start; max-width: 100%; color: var(--cw-accent); font-size: var(--cw-text-sm); font-weight: 600; overflow-wrap: anywhere; }
-    .cw-req .more { justify-self: center; }
+    .cw-req .here a { color: var(--cw-accent); font-size: 1rem; font-weight: 600; }
+    .cw-req .more { justify-self: center; margin-top: var(--cw-space-4); }
     /* THE FORM. */
     .cw-req form { display: grid; gap: var(--cw-space-4); max-width: 640px; }
     .cw-req .f { display: grid; gap: 6px; min-width: 0; }
@@ -63,7 +63,7 @@ export async function start(ctx) {
     const said = h("p", { className: "said", role: "alert", hidden: true });
     const say = e => ((said.textContent = e ? ctx.say(e) : ""), (said.hidden = !e));
     const go = sub => (location.hash = at.href(sub));
-    const answer = a => h("a", { href: at.href(`p/${a.ref}`) }, blank(domain), h("span", {}, a.title, " from ", directory.nameEl(a.by, "span")));
+    const answer = a => h("span", { className: "s" }, h("a", { href: at.href(`p/${a.ref}`), textContent: a.title }), " from ", directory.nameEl(a.by, "span"));
     const ks = kinds.inDomain(domain).filter(k => kinds.asks(k));
     return at.sub === "requests/ask" ? form() : list();
 

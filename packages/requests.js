@@ -112,7 +112,10 @@ export async function start(ctx) {
       here: (a, b) => Math.max(...b.ups.map(x => x.at)) - Math.max(...a.ups.map(x => x.at)),
       mine: (a, b) => newest(b) - newest(a),
     }[show];
-    const all = gs.filter(g => (show === "here" ? g.ups.length : show === "mine" ? isMine(g) : true)).sort((a, b) => turn(a, b) || (a.key < b.key ? -1 : 1));
+    const listed = gs.filter(g => (show === "here" ? g.ups.length : show === "mine" ? isMine(g) : true)).sort((a, b) => turn(a, b) || (a.key < b.key ? -1 : 1));
+    // (A few of whom this person knows are opened first, so made-up entries, however many, never hide those.)
+    const near = show === "most" ? listed.filter(g => g.asks.some(x => known.has(makerOf(x.ref)))).slice(0, CAP.groups / 3) : [];
+    const all = [...near, ...listed.filter(g => !near.includes(g))];
     const keep = { most: g => g.wanting, new: g => g.wanting, here: g => g.answers.length, mine: g => g.mine }[show];
     const groups = [];
     let arriving = false;
