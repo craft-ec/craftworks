@@ -59,7 +59,7 @@ export async function start(ctx) {
   const PERM_NAMES = { post: "Post", invite: "Invite people", channels: "Make and change channels", moderate: "Moderate (hide anything)", remove: "Remove and ban people", apps: "Manage apps and rules", roles: "Manage roles" };
   const newRoleId = () => node.newHex(6);
   const TABS = [
-    ["overview", "Overview", "spaces"],
+    ["overview", "General", "spaces"],
     ["members", "Members", "people"],
     ["roles", "Roles", "tag"],
     ["invites", "Invites", "follow"],
@@ -249,7 +249,7 @@ export async function start(ctx) {
         main.append(el("h4", { textContent: "Waiting to join" }), asking);
         conversation.requestsOf(server).then(
           ({ waiting, admitted }) => {
-            const how = c => (c === "open" ? "the open door" : c === "ask" ? "a request" : c === "level" ? "their level" : c === "added" ? "an invite" : c ? `code ${c}` : "an invite");
+            const how = c => (c === "open" ? "the open door" : c === "ask" ? "a request" : c === "level" ? "their level" : c === "added" ? "an invite" : c === "code" ? "an invite code" : c ? `code ${c}` : "an invite");
             asking.replaceChildren(
               waiting.length
                 ? el("ul", { className: "asks" }, ...waiting.map(q => el("li", {}, directory.nameEl(q.did), ` · ${when(q.at)} · by ${how(q.code)}${q.out ? ` · ${q.out}` : ""} `, person.standing(q.did), act("Let in", () => conversation.letIn(server, q.did), "main"), " ", act("Reject", () => conversation.reject(server, q.did)))))
@@ -262,14 +262,15 @@ export async function start(ctx) {
           },
           e => asking.replaceChildren(el("p", { className: "note", textContent: `Could not read who asked: ${ctx.say(e)}` })),
         );
-        const who = el("input", { placeholder: "name#abc123 or their id", style: "flex:1;min-width:0" });
+        const who = person.pick({ label: "People to invite" });
         main.append(
-          el("div", { className: "row", style: "margin-top:var(--cw-space-3)" }, who, act("Invite this person", async () => {
-            const did = await conversation.person.strict(who.value);
-            await conversation.invite(server, did);
-            who.value = "";
+          el("h4", { textContent: "Invite someone you know" }),
+          el("div", { style: "display:grid;gap:var(--cw-space-2);justify-items:start" }, who.el, act("Invite", async () => {
+            const dids = await who.value();
+            if (!dids.length) throw new Error("choose who to invite first");
+            for (const did of dids) await conversation.invite(server, did).then(() => who.drop(did));
           }, "main")),
-          el("p", { className: "note", textContent: "Or make a code to share:" }),
+          el("h4", { textContent: "Or make a code to share" }),
         );
         const days = el("select", {}, ...[["1", "1 day"], ["7", "7 days"], ["30", "30 days"], ["0", "never"]].map(([v, t]) => el("option", { value: v, textContent: `expires: ${t}`, selected: v === "7" })));
         const uses = el("select", {}, ...[["0", "no limit"], ["1", "1 use"], ["5", "5 uses"], ["25", "25 uses"]].map(([v, t]) => el("option", { value: v, textContent: t })));

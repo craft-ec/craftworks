@@ -143,7 +143,8 @@ export async function mount(ctx, el) {
 
   // ITS PAGE: the one item page (`item-page`) — its player, likes, comments — framed here.
   async function watch(ref) {
-    return (await ctx.require("item-page")).show(ref, { outside: await outsideOf(ref), app: C.app, back: base(), discover: at.who === "discover", list: around });
+    const page = await (await ctx.require("item-page")).show(ref, { outside: await outsideOf(ref), app: C.app, back: base(), discover: at.who === "discover", list: around });
+    return h("div", {}, theme.back(base(), at.title), page);
   }
 
   // PLAYLISTS: each its covers and its name; one opened is its page (`item-page`: played, ordered, shared).

@@ -204,7 +204,7 @@ export async function mount(ctx, el) {
     const mine = on && (await space.mine()).some(s => s.id === on.id);
     const place = on ? h("div", { className: "place" }, h("a", { className: "in", href: mine || !outside ? `#/s/${on.id}/board` : `#/discover/board/b/${on.id}` }, theme.face(space.shown(on), on.id, { size: 28, square: true }), h("span", { textContent: space.shown(on) })),
       outside && !mine ? await (await ctx.require("join-button")).control(outside, { open: `#/s/${on.id}/board`, policy: await (await roles.ofPublic(outside)).policy("", "join") }) : null) : null;
-    return [h("div", { className: "read" }, place, await (await ctx.require("item-page")).show(ref, { item: p, outside, app: "board", back: base(), discover: discovering() }))];
+    return [h("div", { className: "read" }, on ? null : theme.back(base(), discovering() ? "All posts" : at.title), place, await (await ctx.require("item-page")).show(ref, { item: p, outside, app: "board", back: base(), discover: discovering() }))];
   }
 
   // CREATE: the one composer (`publisher.form`, the text domain's) — in this space, or from outside a public board.

@@ -122,6 +122,9 @@ const LINES = {
 // A PERSON's (or a space's) MARK, by what names it: always the same one, of these.
 const FACES = ["#5b4bd6", "#1b66c4", "#0b7a75", "#1d7544", "#7d6000", "#9a5200", "#c0400f", "#a8325a", "#7a3fb5", "#3a6173"];
 
+// LIGHT OR DARK: as the system is, or as this person chose (`data-look` on the root: "light" or "dark"; Settings,
+// Appearance). What is dark is written once, for both.
+const night = (at, vars) => `@media (prefers-color-scheme: dark) { ${at}:not([data-look="light"]) { ${vars} } }\n    ${at}[data-look="dark"] { ${vars} }`;
 export async function start(ctx) {
   const style = document.createElement("style");
   style.dataset.theme = "craftworks";
@@ -168,8 +171,7 @@ export async function start(ctx) {
       --cw-shadow: 0 1px 2px #1b1c1f1f, 0 1px 6px #1b1c1f0f;
       --cw-shadow-lg: 0 10px 34px #1b1c1f33;
     }
-    @media (prefers-color-scheme: dark) {
-      :root {
+    ${night(":root", `
         --cw-bg: #17181b;
         --cw-fg: #e8eaed;
         --cw-muted: #a8adb4;
@@ -186,11 +188,10 @@ export async function start(ctx) {
         --cw-danger: #f2b8b5;
         --cw-shadow: 0 1px 3px #00000080;
         --cw-shadow-lg: 0 4px 24px #000000b3;
-      }
-    }
+    `)}
     /* WHAT IS AROUND AN APP takes a little of the app's colour; its SOFT accent marks what is chosen or on. */
     :root { --cw-chrome: color-mix(in srgb, var(--cw-accent) 4%, var(--cw-chrome-base)); --cw-accent-soft: color-mix(in srgb, var(--cw-accent) 13%, var(--cw-bg)); --cw-bg-sunken: var(--cw-chrome); --cw-surface-2: var(--cw-surface); --cw-ok: #1d7544; }
-    @media (prefers-color-scheme: dark) { :root { --cw-ok: #77d39d; } }
+    ${night(":root", "--cw-ok: #77d39d;")}
     html, body { accent-color: var(--cw-accent); background: var(--cw-bg); color: var(--cw-fg); font-family: var(--cw-font); }
     body { font-size: .9375rem; line-height: 1.5; }
     a { color: var(--cw-accent); }
@@ -383,11 +384,12 @@ export async function start(ctx) {
     .cw-sheet { width: min(560px, calc(100vw - 32px)); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface);
       color: var(--cw-fg); padding: var(--cw-space-3); display: grid; gap: var(--cw-space-2); }
     .cw-sheet::backdrop { background: var(--cw-scrim); }
+    :root[data-look="light"] { color-scheme: light; }
+    :root[data-look="dark"] { color-scheme: dark; }
   }`;
   // Each app's accent, light and dark (`data-app` on the root: below).
-  const dark = Object.entries(APPS).map(([a, [, d]]) => `:root[data-app="${a}"] { --cw-accent: ${d}; }`).join("\n");
   style.textContent += `@layer base { ${Object.entries(APPS).map(([a, [l]]) => `:root[data-app="${a}"] { --cw-accent: ${l}; }`).join("\n")}
-    @media (prefers-color-scheme: dark) { ${dark} } }`;
+    ${Object.entries(APPS).map(([a, [, d]]) => night(`:root[data-app="${a}"]`, `--cw-accent: ${d};`)).join("\n")} }`;
   document.head.append(style);
   // THE APP ON SCREEN names itself on the root (its accent); Home and what is not an app's: the site's own.
   const mark = () => {

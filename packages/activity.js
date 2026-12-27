@@ -78,9 +78,13 @@ export async function start(ctx) {
 
   const told_ = new Set(); // entries the browser was asked to show already
   const newest = new Map(); // a notification's tag → what it was about (its place says so if it is gone since)
-  async function notify(e, titleFor) {
+  // `kind`: "messages", "mentions" or "posts" — each shown by the browser unless this person turned it off (Settings,
+  // Notifications: `edge.prefs` "quiet", the kinds off). The bell and the badges here keep them all.
+  async function notify(e, titleFor, kind) {
     if (told_.has(`${e.key}|${e.id}`)) return;
     told_.add(`${e.key}|${e.id}`);
+    const quiet = await ctx.optional("activity: quiet", async () => (await (await ctx.require("edge")).prefs()).get("quiet"), () => null);
+    if (quiet?.[kind]) return;
     const title = titleFor(await directory.name(e.by));
     newest.set(tagOf(e.key), e);
     parent.postMessage({ __freenet_shell__: true, type: "notification", title, body: e.text, tag: tagOf(e.key) }, "*");
@@ -106,7 +110,7 @@ export async function start(ctx) {
         w.seen.add(m.id);
         if (!news(w, m) || m.at < since) continue;
         if (onScreen.has(container.id) && visible()) markRead(container.id);
-        else if (m.at > readAt(container.id)) ctx.background("activity: notify", notify(itemOf(w, m), titleIn(w, m)));
+        else if (m.at > readAt(container.id)) ctx.background("activity: notify", notify(itemOf(w, m), titleIn(w, m), mentionOf(m.body) ? "mentions" : w.kind === "board" ? "posts" : "messages"));
       }
       fire();
     };
@@ -188,8 +192,20 @@ export async function start(ctx) {
   }
 
   // Started once someone is logged in (and again for whoever logs in next).
+  // LIGHT OR DARK, as whoever is logged in chose (Settings, Appearance: `edge.prefs` "look"), on the page's root, where
+  // `theme` and each app's frame read it; nobody, or no choice: as the device is.
+  let looks = null;
+  async function look() {
+    const show = v => (["light", "dark"].includes(v) ? (document.documentElement.dataset.look = v) : delete document.documentElement.dataset.look);
+    if (!me) return show(null);
+    const prefs = await (await ctx.require("edge")).prefs();
+    const read = () => looks === prefs && show(prefs.get("look"));
+    if (looks !== prefs) (looks = prefs).onChange(read);
+    read();
+  }
   async function begin() {
     me = await space.account.strict();
+    ctx.background("activity: look", look());
     watched.clear();
     alias.clear();
     told = [];
@@ -399,7 +415,7 @@ export async function start(ctx) {
       const ref = m.ref ?? x.ref;
       const e = { key: ref, id: m.id ?? ref, ref, root: x.ref, kind: it.kind, q, at: m.at ?? x.at, by: x.from, text: said(m), where: x.ref.startsWith("space:") ? "a space's post" : ref === x.ref ? "a post" : "a comment" };
       told = [...told.filter(t => t.key !== ref), e];
-      if (e.at >= since) ctx.background("activity: notify", notify(e, who => `${who} mentioned you`));
+      if (e.at >= since) ctx.background("activity: notify", notify(e, who => `${who} mentioned you`, "mentions"));
       changedHere = true;
     }
     if (changedHere) fire();

@@ -122,26 +122,76 @@ export async function mount(ctx, el) {
   };
 
   // A PERSON's Home: theirs, seen from outside.
+  // Who they are, Follow and Message, then WHAT THEY POSTED, newest first, and the apps they have something in. (Drawn
+  // for a visitor too: Follow and Message ask for the login first.)
   const personHome = async did => {
-    const [directory, person, icons] = await Promise.all(["directory", "person", "app-icons"].map(n => ctx.require(n)));
+    const [directory, person, icons, items, kinds, cards, press, edge, space, theme] = await Promise.all(["directory", "person", "app-icons", "items", "kinds", "cards", "blog-press", "edge", "space", "theme"].map(n => ctx.require(n)));
+    const { h } = theme;
     el.innerHTML = `
       <style>@layer apps {
-        .them { display: grid; gap: var(--cw-space-3); justify-items: center; padding: var(--cw-space-5) var(--cw-gutter); }
-        .them h2 { margin: 0; font-size: 1.6rem; overflow-wrap: anywhere; text-align: center; }
-        .them .did { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-xs); overflow-wrap: anywhere; text-align: center; }
-        .them .stand { text-align: center; }
-        .them .act { font: inherit; border: 1px solid var(--cw-line); background: var(--cw-surface); color: inherit; border-radius: var(--cw-radius-pill);
-          padding: 6px var(--cw-space-4); cursor: pointer; }
-        .them .grid { width: min(1040px, 100%); }
-      }</style>
-      <div class="them"><h2></h2><p class="did"></p><div class="stand"></div><button type="button" class="act">Follow, friend, message…</button><div class="grid"></div></div>`;
-    const name = el.querySelector("h2");
-    name.textContent = directory.shown(did);
-    ctx.background("home: directory.handle", directory.handle(did).then(n => (name.textContent = directory.shown(did, n))));
-    el.querySelector(".did").textContent = did;
-    el.querySelector(".stand").append(person.standing(did));
-    el.querySelector(".act").onclick = e => person.open(e.currentTarget, did);
-    icons.grid(el.querySelector(".grid"), ctx.apps.filter(a => (a.views ?? []).includes("person")).map(a => ({ app: a, href: `#${a.route}/u/${did}` })));
+        .them { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-5); max-width: 1040px; margin-inline: auto; padding: var(--cw-space-5) var(--cw-gutter); }
+        .them .top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-4); }
+        .them .words { flex: 1 1 240px; min-width: 0; display: grid; gap: var(--cw-space-1); }
+        .them h1 { margin: 0; overflow-wrap: anywhere; }
+        .them .acts { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); }
+        .them h2 { margin: 0 0 var(--cw-space-3); font-size: 1.05rem; }
+        .them .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: var(--cw-space-4); align-items: start; }
+        .them .said { margin: 0; color: var(--cw-danger); font-size: var(--cw-text-sm); }
+        .them .said:empty { display: none; }
+      }</style>`;
+    const said = h("p", { className: "said", role: "alert" });
+    const title = h("h1", {}, ...theme.named(directory.shown(did)));
+    ctx.background("home: directory.handle", directory.handle(did).then(n => title.replaceChildren(...theme.named(directory.shown(did, n)))));
+    // Someone logged in, or the login asked for: null while there is nobody.
+    const someone = async () => (await space.account()) ?? ((await login.session()) ? space.account() : null);
+    const follow = h("button", { type: "button", className: "cw-btn primary", textContent: "Follow" });
+    const message = h("button", { type: "button", className: "cw-btn", textContent: "Message" });
+    const more = h("button", { type: "button", className: "cw-btn", textContent: "More", onclick: async e => {
+      const at = e.currentTarget;
+      if (await someone()) person.open(at, did);
+    } });
+    const does = (button, run) => (button.onclick = async () => {
+      button.disabled = true;
+      said.textContent = "";
+      try {
+        if (await someone()) await run();
+      } catch (e) {
+        said.textContent = ctx.say(e);
+      }
+      button.disabled = false;
+    });
+    does(message, () => person.message(did));
+    does(follow, async () => {
+      const people = await edge.people();
+      await people.set("follow", did, !people.is("follow", did));
+      await drawFollow();
+    });
+    const drawFollow = async () => {
+      const on = (await space.account()) ? (await edge.people()).is("follow", did) : false;
+      follow.textContent = on ? "Following ✓" : "Follow";
+      follow.classList.toggle("primary", !on);
+    };
+    ctx.background("home: follow", drawFollow());
+    const has = h("section");
+    const latest = h("section");
+    el.append(h("div", { className: "them" },
+      h("header", { className: "top" }, directory.faceEl(did, 88), h("div", { className: "words" }, title, person.standing(did)), h("div", { className: "acts" }, follow, message, more)),
+      said, has, latest));
+    // (One read for both: their public posts of every kind, and what they share with this person.)
+    const SHOWN = 12;
+    const none = new Set(["channel", "folder", "delegation", "request", "comment"]);
+    ctx.view(latest, {
+      read: () => items.feed.strict({ person: did }, { kinds: kinds.all().filter(k => !none.has(k)), sort: "new", window: "all" }),
+      draw: list => {
+        const holds = new Set(list.map(it => items.appOf(it.kind)));
+        if (list.some(it => press.isArticle(it))) holds.add("blog");
+        const grid = h("div");
+        icons.grid(grid, ctx.apps.filter(a => (a.views ?? []).includes("person") && holds.has(a.route.slice(1))).map(a => ({ app: a, href: `#${a.route}/u/${did}` })));
+        has.replaceChildren(h("h2", { textContent: "Look in" }), grid);
+        return h("div", {}, h("h2", { textContent: "Latest" }), h("div", { className: "wall" }, ...list.slice(0, SHOWN).map(it => cards.card(it, { by: false, tile: true }))));
+      },
+      looks: { empty: () => (has.replaceChildren(), theme.state("Nothing here that you can see yet.")), loading: () => theme.loading("Reading what they posted…"), failed: "Could not read what they posted" },
+    });
   };
   const show = async s => {
     if (!s) return publicView();

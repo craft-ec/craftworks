@@ -10,9 +10,12 @@
 //   person.openSpace(anchor, desc)        // a SPACE's card (its name clicked): about, members, apps, Join · Open
 //   await person.mentionable("pa", { extra })  // PEOPLE TO MENTION ([{ did, shown }]): the space open's members, this
 //                                            // account's conversations, friends and followed, and `extra` (a room's)
+//                                            // `wide`: the members of every space this account is in too (a search)
+//   person.pick({ label, many, onChange })   // CHOOSING PEOPLE by name: { el, value() → dids, drop(did), clear(), focus() }
 //   person.openMention(anchor, { did, typed })  // a MENTION clicked: their card (`typed`: an old `name#abc123`)
 export async function start(ctx) {
   const [edge, conversation, directory, roles, moderation, space, vouch, reputation, theme] = await Promise.all(["edge", "conversation", "directory", "roles", "moderation", "space", "vouch", "reputation", "theme"].map(n => ctx.require(n)));
+  const { within } = await ctx.require("node");
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
@@ -31,9 +34,23 @@ export async function start(ctx) {
     .cw-person button.danger { color: var(--cw-danger); }
     .cw-standing { display: grid; gap: 2px; font-size: var(--cw-text-xs); color: var(--cw-muted); }
     .cw-standing p { margin: 0; }
+    .cw-standing button { justify-self: start; }
     .cw-standing .say { color: var(--cw-fg); font-size: var(--cw-text-sm); }
     .cw-standing .say .cw-vouched { margin-left: 0; }
     .cw-standing .voucher { color: var(--cw-accent); cursor: pointer; }
+    .cw-pick { display: grid; gap: var(--cw-space-1); width: 100%; min-width: 0; }
+    .cw-pick .field { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-surface); padding: 6px var(--cw-space-2); cursor: text; }
+    .cw-pick .field:focus-within { outline: 2px solid var(--cw-accent); outline-offset: 1px; }
+    .cw-pick .chips { display: contents; }
+    .cw-pick .chip { display: inline-flex; align-items: center; gap: 6px; background: var(--cw-accent-soft); border-radius: var(--cw-radius-pill); padding: 3px 4px 3px 6px; font-size: var(--cw-text-sm); max-width: 100%; overflow-wrap: anywhere; }
+    .cw-pick .chip button { border: 0; background: none; padding: 0 6px; line-height: 1.4; }
+    .cw-pick .field input { flex: 1 1 120px; min-width: 0; border: 0; background: none; padding: 5px 2px; outline: none; }
+    .cw-pick .options { display: grid; max-height: 260px; overflow-y: auto; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-surface); }
+    .cw-pick .options button { display: flex; align-items: center; gap: var(--cw-space-2); border: 0; border-radius: 0; background: none; padding: 7px var(--cw-space-2); min-height: 44px; text-align: left; min-width: 0; overflow-wrap: anywhere; }
+    .cw-pick .options button:hover, .cw-pick .options [aria-selected="true"] { background: var(--cw-hover); }
+    .cw-pick .note { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-pick .note:empty { display: none; }
+    .cw-person .more { display: grid; gap: var(--cw-space-2); }
     .cw-person .said { color: var(--cw-danger); font-size: var(--cw-text-xs); min-height: 1em; margin: 0; }
 }`;
   document.head.append(style);
@@ -92,11 +109,17 @@ export async function start(ctx) {
           ...(both.length ? [el("p", { textContent: `In ${both.length} space${both.length === 1 ? "" : "s"} with you: ${both.slice(0, 3).join(", ")}${both.length > 3 ? " and more" : ""}` })] : []),
         );
       },
-      looks: { loading: () => el("p", { className: "say", textContent: "Reading who vouches for them…" }), failed: "Could not read who vouches for them" },
+      looks: { loading: () => el("p", { className: "say", textContent: "Reading who vouches for them…" }), failed: () => el("p", { textContent: "Who vouches for them could not be read just now." }) },
     });
     return box;
   }
 
+  // MESSAGE someone: their conversation, made where there is none yet.
+  async function message(did) {
+    const c = await conversation.direct(did);
+    close();
+    location.hash = `#/chat/${c.id}`;
+  }
   async function open(anchor, did, { space: sp = null } = {}) {
     close();
     const me = await space.account.strict();
@@ -147,44 +170,42 @@ export async function start(ctx) {
       const on = lists.isFlagged(kind, ref);
       return act(on ? "Flagged · unflag" : label, () => lists.setFlagged(kind, ref, !on), on ? "on" : "");
     };
+    let more = false;
     async function draw() {
       const self = did === me.id;
       // OPEN: their HOME (their personal space: its apps), never one app of it.
-      const posts = act("Open", () => {
+      const posts = act("Their page", () => {
         close();
         location.hash = self ? "#/" : `#/u/${did}`;
-      }, "main");
+      });
+      if (self) posts.textContent = "Open";
+      // THE REST (mail, hiding, flagging, blocking): one press away, open again after one of them is used.
+      const moreButton = el("button", { type: "button", textContent: more ? "Less" : "More", ariaExpanded: String(more), onclick: () => ((more = !more), draw()) });
       const personal = self
         ? [el("p", { className: "id", textContent: "This is you." }), el("div", { className: "grid" }, posts)]
         : [
             el(
               "div",
               { className: "grid" },
-              act(
-                "Message",
-                async () => {
-                  const c = await conversation.direct(did);
-                  close();
-                  location.hash = `#/chat/${c.id}`;
-                },
-              ),
+              act("Message", () => message(did), "main"),
+              toggle("follow", "Follow", "Following ✓"),
               people.is("friend", did)
                 ? act("Friends ✓", () => conversation.unfriend(did), "on", "unfriend")
                 : people.is("asked", did)
                   ? el("button", { type: "button", textContent: "Friend request sent", disabled: true })
                   : act("Add friend", () => conversation.befriend(did)),
-              toggle("follow", "Follow", "Following ✓"),
               // VOUCH (docs/REPUTATION.md §8): public, at most 10, taken back here too.
               vouch.has(did)
                 ? act("Vouched ✓ · withdraw", () => vouch.set(did, false), "on")
                 : act("Vouch", () => vouch.set(did, true), "", `vouch for someone you know? Everyone can see it. ${vouch.BUDGET} people at most`),
-              act("Mail", () => (close(), (location.hash = `#/mail/to/${encodeURIComponent(did)}`))),
               posts,
-              toggle("modlist", "Use their moderation list", "Their list applies ✓"),
+              moreButton,
             ),
             el(
               "div",
-              { className: "grid" },
+              { className: "grid", hidden: !more },
+              act("Mail", () => (close(), (location.hash = `#/mail/to/${encodeURIComponent(did)}`))),
+              toggle("modlist", "Use their moderation list", "Their list applies ✓"),
               // HIDE (private, everywhere) and FLAG (public: your list, Discover) — as on an item and a space.
               toggle("hide", "Hide everything they post", "Hidden · show again"),
               await flagToggle("person", did, "Flag author"),
@@ -264,20 +285,107 @@ export async function start(ctx) {
 
   // MENTIONS — one way everywhere (a message, a post, a comment, a note, a mail): written `[@name#abc123](person:DID)`
   // by every composer (`md-editor`), drawn by `markdown` as a link that opens their card here.
-  async function mentionable(q = "", { extra = [] } = {}) {
+  async function mentionable(q = "", { extra = [], wide = false } = {}) {
     const me = await space.me.strict();
     const dids = new Set(extra);
     const mine = await space.mine();
+    if (wide) for (const d of await everywhere()) dids.add(d);
     for (const s of mine) if (s.kind === "direct" && s.with) dids.add(s.with);
     const here = mine.find(s => s.id === ctx.space && s.kind === "server");
     if (here) for (const d of await conversation.members(here)) dids.add(d);
     const people = await ctx.optional("person: edge.people", edge.people(), () => null);
     for (const rel of ["friend", "follow"]) for (const d of people?.list(rel) ?? []) if (String(d).startsWith("did:craftec:")) dids.add(d);
     dids.delete(me);
-    const all = await Promise.all([...dids].map(async did => ({ did, shown: directory.shown(did, await directory.handle(did)) })));
+    // (Of very many, a name still being looked up holds nobody up: that person is found by it a moment later.)
+    const named = did => (wide ? within(directory.handle(did), SOON, null) : directory.handle(did));
+    const all = await Promise.all([...dids].map(async did => ({ did, shown: directory.shown(did, await named(did)) })));
     q = String(q).toLowerCase();
     return all.filter(p => p.shown.toLowerCase().includes(q)).sort((a, b) => a.shown.toLowerCase().startsWith(q) === b.shown.toLowerCase().startsWith(q) ? a.shown.localeCompare(b.shown) : a.shown.toLowerCase().startsWith(q) ? -1 : 1);
   }
+  // CHOOSING PEOPLE — one way everywhere (a conversation, an invite): type a name, press who is meant; each chosen is a
+  // chip. Someone nobody here knows: their full id, or name#abc123, typed and Enter.
+  let picks = 0;
+  function pick({ label = "People", many = true, onChange = () => {} } = {}) {
+    const chosen = new Map(); // did → as shown
+    const id = `cw-pick-${++picks}`;
+    const chips = el("span", { className: "chips" });
+    const input = el("input", { type: "text", autocomplete: "off", placeholder: "Type a name", spellcheck: false });
+    for (const [k, v] of Object.entries({ role: "combobox", "aria-label": label, "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": id })) input.setAttribute(k, v);
+    input.dataset.noDraft = "";
+    const list = el("div", { className: "options", id, role: "listbox" });
+    const note = el("p", { className: "note", role: "status" });
+    const root = el("div", { className: "cw-pick" }, el("div", { className: "field", onclick: () => input.focus() }, chips, input), list, note);
+    let options = [], on = -1, asked = 0;
+    const drawChips = () => {
+      chips.replaceChildren(...[...chosen].map(([did, shown]) => el("span", { className: "chip" }, directory.faceEl(did, 20), shown, el("button", { type: "button", textContent: "×", ariaLabel: `Remove ${shown}`, onclick: () => (drop(did), input.focus()) }))));
+      input.hidden = !many && chosen.size > 0;
+      input.placeholder = chosen.size ? "" : "Type a name";
+      onChange([...chosen.keys()]);
+    };
+    const add = (did, shown) => {
+      if (!many) chosen.clear();
+      chosen.set(did, shown);
+      input.value = "";
+      note.textContent = "";
+      drawChips();
+      ctx.background("person: pick", look());
+      input.focus();
+    };
+    const drop = did => chosen.delete(did) && (drawChips(), ctx.background("person: pick", look()));
+    const mark = () => {
+      [...list.children].forEach((o, i) => o.setAttribute("aria-selected", String(i === on)));
+      if (list.children[on]) input.setAttribute("aria-activedescendant", list.children[on].id), list.children[on].scrollIntoView({ block: "nearest" });
+      else input.removeAttribute("aria-activedescendant");
+    };
+    async function look() {
+      const n = ++asked;
+      const q = input.value.trim();
+      const all = await ctx.optional("person: mentionable", mentionable(q, { wide: true }), () => []);
+      if (n !== asked) return;
+      options = all.filter(p => !chosen.has(p.did)).slice(0, 8);
+      on = q && options.length ? 0 : -1;
+      list.replaceChildren(...options.map((p, i) => el("button", { type: "button", id: `${id}-${i}`, role: "option", tabIndex: -1, onclick: () => add(p.did, p.shown) }, directory.faceEl(p.did, 28), el("span", { textContent: p.shown }))));
+      list.hidden = !options.length;
+      input.setAttribute("aria-expanded", String(!!options.length));
+      note.textContent = options.length ? "" : q ? "Nobody you know has that name. To reach someone else, paste their full id and press Enter." : chosen.size ? "" : "People you follow, talk to or share a space with show here. For anyone else, paste their full id.";
+      mark();
+    }
+    // What was typed whole: an id, or name#abc123 (`conversation.person`).
+    async function typed() {
+      const t = input.value.trim();
+      if (!t) return true;
+      try {
+        const did = await conversation.person.strict(t);
+        add(did, directory.shown(did, await directory.handle(did)));
+        return true;
+      } catch (e) {
+        note.textContent = ctx.say(e);
+        return false;
+      }
+    }
+    let soon = null;
+    input.oninput = () => (clearTimeout(soon), (soon = setTimeout(() => ctx.background("person: pick", look()), 120)));
+    input.onfocus = () => !list.children.length && ctx.background("person: pick", look());
+    input.onkeydown = e => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") (e.preventDefault(), options.length && ((on = (on + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length), mark()));
+      else if (e.key === "Enter" && input.value.trim()) (e.preventDefault(), on >= 0 && !/^did:craftec:/.test(input.value.trim()) ? add(options[on].did, options[on].shown) : ctx.background("person: pick", typed()));
+      else if (e.key === "Backspace" && !input.value && chosen.size) drop([...chosen.keys()].at(-1));
+    };
+    list.hidden = true;
+    // `value`: who is chosen — what is still typed counts where it names someone; where it does not, that is said and nobody is.
+    return { el: root, value: async () => ((await typed()) ? [...chosen.keys()] : []), drop, clear: () => (chosen.clear(), (input.value = ""), (note.textContent = ""), list.replaceChildren(), (list.hidden = true), drawChips()), focus: () => input.focus() };
+  }
+  // THE MEMBERS OF EVERY SPACE this account is in (to find someone, or choose them): held, never waited for long — who
+  // is read later is found with the next letter typed.
+  const SOON = 1500, MOST = 600;
+  let known = new Set(); // as they are read
+  const members = ctx.held(async () => {
+    const all = new Set();
+    const spaces = (await space.mine()).filter(s => s.kind === "server");
+    await Promise.all(spaces.map(s => ctx.optional("person: members", async () => { for (const d of await conversation.members(s)) if (all.size < MOST) all.add(d), known.add(d); }, () => null)));
+    return (known = all);
+  });
+  const everywhere = async () => (await within(members(), SOON, null)) ?? known;
   async function openMention(anchor, { did = null, typed = null } = {}) {
     // An old `name#abc123`: among the people this account knows (`conversation.person`), else everyone mentionable
     // here and this person themselves, by the id's start.
@@ -292,5 +400,5 @@ export async function start(ctx) {
     const sp = (await space.mine()).find(s => s.id === ctx.space) ?? null;
     return open(anchor, who, { space: sp });
   }
-  return { open, openSpace, standing, close, mentionable: ctx.total("person.mentionable", () => [], mentionable), openMention };
+  return { open, openSpace, standing, close, pick, message, mentionable: ctx.total("person.mentionable", () => [], mentionable), openMention };
 }

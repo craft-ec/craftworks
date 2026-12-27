@@ -571,8 +571,38 @@ export async function mount(ctx, el) {
     sec.append(h("div", {}, theme.setting(h("span", {}, "Show adult content", said), "Off: hidden in lists, and asked about before it opens. Your own is always shown.", box_), theme.setting(h("span", {}, "Show diagnostics", dsaid), "For finding faults: who holds which keys, on a space's Members page.", dbg)));
     box.append(sec);
   };
-  const titles = { card: "Your card", reputation: "Reputation", permissions: "Permissions", nodes: "Nodes", security: "Security", storage: "Storage", apps: "Apps", content: "Content", recovery: "Recovery", moderation: "Moderation" };
-  const ICON = { card: "person", reputation: "vouched", permissions: "lock", nodes: "nodes", security: "shield", storage: "drive", apps: "apps", content: "hide", recovery: "key", moderation: "flag" };
+  // APPEARANCE: light or dark, or as the device is set — the account's, on every device (`activity` puts it on the page, `theme` draws by it).
+  sections.look = async () => {
+    const prefs = await (await ctx.require("edge")).prefs();
+    const said = h("span", { className: "note", role: "status" });
+    const pick = h("select", { ariaLabel: "Colours" }, ...[["", "Like this device"], ["light", "Light"], ["dark", "Dark"]].map(([value, textContent]) => h("option", { value, textContent, selected: value === (prefs.get("look") ?? "") })));
+    pick.onchange = async () => {
+      pick.disabled = true;
+      await prefs.set("look", pick.value || undefined).then(() => (said.textContent = " · saved"), e => (said.textContent = ` Not saved: ${ctx.say(e)}`));
+      pick.disabled = false;
+    };
+    box.append(h("section", {}, theme.setting(h("span", {}, "Light or dark", said), "Goes with your account, on every device you log in on.", pick)));
+  };
+  // NOTIFICATIONS: which of them the browser shows (`edge.prefs` "quiet": the kinds turned off; `activity` asks it).
+  sections.notifications = async () => {
+    const prefs = await (await ctx.require("edge")).prefs();
+    const KINDS = [["messages", "Messages", "In your conversations and your spaces' channels."], ["mentions", "Mentions", "When someone writes your name."], ["posts", "Posts and comments", "On the boards of spaces you are in."]];
+    box.append(h("section", {},
+      h("p", { className: "note", textContent: "What your browser shows while Craftworks is open. The bell at the top always lists everything." }),
+      ...KINDS.map(([k, name, note]) => {
+        const on = h("input", { type: "checkbox", className: "cw-switch", checked: !prefs.get("quiet")?.[k] });
+        const said = h("span", { className: "note", role: "status" });
+        on.onchange = async () => {
+          on.disabled = true;
+          const quiet = { ...prefs.get("quiet"), [k]: !on.checked };
+          await prefs.set("quiet", quiet).then(() => (said.textContent = on.checked ? " · on" : " · off"), e => ((on.checked = !on.checked), (said.textContent = ` Not saved: ${ctx.say(e)}`)));
+          on.disabled = false;
+        };
+        return theme.setting(h("span", {}, name, said), note, on);
+      })));
+  };
+  const titles = { card: "Your card", look: "Appearance", notifications: "Notifications", reputation: "Reputation", permissions: "Permissions", nodes: "Nodes", security: "Security", storage: "Storage", apps: "Apps", content: "Content", recovery: "Recovery", moderation: "Moderation" };
+  const ICON = { card: "person", look: "palette", notifications: "bell", reputation: "vouched", permissions: "lock", nodes: "nodes", security: "shield", storage: "drive", apps: "apps", content: "hide", recovery: "key", moderation: "flag" };
   const [subName, focus] = String(ctx.sub ?? "").split("/");
   const sub = sections[subName] ? subName : "card";
   // The side panel: its parts, and Log out.
