@@ -202,6 +202,9 @@ t.onState(fn)
     when a change came; the owner's node had just delivered nothing for 3.6 s, and the delegate then waited on the
     network for 64 s, twice, the open page's requests refused. A newcomer's ask just after the page closed would then wait
     for a wake-up (measured: 21 to 55 s, v475 2 to 25): its node asks once more after 6 s (`history_round::soon`).
+  - A PAGE SAYS IT IS HERE FROM ITS LOGIN ON (12-27, `upkeep.js`, every 3 s), not only once its device is placed: a login
+    by the words on v481 spoke only while it got something, was taken as gone after a read not answered in time, and waited
+    9 minutes behind the login build's own reads (k139: 300 s of 420; with it, none).
   - THERE IS THE NODE'S WORD, not the page's (`first::there`): a contract the page got and its node did not keep is got
     again, twice; only then is the network asked here.
   - NO PAGE: the network is asked as before, nobody waiting behind it; what a page that left did not say is let out by
