@@ -38,7 +38,7 @@ try {
   for (let r = 0; r < ROUNDS; r++) {
     const c = await open(17693);
     if (await c.ev(async () => !!(await (await app.require("auth")).check.strict()))) {
-      await c.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+      await c.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
       await until("logged out", async () => !(await c.ev(async () => !!(await (await app.require("auth")).check.strict()))), 60000);
       await c.p.goto("about:blank"); await c.p.goto(`http://127.0.0.1:17693/v1/contract/web/${SITE}/?fresh=${Date.now()}#/settings`); await pageReady(c.p);
     }

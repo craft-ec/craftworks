@@ -20,7 +20,7 @@ async function open(port) {
 const isIn = u => u.ev(async () => !!(await (await app.require("auth")).check.strict()));
 async function out(u) {
   if (!(await isIn(u))) return;
-  await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+  await u.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
   await until("logged out", async () => !(await isIn(u)), 60000);
   await u.go("#/settings");
 }

@@ -44,8 +44,8 @@ async function register(u, pin, handle) {
   // LOGIN IS THE NODE'S: whoever is logged in there from before logs out first.
   // (LOGGED IN decided by auth, once it has started — 10-31, k86-mls: the button looked for before auth started missed a
   // session an earlier run left in a build registered again.)
-  if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out" }).count())) {
-    await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+  if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out", exact: true }).count())) {
+    await u.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
     await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
     await u.p.goto("about:blank");
     await u.p.goto(site(u.port) + "#/chat");
@@ -84,8 +84,8 @@ import { execSync } from "node:child_process";
 async function unlockAs(u, port, pin, did) {
   await pinned(u, port);
   if ((await u.ev(async () => (await (await app.require("space")).account())?.id ?? null).catch(() => null)) === did) return true;
-  if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out" }).count())) {
-    await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+  if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out", exact: true }).count())) {
+    await u.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
     await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
     await pinned(u, port);
   }
@@ -129,8 +129,8 @@ say("A", aDid.slice(12, 20), "| words captured:", !!words);
 const e0 = await A.ev(async () => ({ newest: (await (await app.require("access")).keyAt("pins", -1, {})).epoch, mls: (await (await app.require("keys")).ready())?.epoch, did: (await (await app.require("space")).account())?.id?.slice(12, 20) })).catch(e => ({ ERR: e.message }));
 say("fx right after registering (old build):", JSON.stringify(e0));
 const F = await open(17692);
-if ((await F.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await F.f.getByRole("button", { name: "Log out" }).count())) {
-  await F.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+if ((await F.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await F.f.getByRole("button", { name: "Log out", exact: true }).count())) {
+  await F.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
   await until("logged out", () => F.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
   await F.p.goto("about:blank");
   await F.p.goto(site(17692) + "#/settings");

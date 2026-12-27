@@ -26,7 +26,8 @@ export async function start(ctx) {
     .cw-media.pic.actual .frame img { max-width: none; max-height: none; }
 }`;
   document.head.append(style);
-  const h = (await ctx.require("theme")).h;
+  const theme = await ctx.require("theme");
+  const { h } = theme;
   const fileOf = v => v.files?.find(f => f.type === studio.MANIFEST || /^(video|audio)\//.test(f.type ?? "")) ?? v.files?.[0] ?? null;
 
   // ITS USE counted and its file KEPT for others (`usage.track` with the file's REF: data counted for the item, and

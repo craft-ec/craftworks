@@ -33,8 +33,8 @@ async function open(port, hash = "#/settings") {
   return { ctx, p, port, f: p.frameLocator("#app"), ev: (fn, arg) => fr().evaluate(fn, arg) };
 }
 async function logOut(u) {
-  if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out" }).count())) {
-    await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+  if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out", exact: true }).count())) {
+    await u.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
     await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
     await u.p.goto("about:blank");
     await u.p.goto(site(u.port) + "#/settings");
