@@ -74,6 +74,8 @@ export async function mount(ctx, el) {
   function top(w) {
     // THE TABS (`where`'s, the same in every app): Home · Discover · You (yours, following, friends, saved, shared); Upload.
     const asks = wanted ? [{ label: "Requests", icon: "flag", href: `#/discover/${C.app}/requests`, on: !!w.asks, role: "home", public: true }] : [];
+    // (MANAGED in Studio: one's own uploads of every kind.)
+    if (!at.guest) asks.push({ label: "Studio", icon: "studio", href: `#/studio/${C.app}`, on: false });
     at.tabs(LISTS && !at.guest ? [...asks, { label: "Playlists", icon: "queue", href: `#/${C.app}/lists`, on: !!w.lists && !at.space }, ...(at.space && !at.outside ? [{ label: "Playlists", icon: "queue", href: at.href("lists"), on: !!w.lists, here: true }] : [])] : asks, {
       yoursOn: !!w.via && !at.saved && !at.shared && !at.following && !at.friends,
       create: { label: "Upload", href: at.space ? `${base()}/up` : `#/${C.app}/up`, on: !!w.up },
@@ -90,6 +92,7 @@ export async function mount(ctx, el) {
         sub: at.space ? C.name : null,
         acts: [
           at.who === "person" ? h("button", { type: "button", className: "cw-btn", textContent: "Follow, message…", onclick: e => person.open(e.currentTarget, at.person) }) : null,
+          mayUp && w.via && !at.space && title === C.mine ? h("a", { className: "cw-btn", href: `#/studio/${C.app}`, textContent: "Manage" }) : null,
           mayUp ? h("a", { className: "cw-btn primary", href: at.space ? `${base()}/up` : `#/${C.app}/up` }, icon("upload"), "Upload") : null,
         ].filter(Boolean),
       }),
