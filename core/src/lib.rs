@@ -1176,6 +1176,9 @@ pub use craftworks_rules::{allowance, editions, keeper, tokens, wallet, witness}
 /// (Here, not in `reputation`: that is in the login build, whose bytes change with what it is made from.)
 pub mod tally;
 pub mod vouching;
+/// Entries written into a bag that may be FULL (the page's; the identity delegate links none of it).
+#[cfg(feature = "page")]
+pub mod bags;
 
 #[cfg(all(target_arch = "wasm32", feature = "page"))]
 mod js {
@@ -2302,13 +2305,19 @@ mod js {
                 vec![craftworks_bag_contract::grind(address, payload)]
             };
             let state = craftworks_bag_contract::encode(address, &items);
-            let (_, c, w) = wire::puts::contract(bag_code, address, &state);
+            let (_, c, _) = wire::puts::contract(bag_code, address, &[]);
             let id: [u8; 32] = c
                 .key()
                 .id()
                 .as_bytes()
                 .try_into()
                 .map_err(|_| err("a contract id is 32 bytes".into()))?;
+            // (Into a bag held here that is FULL: with the work it takes to be kept — the node's rule too.)
+            let state = match self.0.got(&id) {
+                Some(held) => crate::bags::over(address, held, &state),
+                None => state,
+            };
+            let (_, c, w) = wire::puts::contract(bag_code, address, &state);
             let s = self.0.stream();
             let f = wire::frame_put(c, w, s).map_err(err)?;
             Ok([JsValue::from(hex(&id)), JsValue::from(frames(f)), JsValue::from(js_sys::Uint8Array::from(&state[..]))]
@@ -3281,6 +3290,11 @@ mod js {
         let k = craftworks_identity::unhex32(key).ok_or_else(|| err("a bag key is 32 bytes (hex)".into()))?;
         let n: [u8; 12] = nonce.try_into().map_err(|_| err("a nonce is 12 bytes".into()))?;
         Ok(craftworks_identity::bag_seal(&k, epoch, plain, n))
+    }
+    /// The nonce of an entry sealed with a list's OPEN key (`account::bags::open_nonce`).
+    #[wasm_bindgen]
+    pub fn bag_open_nonce(plain: &[u8]) -> Vec<u8> {
+        crate::bags::open_nonce(plain).to_vec()
     }
     /// The epoch an item says it was sealed at; undefined: not an item.
     #[wasm_bindgen]

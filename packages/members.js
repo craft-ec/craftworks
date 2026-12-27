@@ -79,6 +79,11 @@ export async function start(ctx) {
         if (!current) await ask();
         return (said?.accounts ?? []).includes(did);
       },
+      // (…all of them: the accounts it places.)
+      accounts: async () => {
+        if (!current) await ask();
+        return [...(said?.accounts ?? [])];
+      },
       // The generation NUMBERS of the space's tree the identity holds (no secret).
       generationNumbers: async () => (await held()).map(([n]) => String(n)),
       // THE GENERATION TO WRITE WITH, as the NODE marks it (G2c 3a — asked, `identity.writing`): `[n, secret]`, its

@@ -189,7 +189,10 @@ export async function start(ctx) {
     const access = await ctx.require("access");
     const k = isOpen(name) ? { epoch: OPEN, key: glue.bag_open_key(sp.idBytes) } : await access.keyAt(`bag-${name}`, epoch, { space: sp.idBytes });
     if (!k.key) throw new Error(`no key of the space here (${k.why})`);
-    const out = glue.bag_seal(k.key, k.epoch, enc.encode(JSON.stringify(item)), crypto.getRandomValues(new Uint8Array(12)));
+    // (An OPEN entry's nonce from what it says: the same entry, the same bytes, however often a device lists itself —
+    // 12-27, a list of 1,024 entries, half of them bare listings.)
+    const plain = enc.encode(JSON.stringify(item));
+    const out = glue.bag_seal(k.key, k.epoch, plain, k.epoch === OPEN ? glue.bag_open_nonce(plain) : crypto.getRandomValues(new Uint8Array(12)));
     const address = await sealedAddress(sp, name);
     // (The WRITERS list's open items: copied by the writer each names — `account::versioned::Kind::Writers`.)
     const copy = name === "writers" && k.epoch === OPEN ? { kind: "writers", params: new Uint8Array([...address, ...sp.idBytes]) } : null;
