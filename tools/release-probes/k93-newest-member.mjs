@@ -32,9 +32,12 @@ const step = async (what, p, ms = 180000) => { say("…", what); let t; try { re
 let target = null;
 const manifest = port => JSON.parse(execSync(`curl -sf -m 60 "http://127.0.0.1:${port}/v1/contract/web/${SITE}/manifest.json"`, { encoding: "utf8" }));
 const manifestOf = port => execSync(`curl -sf -m 60 "http://127.0.0.1:${port}/v1/contract/web/${SITE}/manifest.json" | shasum -a 256 | cut -c1-12`, { encoding: "utf8" }).trim();
+// (The node serves the site before for some seconds more: its manifest read at once was the old one's, and every page then
+// waited for a build no node serves again — 12-27, twice of twice. A build published over itself changes nothing: 60 s.)
 const pub = dir => {
+  const was = manifestOf(17691);
   say("publish", dir.split("/").pop(), execSync(`bash ${here}publish-to.sh ${dir} 17691`, { encoding: "utf8" }).trim().replace(/\n/g, " | "));
-  target = manifestOf(17691);
+  for (let i = 0; i < 60 && (target = manifestOf(17691)) === was; i++) execSync("sleep 1");
   const build = manifest(17691).identity_build;
   say("  the build now:", target, "identity", String(build).slice(0, 12));
   return build;
