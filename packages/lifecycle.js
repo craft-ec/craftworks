@@ -292,14 +292,20 @@ const MACHINES = {
     owner = did ?? null;
     const c = carried;
     carried = null;
-    if (!owner || c?.did !== owner || !c.moves?.length) return;
+    if (!owner || c?.did !== owner) return;
+    called ??= c.called ?? null;
+    if (!c.moves?.length) return;
     pending.unshift(...c.moves);
     ctx.log("lifecycle", { what: `${c.moves.length} move(s) carried over the login's reload` });
     flushing ??= setTimeout(flush, 3000);
   }
+  // THE NAME CHOSEN AT SIGN-UP (public: it goes on their card), the same way: `login` gives it, `header` puts it on the
+  // card once the account is open, and gives it up (null) when it is there.
+  let called = null;
+  const chosenName = (...given) => (given.length && (called = given[0] || null), called);
   // …named just before that reload (`login`).
   function carry() {
-    if (owner) globalThis.name = CARRY + JSON.stringify({ did: owner, moves: [...inFlight, ...pending] });
+    if (owner) globalThis.name = CARRY + JSON.stringify({ did: owner, moves: [...inFlight, ...pending], ...(called ? { called } : {}) });
   }
   function flush() {
     flushing = null;
@@ -688,5 +694,5 @@ const MACHINES = {
   job("journal: old moves cleared", { every: 600e3, delay: 90e3, needs: async () => !!(await (await ctx.require("space")).account()) || "nobody is logged in", run: () => clearOldMoves() });
 
   // (`accountsOf`: whom a build's state says it holds — the one reading, its guards' too; `names`: whether it names one.)
-  return { MACHINES, accountsOf, names, state, count, transition, become, on, logOnce, snapshot, procs: () => [...procs.values()], putAway, step, tellAbout, job, jobs, deleting, journal, keepNow, carry, cameFromLogin };
+  return { MACHINES, accountsOf, names, state, count, transition, become, on, logOnce, snapshot, procs: () => [...procs.values()], putAway, step, tellAbout, job, jobs, deleting, journal, keepNow, carry, chosenName, cameFromLogin };
 }

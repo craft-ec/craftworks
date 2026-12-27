@@ -6,6 +6,7 @@
 export async function mount(ctx, el) {
   const [space, roles, conversation, theme] = await Promise.all(["space", "roles", "conversation", "theme"].map(n => ctx.require(n)));
   const { h, icon, row, back, head } = theme;
+  const [me, login] = [await space.me.strict(), await ctx.require("login")];
   el.innerHTML = `<style>@layer components {
     .sa { padding: var(--cw-space-3) var(--cw-gutter); display: grid; gap: var(--cw-space-5); align-content: start; }
     .sa > * { min-width: 0; }
@@ -102,7 +103,7 @@ export async function mount(ctx, el) {
   // for a space this person is not in, what joining needs: what it says it is, how many are in it, Join or Request.
   async function one(id, tab, focus) {
     // (Their list still arriving: said — never "Not listed" from a list not read whole, R2.)
-    const sp = await space.find.strict(id).catch(e => {
+    const sp = !me ? null : await space.find.strict(id).catch(e => {
       if (e?.kind !== "not-yet") throw e;
       root.replaceChildren(h("p", { className: "said", textContent: "Your spaces are still arriving…" }));
       return undefined;
@@ -157,24 +158,36 @@ export async function mount(ctx, el) {
       h("p", {}, h("a", { href: `#/spaces/${sp.id}`, textContent: "Choose its apps and rules" }))));
   }
   async function outside(id) {
-    const desc = await (await ctx.require("items")).publicSpace(id);
-    if (!desc) return root.replaceChildren(back("#/spaces", "Your spaces"), theme.state("This space is not listed. Join it with an invite code."));
+    const desc = await (await ctx.require("items")).publicSpace(id, { wait: 30000 });
+    const yours = me ? back("#/spaces", "Your spaces") : null;
+    if (!desc) return root.replaceChildren(...[yours, theme.state(me ? "This space is not listed. Join it with an invite code." : "This space is for its members only, or it was not found. If you are in it, log in to open it.", { act: me ? null : login.buttons() })].filter(Boolean));
     const pr = await roles.ofPublic(desc);
     await pr.settled;
     const about = pr.config?.("space", "about", "") ?? "";
     const n = pr.members().length;
     const join = await (await ctx.require("join-button")).control(desc, { open: `#/s/${desc.id}`, policy: pr.policy("", "join") });
-    root.replaceChildren(
-      back("#/spaces", "Your spaces"),
-      head(space.shown(desc), { sub: `${n} member${n === 1 ? "" : "s"} · you are not in it` }),
+    // WHAT OPENS FROM OUTSIDE: each app whose part of the space anyone may read (`where`'s one rule), a link to it there.
+    const open = h("div", {});
+    ctx.background("spaces: open to anyone", (async () => {
+      const could = ctx.apps.filter(a => a.entry !== "personal" && a.route !== "/contact" && (a.views ?? []).includes("shared") && (a.views ?? []).includes("public"));
+      const on = await Promise.all(could.map(a => ctx.optional("spaces: open to anyone", where.opensFromOutside(desc, a.route.slice(1)), () => false)));
+      const apps = could.filter((a, i) => on[i]);
+      if (!apps.length) return;
+      const tiles = h("div", {});
+      open.replaceChildren(h("p", { className: "ok", textContent: "These are open to anyone. The rest of it opens once you are in." }), tiles);
+      (await ctx.require("app-icons")).grid(tiles, apps.map(a => ({ app: a, href: `#/s/${id}${a.route}` })));
+    })());
+    root.replaceChildren(...[
+      yours,
+      head(space.shown(desc), { sub: `${n} member${n === 1 ? "" : "s"}${me ? " · you are not in it" : ""}` }),
       about ? h("p", { className: "ok", textContent: String(about) }) : null,
       join,
-      h("p", { className: "ok", textContent: "Its content opens in each app (Chat, Board, Wiki …) once you are in, or from outside where the space lets anyone read." }),
-    );
+      open,
+    ].filter(Boolean));
   }
 
   const where = await ctx.require("where");
-  const menu = (parts, on = false) => where.menu([{ label: "Your spaces", icon: "spaces", href: "#/spaces", on }, ...parts]);
+  const menu = (parts, on = false) => where.menu([...(me ? [{ label: "Your spaces", icon: "spaces", href: "#/spaces", on }] : []), ...parts]);
   const draw = () => {
     for (const v of views) v.stop();
     views = [];
@@ -182,6 +195,8 @@ export async function mount(ctx, el) {
     const [id, tab, focus] = (ctx.sub ?? "").split("/");
     menu([], !id);
     root.replaceChildren(theme.loading?.("Opening…") ?? "");
+    // (A VISITOR has no spaces to list: said, with the way in.)
+    if (!me && !id) return root.replaceChildren(theme.state("Log in to see your spaces, or to make or join one.", { act: login.buttons() }));
     return (id ? one(id, tab, focus) : list()).catch(fail);
   };
   where.onMove(el, () => draw());

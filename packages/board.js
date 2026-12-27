@@ -196,9 +196,10 @@ export async function mount(ctx, el) {
   const descOf = posts.publicSpace;
   async function postPage(ref) {
     const w = route();
-    const outside = w.pub ? await descOf(w.pub) : null;
+    // (A space's own link opened by someone not in it: from outside too — it said "not there" to every visitor, 12-27.)
+    const outside = w.pub ? await descOf(w.pub, { wait: 30000 }) : await posts.outsideOf(ref);
     const p = await posts.get(ref, { outside });
-    if (!p) return [theme.state("This post is not there (removed, or not found yet).")];
+    if (!p) return [await whereCap.missing("This post is not there (removed, or not found yet).")];
     // ITS PAGE: the one item page (`item-page`) — the post whole, its votes, its comments — framed here, the board it is
     // on over it (from outside, how to join it).
     const on = p.board ?? outside;

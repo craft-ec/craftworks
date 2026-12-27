@@ -19,6 +19,8 @@ export async function start(ctx) {
   // A menu placed in the window by its button (`attachments.fitMenu`: never clipped by the card it is in).
   const fit = (menu, anchor) => ctx.background("actions: ctx.require", ctx.require("attachments").then(a => a.fitMenu(menu, anchor)));
   const me = async () => space.me.strict();
+  // A VISITOR who votes, reacts, saves, tags: asked to log in, with nothing shown as done.
+  const visitor = async () => ((await me()) ? false : (await space.loginNeeded(), true));
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
@@ -82,7 +84,7 @@ export async function start(ctx) {
     const cast = v => async e => {
       e.stopPropagation();
       e.preventDefault();
-      if (up.disabled) return;
+      if (up.disabled || (await visitor())) return;
       const next = (it.mine ?? 0) === v ? 0 : v;
       it.score = (it.score ?? 0) + next - (it.mine ?? 0);
       it.mine = next;
@@ -103,6 +105,7 @@ export async function start(ctx) {
     const mine = () => new Set(it.signaled?.react ?? []);
     const el = h("span", { className: "cw-reacts", onclick: e => e.stopPropagation() });
     const toggle = async emoji => {
+      if (await visitor()) return;
       const on = !mine().has(emoji);
       const c = { ...counts(), [emoji]: Math.max(0, (counts()[emoji] ?? 0) + (on ? 1 : -1)) };
       if (!c[emoji]) delete c[emoji];
@@ -128,9 +131,10 @@ export async function start(ctx) {
   // TAG IT: a word typed, put on the item as everyone's tag (taken back by tagging it the same again).
   function tagButton(it) {
     const b = h("button", { type: "button", textContent: "Tag…", title: "Tag it, for everyone (your private sorting is Label)" });
-    b.onclick = e => {
+    b.onclick = async e => {
       e.preventDefault();
       e.stopPropagation();
+      if (await visitor()) return;
       const input = h("input", { placeholder: "a tag", style: "width:8em;font:inherit", onclick: x => x.stopPropagation() });
       const done = () => input.replaceWith(b);
       input.onkeydown = async k => {
@@ -221,6 +225,7 @@ export async function start(ctx) {
     b.onclick = async e => {
       e.stopPropagation();
       e.preventDefault();
+      if (await visitor()) return;
       const on = (saved = !saved);
       bump(it, "save", on);
       draw(on);
@@ -250,6 +255,7 @@ export async function start(ctx) {
       let isOn = wasSaved;
       const saveLabel = (on = isOn) => [...(tight ? [] : [icon("star")]), h("span", { className: tight ? "" : "w", textContent: on ? "Saved" : "Save" }), n("save")];
       const save = btn("", async () => {
+        if (await visitor()) return;
         const on = (isOn = !isOn);
         bump(it, "save", on);
         save.replaceChildren(...saveLabel(on));

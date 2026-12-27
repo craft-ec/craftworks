@@ -75,8 +75,9 @@ export async function start(ctx) {
   // A GUEST asked to do what needs someone logged in (write, send, make): the ONE refusal, and what is thrown. Asked by
   // the person (a click or key just now — the browser's own `userActivation`), it asks the page to log in (`login`
   // answers: its dialog, the page started again once someone is in); background work (a loop's write) only fails.
-  const loginNeeded = () => {
-    if (navigator.userActivation?.isActive) dispatchEvent(new CustomEvent("craftworks:login-needed"));
+  // (`theirs`: false where the caller knows it is not the person's — a table's own write, just after some click.)
+  const loginNeeded = theirs => {
+    if (theirs !== false && navigator.userActivation?.isActive) dispatchEvent(new CustomEvent("craftworks:login-needed"));
     return new Fault("login-needed", "nobody is logged in");
   };
 

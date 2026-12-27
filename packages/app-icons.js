@@ -98,6 +98,7 @@ export async function start(ctx) {
     redraw();
     Promise.all([ctx.require("edge").then(e => e.pins()), ctx.require("pin-drag")]).then(
       ([t, d]) => {
+        if (t.guest) return; // (a visitor keeps no pins)
         pins = t;
         drag = d;
         how.append(...drag.how("an app", "to the bar below to keep it there"));

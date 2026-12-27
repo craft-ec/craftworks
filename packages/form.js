@@ -233,6 +233,8 @@ export async function mount(ctx, el) {
     // ANSWERED already, one per account: changed where the form allows, else said. (Not one per account: each send a
     // further response.)
     if (mine && m.once && !m.editable) return page.append(theme.state("You answered this form. It does not allow changing a response."));
+    // A VISITOR: said before anything is typed (the login starts the page again).
+    if (!me) return page.append(theme.state("Log in to answer this form.", { act: h("button", { type: "button", className: "cw-btn primary", textContent: "Log in", onclick: () => void space.loginNeeded() }) }));
     const had = mine && m.once && m.editable ? mine : null;
     const qs = await Promise.all(m.fields.map(f => question(f, had?.answers?.[f.id])));
     const send = h("button", { type: "submit", className: "cw-btn primary", textContent: had ? "Update response" : "Send" });

@@ -15,12 +15,7 @@ export async function mount(ctx, el) {
   const { h, icon, head, blank, state, when } = theme;
   const ALL = DOMAINS.flatMap(d => kinds.inDomain(d));
   const nameOf = d => kinds.domainName(d);
-  const me = await space.me();
-  if (!me) {
-    // A VISITOR: said in the page, and asked for when they want to.
-    el.append(state("Studio is where you manage what you uploaded. Log in to open yours.", { act: h("button", { type: "button", className: "cw-btn primary", textContent: "Log in", onclick: () => ctx.background("studio: log in", ctx.require("login").then(l => l.session())) }) }));
-    return;
-  }
+  const me = await space.me(); // (someone logged in: a visitor has `login-page` in its place)
   el.innerHTML = `
     <style>@layer apps {
       .st { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-4); padding: var(--cw-space-3) var(--cw-gutter) var(--cw-space-5); max-width: 1240px; margin-inline: auto; }

@@ -2263,8 +2263,9 @@ export async function start(ctx) {
   // (`empty`) — it reads empty, and a write says why it cannot be. Every reader of the account's tables (pins, labels,
   // saves, follows…) and of a person's public ones works for a guest as is.
   function guestTable(name, { lazy = false } = {}) {
-    const refuse = async () => {
-      throw space.loginNeeded();
+    // (A write says whether it is the person's, as every table's does: one of the page's own asks nobody to log in.)
+    const refuse = n => async (...a) => {
+      throw space.loginNeeded(a[n]);
     };
     return {
       app: name,
@@ -2278,10 +2279,10 @@ export async function start(ctx) {
       rows: () => [],
       history: async () => [],
       onChange: () => {},
-      put: refuse,
-      putRows: refuse,
+      put: refuse(2),
+      putRows: refuse(1),
       flushOwn: async () => {},
-      remove: refuse,
+      remove: refuse(1),
       sealed: false,
       // As a public tail too (`publicTail`'s): nothing there, nothing to wait for.
       absent: true,

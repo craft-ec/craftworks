@@ -115,6 +115,7 @@ export async function mount(ctx, el) {
       const send = h("button", { type: "submit", className: "cw-btn primary", textContent: v.mine?.length ? "Change my vote" : "Vote" });
       const clear = v.mine?.length ? h("button", { type: "button", className: "cw-btn", textContent: "Withdraw my vote" }) : null;
       const fsaid = h("p", { className: "said" });
+      if (!me) (send.type = "button"), (send.textContent = "Log in to vote"), (send.onclick = () => void space.loginNeeded());
       const go = theme.action(send, () => V.vote(poll, ins.filter(i => i.checked).map(i => i.value)), { busy: "Voting…", done: "Voted ✓" });
       const f = h("form", {}, choices(m.options, counts, t.voters, ins), h("div", { className: "tools" }, send, clear), fsaid);
       f.onsubmit = e => (e.preventDefault(), go().then(() => draw(), x => fail(fsaid, x)));

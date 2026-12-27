@@ -25,6 +25,7 @@
 //   where.personOf()  // the person whose space is open, else null
 //   where.key()       // the address as a key (an app redraws when it changes)
 //   where.onMove(el, draw)   // the app drawn again for each new address of its own, while `el` is on the page
+//   where.missing(text)  // an item that is not there, said (a visitor: that it may be private, and Log in)
 //   where.placeKey()  // the PLACE as a key (yours, a space, a person, Discover): another place, the app opened afresh
 export async function start(ctx) {
   const { Fault } = await ctx.require("fault");
@@ -35,6 +36,7 @@ export async function start(ctx) {
     const me = await space.me.strict();
     const discover = ctx.space === "discover";
     const mineSp = ctx.space && !discover ? ((await space.mine.strict()).find(s => s.id === ctx.space) ?? null) : null;
+    const app_ = ctx.apps.find(a => a.route === `/${app}`);
     // A space this person is NOT in (or anyone, for a guest): opened FROM OUTSIDE where the space lets anyone read this
     // app — its public description, its public acts' rules (the app on, its kind's `read` policy "anyone"); else said.
     let sp = mineSp;
@@ -44,16 +46,15 @@ export async function start(ctx) {
       if (pr) await pr.settled;
       const domain = (await ctx.require("kinds")).policyDomain(kind);
       // (Both refusals are ANSWERS, not failures: `expected` — the loader says them, never as a fault.)
-      if (!desc) throw new Fault("refused-expected", "not in that space", { message: "You are not in this space, or this device has not received it yet. To join with an invite code, choose “Join or make a space”." });
+      if (!desc) throw new Fault("refused-expected", "not in that space", { message: !me ? "This space is for its members only, or it was not found. If you are in it, log in to open it." : "You are not in this space, or this device has not received it yet. To join with an invite code, choose “Join or make a space”." });
       // Why not, said (its public rules: the app not on there, or who reads it) — the one rule (`opensFromOutside`).
       const { on, reads } = await outsideRule(pr, app, domain);
-      if (!on || reads !== "anyone") throw new Fault("refused-expected", "members only", { message: `${space.shown(desc)}'s ${app} is for its members (${on ? `read by: ${reads ?? "members"}` : "not public there"}): join it to open it` });
+      if (!on || reads !== "anyone") throw new Fault("refused-expected", "members only", { message: !me ? `${app_?.name ?? app} in ${space.shown(desc)} is for its members. If you are one, log in to open it.` : `${space.shown(desc)}'s ${app} is for its members (${on ? `read by: ${reads ?? "members"}` : "not public there"}): join it to open it` });
       sp = { ...desc, outside: true };
     }
     // An app the space TURNED OFF: its Home instead (where its apps are added) — only on that certainty, an `app` act
     // turning it off that counted. Never because it looks unused while the acts are still arriving (a member's acts
     // merge in after "settled": the app would be sent away from a space that uses it).
-    const app_ = ctx.apps.find(a => a.route === `/${app}`);
     // ITS "YOURS", one name on every page (the manifest's: the app's own words — owner 10-22: "Yours" on one page, "Your
     // votes" on another, as each page named it).
     yours = app_?.yours ?? yours;
@@ -117,7 +118,6 @@ export async function start(ctx) {
         ? [
             ...top,
             ...extra.filter(e => e.public).map(e => ({ role: "you", ...e })),
-            { label: "Log in", run: async () => (await (await ctx.require("login")).session()) && location.reload(), end: true, role: "foot", icon: "person" },
           ]
         : [
             ...top,
@@ -206,6 +206,12 @@ export async function start(ctx) {
     else (await of({ kind: (await ctx.require("kinds")).inDomain?.(shown?.needs?.[0] ?? "")?.[0] ?? "post", app })).tabs([]);
     (await ctx.require("find-spaces")).page(host, app);
   }
+  // AN ITEM NOT FOUND, said: to a visitor, also that it may be private — with the way to log in.
+  async function missing(text) {
+    const theme = await ctx.require("theme");
+    if (await space.me()) return theme.state(text);
+    return theme.state(`${text} If it is private and yours to see, log in to open it.`, { act: theme.h("button", { type: "button", className: "cw-btn", textContent: "Log in", onclick: () => void space.loginNeeded() }) });
+  }
   // A MENU of an OS page's own (Settings' sections, Mail's folders, the token pages): the ONE door for an app's entries
   // besides `tabs` — each its ROLE (`you`, or `create` for an ending action), told to the header and the side panel.
   // `route`: the page's (default: the one open).
@@ -228,5 +234,5 @@ export async function start(ctx) {
     addEventListener("craftworks:route", moved);
     return () => removeEventListener("craftworks:route", moved); // (stop: an app mounted again in the same element)
   }
-  return { of, menu, spacesPage, spacesFor, opensFromOutside, personOf, onMove, key, placeKey: () => `${ctx.space ?? ""}|${personOf() ?? ""}` };
+  return { of, menu, missing, spacesPage, spacesFor, opensFromOutside, personOf, onMove, key, placeKey: () => `${ctx.space ?? ""}|${personOf() ?? ""}` };
 }
