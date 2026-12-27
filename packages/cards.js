@@ -433,8 +433,9 @@ export async function start(ctx) {
   }
   const LOOKS = { video: media, audio: media, book, note, file, image: file, document: file, text, caption, paste, wiki: text, vote: text, bundle: text };
   function card(it, { href = items.pageOf(it.ref, it.kind), actions = [], by = true, corner = null, below = null, open = null, lead = null, body = null, tile = false, where = true } = {}) {
-    const look = LOOKS[it.kind] ?? LOOKS[kinds.domain(it.kind)];
-    if (!look) throw new Error(`no look for ${it.kind} yet`);
+    // (A kind without a look of its own — a form, a document, a kind a later app brings — is its title and its words: one
+    // such item threw here, and the whole list it was in, a person's Latest, stayed empty; 12-27.)
+    const look = LOOKS[it.kind] ?? LOOKS[kinds.domain(it.kind)] ?? text;
     // Its marks: in the look's own place below it (a note, a file), else after it.
     const m = marks(it, { labels: !below });
     if (look === note || look === file) return look(it, { href, actions, by, corner, below: below ? h("div", {}, below, m) : m, open, lead, body });
