@@ -764,7 +764,7 @@ correlated request/response (an answer moves only the step that asked for it).
   `{ w, did }` gone, that account's `join` is read by nobody new: a new device and a newcomer were refused for good
   ("its keys are not ready to write with"; k140, v481, 3 of 3). THREE RULES: (i) an OPEN entry's nonce comes from what it
   says (`bags::open_nonce`), so the same entry is the same bytes however often written; (ii) an entry into a full bag is
-  given more work than the least held (`bags::over`), so it stays; (iii) what was pushed out of a writers list is put
+  given more work than the least held (`bags::over`: the page's writes and the node's door's), so it stays; (iii) what was pushed out of a writers list is put
   back by any member's page that knows whose device it is, from the list as it reads it or from its node's word (`Decided.accounts`: storage.js `mendList`).
   A BAG IS MADE ONLY BY ITS OWNER, before its address is handed out — the account its inbox (`makeInbox`, at
   registration), the inviter its invite's bag (`openRequests`, before the code is shown), a thing's owner its pointer

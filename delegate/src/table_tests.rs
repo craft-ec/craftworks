@@ -305,14 +305,12 @@ fn write_public(rows_each: usize, writes: usize) -> (usize, usize, usize, Option
         r
     };
     let (mut blocks, mut sealed, mut refused) = (0, 0, None);
-    let mut nonce = 0u8;
     for w in 0..writes {
         let rows: Vec<(Vec<u8>, Option<Vec<u8>>)> = (0..rows_each).map(|i| (format!("op{w:02}-{i:02}").into_bytes(), Some(b"an operation".to_vec()))).collect();
         let mut r = read(&net);
         let mut blocks_put = false;
         for _ in 0..8 {
-            nonce = nonce.wrapping_add(1);
-            let sent = match write::rows(&mut h, &member, &codes(), &mut r, "pub-keyops", &rows, [nonce; 12], blocks_put, true) {
+            let sent = match write::rows(&mut h, &member, &codes(), &mut r, "pub-keyops", &rows, blocks_put, true) {
                 Ok(Next::More(s)) => s,
                 Ok(Next::Done(s)) => {
                     apply_public(&mut net, &r, &s, &me, &name);
@@ -390,8 +388,12 @@ fn upkeep_writes_its_own_feed_listing_it_first_when_new_and_flushes_when_due() {
     // (No generation to write with — the feed writes nothing, never with the table's key: `the_node_writes_with_the_marked_generation_not_the_newest_held`.)
     // FIRST WRITE: listed first (the bag, its catalog), then the feed made.
     let (mut r, _) = read_files(&net, writers.clone(), &epochs);
-    let Next::More(listing) = write::rows(&mut h, &member, &codes(), &mut r, "files", &rows, [1; 12], false, true).unwrap() else { panic!("listed first") };
+    let Next::More(listing) = write::rows(&mut h, &member, &codes(), &mut r, "files", &rows, false, true).unwrap() else { panic!("listed first") };
     let (bp, bag) = listing.io.iter().find_map(|io| match io { Io::Put { code: upkeep::Code::Bag, params, state } => Some((params.clone(), state.clone())), _ => None }).expect("in the writers bag before its catalog");
+    // (Listed AGAIN by a round made again: the same bytes, no entry more — 12-27, a list full of one device's entries.)
+    let (mut again, _) = read_files(&net, writers.clone(), &epochs);
+    let Next::More(twice) = write::rows(&mut h, &member, &codes(), &mut again, "files", &rows, false, true).unwrap() else { panic!("listed again") };
+    assert!(twice.io.iter().any(|io| matches!(io, Io::Put { code: upkeep::Code::Bag, state, .. } if *state == bag)));
     // READ BY ANY MEMBER, whatever epochs it holds — none here (10-16: sealed with epoch 0's key, a member without it
     // read nothing of what the node listed).
     let items = craftworks_bag_contract::read(&bp, &bag).expect("a bag state");
@@ -399,7 +401,7 @@ fn upkeep_writes_its_own_feed_listing_it_first_when_new_and_flushes_when_due() {
     let w = table::open_bag_item(&SPACE, &Default::default(), "writers", item).expect("the writers item opens with no epoch held");
     assert_eq!(w["w"], table::hex(&me));
     apply(&mut net, &r, &listing, &me, "files");
-    let Next::Done(sent) = write::rows(&mut h, &member, &codes(), &mut r, "files", &rows, [2; 12], false, true).unwrap() else { panic!("then the rows") };
+    let Next::Done(sent) = write::rows(&mut h, &member, &codes(), &mut r, "files", &rows, false, true).unwrap() else { panic!("then the rows") };
     assert!(matches!(sent.io[0], Io::Put { code: upkeep::Code::Tail, .. }), "the feed made with a PUT");
     apply(&mut net, &r, &sent, &me, "files");
     let (_, got) = read_files(&net, writers.clone(), &epochs);
@@ -411,13 +413,11 @@ fn upkeep_writes_its_own_feed_listing_it_first_when_new_and_flushes_when_due() {
     let (mut r, _) = read_files(&net, writers.clone(), &epochs);
     let many: Vec<(Vec<u8>, Option<Vec<u8>>)> = (0..40).map(|i| (format!("k/m{i:02}").into_bytes(), Some(b"m".to_vec()))).collect();
     let mut flushed = false;
-    let mut nonce = 3u8;
     for half in [&many[..20], &many[20..]] {
         // Called until its rows are written: each step answered before the next (a flush: its blocks, then its step).
         let mut blocks_put = false;
         for _ in 0..6 {
-            nonce += 1;
-            match write::rows(&mut h, &member, &codes(), &mut r, "files", half, [nonce; 12], blocks_put, true).unwrap() {
+            match write::rows(&mut h, &member, &codes(), &mut r, "files", half, blocks_put, true).unwrap() {
                 Next::More(s) => {
                     flushed |= s.io.iter().any(|io| matches!(io, Io::Put { code: upkeep::Code::Sealed, .. }));
                     if s.blocks {
@@ -440,17 +440,17 @@ fn upkeep_writes_its_own_feed_listing_it_first_when_new_and_flushes_when_due() {
     // A STEP SIGNED AND LOST (its write never landed): waited for (`write::UNREAD_WAIT` wake-ups), then the next write
     // goes past it as a whole state, not wedged.
     let (mut r, _) = read_files(&net, writers.clone(), &epochs);
-    let lost = write::rows(&mut h, &member, &codes(), &mut r, "files", &[(b"k/lost".to_vec(), Some(b"never landed".to_vec()))], [40; 12], false, true).unwrap();
+    let lost = write::rows(&mut h, &member, &codes(), &mut r, "files", &[(b"k/lost".to_vec(), Some(b"never landed".to_vec()))], false, true).unwrap();
     assert!(matches!(lost, Next::Done(_)), "signed (and then lost: not applied to the network)");
     let after = [(b"k/after".to_vec(), Some(b"written past it".to_vec()))];
     for _ in 0..write::UNREAD_WAIT {
         let (mut r, _) = read_files(&net, writers.clone(), &epochs);
-        assert!(write::rows(&mut h, &member, &codes(), &mut r, "files", &after, [41; 12], false, true).is_err(), "it may still be on its way");
+        assert!(write::rows(&mut h, &member, &codes(), &mut r, "files", &after, false, true).is_err(), "it may still be on its way");
         identity::upkeep_woke(&mut h);
         write::woke(&mut h);
     }
     let (mut r, _) = read_files(&net, writers.clone(), &epochs);
-    let Next::Done(past) = write::rows(&mut h, &member, &codes(), &mut r, "files", &after, [41; 12], false, true).unwrap() else { panic!("written") };
+    let Next::Done(past) = write::rows(&mut h, &member, &codes(), &mut r, "files", &after, false, true).unwrap() else { panic!("written") };
     assert!(matches!(past.io[0], Io::Put { code: upkeep::Code::Tail, .. }), "past the lost step: the whole state");
     apply(&mut net, &r, &past, &me, "files");
     let (_, got) = read_files(&net, writers.clone(), &epochs);
@@ -2215,7 +2215,7 @@ fn upkeep_writes_its_own_feed_of_the_accounts_files() {
     let rows = vec![(b"salt/0".to_vec(), Some(b"00".to_vec())), (b"k/x".to_vec(), Some(b"mine over theirs".to_vec()))];
     // No catalog of this device: refused.
     let (mut r, _) = read_account(&net, vec![pubkey(&other), me], &g);
-    let e = write::rows(&mut h, &member, &codes(), &mut r, "files", &rows, [1; 12], false, true).unwrap_err();
+    let e = write::rows(&mut h, &member, &codes(), &mut r, "files", &rows, false, true).unwrap_err();
     assert!(e.contains("a page makes it"), "{e}");
     // Its catalog made (by a page), not listing `files`: listed first, then the feed.
     let me_key = SigningKey::from_bytes(&SEED);
@@ -2228,10 +2228,10 @@ fn upkeep_writes_its_own_feed_of_the_accounts_files() {
         }
     };
     let (mut r, _) = read_account(&net, vec![pubkey(&other), me], &g);
-    let Next::More(listing) = write::rows(&mut h, &member, &codes(), &mut r, "files", &rows, [1; 12], false, true).unwrap() else { panic!("listed first") };
+    let Next::More(listing) = write::rows(&mut h, &member, &codes(), &mut r, "files", &rows, false, true).unwrap() else { panic!("listed first") };
     assert!(!listing.io.iter().any(|io| matches!(io, Io::Put { code: upkeep::Code::Bag, .. })), "no writers bag for the account");
     put(&mut net, &r);
-    let Next::Done(_) = write::rows(&mut h, &member, &codes(), &mut r, "files", &rows, [2; 12], false, true).unwrap() else { panic!("then the rows") };
+    let Next::Done(_) = write::rows(&mut h, &member, &codes(), &mut r, "files", &rows, false, true).unwrap() else { panic!("then the rows") };
     put(&mut net, &r);
     let (_, got) = read_account(&net, vec![pubkey(&other), me], &g);
     assert_eq!(got.get("k/x").map(String::as_str), Some("mine over theirs"), "{got:?}");

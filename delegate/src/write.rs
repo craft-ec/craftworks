@@ -190,13 +190,13 @@ pub(crate) fn block_puts(c: &Codes, f: &data::Flush) -> Result<(Vec<Io>, Vec<[u8
     Ok((io, ids))
 }
 
-/// WRITE `rows` (key, value; `None`: deleted) into this member's feed of table `name` (short), as read by `r`. `nonce`:
-/// fresh bytes for a writers-bag item (upkeep's randomness). `blocks_put`: a flush's blocks were put and confirmed (the
+/// WRITE `rows` (key, value; `None`: deleted) into this member's feed of table `name` (short), as read by `r`.
+/// `blocks_put`: a flush's blocks were put and confirmed (the
 /// last call's `Sent::blocks`): its step now. `create`: whether a contract made here reaches the network
 /// (`upkeep::creates`) — when not, a write that needs one (a new feed, a flush's blocks) is refused before anything is
 /// signed.
 #[allow(clippy::too_many_arguments)]
-pub fn rows<H: Host>(h: &mut H, member: &[u8; 32], c: &Codes, r: &mut Reading, name: &str, rows: &[(Vec<u8>, Option<Vec<u8>>)], nonce: [u8; 12], blocks_put: bool, create: bool) -> Result<Next, String> {
+pub fn rows<H: Host>(h: &mut H, member: &[u8; 32], c: &Codes, r: &mut Reading, name: &str, rows: &[(Vec<u8>, Option<Vec<u8>>)], blocks_put: bool, create: bool) -> Result<Next, String> {
     let me = identity::upkeep_space_writer(h, member).ok_or("this node does not hold the member's data key")?;
     // Its OWN feed must read here (as a page's must): a write over rows it cannot see could undo them.
     if r.own_unreadable(&me, name) {
@@ -224,7 +224,7 @@ pub fn rows<H: Host>(h: &mut H, member: &[u8; 32], c: &Codes, r: &mut Reading, n
                 return Err(format!("its catalog of the account's tables is not there yet: a page makes it (before {name})"));
             }
             if !matches!(cat, Some((Some(_), _))) {
-                let item = bag_item(r, &me, nonce)?;
+                let item = bag_item(r, &me)?;
                 // (VERSIONED COPIES of a bag — its copy by this writer, and this node's own element: `versioned`.)
                 if let Io::Put { params, state, .. } = &item {
                     crate::versioned::wrote_writers(h, &r.space(), params, state);
@@ -314,10 +314,12 @@ pub(crate) fn carried<H: Host>(h: &mut H, c: &Codes, io: &[Io]) {
 
 /// This writer's item in the space's writers bag: `{ w }`, sealed OPEN — the one sealing of the writers list
 /// (`table::seal_open_item`, as `index.spacePoint` seals it): every member reads it whatever epochs they hold
-/// (10-16: sealed here with epoch 0's key, a member without epoch 0 could not read what the node listed).
-fn bag_item(r: &Reading, me: &[u8; 32], nonce: [u8; 12]) -> Result<Io, String> {
+/// (10-16: sealed here with epoch 0's key, a member without epoch 0 could not read what the node listed). The same bytes
+/// however often it is listed (`account::bags::open_nonce`): a round made again lists it again, and changes nothing.
+fn bag_item(r: &Reading, me: &[u8; 32]) -> Result<Io, String> {
     let space = r.space();
-    let item = table::seal_open_item(&space, &serde_json::json!({ "w": table::hex(me) }), nonce);
+    let value = serde_json::json!({ "w": table::hex(me) });
+    let item = table::seal_open_item(&space, &value, craftworks_account::bags::open_nonce(value.to_string().as_bytes()));
     let address = table::sealed_bag_address(&space, "writers");
     let state = craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]);
     Ok(Io::Put { code: Code::Bag, params: address.to_vec(), state })

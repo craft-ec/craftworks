@@ -400,6 +400,8 @@ pub fn did_bytes(text: &str) -> Option<[u8; 32]> {
 // member in a space.
 pub use craftworks_identity::{credential, read_credential};
 
+/// Entries written into a bag that may be FULL (FOUNDATION §3 R7).
+pub mod bags;
 /// VERSIONED COPIES of sets and bags: their elements (FOUNDATION §2, G2c 3c/3d.7).
 pub mod versioned;
 

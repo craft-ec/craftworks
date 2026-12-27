@@ -1234,8 +1234,7 @@ pub(super) fn list_files<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate
 /// ONE STEP of writing `rows` into this member's feed of `table` (listing first when the feed is new, a flush when
 /// due — then the rows again once answered).
 pub(super) fn write<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, table: &str, rows: Vec<(Vec<u8>, Option<Vec<u8>>)>, blocks_put: bool) -> Vec<Io> {
-    let nonce: [u8; 12] = identity::upkeep_random(h).map(|b| b[..12].try_into().expect("12")).unwrap_or([0; 12]);
-    match write::rows(h, &r.member, &c.codes(), &mut r.reading, table, &rows, nonce, blocks_put, crate::upkeep::creates()) {
+    match write::rows(h, &r.member, &c.codes(), &mut r.reading, table, &rows, blocks_put, crate::upkeep::creates()) {
         Ok(Next::Done(sent)) => {
             r.step = Step::Keys { table: table.into(), rows: Vec::new(), waiting: sent.confirm, blocks: false };
             keep(h, Some(&r));

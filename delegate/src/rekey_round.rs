@@ -1477,9 +1477,8 @@ fn rekey_items() -> bool {
 /// One step of a write (listing first when the feed is new, a flush when due: then the rows again once answered).
 /// `blocks_put`: a flush's blocks were confirmed (its step now).
 fn write_step<H: Host>(h: &mut H, c: &Held, mut r: Round, rows: Vec<(Vec<u8>, Option<Vec<u8>>)>, after: After, blocks_put: bool) -> Vec<Io> {
-    let nonce: [u8; 12] = identity::upkeep_random(h).map(|b| b[..12].try_into().expect("12")).unwrap_or([0; 12]);
     let table = table_of(&after);
-    match write::rows(h, &r.member, &c.codes(), &mut r.reading, table, &rows, nonce, blocks_put, crate::upkeep::creates()) {
+    match write::rows(h, &r.member, &c.codes(), &mut r.reading, table, &rows, blocks_put, crate::upkeep::creates()) {
         Ok(Next::Done(sent)) => {
             r.step = Step::Writing { rows: Vec::new(), waiting: sent.confirm, refused: false, blocks: false, after };
             keep(h, Some(&r));

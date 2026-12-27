@@ -765,11 +765,19 @@ pub fn bag_copy<H: Host>(h: &H, params: &[u8]) -> Option<([u8; 32], Option<Vec<u
     let id = bag_id(h, params)?;
     Some((id, entry(h, &id).filter(|e| e.s == S::Held).and_then(|_| h.get_secret(&key(H, &id)))))
 }
+/// A write into the bag held here, which may be FULL (`account::bags::over`).
+fn over_held<H: Host>(h: &H, id: &[u8; 32], params: &[u8], state: Vec<u8>) -> Vec<u8> {
+    match h.get_secret(&key(H, id)) {
+        Some(held) => craftworks_account::bags::over(params, &held, &state),
+        None => state,
+    }
+}
 /// The write as it may go now: the PUT (the bag held), the bag's READ (not held: the write kept pending), or nothing
 /// (pending already, its read out or not due).
 fn hold_first<H: Host>(h: &mut H, params: Vec<u8>, state: Vec<u8>) -> Option<Io> {
     let Some(id) = bag_id(h, &params) else { return Some(Io::Put { code: crate::upkeep::Code::Bag, params, state }) };
     if entry(h, &id).is_some_and(|e| e.s == S::Held) {
+        let state = over_held(h, &id, &params, state);
         return Some(Io::Put { code: crate::upkeep::Code::Bag, params, state });
     }
     let mut p: Vec<PendingPut> = list(h, PUTS);
@@ -807,7 +815,8 @@ fn release_puts<H: Host>(h: &mut H) -> Vec<Io> {
         let behind = wanted.iter().any(|(id, _)| *id == x.id) || queued.iter().any(|q| matches!(&q.op, Q::Get(id, _) if *id == x.id));
         if e.is_some_and(|e| e.s == S::Held) && room > 0 {
             room -= 1;
-            out.push(Io::Put { code: crate::upkeep::Code::Bag, params: x.params, state: x.state });
+            let state = over_held(h, &x.id, &x.params, x.state);
+            out.push(Io::Put { code: crate::upkeep::Code::Bag, params: x.params, state });
         } else if e.is_some_and(|e| e.s == S::Held) {
             // (Past what the wake-up's cap leaves: kept pending — its sealed item, never a piece — for a later period.)
             keep.push(x);

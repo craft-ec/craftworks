@@ -1,7 +1,7 @@
 //! AN ENTRY INTO A FULL BAG (12-27, live: a space's writers list of 1,024 entries). A bag keeps the entries with the most
 //! WORK, whoever wrote them: past its cap a new entry of the least work pushes one out unsaid, or is itself never kept. So
 //! a writer that holds the bag gives its entry more work than the least held; one the bag holds already goes as it is
-//! held, and changes nothing. One rule, the page's (`bag_add`).
+//! held, and changes nothing. One rule, the page's (`core::bag_add`) and the node's (the delegate's `door`).
 use craftworks_bag_contract::{encode, payload, read, work, ITEMS_MAX, MAGIC, STATE_MAX};
 
 /// The work given at most: 2^18 hashes, some tenths of a second. (A bag's least work rises by one as it is written twice
