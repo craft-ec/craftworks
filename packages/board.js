@@ -61,7 +61,7 @@ export async function mount(ctx, el) {
       .bd > .read { width: 100%; max-width: 760px; margin-inline: auto; box-sizing: border-box; }
       /* A SPACE's board: its colour, its face, who is in it. */
       .bd .top { border-radius: var(--cw-radius); background: var(--cw-chrome); overflow: clip; display: grid; grid-template-columns: minmax(0, 1fr); }
-      .bd .top:has(~ * .cw-state > .cw-btn.primary) .cw-btn.primary { display: none; }
+      .bd:has(.cw-state > .cw-btn.primary) .top .cw-btn.primary[href$="/submit"] { display: none; }
       .bd .top .band { height: 92px; background: linear-gradient(120deg, var(--of), color-mix(in srgb, var(--of) 55%, #000)); }
       .bd .top .who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-3) var(--cw-space-4); padding: 0 var(--cw-space-5) var(--cw-space-4); }
       .bd .top .pic { margin-top: -30px; border: 4px solid var(--cw-chrome); border-radius: 20px; background: var(--cw-chrome); align-self: start; line-height: 0; }
