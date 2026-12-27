@@ -416,6 +416,17 @@ artist, album, year, genre, embedded lyrics — taken from the file). The timed 
 for what it is on: CAPTIONS on a video, LYRICS on a song or a music video, a TRANSCRIPT on a podcast or an audiobook
 (`kinds.attachLabel`); for audio it is shown in time beside the player (the line playing lit; a click plays from it).
 
+**Studio: where a person manages what they uploaded (built).** `studio` (`#/studio`), beside the media apps, which are
+where it is watched, heard and read. Every video, song, picture and book a person made is in one list, whatever place it
+is in (`items.feed` { yours }), found by a word and narrowed by who sees it, where it is and what it lacks. One opened:
+its details, cover, tags, who sees it and who may comment, its captions, its file REPLACED (`publishing` { replace }:
+the item stays, with its address, comments and counts), its numbers. Also what others wrote on them, answered there, and
+the numbers of all: the counts everyone sees, never who (owner 12-25). It has no way of its own to change anything: the
+form is `media-details`' (the same one the item's page and the library open), who sees it is `audience`'s and `share`'s.
+MANY AT ONCE are changed by `bulk`, in the page and not the app: an app's frame gets 16 writes for a click, and a press
+that deletes or shows much is confirmed by the page itself. Each item is read again before it is changed, for a list's
+copy may be cut short.
+
 **Settings are the CONTENT's, not the app's.** In a space, what may be read or written is set per DOMAIN (text,
 video, subtitle …: `kinds.policyDomain`), so any app — one per domain, or one showing every domain (a Handcraft-like
 app) — shows under the same rules; a setting from before under an app's name (board, videos, subtitles) stands for its

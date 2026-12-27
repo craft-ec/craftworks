@@ -660,7 +660,7 @@ export async function start(ctx) {
       const boxes = [];
       const all = h("input", { type: "checkbox", onchange: e => (boxes.forEach(b => (b.checked = e.target.checked)), chosen.clear(), e.target.checked && own.forEach(i => chosen.add(i)), told()) });
       const told = () => ((count.textContent = chosen.size ? `${chosen.size} chosen` : "Choose one or more to say what they are."), (add.disabled = !chosen.size), (all.checked = chosen.size === own.length));
-      add.onclick = async () => (await (await ctx.require("media-details")).edit([...chosen])) && view.refresh();
+      add.onclick = async () => (await (await ctx.require("media-details")).edit([...chosen], { apply: async (refs, c, told) => (await ctx.require("bulk")).edit(refs, c, told) })) && view.refresh();
       const row = it => {
         const src = coverOf(it);
         const b = h("input", { type: "checkbox", ariaLabel: `Choose ${it.title}`, onchange: e => (e.target.checked ? chosen.add(it) : chosen.delete(it), told()) });
