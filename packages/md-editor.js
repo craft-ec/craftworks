@@ -577,8 +577,8 @@ export async function start(ctx) {
     const items = await ctx.require("items");
     mine ??= (async () => {
       const [own, saved] = await Promise.all([
-        items.list({ by: (await (await ctx.require("space")).account()).id }, "new", kinds.all(), { window: "all" }),
-        items.feed({ saved: true }, { kinds: kinds.all() }),
+        items.list({ by: (await (await ctx.require("space")).account()).id }, "new", kinds.all().filter(k => k !== "request"), { window: "all" }),
+        items.feed({ saved: true }, { kinds: kinds.all().filter(k => k !== "request") }),
       ]);
       const seen = new Set();
       return [...saved, ...own].filter(it => !seen.has(it.ref) && seen.add(it.ref));

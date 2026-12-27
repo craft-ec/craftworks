@@ -43,7 +43,7 @@ const normalTags = text =>
 const isNsfw = it => tagsOf(it).includes(NSFW);
 // (`site()`: this site's address, before its `#`.)
 function pure(kinds, site) {
-  const APP_OF = { video: "video", audio: "audio", image: "image", book: "book", note: "note", file: "drive", document: "drive", form: "form", wiki: "wiki", vote: "vote", doc: "docs", sheet: "sheets", slides: "slides", bundle: "bundle" };
+  const APP_OF = { video: "video", audio: "audio", image: "image", book: "book", note: "note", file: "drive", document: "drive", form: "form", wiki: "wiki", vote: "vote", doc: "docs", sheet: "sheets", slides: "slides", bundle: "bundle", request: "request" };
   // A kind with an app of its own (a paste: Paste, though of the note family) first; else its domain's.
   const APP_OF_KIND = { paste: "paste" };
   const appOf = kind => APP_OF_KIND[kind] ?? APP_OF[kinds.domain(kind)] ?? "board";
@@ -1746,8 +1746,9 @@ export async function start(ctx) {
     files = await placeFiles(files, null, !only, kinds.policyDomain(kind));
     const ref = `${self}/${await (await profileRoom(self)).post(kind, body, { title, private: only, files, meta, at })}`;
     // Listed in Discover (its own bag made with it: nobody reading it waits on one that does not exist).
+    // (A request is no post: it is found in the list of what is asked for, `catalog`.)
     // UNLISTED (`meta.unlisted`): public — anyone with its link reads it — but never listed in Discover.
-    if (!only && !meta.unlisted) await listPublic(ref, { kind, at }, { did: self }).catch(e => ctx.failed("posts", e, `listing ${ref}: ${e.message}`));
+    if (!only && !meta.unlisted && kind !== "request") await listPublic(ref, { kind, at }, { did: self }).catch(e => ctx.failed("posts", e, `listing ${ref}: ${e.message}`));
     return ref;
   }
 

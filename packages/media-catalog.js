@@ -20,6 +20,10 @@
 //   M.of(items, { trusts, tall })   // whose come first (`trusts(item)`), and the height a picture is shown at: which version plays
 //   M.pathOf("artist", "Nina Simone")          // "artist/Nina%20Simone": after a place's address (`where`)
 //   M.placesOf(item)             // [{ by, name, path, field }]: the pages this item is on (its artist's, its album's …)
+//   M.askOf(item)                // what a request asks for, or what an upload is, said alike: { of, t, w, f }
+//   M.wants([{ ref, at, q }])    // requests for the same thing together: [{ key, of, name, title, makers, asks, … }]
+//   M.wantName(want)            // what it is called, whole: "The Pier S1 E3: Low Tide"
+//   M.answers(want, q)           // an upload (`q`: its `askOf`) is what these ask for
 // (It is part of the catalogs' ADDRESSES, `catalog`: what changes it is a new version of theirs. Case by way of the capital,
 // ß as ss and one sigma; the accents of Latin, Greek and Cyrillic gone, the marks of every other script kept: there they
 // are the vowels and the sounds, and two names without them are one; dashes, quotes and what cannot be seen made alike.)
@@ -208,7 +212,7 @@ export function make(kinds) {
   // …and back: `album/Nina%20Simone/Pastel%20Blues` → { by, names }, or null. (A broken escape: as it is written.)
   function readPath(sub) {
     const [by, ...rest] = String(sub ?? "").split("/");
-    if (!SPECS[by] || !rest.length) return null;
+    if (!SPECS[by] || SPECS[by].says || !rest.length) return null;
     const names = rest.map(x => { try { return decodeURIComponent(x); } catch { return x; } });
     // (A title's: its name is its list's; the rest says which of that name.)
     return SPECS[by].title ? { by, names: names.slice(0, 1), pick: names.slice(1) } : { by, names };
@@ -389,7 +393,7 @@ export function make(kinds) {
     return every?.find(k => READ[as](fieldOf(it)(k)).some(n => norm(n) === norm(names.at(-1)))) ?? (every ?? or)[0];
   };
   function placesOf(it) {
-    return kinds.catalogsOf(it?.kind).flatMap(by => entriesOf(by, it).map(names => ({ by, names, key: keyOf(names), name: nameOf(by, names), path: pathOf(by, ...names), field: fieldFor(by, it, names) })));
+    return kinds.catalogsOf(it?.kind).filter(by => !SPECS[by].says).flatMap(by => entriesOf(by, it).map(names => ({ by, names, key: keyOf(names), name: nameOf(by, names), path: pathOf(by, ...names), field: fieldFor(by, it, names) })));
   }
   // A ROW's ITEMS, one for each title, in the row's order: { key, item, versions, title } (what is no title's: itself).
   function titles(items, o) {
@@ -402,8 +406,79 @@ export function make(kinds) {
     }
     return [...out.values()];
   }
+  // ---- WHAT IS ASKED FOR (`requests`; `kinds.asks` says what tells one from another)
+  // WHAT AN ITEM ASKS FOR, OR IS: its kind, its title, the fields that tell it apart. (`w`: a request that names no title:
+  // the whole album, the whole show.) Short: it is carried in a public list's entry.
+  function askOf(it) {
+    const of = it?.kind === "request" ? it.meta?.of : it?.kind;
+    const spec = kinds.asks(of);
+    if (!spec) return null;
+    const f = fieldOf(it?.kind === "request" ? { ...it, kind: of } : it);
+    const said = Object.fromEntries([spec.by, of === "music" ? "albumArtist" : null, of === "audiobook" ? "book" : null, spec.whole, ...(spec.part ?? []), spec.year ? "year" : null].filter(Boolean).map(k => [k, f(k)]).filter(([, v]) => v));
+    return { of, t: clean(it.title), ...(it.kind === "request" && it.meta?.whole ? { w: 1 } : {}), f: said };
+  }
+  // …read: its name and which one of that name (its `key`), who made it, when. Null: it says nothing that can be read.
+  const makersIn = (spec, f) => (spec.by ? READ[spec.by === "director" ? "list" : "credits"](f[spec.by] || (spec.whole === "album" ? f.albumArtist : "")) : []);
+  function wantOf(q) {
+    const spec = kinds.asks(q?.of);
+    if (!spec || typeof q.f !== "object" || !q.f) return null;
+    const f = Object.fromEntries(Object.entries(q.f).filter(([, v]) => typeof v === "string").map(([k, v]) => [k, clean(v)]));
+    const t = nameOfTitle(typeof q.t === "string" ? q.t : "");
+    const whole = !!(spec.whole && q.w && f[spec.whole]);
+    const shown = spec.part?.includes("episode");
+    const name = whole ? f[spec.whole] : shown ? f.show || t.name : (q.of === "audiobook" && f.book) || t.name;
+    if (!norm(name)) return null;
+    const no = shown ? number(f.episode) : null;
+    const season = shown ? number(f.season) : null;
+    const issue = spec.part?.includes("issue") ? norm(f.issue).replace(/^#\s*/, "") : "";
+    const part = shown ? (no !== null ? `e${season ?? 1}.${no}` : whole ? `s${season ?? ""}` : f.show ? `t${norm(t.name)}` : "") : issue ? `i${issue}` : whole ? "whole" : "";
+    return { of: q.of, name, named: norm(name), part, whole, key: [q.of, norm(name), part].join("\n"), title: t.name, season, episode: no, issue, makers: makersIn(spec, f), year: spec.year ? yearOf(f.year) ?? t.year : null, album: q.of === "music" && !whole ? f.album ?? "" : "" };
+  }
+  // WHAT IT IS CALLED, whole: "Harbour Lights (the whole album)", "The Pier, season 2", "The Pier S1 E3: Low Tide".
+  const wantName = g => {
+    if (g.whole) return g.of === "music" ? `${g.name} (the whole album)` : g.season != null ? `${g.name}, season ${g.season}` : `${g.name} (the whole show)`;
+    if (g.of === "episode" || g.of === "podcast") {
+      const no = g.episode != null ? (g.season != null ? ` S${g.season} E${g.episode}` : `, episode ${g.episode}`) : "";
+      return g.title && g.title !== g.name ? `${g.name}${no}: ${g.title}` : `${g.name}${no}`;
+    }
+    return g.issue ? `${g.name} #${g.issue}` : g.name;
+  };
+  const agree = (a, b) => (!a.makers.length || !b.makers.length || a.makers.some(x => b.makers.some(y => norm(x) === norm(y)))) && (!a.year || !b.year || Math.abs(a.year - b.year) <= 1);
+  // THE SAME THING ASKED FOR, together: one that says who made it and when stands first; one that leaves something out
+  // joins it where it can be that one only, and stands apart where it could be several.
+  function wants(list) {
+    const named = new Map();
+    for (const x of list) {
+      const w = wantOf(x.q);
+      if (w) (named.get(w.key) ?? named.set(w.key, []).get(w.key)).push({ x, w });
+    }
+    const out = [];
+    const says = w => (w.makers.length ? 2 : 0) + (w.year ? 1 : 0);
+    for (const ys of named.values()) {
+      const here = [];
+      for (const { x, w } of ys.sort((a, b) => says(b.w) - says(a.w) || (a.x.at ?? 0) - (b.x.at ?? 0) || (a.x.ref < b.x.ref ? -1 : 1))) {
+        const fits = here.filter(g => agree(g, w));
+        if (fits.length === 1 || (fits.length && says(w) === 3)) {
+          fits[0].asks.push(x);
+          fits[0].year ??= w.year;
+        } else here.push({ ...w, asks: [x] });
+      }
+      for (const g of here) out.push({ ...g, key: [g.key, norm(g.makers[0]), g.year ?? ""].join("\n") });
+    }
+    return out;
+  }
+  // AN UPLOAD THAT IS IT. (Of an album or a show asked for whole: any song, any episode of it.)
+  function answers(want, q) {
+    const spec = kinds.asks(q?.of);
+    if (!spec || q.of !== want.of || !q.f) return false;
+    const is = wantOf({ ...q, w: 0 });
+    if (want.whole) return norm(q.f[spec.whole]) === want.named && (want.season == null || number(q.f.season) === want.season) && agree(want, is ?? { makers: makersIn(spec, q.f), year: null });
+    if (!is || is.named !== want.named || !agree(want, is)) return false;
+    if (!want.part.startsWith("t") && want.episode === null) return is.part === want.part;
+    return want.episode !== null ? is.episode === want.episode && (want.season === null || is.season === null || is.season === want.season) : norm(is.title) === norm(want.title);
+  }
   const DIMENSIONS = Object.fromEntries(Object.entries(SPECS).map(([by, c]) => [by, { one: c.label, many: c.plural }]));
-  return { details, of, titles, titled: by => TITLED.includes(by), madeBy, named, nameOfTitle, tagFor, kindOf, placesOf, pathOf, readPath, norm, keyOf, artistsOf, number, spread, DIMENSIONS };
+  return { details, of, titles, titled: by => TITLED.includes(by), madeBy, named, askOf, wantOf, wantName, wants, answers, nameOfTitle, tagFor, kindOf, placesOf, pathOf, readPath, norm, keyOf, artistsOf, number, spread, DIMENSIONS };
 }
 
 export async function start(ctx) {

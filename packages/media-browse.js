@@ -170,7 +170,9 @@ export async function start(ctx) {
     if (cur) requestAnimationFrame(() => (n.scrollLeft = cur.offsetLeft - n.offsetLeft - (n.clientWidth - cur.offsetWidth) / 2));
     return n;
   };
-  const chips = (at, domain, on) => h("nav", { className: "cw-lib-nav", ariaLabel: "Browse" }, ...NAV[domain].map(([sub, label]) => h("a", { href: at.href(sub), textContent: label, ...(sub === on ? { ariaCurrent: "page" } : {}) })));
+  // (WHAT IS ASKED FOR, `request-page`: everybody's, so beside everybody's things and your own; no space's, no person's.)
+  const navOf = (at, domain) => [...NAV[domain], ...(at.who === "discover" || at.who === "mine" ? [["requests", "Requests"]] : [])];
+  const chips = (at, domain, on) => h("nav", { className: "cw-lib-nav", ariaLabel: "Browse" }, ...navOf(at, domain).map(([sub, label]) => h("a", { href: at.href(sub), textContent: label, ...(sub === on ? { ariaCurrent: "page" } : {}) })));
 
   // PLAY a list from one of it on (`now-playing`: the page's one player, which goes on when this page is left).
   async function play(it, list, { outside }) {
