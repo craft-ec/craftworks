@@ -12,6 +12,7 @@
 //   host.append(markdown.render(item.body, item.files))   // an element (class cw-md)
 //   markdown.keyOf(ref)                                   // a file's key in `file:KEY`
 //   markdown.inlined(body)                                // the keys written inline (the rest show as attachments)
+//   markdown.tagsIn(body)                                 // the #words it says (its tags, once published)
 //   markdown.plain(body)                                  // a one-line preview, no markup
 //   markdown.fileView(ref, { item, alt })                 // a file at full size: an image, or its domain's viewer
 // ITEMS INLINE: `![title](item:REF)` embeds any item (a post, a note, a file, a video) — `cards.embed`.
@@ -34,6 +35,7 @@ export async function start(ctx) {
     .cw-md th, .cw-md td { border: 1px solid var(--cw-line); padding: 4px 8px; }
     .cw-md hr { border: 0; border-top: 1px solid var(--cw-line); margin: 0.8em 0; }
     .cw-md a { color: var(--cw-accent); }
+    .cw-md a.cw-tag { text-decoration: none; } .cw-md a.cw-tag:hover { text-decoration: underline; }
     .cw-md a.cw-mention { font-weight: 600; text-decoration: none; background: color-mix(in srgb, var(--cw-accent) 12%, transparent); border-radius: var(--cw-radius-sm); padding: 0 2px; }
     .cw-md .spoiler { background: var(--cw-fg); color: transparent; border-radius: 3px; cursor: pointer; }
     .cw-md .spoiler.shown { background: none; color: inherit; }
@@ -78,6 +80,16 @@ export async function start(ctx) {
 
   // A backslash keeps the next mark as it is (`\*` shows a star).
   const ESC = String.fromCharCode(1);
+  // A #WORD in the text is a TAG of what is written (`tagsIn`: taken as it is published), and, shown, opens that tag's page —
+  // where it IS one of the item's (`tags`). Not a number (#12), not a colour (#ff8800), nothing in code or in a link.
+  const HASH = /(^|[\s(*])#([\p{L}\p{N}](?:[\p{L}\p{M}\p{N}_-]*[\p{L}\p{M}\p{N}])?(?:\+\+|(?<=[\s(*]#\p{L}|^#\p{L})#)?)(?![\p{L}\p{M}\p{N}]|&amp;[\p{L}\p{N}])/gu;
+  const NUMBER = /^[\p{N}_-]+$/u;
+  const COLOUR = /^(?=.*\d)(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+  const hashed = w => !w.match(NUMBER) && !w.match(COLOUR);
+  const tagName = w => w.normalize("NFC").toLowerCase();
+  let tagging = () => false; // (while a text is made into its HTML: which words are shown as tags)
+  const linkTags = s =>
+    s.split(/(<a\b[^>]*>.*?<\/a>|<[^>]*>)/).map((x, i) => (i % 2 ? x : x.replace(HASH, (all, pre, w) => (hashed(w) && tagging(tagName(w)) ? `${pre}<a class="cw-tag" href="#/tag/${encodeURIComponent(tagName(w))}">#${w}</a>` : all)))).join("");
   const inline = s => {
     const codes = [];
     const kept = [];
@@ -89,6 +101,7 @@ export async function start(ctx) {
     );
     s = s.replace(BARE_MENTION, (_, pre, m) => `${pre}<a class="cw-mention" data-typed="${m.slice(1)}" href="#">${m}</a>`);
     s = s.replace(/(^|[\s(])((?:https?:\/\/)[^\s<)]+)/g, (_, pre, u) => `${pre}${anchor(u, appPage(u) ? "Open in Craftworks" : u)}`);
+    s = linkTags(s);
     s = s
       .replace(/\*\*\*([^*]+)\*\*\*/g, "<strong><em>$1</em></strong>")
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
@@ -200,7 +213,20 @@ export async function start(ctx) {
     flush();
     return out.join("");
   };
-  const html = src => blocks(esc(src).split("\n"));
+  const html = (src, tags = () => false) => {
+    tagging = tags;
+    try {
+      return blocks(esc(src).split("\n"));
+    } finally {
+      tagging = () => false;
+    }
+  };
+  // THE TAGS a text says (#word), as they are written, each once.
+  const tagsIn = src => {
+    const out = new Set();
+    if (/#/.test(src ?? "")) html(src, w => (out.add(w), false));
+    return [...out];
+  };
 
   // A FILE's key in `file:KEY`: its id (its first root), else — a small file riding inline — a hash of its bytes.
   const fnv = s => {
@@ -262,11 +288,11 @@ export async function start(ctx) {
   }
 
   // `item`: the item the text is (a post, a comment): its files' subtitles are found with it, and added from its
-  // player ("💬 Subtitles").
-  function render(body, files = [], { item = null } = {}) {
+  // player ("💬 Subtitles"). `tags`: the item's own, linked where the text says them.
+  function render(body, files = [], { item = null, tags = null } = {}) {
     const el = document.createElement("div");
     el.className = "cw-md";
-    el.innerHTML = html(body);
+    el.innerHTML = tags?.length ? html(body, w => tags.includes(w)) : html(body);
     const byKey = new Map((files ?? []).map(f => [keyOf(f), f]));
     const missing = key => Object.assign(document.createElement("span"), { className: "cw-md-missing", textContent: `(a file not attached here: ${key})` });
     for (const s of el.querySelectorAll("[data-file]")) {
@@ -305,5 +331,5 @@ export async function start(ctx) {
       .replace(/\s+/g, " ")
       .trim();
 
-  return { render, html, keyOf, inlined, kindOf, plain, fileView: (ref, { item = null, alt = "" } = {}) => media(keyOf(ref), ref, alt, item) };
+  return { render, html: src => html(src), tagsIn, keyOf, inlined, kindOf, plain, fileView: (ref, { item = null, alt = "" } = {}) => media(keyOf(ref), ref, alt, item) };
 }

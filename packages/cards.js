@@ -235,7 +235,7 @@ export async function start(ctx) {
       href ? "a" : "div",
       { className: "cw-card cw-note", ...(href ? { href } : { tabIndex: 0 }) },
       it.title ? h("div", { className: "t", textContent: it.title }) : null,
-      it.body && !gated(it) ? h("div", { className: "b" }, when("markdown", m => m.render(it.body, it.files ?? [], { item: it.ref ?? null }))) : null,
+      it.body && !gated(it) ? h("div", { className: "b" }, when("markdown", m => m.render(it.body, it.files ?? [], { item: it.ref ?? null, tags: items.tagsOf(it) }))) : null,
       below ? h("div", { className: "below" }, below) : null,
       by ? h("div", { className: "s" }, author(it.by, "note")) : null,
       corner ? h("div", { className: "corner" }, corner) : null,

@@ -46,7 +46,7 @@ export async function start(ctx) {
   // WHAT SOMEONE WROTE, whole (`markdown`): its media and embedded items where they were written, its other files below.
   // (`own`: the file the page itself plays or shows, not listed again under its description.)
   const written = (it, own = null) =>
-    h("div", { className: "text" }, it.body ? markdown.render(it.body, it.files ?? [], { item: it.ref }) : null, attachments.show((it.files ?? []).filter(f => f !== own && !markdown.inlined(it.body).has(markdown.keyOf(f)))));
+    h("div", { className: "text" }, it.body ? markdown.render(it.body, it.files ?? [], { item: it.ref, tags: items.tagsOf(it) }) : null, attachments.show((it.files ?? []).filter(f => f !== own && !markdown.inlined(it.body).has(markdown.keyOf(f)))));
 
   // EDIT one's own in place: its text and its files (kept where it is — its space's, public as it is; or the profile's),
   // saved as a new version (shown "(edited)").
@@ -59,7 +59,8 @@ export async function start(ctx) {
     pick.preset(it.files ?? []);
     const ed = mdEditor.create({ value: it.body ?? "", pick, label: "Edit" });
     // Its TAGS edited with it (the one pair of fields: `publisher.tagFields`).
-    const tg = (await ctx.require("publisher")).tagFields(items.tagsOf(it));
+    const tg = (await ctx.require("publisher")).tagFields(items.tagsOf(it), { text: () => ed.value(), space: sp?.id ?? null, domain: kinds.policyDomain(it.kind) });
+    ed.el.addEventListener("input", tg.look);
     const said = h("p", { className: "said", hidden: true });
     const save = h("button", { type: "button", className: "go", textContent: "Save" });
     save.onclick = async () => {
@@ -182,7 +183,7 @@ export async function start(ctx) {
       // WHO MADE IT, WHAT IT IS OF (`media-catalog`): each a way to everything else of theirs, in this place.
       const M = back && ["audio", "video", "book"].includes(kinds.domain(it.kind)) ? await ctx.require("media-catalog") : null;
       const all = M?.placesOf(it) ?? [];
-      const mediaPlaces = all.filter(p => !M.titled(p.by));
+      const mediaPlaces = all.filter(p => !M.titled(p.by) && p.by !== "tag"); // (its tags are among its marks)
       const linked = new Set(mediaPlaces.map(p => p.field));
       // THE OTHER UPLOADS OF THIS FILM OR BOOK, where there are any: its title's page.
       const title = all.find(p => M.titled(p.by));

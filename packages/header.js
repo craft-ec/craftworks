@@ -353,6 +353,7 @@ export function mount(ctx, el) {
       if (!q) return close();
       const [items, space, person, kinds] = await Promise.all(["items", "space", "person", "kinds"].map(x => ctx.require(x)));
       const groups = [];
+      const tagRow = t => h("a", { href: `#/tag/${encodeURIComponent(t)}`, textContent: `#${t}`, onclick: e => (e.preventDefault(), go(`#/tag/${encodeURIComponent(t)}`)) });
       const ref = items.refOf(q);
       if (ref) {
         const page = /#\/\S*\/p\//.test(q) ? q.slice(q.indexOf("#")) : null;
@@ -366,8 +367,10 @@ export function mount(ctx, el) {
         const id = q.replace(/^space:/, "");
         const known = [...(await space.mine()), ...(await items.publicSpaces())].find(s => s.id === id);
         groups.push(["Space", [h("a", { href: `#/s/${id}`, textContent: `${known?.name ?? "This space"}`, onclick: e => (e.preventDefault(), go(`#/s/${id}`)) })]]);
-      } else if (/^#[^\s#]+$/.test(q)) {
-        groups.push(["Tag", [h("a", { href: `#/tag/${encodeURIComponent(q.slice(1).toLowerCase())}`, textContent: `# ${q.slice(1).toLowerCase()}`, onclick: e => (e.preventDefault(), go(`#/tag/${encodeURIComponent(q.slice(1).toLowerCase())}`)) })]]);
+      } else if (/^#[^\s#]+$/.test(q) && items.normalTags(q)[0]) {
+        // (A `#word`: its page, and the tags in use that begin so.)
+        const more = await ctx.optional("header: tags", ctx.require("tags").then(x => x.suggest(q)), () => []);
+        groups.push(["Tags", [items.normalTags(q)[0], ...more].map(tagRow)]);
       } else {
         const t = q.replace(/^@/, "").toLowerCase();
         const apps = ctx.apps.filter(a => (a.views ?? []).includes("personal") && a.name.toLowerCase().includes(t));
@@ -380,6 +383,9 @@ export function mount(ctx, el) {
         if (n !== asked) return;
         const people = (await person.mentionable(t, { wide: true })).slice(0, 5);
         if (people.length) groups.push(["People", people.map(p => h("button", { type: "button", textContent: `${p.shown}`, onclick: e => person.open(e.currentTarget, p.did) }))]);
+        const tagged = /\s/.test(q) ? [] : (await ctx.optional("header: tags", ctx.require("tags").then(async x => [...(await x.suggest(q, { whole: true }))]), () => [])).filter(x => x.startsWith(t)).slice(0, 4);
+        if (n !== asked) return;
+        if (tagged.length) groups.push(["Tags", tagged.map(tagRow)]);
         out.replaceChildren(...groups.flatMap(([head, rows]) => [h("div", { className: "head", textContent: head }), ...rows]), h("p", { className: "none", textContent: "Looking in items…" }));
         out.hidden = false;
         const shown = kinds.all().filter(k => !["channel", "folder", "delegation", "request"].includes(k));
@@ -390,7 +396,7 @@ export function mount(ctx, el) {
           const seen = new Set();
           return [...a, ...b].filter(it => !seen.has(it.ref) && seen.add(it.ref));
         });
-        const found = (await itemsHeld).filter(it => !(it.meta?.expires < Date.now()) && `${it.title ?? ""} ${it.body ?? ""}`.toLowerCase().includes(t)).slice(0, 8);
+        const found = (await itemsHeld).filter(it => !(it.meta?.expires < Date.now()) && `${it.title ?? ""} ${it.body ?? ""} ${items.tagsOf(it).join(" ")}`.toLowerCase().includes(t)).slice(0, 8);
         if (n !== asked) return;
         if (found.length) groups.push(["Items", found.map(it => h("a", { href: items.pageOf(it.ref, it.kind), onclick: e => (e.preventDefault(), go(items.pageOf(it.ref, it.kind))) }, appIcon(ctx.apps.find(a => a.route === `/${items.appOf(it.kind)}`) ?? { icon: "📄" }), ` ${it.title || String(it.body ?? "").slice(0, 60) || "untitled"}`))]);
       }

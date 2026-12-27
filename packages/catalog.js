@@ -24,7 +24,7 @@
 // what is no longer there is written again (`write`). Any page also lists a few of others' public items that no list has.
 //
 //   const catalog = await ctx.require("catalog");
-//   await catalog.names("artist", "audio", { part })      // { names: [[name]], parts, part }: one part's (none: the first)
+//   await catalog.names("artist", "audio", { part })      // { names: [[name]], parts, part }: one part's (none: the first; `at`: the one names like that are in)
 //   await catalog.read("artist", ["Nina Simone"], { kinds, n, from })   // { items, missing, next }: the newest n entries' items, checked; `missing`: entries whose
 //                                                         // item is not there (`arriving`: yet — `check` asks again); `next`: the next `from`
 //   await catalog.known()                               // whom this reader knows (`ref`s begin with one): opened first
@@ -290,10 +290,11 @@ export async function start(ctx) {
   (await ctx.require("lifecycle")).job("catalog", { every: 900e3, delay: 30e3, needs: async () => !!(await space.account()) || "nobody is logged in", run });
 
   // ---- READ
-  async function names(by, domain, { part = null } = {}) {
+  async function names(by, domain, { part = null, at = null } = {}) {
     if (!SPECS[by]) throw new Error(`no such catalog: ${by}`);
     const parts = [...(await partsOf(namesOf(by)))].filter(p => p.startsWith(`${domain}/`)).map(p => p.slice(domain.length + 1)).sort((a, b) => (a === "0" ? -1 : b === "0" ? 1 : a.length - b.length || (a < b ? -1 : 1)));
-    part ??= parts[0] ?? null;
+    if (at !== null) part = parts.find(p => p === partOf([at])) ?? null;
+    else part ??= parts[0] ?? null;
     if (part === null) return { names: [], parts, part };
     // One name however it is spelled, as the first of them.
     const by_ = new Map();

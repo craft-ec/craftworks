@@ -115,7 +115,7 @@ const LIMIT = { title: 80, tagline: 200, about: 20000, categories: 12, cover: 96
 const words_ = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
 // A category's tag: its name as a tag is written (`items.normalTags`: lower case, words joined by "-").
 export const categoryTag = name =>
-  String(name ?? "").trim().toLowerCase().replace(/\s+/g, "-").replace(/[^\p{L}\p{N}_-]/gu, "").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  String(name ?? "").trim().toLowerCase().replace(/\s+/g, "-").replace(/[^\p{L}\p{M}\p{N}_-]/gu, "").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 export function frontOf(v = {}) {
   const seen = new Set();
   const categories = (Array.isArray(v?.categories) ? v.categories : [])

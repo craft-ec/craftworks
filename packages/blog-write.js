@@ -78,7 +78,8 @@ export async function start(ctx) {
     let rewritten = false; // its text, by this editor (from then on the editor's is the text)
     let shell = null;
     const touch = () => shell?.status("Not saved yet");
-    const typed = () => ((rewritten = true), touch());
+    let textSaid = () => {}; // (its text changed: the tags it says, shown — `tagFields`)
+    const typed = () => ((rewritten = true), touch(), textSaid());
     // (A picture or an embedded item shows under its line — one element each, kept while the page is drawn again.)
     const shown = new Map();
     const embed = md => {
@@ -97,8 +98,9 @@ export async function start(ctx) {
     const has = it ? items.tagsOf(it) : [];
     const inCat = cats.find(c => has.includes(c.tag)) ?? null;
     const catSel = cats.length ? h("select", { name: "category", onchange: touch }, h("option", { value: "", textContent: "No category" }), ...cats.map(c => h("option", { value: c.tag, textContent: c.name, selected: c === inCat }))) : null;
-    const tg = publisher.tagFields(has.filter(t => !cats.some(c => c.tag === t)));
+    const tg = publisher.tagFields(has.filter(t => !cats.some(c => c.tag === t)), { text: body, space: sp?.id ?? null });
     tg.el.addEventListener("input", touch);
+    textSaid = tg.look;
     Object.assign(tg.el.querySelector("[name=tags]"), { placeholder: "cooking, travel" });
     const tags = () => [...new Set([...(catSel?.value ? [catSel.value] : []), ...tg.value()])];
 

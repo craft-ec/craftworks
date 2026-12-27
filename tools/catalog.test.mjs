@@ -225,3 +225,55 @@ test("what is asked for is listed by its kind, with what it asks; an upload that
   for (const p of [a, b]) p.tomorrow(), await p.run();
   assert.equal((await refs()).length, 2);
 });
+
+// TAGS (12-27): a tag's list is a catalog as a genre's, for every kind; adult, private and dropped tags are never found.
+test("a tag's list: posts and videos by kind; an adult or private item's tags nowhere; one dropped is not shown", async () => {
+  const net = network();
+  const ann = await person(net, "did:ann");
+  const post = publish(net, "did:ann", "post", "Soup", { tags: ["cooking", "烹饪"] });
+  const video = publish(net, "did:ann", "video", "Bread", { tags: ["cooking"] });
+  publish(net, "did:ann", "post", "Adult", { tags: ["nsfw", "secretone"] });
+  publish(net, "did:ann", "post", "Mine alone", { tags: ["secrettwo"] }, { private: true });
+  await ann.run();
+  const bob = await person(net, "did:bob");
+  const page = async (tag, kinds) => (await bob.catalog.read("tag", [tag], kinds ? { kinds } : {})).items.map(it => it.title);
+  assert.deepEqual(await page("cooking"), ["Bread", "Soup"]);
+  assert.deepEqual(await page("cooking", ["post"]), ["Soup"]);
+  assert.deepEqual(await page("烹饪"), ["Soup"]);
+  assert.ok(!JSON.stringify([...net.lists]).includes("secret"));
+  // Edited to say it no more; made private; made adult: each gone from the tag's page at once, whatever its list holds.
+  post.meta = { tags: ["烹饪"] };
+  assert.deepEqual(await page("cooking"), ["Bread"]);
+  video.meta = { tags: ["nsfw", "cooking"] };
+  assert.deepEqual(await page("cooking"), []);
+  post.private = true;
+  assert.deepEqual(await page("烹饪"), []);
+});
+test("a post made before there were tag lists is listed when its author next opens the app", async () => {
+  const net = network();
+  const ann = await person(net, "did:ann");
+  // (As the version before saw it: written to its genre's list, its tags not known as lists.)
+  const old = publish(net, "did:ann", "video", "Old", { genre: "Documentary" });
+  await ann.run();
+  assert.ok(ann.rows.has(old.ref) && ![...net.lists.keys()].some(x => /\/tag/.test(x)));
+  old.meta = { ...old.meta, tags: ["travel"] };
+  await ann.run();
+  assert.deepEqual((await (await person(net, "did:bob")).catalog.read("tag", ["travel"])).items.map(it => it.title), ["Old"]);
+});
+test("a tag used far more than a bag holds: page after page, every item once; its names suggested by how they begin", async () => {
+  const net = network();
+  const ann = await person(net, "did:ann");
+  for (let i = 0; i < 3 * SIZE + 1; i++) publish(net, "did:ann", "post", `P${i}`, { tags: ["common"] });
+  await ann.run();
+  const bob = await person(net, "did:bob");
+  const got = [];
+  for (let from = null, i = 0; i < 20; i++) {
+    const p = await bob.catalog.read("tag", ["common"], { n: 3, from });
+    got.push(...p.items.map(it => it.title));
+    if (!(from = p.next)) break;
+  }
+  assert.equal(new Set(got).size, 3 * SIZE + 1);
+  assert.equal(got.length, 3 * SIZE + 1);
+  assert.deepEqual((await bob.catalog.names("tag", "text", { at: "com" })).names, [["common"]]);
+  assert.deepEqual((await bob.catalog.names("tag", "text", { at: "zoo" })).names, []);
+});

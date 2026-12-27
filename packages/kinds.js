@@ -65,6 +65,9 @@ const CATALOGS = {
   software: { label: "Software", plural: "Software", parts: [{ of: ["software"], as: "text" }] },
   license: { label: "License", plural: "Licenses", parts: [{ of: ["license"], as: "text" }], split: true },
   camera: { label: "Camera", plural: "Cameras", parts: [{ of: ["camera"], as: "text" }] },
+  // A TAG (`items.normalTags`): the label any item may have, whatever its fields — what a post, which has none, is found by.
+  // An adult item is in none: neither it nor its tags are offered to anyone. The first ten of an item's.
+  tag: { label: "Tag", plural: "Tags", parts: [{ of: ["tags"], as: "tags" }], split: true },
   medium: { label: "Medium", plural: "Media", parts: [{ of: ["medium"], as: "list" }] },
   // WHAT IS ASKED FOR (`requests`): one list for each kind of thing — every request for a movie — and, in it, the uploads
   // that are what one of them asks (`catalog`). `says`: its entries carry what they are about (`media-catalog` `askOf`), so
@@ -92,32 +95,32 @@ export async function start() {
   // (A kind, its domain, its name, its fields — and the catalogs it goes in.)
   const CATALOG = [
     // Video
-    ["video", "video", "Video", ["category"], ["category", "artist", "album", "genre", "year"]],
-    ["movie", "video", "Movie", ["year", "director", "cast", "genre"], ["film", "person", "genre", "year"]],
-    ["episode", "video", "TV episode", ["show", "season", "episode", "year", "genre"], ["show", "person", "genre", "year"]],
-    ["music-video", "video", "Music video", ["artist", "album", "year", "genre"], ["artist", "album", "genre", "year"]],
-    ["short", "video", "Short", ["category"], ["category", "artist"]],
+    ["video", "video", "Video", ["category"], ["category", "artist", "album", "genre", "year", "tag"]],
+    ["movie", "video", "Movie", ["year", "director", "cast", "genre"], ["film", "person", "genre", "year", "tag"]],
+    ["episode", "video", "TV episode", ["show", "season", "episode", "year", "genre"], ["show", "person", "genre", "year", "tag"]],
+    ["music-video", "video", "Music video", ["artist", "album", "year", "genre"], ["artist", "album", "genre", "year", "tag"]],
+    ["short", "video", "Short", ["category"], ["category", "artist", "tag"]],
     // Audio
-    ["audio", "audio", "Audio", ["category"], ["category", "artist", "album", "genre", "year"]],
-    ["music", "audio", "Music", ["artist", "album", "track", "year", "genre", "albumArtist", "disc"], ["artist", "album", "genre", "category", "year"]],
-    ["podcast", "audio", "Podcast", ["show", "season", "episode", "host", "category"], ["show", "person", "category", "genre", "year"]],
-    ["audiobook", "audio", "Audiobook", ["author", "book", "chapter", "narrator", "year", "genre"], ["author", "book", "person", "genre", "year"]],
+    ["audio", "audio", "Audio", ["category"], ["category", "artist", "album", "genre", "year", "tag"]],
+    ["music", "audio", "Music", ["artist", "album", "track", "year", "genre", "albumArtist", "disc"], ["artist", "album", "genre", "category", "year", "tag"]],
+    ["podcast", "audio", "Podcast", ["show", "season", "episode", "host", "category"], ["show", "person", "category", "genre", "year", "tag"]],
+    ["audiobook", "audio", "Audiobook", ["author", "book", "chapter", "narrator", "year", "genre"], ["author", "book", "person", "genre", "year", "tag"]],
     // Image
-    ["image", "image", "Image", []],
-    ["photo", "image", "Photo", ["location", "taken", "camera"], ["camera", "year"]],
-    ["artwork", "image", "Artwork", ["artist", "medium"], ["artist", "medium"]],
+    ["image", "image", "Image", [], ["tag"]],
+    ["photo", "image", "Photo", ["location", "taken", "camera"], ["camera", "year", "tag"]],
+    ["artwork", "image", "Artwork", ["artist", "medium"], ["artist", "medium", "tag"]],
     // Book (Books: read in the reader — a PDF, an EPUB, a CBZ)
-    ["book", "book", "Book", ["author", "publisher", "year", "isbn"], ["work", "author", "publisher", "year"]],
-    ["comic", "book", "Comic", ["writer", "artist", "issue", "publisher"], ["comic", "author", "artist", "publisher"]],
+    ["book", "book", "Book", ["author", "publisher", "year", "isbn"], ["work", "author", "publisher", "year", "tag"]],
+    ["comic", "book", "Comic", ["writer", "artist", "issue", "publisher"], ["comic", "author", "artist", "publisher", "tag"]],
     // File (Drive: what was uploaded, any type — `file`, the general one)
-    ["file", "file", "File", []],
+    ["file", "file", "File", [], ["tag"]],
     ["folder", "file", "Folder", []],
-    ["asset", "file", "Asset", ["format", "software"], ["format", "software"]],
-    ["game", "file", "Game", ["platform", "genre", "version"], ["platform", "genre"]],
-    ["software", "file", "Software", ["platform", "version", "license"], ["platform", "license"]],
-    ["dataset", "file", "Dataset", ["format", "schema"], ["format"]],
+    ["asset", "file", "Asset", ["format", "software"], ["format", "software", "tag"]],
+    ["game", "file", "Game", ["platform", "genre", "version"], ["platform", "genre", "tag"]],
+    ["software", "file", "Software", ["platform", "version", "license"], ["platform", "license", "tag"]],
+    ["dataset", "file", "Dataset", ["format", "schema"], ["format", "tag"]],
     // Text
-    ["post", "text", "Post", []],
+    ["post", "text", "Post", [], ["tag"]],
     // Request (`requests`: something somebody looks for — the kind of it in `meta.of`, and that kind's own fields. Each
     // person's is their own; those for the same thing are counted together)
     ["request", "request", "Request", [], ["wanted"]],

@@ -3547,3 +3547,10 @@ v467's health after login: the history of two spaces' `messages` not kept, a blo
       `node --test tools/storage-history.test.mjs`. The identity delegate's build is byte-identical (no PIN).
 - [ ] Private nodes: a table written, its epoch moved, its history read and kept on another node.
 - Not shown: that a key change is what happened to the two live blocks. The refused save of `x0cce…-about`: cause unknown.
+
+## 2026-12-27 tags made useful (branch only: not merged, not released; page only, no PIN)
+onlyabrak: tags are to post, blog and board what categories are to media; the front pages "more dynamic with filter and customizable".
+- [x] A tag in any script (`normalTags`: vowel signs, emoji, c++, c#), the catalog `tag`, the #words of a text.
+- [x] `tags`: suggestions, chips and rows on Board and Blog, one's own in order, Follow, tags in search.
+- [x] Tests: `node --test tools/tags.test.mjs tools/catalog.test.mjs`; probe `k144-tags`.
+- Not done: a followed tag's old items ranked by all their votes (Hot, Best rank what was read); hiding a tag.

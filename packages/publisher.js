@@ -12,9 +12,11 @@
 //                                                                           // `onPublished`)
 //                                                                           // (`asked`: a request it is for, its details filled in)
 //   const done = await publisher.dialog(file, { domain, space, initial, app })  // the same form over an editor (or null)
-//   const tg = publisher.tagFields(tags)     // its tags and "adult content": { el, tags, nsfw, value() }
+//   const tg = publisher.tagFields(tags, { text, space, domain })   // its tags and "adult content": { el, box, tags, nsfw,
+//                                            // value(), look }. `text()`: what it says — its #words are tags too, and `look`
+//                                            // shows them as it changes; `box`: the tags' field alone, with its suggestions
 export async function start(ctx) {
-  const [kinds, items, theme] = await Promise.all(["kinds", "items", "theme"].map(n => ctx.require(n)));
+  const [kinds, items, theme, tagsUI, markdown] = await Promise.all(["kinds", "items", "theme", "tags", "markdown"].map(n => ctx.require(n)));
   const h = theme.h;
   const style = document.createElement("style");
   style.textContent = `@layer components {
@@ -105,14 +107,30 @@ export async function start(ctx) {
 
   // ITS TAGS (public: what it is, for everyone — `items.tagsOf`) and ADULT CONTENT (the `nsfw` tag: shown only to
   // whoever chose to see it): the same two fields in every form.
-  const tagFields = (initial = []) => {
-    const tags = h("input", { name: "tags", placeholder: "cooking, travel", ariaLabel: "Tags", value: initial.filter(t => t !== "nsfw").join(", "), autocomplete: "off" });
+  // (Those its text says are the text's: taken out there, they are gone.)
+  const tagFields = (initial = [], { text = () => "", space = null, domain = "text" } = {}) => {
+    const inText = () => items.normalTags(markdown.tagsIn(text()).join(" "));
+    const said = new Set(inText());
+    const tags = h("input", { name: "tags", placeholder: "cooking, travel", ariaLabel: "Tags", value: initial.filter(t => t !== "nsfw" && !said.has(t)).join(", "), autocomplete: "off" });
+    const from = h("p", { className: "s", style: "margin:0;color:var(--cw-muted);font-size:var(--cw-text-sm)", hidden: true });
+    const box = h("div", { style: "display:grid;gap:6px" }, tagsUI.suggesting(tags, { space, domain }), from);
+    let timer = null;
+    const drawFrom = () => {
+      const now = inText();
+      from.hidden = !now.length;
+      from.textContent = `From your text: ${now.map(t => `#${t}`).join(" ")}`;
+    };
+    drawFrom();
+    const look = () => (clearTimeout(timer), (timer = setTimeout(drawFrom, 400)));
     const nsfw = h("input", { type: "checkbox", name: "nsfw", checked: initial.includes("nsfw") });
     return {
       tags,
       nsfw,
-      el: h("div", { style: "display:grid;gap:6px" }, tags, h("label", { className: "s", style: "display:flex;gap:8px;align-items:baseline" }, nsfw, h("span", { textContent: "Adult content: only people who chose to see it are shown it" }))),
-      value: () => items.normalTags(`${tags.value}${nsfw.checked ? " nsfw" : ""}`),
+      box,
+      look,
+      el: h("div", { style: "display:grid;gap:6px" }, box, h("label", { className: "s", style: "display:flex;gap:8px;align-items:baseline" }, nsfw, h("span", { textContent: "Adult content: only people who chose to see it are shown it" }))),
+      // ("Adult content" first: an item keeps twenty tags, and that one is never the one left out.)
+      value: () => items.normalTags([nsfw.checked ? "nsfw" : "", tags.value, ...inText()].join(" ")),
     };
   };
   // A WRITTEN item (a post, a note): its kind (the domain's), a title (optional where its kind is untitled), its text
@@ -128,7 +146,8 @@ export async function start(ctx) {
     const ed = mdEditor.create({ pick, label: "Text" });
     const said = h("p", { className: "said", hidden: true });
     const title = h("input", { name: "title", required: kinds.titled(ks[0]), maxLength: 300, autocomplete: "off" });
-    const tg = tagFields();
+    const tg = tagFields([], { text: () => ed.value(), space: space?.id ?? null, domain });
+    ed.el.addEventListener("input", tg.look);
     const go = h("button", { className: "cw-btn primary go" });
     const words = theme.publishes(go, outside ? null : who);
     // POSTED ONCE (`theme.action`): the button locked and saying "Publishing…" from the first press.
@@ -264,8 +283,8 @@ export async function start(ctx) {
     kindBox.onchange = () => ((kindSaid = true), drawFields(), wordsLabel());
     const fill = t => t && fieldsNow().forEach(f => { const v = t[catalog.tagFor(kindNow(), f)]; if (v && !inputOf(f).value) (inputOf(f).value = v), (inputOf(f).dataset.filled = "1"); });
     const body = h("textarea", { name: "body", rows: 4 });
-    const tg = tagFields();
-    tg.tags.placeholder = "cooking, travel";
+    const tg = tagFields([], { text: () => body.value, space: space?.id ?? null, domain: spec.domain });
+    body.addEventListener("input", tg.look);
     tg.nsfw.className = "cw-switch";
     const who = await audience.picker({ space: outside ? null : space, kind: spec.kind, initial });
     const keep = h("input", { type: "checkbox", name: "keep", className: "cw-switch" });
@@ -338,7 +357,7 @@ export async function start(ctx) {
         h("div", { className: `cols${one ? "" : " wide"}` },
           h("div", { className: "main" },
             one ? h("section", {}, field("Title", one.title), field("Description", body)) : several(),
-            h("section", {}, one ? null : h("h2", { textContent: "For all of them" }), h("div", { className: "f" }, h("b", { textContent: "What it is" }), kindBox), fieldsBox, field("Tags", tg.tags, "Separate them with commas."), one && av ? h("div", { className: "f" }, subsWord, subsList, h("label", { className: "cw-btn add" }, subsIn, icon("plus"), subsAdd), h("span", { className: "s", textContent: `${spec.domain === "audio" ? ".vtt, .srt or .lrc" : ".vtt or .srt"}, one file for each language. You can add them later too.` })) : null),
+            h("section", {}, one ? null : h("h2", { textContent: "For all of them" }), h("div", { className: "f" }, h("b", { textContent: "What it is" }), kindBox), fieldsBox, h("div", { className: "f" }, h("b", { textContent: "Tags" }), tg.box, h("span", { className: "s", textContent: "Separate them with commas." })), one && av ? h("div", { className: "f" }, subsWord, subsList, h("label", { className: "cw-btn add" }, subsIn, icon("plus"), subsAdd), h("span", { className: "s", textContent: `${spec.domain === "audio" ? ".vtt, .srt or .lrc" : ".vtt or .srt"}, one file for each language. You can add them later too.` })) : null),
             h("section", {}, outside ? h("p", { className: "s", textContent: `Everyone will see it: you are not a member of ${space.name ?? "this space"}.` }) : who.el, h("div", {}, setting("Adult content", "Shown only to people who chose to see it.", tg.nsfw), av ? setting("Keep the original file", "Uses more storage. A newer format can be made from it later.", keep) : null)),
           ),
           one ? preview(one) : null,

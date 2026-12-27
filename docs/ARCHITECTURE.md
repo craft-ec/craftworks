@@ -255,6 +255,15 @@ uses the tokens, never its own colours or sizes — so a new look, or a second t
   where), an ISBN (one book), numbers within an album or show. Private, unlisted, PRO/VIP and members' items never are.
   How a name is written into its key (`norm`: letter case, accents' composition, quotes and dashes made one, other
   scripts' marks kept) is part of the ADDRESS, so a change to it needs a new number too.
+- **Tags** (`tags`, over `items`, `kinds` and `catalog`): to a post, an article or a file what a genre is to a song. A tag is
+  one word, its author's, on the item (`meta.tags`; `items.normalTags` says what one is, in any script), and every kind has
+  the catalog `tag`, by the schema as any other: `catalog/1/tag/<key>`, in parts by item type. `norm` makes the key, so two
+  tags that differ in an accent alone share a list, and each page shows its own. An adult item is on no tag's list, and
+  what is private is on none. A list only claims: the item, opened, says its tags. The #words of a text become its tags
+  when it is published. A list is filtered by a tag in its own address (`…/t/<tag>`, Board and Blog). A person's own tags,
+  in their order, are one list of their account (`edge.prefs` "tags", 20 at most): first over Board's and Blog's front
+  pages, each of the first four with a row, and read into Following, where a followed tag's public items stand beside
+  those of who is followed. Tags in use are drawn from what a page has read, so they carry no count.
 - **Titles: several uploads of one film, book or comic** (`media-catalog` `titles`). The lists `film`, `work` and `comic`
   are by the title's name, so a title's page finds every upload of it. The key is the name without its edition or year
   ("Tide (Director's Cut)" → "tide": `nameOfTitle`), which is part of the ADDRESS as `norm` is. Nothing records which

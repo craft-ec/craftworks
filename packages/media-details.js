@@ -118,7 +118,8 @@ export async function start(ctx) {
     } }), theme.icon("image"), "Change cover"));
     if (coverBox) pictured();
     // ITS TAGS (the one pair of fields: `publisher.tagFields`); for many, some added to each one's own.
-    const tg = many ? null : (await ctx.require("publisher")).tagFields(items.tagsOf(one));
+    const tg = many ? null : (await ctx.require("publisher")).tagFields(items.tagsOf(one), { text: () => body.value, domain });
+    if (tg) body.addEventListener("input", tg.look);
     const add = many ? h("input", { name: "addTags", placeholder: "cooking, travel", autocomplete: "off" }) : null;
     const save = h("button", { type: "submit", className: "cw-btn primary", textContent: "Save" });
     const left = new Set(list.map(i => i.ref));
