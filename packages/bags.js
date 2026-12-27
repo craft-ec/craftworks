@@ -22,6 +22,7 @@ export async function start(ctx) {
   // What this page wrote into, and what it found (`keep`: a bag is one contract, handed to the node to be kept).
   const wroteTo = new Set();
   const there = new Set();
+  const nearFull = new Set(); // the bags read here with little or no room left
 
   // Drop an item (bytes) into the bag at `address`: a PUT the hosts merge.
   // `copy`: VERSIONED COPIES of a bag (FOUNDATION §2, G2c 3c/3d.7 — `node.setCopies`, the node's
@@ -31,6 +32,10 @@ export async function start(ctx) {
   // element: the node's history asks and answers name theirs in its key operations (`history_round::ASK_ROW`); a page's
   // own sends here (a friend, an invite, a circle's credential) are named nowhere yet — no copy (FOUNDATION, residual).
   async function drop(address, payload, what, { copy = null } = {}) {
+    // INTO A LIST READ HERE AND NEAR FULL: read again first when its copy is gone (each write of this page drops it), so
+    // the entry is made over what the list holds (`bags::over`). (12-27, live: of 8 listings put back in a row, the
+    // first knew the list was full; 4 of the others went with the least work, and one went in a second time.)
+    if (nearFull.has(Core.bag_id(bagCode, address))) await read(address, what);
     const [idHex, frames, state] = core.bag_add(bagCode, address, payload);
     const name = Core.id_name(bytes(idHex));
     if (copy && payload.length) {
@@ -55,7 +60,9 @@ export async function start(ctx) {
   const changed = [];
   const held = (address, id) => {
     try {
-      return Array.from(core.bag_payloads(address, id) ?? []);
+      const items = Array.from(core.bag_payloads(address, id) ?? []);
+      if (items.length >= 1000) nearFull.add(id); // (a bag keeps 1,024)
+      return items;
     } catch {
       return [];
     }
