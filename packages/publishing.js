@@ -8,6 +8,8 @@
 //   const publishing = await ctx.require("publishing");
 //   const ids = await publishing.begin([{ file, domain, space, outside, audience, write, kind, title, body, meta,
 //                                         thumb, cover, book, subtitles, keepOriginal, app, page }])   // on a gesture, once for all
+//       // replace: an item of this person's whose FILE this one takes the place of: the item stays (its address, its
+//       //   comments, its counts, its captions); keepCover: with the cover it has
 //       // thumb: the small picture its row shows; cover: one chosen over the file's own (both data: URLs)
 //       // page: the address its item's reference is added to ("#/video/p/")
 //   await publishing.list()       // [{ id, domain, title, thumb, state: "waiting"|"running"|"done"|"failed", said, p, href }]
@@ -35,7 +37,7 @@ export async function start(ctx) {
   const jobs = new Map(); // id → the job
   const fns = new Set();
   let n = 0;
-  const view = j => ({ id: j.id, domain: j.domain, title: j.title, state: j.state, said: j.said, p: j.p, href: j.href });
+  const view = j => ({ id: j.id, replace: j.replace ?? null, domain: j.domain, title: j.title, state: j.state, said: j.said, p: j.p, href: j.href });
   const all = () => [...jobs.values()].map(view);
   let owed = null;
   const told = (now = true) => {
@@ -49,7 +51,8 @@ export async function start(ctx) {
   const makerOf = domain => kinds.media().find(m => m.domain === domain)?.maker;
   const AV = "video-studio";
   async function make(j, onProgress) {
-    const up = j.outside ? { space: null, public: true } : await items.uploadPlace({ board: j.space?.id ?? null, audience: j.audience });
+    if (j.replace) j.place = await items.placeOf(j.replace);
+    const up = j.replace ? { space: j.place.place, public: j.place.public } : j.outside ? { space: null, public: true } : await items.uploadPlace({ board: j.space?.id ?? null, audience: j.audience });
     const opts = { space: up.space, public: up.public, app: j.app ?? j.domain, keepOriginal: j.keepOriginal, onProgress };
     // (A book was opened in its app's frame — a stranger's PDF is never read in this page: here its bytes are put.)
     if (j.book) return { ...(await files.put(j.file, { space: up.space, public: up.public, app: opts.app, onProgress: e => onProgress({ stage: "uploading", p: e.done / Math.max(1, e.size) }) })), name: j.file.name, ...j.book };
@@ -78,19 +81,20 @@ export async function start(ctx) {
       told();
       j.item ??= await publish(j);
       await words(j);
-      j.href = j.page ? `${j.page}${encodeURIComponent(j.item)}` : await items.pageOf(j.item, j.kind);
-      Object.assign(j, { state: "done", p: 1, said: j.missed.length ? `Published, but not added: ${j.missed.join(", ")}` : "Published" });
-      j.task.done({ what: `Published “${j.title}”${j.missed.length ? `, but not added: ${j.missed.join(", ")}` : ""}`, href: j.href });
+      j.href = j.replace ? j.page : j.page ? `${j.page}${encodeURIComponent(j.item)}` : await items.pageOf(j.item, j.kind);
+      Object.assign(j, { state: "done", p: 1, said: j.missed.length ? `Published, but not added: ${j.missed.join(", ")}` : j.replace ? "Replaced" : "Published" });
+      j.task.done({ what: `${j.replace ? "Replaced the file of" : "Published"} “${j.title}”${j.missed.length ? `, but not added: ${j.missed.join(", ")}` : ""}`, href: j.href });
     } catch (e) {
       ctx.failed("publishing", e, `${j.file.name}: ${e.message ?? e}`);
       Object.assign(j, { state: "failed", said: ctx.say(e) });
-      j.task.fail(j.said, { what: `Not published: “${j.title}”`, retry: () => retry(j.id) });
+      j.task.fail(j.said, { what: `${j.replace ? "File not replaced" : "Not published"}: “${j.title}”`, retry: () => retry(j.id) });
     }
     told();
     next();
   }
   async function publish(j) {
     const ref = j.ref;
+    if (j.replace) return replaced(j, ref);
     if (j.cover) ref.preview = j.cover;
     // Its own TAGS: the fields its kind has, unless given.
     const own = Object.fromEntries((kinds.of(j.kind)?.fields ?? []).map(f => [f, ref.tags?.[catalog.tagFor(j.kind, f)]]).filter(([, v]) => v != null && v !== ""));
@@ -102,9 +106,24 @@ export async function start(ctx) {
     }
     return items.submit({ board: j.space?.id ?? null, outside: j.outside, title: j.title, body: j.body, kind: j.kind, meta, audience: j.outside ? "public" : j.audience, write: j.write, files: [ref] });
   }
+  // ANOTHER FILE FOR AN ITEM MADE ALREADY: read again as it is now (it may have been edited meanwhile), its first file changed.
+  async function replaced(j, ref) {
+    const it = await items.get.strict(j.replace);
+    if (!it) throw new Error("It is not here any more, so its file was not replaced.");
+    const was = it.files?.find(f => f?.duration || f?.preview) ?? it.files?.[0] ?? null;
+    if (j.keepCover && was?.preview) ref.preview = was.preview;
+    const meta = { ...(it.meta ?? {}) };
+    delete meta.vid;
+    if (makerOf(j.domain) === AV) {
+      const studio = await ctx.require("video-studio");
+      if (ref.type !== studio.MANIFEST && ref.key) meta.vid = await studio.videoId(ref.key);
+    }
+    await items.editItem(it.ref, it.body ?? "", { meta, files: was ? it.files.map(f => (f === was ? ref : f)) : [ref] });
+    return it.ref;
+  }
   // Its TIMED TEXT: the files given, else the lyrics the file carries (timed or not).
   async function words(j) {
-    if (makerOf(j.domain) !== AV) return;
+    if (makerOf(j.domain) !== AV || j.replace) return;
     const subs = await ctx.require("caption-store");
     for (const s of j.subtitles ?? [])
       await subs.add(j.item, s).catch(e => (ctx.failed("publishing", e, `timed text ${s.name}: ${e.message}`), j.missed.push(s.name)));
@@ -127,7 +146,7 @@ export async function start(ctx) {
     for (const x of list) {
       const id = `${Date.now().toString(36)}-${++n}`;
       const title = String(x.title || x.file.name.replace(/\.[^.]+$/, "")).trim().slice(0, 300);
-      const up = x.page ? x.page.replace(/p\/$/, "up") : null;
+      const up = x.replace ? x.page : x.page ? x.page.replace(/p\/$/, "up") : null;
       jobs.set(id, { ...x, id, title, up, where: x.space?.name ? `In ${x.space.name}` : "", state: "waiting", said: "Waiting for its turn", p: 0, missed: [], ref: null, item: null, href: null });
       ids.push(id);
     }
