@@ -460,6 +460,28 @@ fn gap_past(id: &[u8; 32], now: u64, run: u64) -> bool {
 /// gap from the last one sent (`LAST` stamped when it actually goes).
 pub const MAX_OPS_PER_RUN: usize = 4;
 const QUEUED: &[u8] = b"door/queued";
+/// A CHAIN's READS END BEFORE FREENET ENDS THE CHAIN (12-28, full 1.0.0 nodes, a space of 120 key changes, an account's
+/// first minutes on a new build): a request, and the answers to all it led to, are ONE chain of calls, which freenet
+/// stops at its 100th answer (`contract.rs` `MAX_CONTRACT_REQUEST_ITERATIONS`) — what the last call asked is dropped,
+/// this node never told. fx: one tree block (9faa9024) asked at a chain's end, never answered, the space's round waiting
+/// on it until dropped as stuck — five minutes with nothing to write with. So past `CALLS_MAX` calls a chain's GETs and
+/// UPDATEs wait in the queue, sent by the next chain's first run: a page's next request, a notification, a wake-up.
+/// (An unprompted chain is held far under it by `duty::SAVED_MAX`; a page's is free.)
+pub const CALLS_MAX: u32 = 90;
+thread_local! {
+    /// Which call of its chain this is (1: the chain's first; 0: not known, the tests' scheduler), set at each (`lib.rs`).
+    static CALL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+pub fn set_call(n: u32) {
+    CALL.with(|c| c.set(n));
+}
+fn chain_ends() -> bool {
+    #[cfg(test)]
+    if NO_CHAIN_END.with(|f| f.get()) {
+        return false;
+    }
+    CALL.with(|c| c.get()) >= CALLS_MAX
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 enum Q {
     Get([u8; 32], bool),
@@ -517,7 +539,8 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     }
     let queued: Vec<Queued> = list(h, QUEUED);
     let room = crate::duty::room(h);
-    if queued.is_empty() && out.iter().map(ops_of).sum::<usize>() + INSTANCE_OPS.with(|s| s.get()) <= MAX_OPS_PER_RUN && out.iter().map(crate::duty::cap_of).sum::<usize>() <= room {
+    let ends = chain_ends();
+    if queued.is_empty() && (!ends || out.iter().all(|x| ops_of(x) == 0)) && out.iter().map(ops_of).sum::<usize>() + INSTANCE_OPS.with(|s| s.get()) <= MAX_OPS_PER_RUN && out.iter().map(crate::duty::cap_of).sum::<usize>() <= room {
         // (The common run: within the limit, nothing waiting — as it is; its UPDATEs stamped.)
         let now = now_ms();
         let run = RUN.with(|r| r.get());
@@ -602,7 +625,7 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     let mut updated: std::collections::BTreeSet<[u8; 32]> = std::collections::BTreeSet::new();
     let mut held_updates: std::collections::BTreeSet<[u8; 32]> = std::collections::BTreeSet::new();
     let mut keep: Vec<Queued> = Vec::new();
-    let mut full = false;
+    let mut full = ends;
     #[cfg(test)]
     let spacing = !NO_SPACING.with(|f| f.get());
     #[cfg(not(test))]
@@ -653,7 +676,7 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     // (Said only when this run's own operations wait — a trace line is a store write.)
     let waits = keep.len().saturating_sub(n_queued.min(keep.len()));
     if fresh > 0 && waits > 0 && is_loud() {
-        let why = if room == usize::MAX { format!("freenet answers past {MAX_OPS_PER_RUN} a run as not there") } else { format!("this wake-up's cap {} reached, or freenet's {MAX_OPS_PER_RUN} a run", crate::duty::CAP) };
+        let why = if ends { format!("its chain's call {}: freenet drops what is asked past 100", CALL.with(|c| c.get())) } else if room == usize::MAX { format!("freenet answers past {MAX_OPS_PER_RUN} a run as not there") } else { format!("this wake-up's cap {} reached, or freenet's {MAX_OPS_PER_RUN} a run", crate::duty::CAP) };
         identity::upkeep_trace(h, &[format!("door: {} network operation(s) this run, {} queued to the next runs ({why})", spent, keep.len())]);
     }
     sent
@@ -788,7 +811,7 @@ pub fn again<H: Host>(h: &mut H) -> Option<Io> {
         return None;
     }
     let carried: Vec<([u8; 32], bool)> = list(h, CARRY);
-    if carried.is_empty() || crate::duty::room(h) == 0 || INSTANCE_OPS.with(|s| s.get()) >= MAX_OPS_PER_RUN {
+    if carried.is_empty() || chain_ends() || crate::duty::room(h) == 0 || INSTANCE_OPS.with(|s| s.get()) >= MAX_OPS_PER_RUN {
         return None;
     }
     let now = now_ms();
@@ -816,6 +839,8 @@ pub fn came_again<H: Host>(h: &mut H, id: &[u8; 32]) -> bool {
 }
 #[cfg(test)]
 thread_local! {
+    /// THE NEGATIVE CONTROL (a0a162a2): a chain's last call asks like any other.
+    pub(crate) static NO_CHAIN_END: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (5fab99a7): work carried with nothing out waits for a call that may never come.
     pub(crate) static NO_AGAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// A test's `PUMPS`: a small world's rounds past the cap.

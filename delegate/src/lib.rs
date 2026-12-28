@@ -392,6 +392,22 @@ mod entry {
                 InboundDelegateMsg::WakeupFired { .. } | InboundDelegateMsg::ApplicationMessage(_) | InboundDelegateMsg::UserResponse(_) | InboundDelegateMsg::PutContractResponse(_) | InboundDelegateMsg::UpdateContractResponse(_)
             ));
             unsafe { RUNS += 1 };
+            // (WHICH CALL OF ITS CHAIN this is, `door::set_call`: an instance is one call; an answer's goes on with its
+            // chain, anything else begins one. Kept in the context, never the store: it costs a run no write, and a node
+            // that loses it counts from 1.)
+            if unsafe { RUNS } == 1 {
+                let goes_on = matches!(
+                    inbound,
+                    InboundDelegateMsg::GetContractResponse(_)
+                        | InboundDelegateMsg::PutContractResponse(_)
+                        | InboundDelegateMsg::UpdateContractResponse(_)
+                        | InboundDelegateMsg::SubscribeContractResponse(_)
+                        | InboundDelegateMsg::UserResponse(_)
+                );
+                let was = if goes_on { ctx.read().try_into().map(u32::from_le_bytes).unwrap_or(0) } else { 0 };
+                crate::door::set_call(was + 1);
+                ctx.write(&(was + 1).to_le_bytes());
+            }
             // (The run's clock, for the write spacing — `door::spaced`, FOUNDATION "A WRITE IS SPACED".)
             crate::door::set_now_ms((freenet_stdlib::time::now().timestamp_micros().max(0) / 1000) as u64);
             #[cfg(feature = "spend")]
