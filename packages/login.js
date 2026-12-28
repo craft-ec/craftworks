@@ -209,9 +209,11 @@ export async function start(ctx) {
         moves += 1;
         box.remove();
         const s = auth.accept(a);
+        // (LOGGED IN WITHOUT ITS KEYS: said, and read, before the page loads again.)
+        const told = !a?.keysLost ? null : theme.ask(null, { only: true, ok: "Continue", text: "You're logged in, but your account's keys can't be found on the network right now. Until they are, private spaces won't open here and nothing can be saved. If you're logged in on another device, open Craftworks there and leave it open for a few minutes. This device then finishes by itself." });
         // (Who asked for the login loads the page again, at once: what the journal owes goes over with it.)
         life.carry();
-        resolve(s);
+        told ? told.then(() => resolve(s)) : resolve(s);
       };
       // BUSY: while a step runs (making the account, joining, logging in), nothing in the dialog can be pressed — not
       // even ✕: closing half-way would leave a member made and a session open behind a closed dialog.
