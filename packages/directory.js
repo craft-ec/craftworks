@@ -10,6 +10,7 @@
 //   await directory.card(did)                 // { did, handle, inbox, … }, or null
 //   await directory.publish({ handle })       // this person's handle
 //   await directory.setContributions(list)    // this person's contributions, PUBLIC on their card (rewards §5a)
+//   await directory.setRiver(owner, { vk, sig }) // their key in a River room, PUBLIC on their card (null: taken off)
 //   await directory.levelOf(did)              // their level now, from their card: { id, name } ("free"|"pro"|"vip")
 //   await directory.vouchedOf(did)            // "vouched" | "wide" | null: the mark beside their name (`reputation`)
 //   await directory.handle(did)               // their handle, or null (each card read once per page)
@@ -70,6 +71,7 @@ export async function start(ctx) {
   const { Fault } = await ctx.require("fault");
   const idlogCode = await ctx.require("idlog-wasm");
   const CARD = "card";
+  const RIVER = "river/";
 
   const didBytes = (await ctx.require("node")).didBytes;
   // An account's public keys, from its key log (read first).
@@ -109,6 +111,17 @@ export async function start(ctx) {
       // Whether the account HAS a devices contract (its own word, written once it put one): readers look it up only then
       // — an absent contract is never searched for.
       hasDevices: rows.find(r => r.key === "devices")?.value === "1",
+      // Their keys in RIVER's rooms, where they chose to say so (`river`: { room's owner: { vk, sig } }; each only the
+      // account's half — the River key's is `sig`, checked there).
+      river: Object.fromEntries(
+        rows.filter(r => r.key.startsWith(RIVER) && r.value).flatMap(r => {
+          try {
+            return [[r.key.slice(RIVER.length), JSON.parse(r.value)]];
+          } catch {
+            return [];
+          }
+        }),
+      ),
       // The members the account REPLACED (K8.7: its data key rotated): each one's credential as it was (`beekem-was/<n>`).
       was: rows.filter(r => r.key.startsWith("beekem-was/") && r.value).map(r => r.value),
     };
@@ -376,6 +389,12 @@ export async function start(ctx) {
     await t.put("listed", on ? "1" : "");
     if (on) await (await ctx.require("index")).point(PEOPLE, { did: sp.id });
   }
+  // THIS PERSON's key in one of River's rooms on their card, public (`river` makes and reads it); null: not any more.
+  async function setRiver(owner, v) {
+    await (await ctx.require("keys")).mustWrite("the card");
+    const t = await storage.publicTail(CARD, (await space.account.strict()).shared);
+    await t.put(`${RIVER}${owner}`, v ? JSON.stringify(v) : "");
+  }
   const isListed = async () => {
     const sp = await space.account.strict();
     return (await storage.publicTail(CARD, sp.shared)).rows().some(r => r.key === "listed" && r.value === "1");
@@ -396,5 +415,5 @@ export async function start(ctx) {
     return cards.filter(c => c && (!handle || c.handle === handle)).map(c => c.did);
   }
 
-  return { credTable, named, card: ctx.total("directory.card", () => null, card), publish, setContributions, levelOf, vouchedOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesWhy, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
+  return { credTable, named, card: ctx.total("directory.card", () => null, card), publish, setContributions, setRiver, levelOf, vouchedOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesWhy, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
 }

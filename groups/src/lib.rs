@@ -680,19 +680,40 @@ impl Group {
         let mut pending: Vec<usize> = (0..ops.len()).collect();
         // (The operations REFUSED, by hash: an operation built on one waits forever — said so, not as "not held".)
         let mut refused = std::collections::BTreeSet::new();
-        for _ in 0..64 {
+        // EACH OPERATION OFFERED ONCE, AND ONCE MORE WHEN THE LAST OF ITS PREDECESSORS IS HELD: what it waits on
+        // is nothing else here — the check is the same for every pass. (12-28: every pass offered every waiting operation
+        // again, decoded, hashed and its signature verified each time; a device joining a space of 205 operations, read
+        // feed by feed and so in another order than they were made, verified about 17,000 signatures — 6 s in one step,
+        // which freenet kills at 5 s, and the next run began the same.)
+        let mut waits_on: std::collections::BTreeMap<usize, beekem::collections::Set<Digest<Signed<CgkaOperation>>>> = Default::default();
+        let mut first = true;
+        loop {
             let before = pending.len();
-            pending.retain(|&i| match self.merge(&ops[i], check) {
-                Merged::Applied => (out.applied += 1, out.results[i] = "applied".into(), false).2,
-                Merged::Waiting => true,
-                Merged::Refused(w) => {
-                    if let Some((h, ..)) = op_info(&ops[i]) {
-                        refused.insert(h);
+            pending.retain(|&i| {
+                if !first && !waits_on.get(&i).is_some_and(|p| self.cgka.contains_predecessors(p)) {
+                    return true;
+                }
+                match self.merge(&ops[i], check) {
+                    Merged::Applied => (out.applied += 1, out.results[i] = "applied".into(), false).2,
+                    Merged::Waiting => {
+                        // (Its predecessors held already: it waits on the check, whose word does not change here.)
+                        waits_on.remove(&i);
+                        let preds = bincode::deserialize::<Signed<CgkaOperation>>(&ops[i]).map(|op| op.payload.predecessors()).unwrap_or_default();
+                        if !self.cgka.contains_predecessors(&preds) {
+                            waits_on.insert(i, preds);
+                        }
+                        true
                     }
-                    out.results[i] = format!("refused: {w}");
-                    (out.refused.push(w), false).1
+                    Merged::Refused(w) => {
+                        if let Some((h, ..)) = op_info(&ops[i]) {
+                            refused.insert(h);
+                        }
+                        out.results[i] = format!("refused: {w}");
+                        (out.refused.push(w), false).1
+                    }
                 }
             });
+            first = false;
             if pending.is_empty() || pending.len() == before {
                 break;
             }

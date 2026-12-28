@@ -92,14 +92,22 @@ pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
     crate::duty::set_free(false);
     held(c, |c| wakeup_held(c))
 }
-/// …RUN BY A PAGE's REQUEST WHERE FREENET RUNS NONE (12-28, full 1.0.0 nodes: a newcomer's node, its pages open, had no
+/// …RUN BY A PAGE's REQUEST, OR A NOTIFICATION, WHERE FREENET RUNS NONE (12-28, full 1.0.0 nodes: a newcomer's node, its pages open, had no
 /// wake-up for minutes — freenet skips them while a delegate owes background time, and notifications keep it owing — and
 /// every wait here is counted in wake-ups: the door's backoff, what it holds wanted, a copy's let-go. Two newcomers were
 /// without the space's key after ten minutes). None by the clock for `OVERDUE_MS`: this request, which costs none of that
 /// time, does the whole step, its own work done (`page_asked_deciding`: the chain it began goes on).
-pub fn overdue_wakeup<H: Host>(c: &mut H) -> Option<(Vec<Io>, Vec<Io>)> {
+/// And NO PAGE OPEN (the same nodes, their members' pages closed: 25 minutes of skipped wake-ups, a newcomer not let in): a
+/// notification, which freenet charges and never refuses, does the step too — its own operations are counted by the clock
+/// (`duty`), but a read not there or held wanted waits for a wake-up all the same. Once in `OVERDUE_MS` at most, less
+/// often than wake-ups come. `by`: whose run this is, said in the trace.
+///
+/// NEVER ON TOP OF A HEAVY RUN (`ran_ms`: what this one took so far): freenet kills a run at 5 s of computing and loses
+/// all it did — the next light one does it. And NEVER AGAIN AT ONCE AFTER A KILLED TRY: the try is noted first, by
+/// `keep_now` — a write past the run's journal, there whatever becomes of the run.
+pub fn overdue_wakeup<H: Host>(c: &mut H, by: &str, ran_ms: u64, keep_now: impl FnOnce(&mut H, &[u8], &[u8])) -> Option<(Vec<Io>, Vec<Io>)> {
     let now = crate::door::now_ms();
-    if now == 0 {
+    if now == 0 || ran_ms > HEAVY_MS {
         return None;
     }
     // (None kept yet, or a clock gone back: counted from here.)
@@ -107,14 +115,20 @@ pub fn overdue_wakeup<H: Host>(c: &mut H) -> Option<(Vec<Io>, Vec<Io>)> {
         c.set_secret(WOKEN, &now.to_le_bytes());
         return None;
     };
-    if now - at < OVERDUE_MS {
+    let tried = c.get_secret(TRIED).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).filter(|t| *t <= now).unwrap_or(0);
+    if now - at.max(tried) < OVERDUE_MS {
         return None;
     }
-    identity::upkeep_trace(c, &[format!("no wake-up for {} s: a page's request does its work", (now - at) / 1000)]);
+    keep_now(c, TRIED, &now.to_le_bytes());
+    identity::upkeep_trace(c, &[format!("no wake-up for {} s: {by} does its work", (now - at) / 1000)]);
     Some(held(c, |c| wakeup_held(c)))
 }
 /// When the last wake-up's step ran, ms.
 const WOKEN: &[u8] = b"node/woken";
+/// When a run began the step in its place, ms: kept before it, never through the journal.
+const TRIED: &[u8] = b"node/woken-tried";
+/// A run that took this long leaves the step to a later one.
+pub const HEAVY_MS: u64 = 500;
 /// (A wake-up comes a minute after the last: one late by half of one is a skipped one.)
 pub const OVERDUE_MS: u64 = 90_000;
 fn wakeup_held<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
@@ -256,7 +270,7 @@ fn got_held<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<
         let mut io = landed;
         let mut later = Vec::new();
         for r in taken {
-            // (A RUN's WORK BOUNDED BY ITS WRITES, `door::RUN_WRITES`: past it, an answer HELD is carried — the next call
+            // (A RUN's WORK BOUNDED BY ITS WRITES AND ITS TIME, `door::over`: past it, an answer HELD is carried — the next call
             // answers it from the door's copy.)
             if matches!(r, Reply::Got { state: Some(_), .. }) && crate::door::over(c) {
                 later.push(r);
@@ -270,7 +284,7 @@ fn got_held<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<
         io.extend(arrived(c));
         if !later.is_empty() {
             let k = crate::door::carry(c, &[], &later);
-            identity::upkeep_trace(c, &[format!("door: this run wrote {} keys (bound {}) — {} taken answer(s) carried to the next call ({k} carried)", c.run_writes(), crate::door::RUN_WRITES, later.len())]);
+            identity::upkeep_trace(c, &[format!("door: {} — {} taken answer(s) carried to the next call ({k} carried)", crate::door::over_said(c), later.len())]);
         }
         let out = pump(c, io.clone());
         return Some((n, io, end(c, out)));
@@ -564,7 +578,7 @@ mod tests {
         let ask = |h: &mut Map, ms: u64| {
             crate::door::set_now_ms(ms);
             page_asked(h);
-            overdue_wakeup(h).is_some()
+            overdue_wakeup(h, "a page's request", 0, |h, k, v| assert!(h.set_secret(k, v))).is_some()
         };
         assert!(!ask(&mut h, t), "counted from the first");
         crate::door::issue(&mut h, vec![Io::Get { id: A, subscribe: false }]);
@@ -580,5 +594,51 @@ mod tests {
         crate::door::set_now_ms(t + OVERDUE_MS + 60_000);
         wakeup(&mut h);
         assert!(!ask(&mut h, t + OVERDUE_MS + 120_000), "freenet runs them again: left to it");
+    }
+
+    /// …and NO PAGE OPEN: a node only told of changes (another's, of a contract no round here reads) does it as well.
+    #[test]
+    fn a_notification_does_what_a_skipped_wake_up_would() {
+        const A: [u8; 32] = [1; 32];
+        let t = 1_000_000;
+        let mut h = Map::default();
+        let told = |h: &mut Map, ms: u64, n: u8| {
+            crate::door::set_now_ms(ms);
+            notified(h, [n; 32], b"changed");
+            overdue_wakeup(h, "a notification", 0, |h, k, v| assert!(h.set_secret(k, v))).is_some()
+        };
+        assert!(!told(&mut h, t, 2), "counted from the first");
+        crate::door::issue(&mut h, vec![Io::Get { id: A, subscribe: false }]);
+        crate::door::got(&mut h, &A, None);
+        assert!(!told(&mut h, t + 60_000, 3));
+        assert!(crate::door::not_there_yet(&h, &A), "changes alone never ask it again");
+        assert!(told(&mut h, t + OVERDUE_MS, 4), "none came: its step");
+        assert!(!crate::door::not_there_yet(&h, &A));
+        assert!(!told(&mut h, t + OVERDUE_MS + 10_000, 5), "once");
+    }
+
+    /// A HEAVY RUN leaves the step to the next light one; a run KILLED in the step (all it wrote gone but the note kept
+    /// past its journal) is not followed by another try before a wake-up's time has passed again.
+    #[test]
+    fn a_heavy_run_leaves_the_step_and_a_killed_one_is_not_tried_again_at_once() {
+        let t = 1_000_000;
+        let keep = |h: &mut Map, k: &[u8], v: &[u8]| assert!(h.set_secret(k, v));
+        let mut h = Map::default();
+        crate::door::set_now_ms(t);
+        assert!(overdue_wakeup(&mut h, "a page's request", 0, keep).is_none());
+        let late = t + OVERDUE_MS;
+        crate::door::set_now_ms(late);
+        assert!(overdue_wakeup(&mut h, "a page's request", HEAVY_MS + 1, keep).is_none(), "a heavy one leaves it");
+        // (Killed: a run on a copy, only what was kept past its journal left.)
+        let mut kept = Vec::new();
+        let mut run = h.clone();
+        assert!(overdue_wakeup(&mut run, "a page's request", HEAVY_MS, |_, k, v| kept.push((k.to_vec(), v.to_vec()))).is_some(), "the next light one does it");
+        for (k, v) in kept {
+            h.set_secret(&k, &v);
+        }
+        crate::door::set_now_ms(late + 1000);
+        assert!(overdue_wakeup(&mut h, "a page's request", 0, keep).is_none(), "killed: not at once again");
+        crate::door::set_now_ms(late + OVERDUE_MS);
+        assert!(overdue_wakeup(&mut h, "a page's request", 0, keep).is_some(), "but again");
     }
 }

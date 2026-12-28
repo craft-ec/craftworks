@@ -91,10 +91,16 @@ export async function mount(ctx, el) {
   // the open space its channels.
   const where = await ctx.require("where");
   let talks = [];
+  // (RIVER's rooms that can be read here: each a line of its own, with what is new in it.)
+  let rivers = [];
+  const riverHref = r => `#/chat/river/${r.owner.slice(0, 16)}`;
+  const readRivers = async river => ((rivers = (await river.rooms()).filter(r => r.private === false)), menu());
   const menu = () =>
     where.menu([
       { label: "Messages", icon: "comment", href: "#/chat", role: "home", on: !ctx.space && !ctx.sub },
       { label: "Find spaces", href: "#/discover/chat", role: "find" },
+      { label: "River rooms", icon: "people", href: "#/chat/river", on: !ctx.space && ctx.sub === "river" },
+      ...rivers.map(r => ({ label: r.name ?? "A River room", face: r.owner, href: riverHref(r), on: !ctx.space && `#/chat/${ctx.sub}` === riverHref(r), count: r.unread })),
       ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}`, on: !ctx.space && ctx.sub === c.id, count: c.unread })),
       { label: "New conversation", run: start, role: "add" },
       ...(server && ctx.space ? list().map(c => ({ label: c.name, icon: c.item?.meta?.group ? "lock" : "hash", href: `#/s/${server.id}/chat/${c.id.split("/").pop()}`, on: channel?.id === c.id, count: activity.unread(c.id), role: "here" })) : []),
@@ -354,6 +360,23 @@ export async function mount(ctx, el) {
     const list = await conversation.list();
     accepted ??= conversation.accept().catch(e => ctx.log("conversation", { what: ctx.say(e) })).then(() => ((inboxRead = true), el.isConnected && !ctx.space && draw().then(() => openAt())));
     const openAt = async (l = list) => {
+      // RIVER's ROOMS (Freenet's other group chat), kept with the account: a page of their own.
+      if (/^river(\/|$)/.test(ctx.sub ?? "")) {
+        showOpen(true);
+        if (riverOpen === ctx.sub) return;
+        const sub = (riverOpen = ctx.sub);
+        shown?.close();
+        shown = shownConv = null;
+        people.replaceChildren();
+        const page = await ctx.require("river-page");
+        const r = sub === "river" ? page.show(roomEl, { back }) : await page.room(roomEl, sub.slice(6), { back: () => (location.hash = "#/chat/river"), people });
+        // (Left before it was there: what is open now stays.)
+        if (riverOpen === sub) shown = r;
+        else r?.close();
+        return;
+      }
+      if (riverOpen) shown?.close(), (shown = null);
+      riverOpen = null;
       const sp = (ctx.sub && (await conversation.list()).find(c => c.id === ctx.sub)) || null;
       showOpen(!!sp);
       if (!sp) return shownConv ? null : roomEl.replaceChildren(theme.h("div", { className: "empty" }, theme.h("p", { textContent: l.length ? "Pick a conversation, or start one." : "No conversations yet." }), theme.h("button", { type: "button", className: "cw-btn primary", textContent: "New conversation", onclick: start })));
@@ -368,8 +391,16 @@ export async function mount(ctx, el) {
       shown = await roomUI.show(roomEl, sp, title, { back });
     };
     personalDraw = draw;
+    ctx.background("chat: River rooms", watchRivers());
     await openAt();
   }
+  let riverOpen = null; // which of River's pages is shown (`river`, `river/<room>`)
+  let watching = null;
+  const watchRivers = () =>
+    (watching ??= ctx.require("river").then(river => {
+      river.onChange(() => el.isConnected && ctx.route === "/chat" && ctx.background("chat: River rooms", readRivers(river)));
+      return readRivers(river);
+    }));
   let shownConv = null, personalDraw = null, personalView = null;
   // A NEW conversation: one person (direct) or several (a group), each listed and told.
   let who = null; // (the one people picker: `person.pick`)

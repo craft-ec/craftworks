@@ -363,6 +363,13 @@ t.onState(fn)
   owner's key the higher). A version naming a predecessor replaced something: it counts it (`unseen_counts`), whatever
   is no longer in view. Test `a_version_whose_predecessor_is_not_stored_outranks_a_first_version` (control: two first
   versions by id; negative control: the rule before reads n 0).
+- **A WRITER GOING OVER ITS OWN VERSION NAMES WHAT THAT ONE NAMED (12-28, `craftworks_feed::names`, every page's write).**
+  The version it goes over is dropped as the new one is stored, so naming it cut the chain there: with one row edited twice
+  running on device A and twice running on device B, B's second version counted 2, as A's, and A's older text came back
+  where A's key is the higher (private nodes, 0.2.160: every second write). Named so, a writer's next version stands where
+  its last one stood. A row DELETED elsewhere: the deletion is named. Before a write on an account's table its other
+  devices' feeds are read (`othersRead`). Test `what_was_written_last_is_shown_however_often_each_device_wrote` (control:
+  one's own dropped version named). NOT in the node's own writes (`delegate/src/write.rs`), a login build's change.
 - **ONE READ STATE, one mark (10-24).** What a read gives carries this state — `ctx.stated(value, state)` — and a read
   made of parts takes the LEAST decided of theirs (`ctx.least`: any `unknown` → `unknown`). Rooms, items, Discover's
   lists and an app's frame (across the host) pass it on; a failed part keeps its state (`ctx.total`), never a plain empty
@@ -782,7 +789,9 @@ correlated request/response (an answer moves only the step that asked for it).
   (`door::RUN_WRITES`, 120 keys): past it the door carries what it would answer from its copies to the next call
   (measured: a node of 20 accounts settling — one GET answer's run stepped every account's round, 473 keys, 2.8–5.7 s
   of writes at 6–12 ms — the kill's own range; bounded, the heaviest run 145 keys, gate
-  `cost_gate_the_heaviest_runs_stay_far_under_freenets_five_seconds`). A RUN IS ONE ANSWER: measured 11-03 (fx, a run counter in the trace) — a batch
+  `cost_gate_the_heaviest_runs_stay_far_under_freenets_five_seconds`). AND BY ITS TIME (`door::RUN_MS`, 1.5 s): a run can
+  compute that long and write hardly anything — 12-28, freenet 1.0.0, a newcomer's node with three accounts in a space of
+  19: 23 runs in a row killed at 5 s, each losing all it did and the next beginning the same work. A RUN IS ONE ANSWER: measured 11-03 (fx, a run counter in the trace) — a batch
   of GETs is answered on one fresh instance of the module (runs 1–4, then its SUBSCRIBEs 5–8), and a GET sent from
   within one of those runs is answered on ANOTHER fresh instance; nothing says an instance's last answer has come, so a
   write held past its run would be lost. A round waiting on N answers therefore still keeps its state N times — once
