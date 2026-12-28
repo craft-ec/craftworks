@@ -21,7 +21,12 @@ export async function start(ctx) {
   const bytes = (await ctx.require("node")).bytes;
   const hexOf = (await ctx.require("node")).hex;
   let mineOpen = null;
-  const mine = () => (mineOpen ??= space.account.strict().then(me => directory.publicOf.strict(me.id, TABLE)));
+  // (A VISITOR has none, and nothing is kept for one: someone logging in is asked again. Until 12-28 it read the id of
+  // nobody, on every page a visitor opened that shows a person.)
+  const mine = async () => {
+    const me = await space.account.strict();
+    return me ? (mineOpen ??= directory.publicOf.strict(me.id, TABLE)) : null;
+  };
   // A table's rows as signed items (rows from before signing — not items — are left out).
   const items = t =>
     (t?.rows() ?? []).flatMap(r => {
@@ -57,6 +62,7 @@ export async function start(ctx) {
 
   async function set(did, on) {
     const t = await mine();
+    if (!t) throw space.loginNeeded();
     const standing = items(t).filter(v => v.on && v.to !== did).length;
     if (on && standing >= BUDGET) throw new Error(`you vouch for ${BUDGET} people at most — withdraw one first`);
     const item = await sign(did, on, stamp(t, did));
@@ -83,7 +89,7 @@ export async function start(ctx) {
   let held = [];
   ctx.background("vouch: mine", mine().then(t => {
     held = items(t);
-    t.onChange?.(() => (held = items(t)));
+    t?.onChange?.(() => (held = items(t)));
   }));
   const has = did => held.some(v => v.to === did && v.on);
 
