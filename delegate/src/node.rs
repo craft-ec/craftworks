@@ -92,12 +92,16 @@ pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
     crate::duty::set_free(false);
     held(c, |c| wakeup_held(c))
 }
-/// …RUN BY A PAGE's REQUEST WHERE FREENET RUNS NONE (12-28, full 1.0.0 nodes: a newcomer's node, its pages open, had no
+/// …RUN BY A PAGE's REQUEST, OR A NOTIFICATION, WHERE FREENET RUNS NONE (12-28, full 1.0.0 nodes: a newcomer's node, its pages open, had no
 /// wake-up for minutes — freenet skips them while a delegate owes background time, and notifications keep it owing — and
 /// every wait here is counted in wake-ups: the door's backoff, what it holds wanted, a copy's let-go. Two newcomers were
 /// without the space's key after ten minutes). None by the clock for `OVERDUE_MS`: this request, which costs none of that
 /// time, does the whole step, its own work done (`page_asked_deciding`: the chain it began goes on).
-pub fn overdue_wakeup<H: Host>(c: &mut H) -> Option<(Vec<Io>, Vec<Io>)> {
+/// And NO PAGE OPEN (the same nodes, their members' pages closed: 25 minutes of skipped wake-ups, a newcomer not let in): a
+/// notification, which freenet charges and never refuses, does the step too — its own operations are counted by the clock
+/// (`duty`), but a read not there or held wanted waits for a wake-up all the same. Once in `OVERDUE_MS` at most, less
+/// often than wake-ups come. `by`: whose run this is, said in the trace.
+pub fn overdue_wakeup<H: Host>(c: &mut H, by: &str) -> Option<(Vec<Io>, Vec<Io>)> {
     let now = crate::door::now_ms();
     if now == 0 {
         return None;
@@ -110,7 +114,7 @@ pub fn overdue_wakeup<H: Host>(c: &mut H) -> Option<(Vec<Io>, Vec<Io>)> {
     if now - at < OVERDUE_MS {
         return None;
     }
-    identity::upkeep_trace(c, &[format!("no wake-up for {} s: a page's request does its work", (now - at) / 1000)]);
+    identity::upkeep_trace(c, &[format!("no wake-up for {} s: {by} does its work", (now - at) / 1000)]);
     Some(held(c, |c| wakeup_held(c)))
 }
 /// When the last wake-up's step ran, ms.
@@ -564,7 +568,7 @@ mod tests {
         let ask = |h: &mut Map, ms: u64| {
             crate::door::set_now_ms(ms);
             page_asked(h);
-            overdue_wakeup(h).is_some()
+            overdue_wakeup(h, "a page's request").is_some()
         };
         assert!(!ask(&mut h, t), "counted from the first");
         crate::door::issue(&mut h, vec![Io::Get { id: A, subscribe: false }]);
@@ -580,5 +584,26 @@ mod tests {
         crate::door::set_now_ms(t + OVERDUE_MS + 60_000);
         wakeup(&mut h);
         assert!(!ask(&mut h, t + OVERDUE_MS + 120_000), "freenet runs them again: left to it");
+    }
+
+    /// …and NO PAGE OPEN: a node only told of changes (another's, of a contract no round here reads) does it as well.
+    #[test]
+    fn a_notification_does_what_a_skipped_wake_up_would() {
+        const A: [u8; 32] = [1; 32];
+        let t = 1_000_000;
+        let mut h = Map::default();
+        let told = |h: &mut Map, ms: u64, n: u8| {
+            crate::door::set_now_ms(ms);
+            notified(h, [n; 32], b"changed");
+            overdue_wakeup(h, "a notification").is_some()
+        };
+        assert!(!told(&mut h, t, 2), "counted from the first");
+        crate::door::issue(&mut h, vec![Io::Get { id: A, subscribe: false }]);
+        crate::door::got(&mut h, &A, None);
+        assert!(!told(&mut h, t + 60_000, 3));
+        assert!(crate::door::not_there_yet(&h, &A), "changes alone never ask it again");
+        assert!(told(&mut h, t + OVERDUE_MS, 4), "none came: its step");
+        assert!(!crate::door::not_there_yet(&h, &A));
+        assert!(!told(&mut h, t + OVERDUE_MS + 10_000, 5), "once");
     }
 }
