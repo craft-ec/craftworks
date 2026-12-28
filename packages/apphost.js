@@ -514,9 +514,24 @@ export async function start(ctx) {
         if (kind === "refused-expected" || kind === "login-needed") dispatchEvent(new CustomEvent("craftworks:refused", { detail: text }));
         return text;
       },
+      // A FILE SAVED to the person's device (`ctx.save`): the host starts the download, on the person's gesture.
+      save: async (name, blob) => {
+        gesture("saving a file");
+        if (!(blob instanceof Blob)) throw refuse("saving", "not a file");
+        (await ctx.require("theme")).save(String(name), blob);
+        return true;
+      },
+      // PRINTED (`ctx.print`): on a page of its own, which runs nothing of the app's and reaches nothing (`theme.print`).
+      print: async (title, html, css) => {
+        gesture("printing");
+        (await ctx.require("theme")).print(String(title), String(html), String(css));
+        return true;
+      },
       // A SYSTEM PAGE the host draws in the app's place: its SETTINGS in a space (`where.settings`, the same page an
       // app in the page shows) — the frame hidden while the address stays there.
       system: async (page, { kind, yours, ref, outside = null, q = "", saved = true, item = "", by = null, url = "", text = "" } = {}) => {
+        // WHAT PEOPLE CAN RELY ON (`theme.relyOn`): that one address, in a tab of its own.
+        if (page === "rely-on") return gesture("opening a page"), window.open((await ctx.require("theme")).RELY_ON, "_blank", "noopener"), true;
         // A LINK OUT of this app, pressed in the frame: the page asks, showing the whole address (`links.sheet`) — the frame
         // opens nothing itself (a new window is a request that carries data out). One's own, in Bookmarks: opened at once.
         if (page === "link") {

@@ -35,6 +35,7 @@ export async function open(ctx, el, spec) {
       .oa .paper.deck { aspect-ratio: 16 / 9; display: grid; place-content: center; text-align: center; padding: 8%; }
       .oa .paper.deck strong { color: var(--cw-fg); font-size: var(--cw-text-sm); line-height: 1.25; }
       .oa .when { color: var(--cw-muted); font-size: var(--cw-text-xs); }
+      .oa .leaves { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
       .oa .said { color: var(--cw-danger); margin: 0; }
     }</style>
     <div class="oa"></div>`;
@@ -46,6 +47,9 @@ export async function open(ctx, el, spec) {
   // (＋ New always there, whichever page is open — owner 10-22; from Discover, Saved or Shared it makes one of yours.)
   at.tabs([], { yoursOn: !sub, create: { label: `New ${noun}`, href: at.discover || at.saved || at.shared ? `#/${route}/new` : at.href("new"), on: sub === "new" } });
   const said = h("p", { className: "said" });
+  // WHAT CAN BE LOST, and what to do about it: under one's own list.
+  const kinds = await ctx.require("kinds");
+  const leaves = () => h("p", { className: "leaves" }, `${kinds.LEAVES} Keep your own copy of what matters: open it, then File, Download. `, theme.relyOn());
   // (In an app's frame `ctx.say` answers through the host: awaited, or a refusal would be shown as nothing.)
   // (A quiet kind is said as nothing: never the word "null".)
   const fail = async e => (said.textContent = (await ctx.say(e)) ?? "");
@@ -94,24 +98,49 @@ export async function open(ctx, el, spec) {
       onMark: (start, end, name_, value, on) => send(() => codoc.mark(ref, start, end, name_, value, on)),
       onSet: (key, value) => send(() => codoc.set(ref, key, value)),
     });
+    // A COPY to keep, from what is on the screen (what could not be saved is in it). One whose text is still on its way
+    // would be an empty file: said instead.
+    let arrived = first?.ready === true;
+    const copies = await ctx.require("office-copy");
+    async function taken(use) {
+      said.textContent = "";
+      if (!arrived) return void (said.textContent = `This ${noun} is still arriving. Try again in a moment.`);
+      try {
+        await use(shell.name() || `Untitled ${noun}`, ed.value());
+      } catch (e) {
+        await fail(e);
+      }
+    }
+    const saveCopy = id =>
+      taken(async (title, value) => {
+        const { name: file, blob } = await copies.make(kind, id, title, value);
+        await ctx.save(file, blob);
+      });
+    // PRINTED the same way: all of it, on pages of its own (the screen shows one slide, and a sheet's empty rows).
+    const onPaper = () =>
+      taken(async (title, value) => {
+        const { html, css } = await copies.paper(kind, value);
+        await ctx.print(title, html, css);
+      });
     shell = (await ctx.require("office-shell")).create({
       app: { name, icon, home: at.base },
       title: it.title || `Untitled ${noun}`,
       readOnly: !first?.mayEdit,
       onRename: first?.mayEdit ? title => items.editItem(ref, it.body ?? "", { title }).catch(fail) : null,
       actions: actionsCap.bar(it, { comments: false, tight: true }),
-      menus: ed.menus,
+      menus: { ...ed.menus, File: copies.formats(kind).map(({ id, label }) => ({ label: `Download as ${label}`, run: () => ctx.background("office-app: a copy", saveCopy(id)) })) },
       tools: ed.tools,
       edit: { undo: ed.undo, redo: ed.redo },
+      onPrint: () => ctx.background("office-app: printing", onPaper()),
       canvas: ed.canvas,
     });
     shell.status(first?.ready === false ? "Opening its first change…" : first?.mayEdit ? "saved" : "View only");
-    openArea = shell.el;
     box.replaceChildren(said, shell.el);
     const tick = async () => {
       if (!shell.el.isConnected) return;
       if (!queued && !ed.busy()) {
         const s = await codoc.state(ref).catch(e => (fail(e), null));
+        arrived ||= s?.ready === true;
         if (s && s.v !== v && !queued && !ed.busy()) {
           v = s.v;
           ed.set(s);
@@ -143,6 +172,7 @@ export async function open(ctx, el, spec) {
     box.replaceChildren(
       head(title, { acts: make && list.length ? [make] : [] }),
       list.length ? h("div", { className: "list" }, ...tiles.map(t => t.el)) : state(`No ${nouns} here yet.`, { act: make, icon: route }),
+      mayMake && list.length ? leaves() : "",
       said,
     );
     // THE NEWEST ONES' FIRST WORDS on their tiles, one at a time after the list is drawn (each read opens that item).
@@ -156,10 +186,13 @@ export async function open(ctx, el, spec) {
     })());
   }
 
-  // ONE VIEW (`ctx.view`, render form); an open editor never drawn again under the person (`hold`, while on screen).
-  let openArea = null;
+  // ONE VIEW (`ctx.view`, render form); an open editor never drawn again under the person (`hold`, while on screen), nor
+  // built a second time behind it. (12-28: each change of the data built another, and it took the place of the open one as
+  // soon as the focus left it: a link asked for with Ctrl+K was lost, and so was what could be undone.)
+  const editing = () => root.querySelector(".os");
   ctx.view(root, {
     render: async () => {
+      if (editing()) return root.firstElementChild;
       const box = h("div", { style: "display:contents" });
       // (Open, it fills the app and scrolls itself; a list scrolls as a page.)
       el.classList.toggle("cw-fill", sub.startsWith("p/"));
@@ -168,6 +201,6 @@ export async function open(ctx, el, spec) {
       else await home(box);
       return box;
     },
-    hold: () => !!openArea?.isConnected,
+    hold: () => !!editing(),
   });
 }

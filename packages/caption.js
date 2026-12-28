@@ -134,17 +134,12 @@ export async function mount(ctx, el) {
   // An item this person may read, wherever it is; null: gone, or not theirs to read.
   const itemOf = ref => ctx.optional("caption: its video", async () => items.get(ref, { outside: await items.outsideOf(ref) }), () => null);
   const fileOf = (it, key) => (key ? (it?.files ?? []).find(f => markdown.keyOf(f) === key) : (it?.files ?? []).find(f => ["video", "audio"].includes(kinds.mediaOf(f)?.domain))) ?? null;
-  const download = (text, name, type) => {
-    const a = h("a", { href: URL.createObjectURL(new Blob([text], { type })), download: name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-  };
+  const download = (text, name, type) => ctx.save(name, new Blob([text], { type }));
   const saveAs = (parsed, name, kind) => (kind === "srt" ? download(subs.toSrt(parsed), `${name}.srt`, "application/x-subrip") : download(subs.write(parsed), `${name}.vtt`, "text/vtt"));
   const down = async (t, kind) => {
     const got = await subs.lines(t);
     if (!got) throw new Error("It did not load: try again.");
-    saveAs(got, t.name, kind);
+    await saveAs(got, t.name, kind);
   };
   // The ⋯ of one: closed by a click anywhere else, or on one of its entries.
   document.addEventListener("pointerdown", e => el.querySelectorAll(".more[open]").forEach(d => d.contains(e.target) || (d.open = false)));

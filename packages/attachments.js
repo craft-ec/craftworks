@@ -243,16 +243,12 @@ export async function start(ctx) {
     note.textContent = "Loading…";
     try {
       const blob = await files.get(ref, { onProgress: e => (note.textContent = `Loading ${Math.round((100 * e.done) / Math.max(1, e.size))}%`) });
-      const url = URL.createObjectURL(blob);
       note.textContent = "";
       if (m) {
+        const url = URL.createObjectURL(blob);
         show(h("img", { src: url, alt: ref.name }), url);
       } else {
-        const a = h("a", { href: url, download: ref.name });
-        document.body.append(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        await ctx.save(ref.name, blob);
       }
     } catch (e) {
       note.textContent = ctx.say(e);

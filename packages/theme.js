@@ -631,6 +631,34 @@ export async function start(ctx) {
     from?.focus?.({ preventScroll: true });
     if (!done) await navigator.clipboard.writeText(String(text));
   }
+  // A FILE for the person to keep, the one way (`ctx.save`; an app's frame has no downloads of its own: the host's). Its
+  // name as every system takes it.
+  function save(name, blob) {
+    const url = URL.createObjectURL(blob);
+    const a = h("a", { href: url, download: String(name).replace(/[\s\u0000-\u001f\u007f\\/:*?"<>|]+/g, " ").replace(/^[\s.]+/, "").trim().slice(-120) || "file" });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  // PRINTED, the one way (`ctx.print`; a frame may not print: the host does): plain HTML with its own look, on a page of its
+  // own that runs nothing but the call to print and reaches nothing, whoever wrote what is in it.
+  function print(title, html, css = "") {
+    const once = crypto.randomUUID();
+    const end = String(css).replace(/<\//g, "");
+    const f = h("iframe", { title: "Printing", ariaHidden: "true", tabIndex: -1 });
+    f.sandbox = "allow-scripts allow-modals";
+    f.style.cssText = "position:fixed;left:-10000px;top:0;width:960px;height:540px;border:0";
+    f.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'nonce-${once}'"><title>${String(title).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</title><style>html, body { margin: 0; background: #fff; color: #000; } ${end}</style></head><body>${html}<script nonce="${once}">addEventListener("afterprint", () => parent.postMessage("${once}", "*")); addEventListener("load", () => print());</script></body></html>`;
+    const over = e => e.source === f.contentWindow && e.data === once && done();
+    const done = () => (removeEventListener("message", over), clearTimeout(late), f.remove());
+    const late = setTimeout(done, 600000); // (a browser that never says it is over)
+    addEventListener("message", over);
+    document.body.append(f);
+  }
+  // …and its link, put after a short note about what can be lost. (A frame opens no window: the host opens this one.)
+  const relyOn = () =>
+    h("a", { textContent: "Privacy and reliability", title: RELY_ON, ...(ctx.system ? { href: "#", onclick: e => (e.preventDefault(), ctx.background("the page on privacy and reliability", ctx.system("rely-on"))) } : { href: RELY_ON, target: "_blank", rel: "noopener" }) });
   // AN ELEMENT (every package's): `tag` with `props` set on it, then `kids` appended — nested lists flattened; nothing,
   // false and "" left out.
   // WHAT SOMEONE ELSE WROTE names a picture, an address or a colour only as these let through (`h` asks them for every
@@ -683,5 +711,5 @@ export async function start(ctx) {
   const state = (text, { failed = false, act = null, icon: pic = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, pic ? h("span", { className: "round" }, blank(pic)) : null, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, field, make, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask, RELY_ON };
+  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, field, make, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask, save, print, RELY_ON, relyOn };
 }

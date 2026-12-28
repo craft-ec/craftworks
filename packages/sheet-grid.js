@@ -7,7 +7,7 @@
 // typing starts editing. Copy, cut and paste carry tab-separated rows (to and from any spreadsheet).
 //
 //   const g = (await ctx.require("sheet-grid")).create({ cells, readOnly, onSet })
-//   g.canvas  g.tools  g.menus  g.undo()  g.redo()  g.set({ cells })  g.busy()  g.readOnly(on)
+//   g.canvas  g.tools  g.menus  g.undo()  g.redo()  g.set({ cells })  g.value()  g.busy()  g.readOnly(on)
 export const COLS = 26;
 export const ROWS = 200;
 
@@ -277,6 +277,7 @@ export async function start(ctx) {
     wrap.addEventListener("mousedown", e => {
       const td = e.target.closest("td[data-r]");
       if (!td || editing?.input === e.target) return;
+      e.preventDefault(); // (`draw` replaces the cell pressed: the browser would then take the focus from the grid, and what is typed next was lost.)
       commit();
       cur = { r: Number(td.dataset.r), c: Number(td.dataset.c) };
       if (!e.shiftKey) anchor = { ...cur };
@@ -389,9 +390,11 @@ export async function start(ctx) {
         data = { ...(next.cells ?? {}) };
         if (!editing) draw();
       },
+      // WHAT IT HOLDS now, a cell still being typed in too.
+      value: () => (editing && (commit(), draw()), { cells: { ...data } }),
       busy: () => !!editing || Date.now() - typing < 1500,
       readOnly: on => ((readOnly = on), (fxIn.readOnly = on)),
     };
   }
-  return { create };
+  return { create, evaluate, parseRef, shown };
 }

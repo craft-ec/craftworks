@@ -1,12 +1,52 @@
-// ZIP, a capability: a ZIP file's entries READ — what an EPUB and a comic (CBZ) are. Its central directory read once;
+// ZIP, a capability: a ZIP file's entries READ — what an EPUB and a comic (CBZ) are — and a small one MADE (`pack`: what
+// a Word, Excel or PowerPoint file is — `office-copy`). Its central directory read once;
 // an entry's bytes sliced from the file only when asked (stored, or deflated: the browser's own `DecompressionStream`).
-// Reading only: nothing here writes a ZIP. ZIP64 (over 4 GB, or 65,535 entries) is refused by name.
+// ZIP64 (over 4 GB, or 65,535 entries) is refused by name.
 //
 //   const zip = await ctx.require("zip");
 //   const z = await zip.open(blob)        // throws: "not a ZIP file", "a ZIP64 file is not read here"
 //   z.names()                             // every entry's name, in the file's order (folders left out)
 //   await z.blob(name, type)              // its bytes as a Blob (or null: no such entry)
 //   await z.text(name)                    // its text (UTF-8), or null
+//   zip.pack([{ name, text }])            // → its bytes: each entry stored as it is, in that order
+const CRC = Array.from({ length: 256 }, (_, n) => {
+  for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+  return n >>> 0;
+});
+const crc32 = bytes => {
+  let c = 0xffffffff;
+  for (const b of bytes) c = CRC[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+export function pack(entries) {
+  const utf8 = new TextEncoder();
+  const [files, directory] = [[], []];
+  let at = 0;
+  // (Dated 1 January 1980, the first a ZIP can say: the same entries make the same bytes. Its names are UTF-8: 0x0800.)
+  const record = (sign, fields, name) => {
+    const v = new DataView(new ArrayBuffer(4 + fields.reduce((n, [size]) => n + size, 0)));
+    v.setUint32(0, sign, true);
+    let o = 4;
+    for (const [size, value] of fields) (size === 2 ? v.setUint16(o, value, true) : v.setUint32(o, value, true)), (o += size);
+    return [new Uint8Array(v.buffer), name];
+  };
+  for (const e of entries) {
+    const name = utf8.encode(e.name);
+    const bytes = utf8.encode(e.text);
+    const both = [[2, 0x0800], [2, 0], [2, 0], [2, 0x21], [4, crc32(bytes)], [4, bytes.length], [4, bytes.length], [2, name.length], [2, 0]];
+    const local = record(0x04034b50, [[2, 20], ...both], name);
+    files.push(...local, bytes);
+    directory.push(...record(0x02014b50, [[2, 20], [2, 20], ...both, [2, 0], [2, 0], [2, 0], [4, 0], [4, at]], name));
+    at += local[0].length + name.length + bytes.length;
+  }
+  const size = directory.reduce((n, p) => n + p.length, 0);
+  const end = record(0x06054b50, [[2, 0], [2, 0], [2, entries.length], [2, entries.length], [4, size], [4, at], [2, 0]], new Uint8Array());
+  const out = new Uint8Array(at + size + end[0].length);
+  let o = 0;
+  for (const p of [...files, ...directory, end[0]]) out.set(p, o), (o += p.length);
+  return out;
+}
+
 export async function start(ctx) {
   const u16 = (v, o) => v.getUint16(o, true);
   const u32 = (v, o) => v.getUint32(o, true);
@@ -67,5 +107,5 @@ export async function start(ctx) {
     };
   }
 
-  return { open };
+  return { open, pack };
 }
