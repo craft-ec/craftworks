@@ -69,14 +69,23 @@ export async function start(ctx) {
       if (!home?.deviceMember) return;
       life.transition("account", ME, "login", { fresh: !!fresh });
       try {
-        await enroll({ entropy, did, node, fresh, seed: bytes(home.deviceMember.seed) });
+        return await enroll({ entropy, did, node, fresh, seed: bytes(home.deviceMember.seed) });
       } catch (e) {
         if (COMING.some(lifeIs)) life.transition("account", ME, "fail", { why: String(e?.message ?? e).slice(0, 120) });
         throw e;
       }
     })));
   async function enroll({ entropy, did, node, fresh, seed }) {
-    const channel = await storage.table(CHANNEL);
+    // THE CHANNEL's TREE LOST (blocks found nowhere; 12-27, live): this device is ENROLLED ALL THE SAME, without the keys
+    // kept there. Its credential is what another device of the account places it by, once the channel is back (`copies`);
+    // ended here instead, it had none, and nothing could ever finish it. The person is told (`login`, `account-keys`).
+    let lost = null;
+    const channel = await storage.table(CHANNEL).catch(e => {
+      if (fresh || e?.kind === "sealed") throw e;
+      lost = String(e?.message ?? e).slice(0, 160);
+      ctx.log("account keys", { what: `the account's key channel cannot be read, this device is added without its keys: ${lost}` });
+      return { rows: () => [], state: { s: "unknown" } };
+    });
     // The CHANNEL as the NETWORK has it (a words login: its escrows), read to a decision first — for a words login read
     // again for up to a minute while it still shows nothing.
     let chState = (await channel.decided?.())?.s ?? "unknown";
@@ -94,7 +103,7 @@ export async function start(ctx) {
         },
         { policy: { "not-yet": { tries: 7, report: "never" } } },
       ), () => chState);
-    if (!fresh && !channel.rows().length)
+    if (!fresh && !lost && !channel.rows().length)
       await ctx.optional("keys: attempt", attempt(
         "account keys",
         "reading the account's key channel",
@@ -117,7 +126,7 @@ export async function start(ctx) {
     }
     // …AND THE EPOCHS FROM BEFORE THE TREE (12-26, live: an account last used on v441 logged in with its words and listed
     // no space — its own tables are sealed with MLS epochs, `e/` in the channel, and 9be36177 had left them unopened).
-    if (!fresh) {
+    if (!fresh && !lost) {
       const old = await ctx.optional("keys: the epochs before the tree", preTree(entropy, channel), () => null);
       if (old?.epochs.length) {
         // (Not kept: the login goes on as before — said, never a login that stops here.)
@@ -136,13 +145,14 @@ export async function start(ctx) {
     dispatchEvent(new CustomEvent("craftworks:devices"));
     life.transition("account", ME, fresh ? "made" : "joined", { member: String(member).slice(0, 12) });
     ctx.log("account keys", { what: `this device's credential written (member ${String(member).slice(0, 12)}…): the account's tree places it` });
-    ctx.background("keys: health", ctx.require("health").then(h => h.report({ k: "account-recovery", s: "", e: 0, why: `${fresh ? "registered" : "credentialed"}: member ${String(member).slice(0, 12)}`, d: { fresh: !!fresh, channelRows: channel.rows().length } })));
+    ctx.background("keys: health", ctx.require("health").then(h => h.report({ k: "account-recovery", s: "", e: 0, why: `${fresh ? "registered" : "credentialed"}: member ${String(member).slice(0, 12)}`, d: { fresh: !!fresh, channelRows: channel.rows().length, ...(lost ? { lost } : {}) } })));
     // PLACED by the account's tree (after this turn of the queue): its NODE asked (G2c 3d — the round places it, or a
     // placed device's node adds it).
     setTimeout(() => auth.identity.decide().catch(e => ctx.failed("account keys", e, `placing this device: ${e.message}`)));
     if (!fresh) dispatchEvent(new CustomEvent("craftworks:keys"));
     // Every account has a CARD from the start (its inbox, its devices).
     setTimeout(() => ctx.require("directory").then(d => d.publish()).catch(e => ctx.failed("account keys", e, `the card: ${e.message}`)));
+    return { keysLost: lost };
   }
 
   // THE EPOCHS FROM BEFORE THE ACCOUNT's TREE, with the words: from the channel's START, each epoch's secret from its
@@ -340,17 +350,27 @@ export async function start(ctx) {
   // session is OPEN and whose account group is a MEMBER (FOUNDATION.md §3: a KEYLESS session writes none of them; on
   // 10-12 one re-put the card's key packages and asked members to welcome it again, which dropped the original devices).
   // `writable()`: true, or why not.
+  // WAITING FOR THEM, SAID in the header (12-27, live: 16 minutes, 12 saves refused, no word why): this device not on the
+  // account at all, or its channel lost.
+  const awaiting = (why, how) => {
+    const s = life.state("account-keys", ME).s;
+    if (why ? s === "READY" : s !== "READY") life.transition("account-keys", ME, why ? how : "ready", why ? { why: String(why).slice(0, 160) } : {});
+  };
+  const LOST = /channel is not there/;
   async function writable() {
     if (!(await auth.check())) return "nobody is logged in";
     await ctx.optional("keys: ready", ready(), () => null);
     const a = life.state("account", ME).s;
     const s = life.state("session", ME).s;
+    if (s === "OPEN_KEYLESS") awaiting("this device holds no credential of the account", "unlisted");
     if (a !== "MEMBER" || s === "OPEN_KEYLESS") return `the account's keys are not held on this device (account ${a}, session ${s})`;
     // PLACED by the account's tree (K8.6): a device credentialed but not yet placed reads, and writes nothing — as its
     // NODE says (G2c 3d: `Decided.placed`; asked — the account's round run in the request — only while it has not said
     // so, as the page's own tree was synced only while it did not place it).
     const tree = await ctx.optional("keys: the account's tree", ctx.require("members").then(m => m.account()), () => null);
     if (tree && !tree.placed()) await ctx.optional("keys: the account's tree asked", tree.reconcile(), () => null);
+    const why = tree?.said()?.why ?? "";
+    awaiting(!tree?.placed() && LOST.test(why) ? why : null, "lost");
     if (!tree?.placed()) return `this device is not yet placed in the account's tree${tree?.said()?.why ? ` (${tree.said().why.slice(0, 120)})` : ""}`;
     return true;
   }

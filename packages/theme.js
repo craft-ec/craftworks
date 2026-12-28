@@ -582,7 +582,7 @@ export async function start(ctx) {
   // OK or Enter, null on Cancel, Escape or a click outside. The one way a page asks or confirms — never the browser's
   // prompt / confirm / alert (an app's frame has none: a dialog an app could fill with anything).
   let asking = null;
-  function ask(anchor, { text, value = null, ok = "OK" } = {}) {
+  function ask(anchor, { text, value = null, ok = "OK", only = false } = {}) {
     asking?.(null);
     return new Promise(done => {
       const box = Object.assign(document.createElement("form"), { className: "cw-ask" });
@@ -590,7 +590,7 @@ export async function start(ctx) {
       const yes = Object.assign(document.createElement("button"), { type: "submit", className: "cw-btn primary", textContent: ok });
       const no = Object.assign(document.createElement("button"), { type: "button", className: "cw-btn", textContent: "Cancel" });
       const row = Object.assign(document.createElement("div"), { className: "row" });
-      row.append(no, yes);
+      row.append(...(only ? [] : [no]), yes); // (`only`: something to read, nothing to turn down)
       box.append(Object.assign(document.createElement("p"), { textContent: text }), ...(input ? [input] : []), row);
       const at = anchor?.getBoundingClientRect?.() ?? { left: innerWidth / 2 - 150, bottom: innerHeight / 3 };
       box.style.left = `${Math.max(8, Math.min(at.left, innerWidth - 316))}px`;

@@ -193,7 +193,8 @@ export async function start(ctx) {
     return rec;
   }
   // CATALOGS first: what every other reader needs to find the rest (a space's `x…-tables`, the account's directory).
-  const isCatalog = name => /(^|-)tables$|^catalog$/.test(name);
+  // (The account's key channel with them: without it no device is given a key.)
+  const isCatalog = name => name === space.tables.channel || /(^|-)tables$|^catalog$/.test(name);
   const catalogFirst = ts => [...ts].sort((a, b) => Number(isCatalog(b.app)) - Number(isCatalog(a.app)));
   // WHAT THIS NODE WAS HANDED OF FILES (pages before 12-28: every file of one's own and of one's spaces, `f/…`, and what
   // one played, `w/…`: the rows of the account's table `kept`) LET GO: it filled the room the tables and the app need.
@@ -235,10 +236,24 @@ export async function start(ctx) {
   let running = false;
   let lastCopies = "";
   let said = false;
+  // THE ACCOUNT's KEY CHANNEL: its NODE writes it, so no page opens it but a words login's, and the directory never lists
+  // it — so it was neither kept nor copied, the one table a new device gets every key from (12-27, live: gone, and a
+  // words login got none). Opened here, it is kept, copied and put back with the rest.
+  // (Read before it is handed; and RECORDED once read, so a page that finds it gone still names it: a list without it
+  // would let its copy go just when it is needed.)
+  async function openKeys() {
+    const t = await storage.table(space.tables.channel);
+    await t.answer();
+    await t.settled;
+    if (t.absent) return;
+    const r = await records();
+    if (!r.rows().some(x => x.key === idOf(t) && x.value)) await r.put(idOf(t), JSON.stringify({ name: t.app, at: 0, error: "not kept yet" }));
+  }
   async function tick() {
     if (running || !(await space.account.strict())) return;
     running = true;
     try {
+      await openKeys().catch(e => ctx.failed("keep", e, `the account's key channel not opened: ${e?.message ?? e}`));
       await letGo().catch(e => ctx.failed("keep", e, `files not let go of on this node: ${e?.message ?? e}`));
       await keepApp().catch(e => ctx.failed("keep", e, `the app not kept on this node: ${e?.message ?? e}`));
       await keepHeads().catch(e => ctx.failed("keep", e, `the tables' heads not kept on this node: ${e?.message ?? e}`));
@@ -264,6 +279,7 @@ export async function start(ctx) {
   async function now({ onProgress = () => {} } = {}) {
     const out = [];
     // (Every table opened first: pressed on a page just up, `storage.own` knew of none, and "0 of 0 kept" said nothing.)
+    await openKeys();
     await storage.describe();
     await storage.describeSpaces();
     const ts = catalogFirst(await storage.own());

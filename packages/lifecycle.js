@@ -49,6 +49,20 @@ const MACHINES = {
       events: { busy: { from: ["READY"], to: "BUSY" }, ready: { from: ["BUSY"], to: "READY" } },
       quiet: ["busy", "ready"],
     },
+    // THE ACCOUNT's KEYS THIS DEVICE WAITS FOR (`keys.writable`): LOST — its key channel is nowhere on the network, and
+    // comes back from another device's copy; UNLISTED — this device was never added to the account.
+    "account-keys": {
+      initial: "READY",
+      progress: {
+        LOST: "Waiting for your account's keys. They can't be found on the network right now. Open Craftworks on another device where you're logged in, and leave it open for a few minutes.",
+        UNLISTED: "This device was not fully added to your account. Log out, then log in again with your recovery words.",
+      },
+      events: {
+        lost: { from: ["READY", "UNLISTED"], to: "LOST" },
+        unlisted: { from: ["READY", "LOST"], to: "UNLISTED" },
+        ready: { from: ["LOST", "UNLISTED"], to: "READY" },
+      },
+    },
     // THE ACCOUNT'S KEY GROUP, on this device. Only a REGISTRATION makes a group, and only where the node answered the
     // account's channel is not there; a words login walks the channel's history and joins.
     account: {

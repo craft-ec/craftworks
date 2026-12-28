@@ -699,12 +699,16 @@ export async function start(ctx) {
       // joins the account's MLS group). A failure there is reported, never a failed login.
       const node = id.publicOf(joining.member);
       // …and to the health bag (`account-recovery`): a recovery that failed is a report, never only a trace line.
-      for (const f of joined)
-        await f({ entropy: joining.entropy, did: joining.did, node, fresh }).catch(e => {
+      for (const f of joined) {
+        const got = await f({ entropy: joining.entropy, did: joining.did, node, fresh }).catch(e => {
           const why = e?.message ?? String(e);
           ctx.log("after login", { what: why });
           ctx.background("auth: health", ctx.require("health").then(h => h.report({ k: "account-recovery", s: "", why: `failed: ${why}`.slice(0, 160), d: { fresh: !!fresh } })));
+          return { keysLost: why };
         });
+        // (Said to the person before the page loads again: `login`.)
+        if (got?.keysLost) r.keysLost = got.keysLost;
+      }
       // (Bounded, and waited for: the login loads the page again at once.)
       if (replaced.length) await bounded(retireReplaced(replaced, who), 60_000, "the earlier builds whose PIN was replaced");
       joining.member.fill(0);
