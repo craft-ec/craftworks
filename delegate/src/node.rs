@@ -89,10 +89,39 @@ fn arrived<H: Host>(c: &mut H) -> Vec<Io> {
 /// A WAKE-UP: counted; the account's inbox read (and watched, so the node keeps it current); every round's wake-up
 /// step. `(what the rounds asked, what goes out)`.
 pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
+    crate::duty::set_free(false);
     held(c, |c| wakeup_held(c))
 }
+/// …RUN BY A PAGE's REQUEST WHERE FREENET RUNS NONE (12-28, full 1.0.0 nodes: a newcomer's node, its pages open, had no
+/// wake-up for minutes — freenet skips them while a delegate owes background time, and notifications keep it owing — and
+/// every wait here is counted in wake-ups: the door's backoff, what it holds wanted, a copy's let-go. Two newcomers were
+/// without the space's key after ten minutes). None by the clock for `OVERDUE_MS`: this request, which costs none of that
+/// time, does the whole step, its own work done (`page_asked_deciding`: the chain it began goes on).
+pub fn overdue_wakeup<H: Host>(c: &mut H) -> Option<(Vec<Io>, Vec<Io>)> {
+    let now = crate::door::now_ms();
+    if now == 0 {
+        return None;
+    }
+    // (None kept yet, or a clock gone back: counted from here.)
+    let Some(at) = c.get_secret(WOKEN).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).filter(|at| *at <= now) else {
+        c.set_secret(WOKEN, &now.to_le_bytes());
+        return None;
+    };
+    if now - at < OVERDUE_MS {
+        return None;
+    }
+    identity::upkeep_trace(c, &[format!("no wake-up for {} s: a page's request does its work", (now - at) / 1000)]);
+    Some(held(c, |c| wakeup_held(c)))
+}
+/// When the last wake-up's step ran, ms.
+const WOKEN: &[u8] = b"node/woken";
+/// (A wake-up comes a minute after the last: one late by half of one is a skipped one.)
+pub const OVERDUE_MS: u64 = 90_000;
 fn wakeup_held<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
-    crate::duty::set_free(false);
+    let at = crate::door::now_ms();
+    if at > 0 {
+        c.set_secret(WOKEN, &at.to_le_bytes());
+    }
     // (What every kind of run spent since the last wake-up, as freenet charges it: `spend`, a build for measuring.)
     #[cfg(feature = "spend")]
     crate::spend::report(c);
@@ -518,4 +547,38 @@ fn carries() -> bool {
         return false;
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testhost::Map;
+
+    /// FREENET SKIPS THE WAKE-UPS (a delegate in debt) while a page asks on: a read answered NOT THERE, its backoff
+    /// counted in them, comes due all the same — a minute and a half on, once, and never beside a wake-up that ran.
+    #[test]
+    fn a_page_asking_does_what_a_skipped_wake_up_would() {
+        const A: [u8; 32] = [1; 32];
+        let t = 1_000_000;
+        let mut h = Map::default();
+        let ask = |h: &mut Map, ms: u64| {
+            crate::door::set_now_ms(ms);
+            page_asked(h);
+            overdue_wakeup(h).is_some()
+        };
+        assert!(!ask(&mut h, t), "counted from the first");
+        crate::door::issue(&mut h, vec![Io::Get { id: A, subscribe: false }]);
+        crate::door::got(&mut h, &A, None);
+        assert!(crate::door::not_there_yet(&h, &A));
+        for s in (10..90).step_by(10) {
+            assert!(!ask(&mut h, t + s * 1000), "a wake-up may still come");
+        }
+        assert!(crate::door::not_there_yet(&h, &A));
+        assert!(ask(&mut h, t + OVERDUE_MS), "none came: its step");
+        assert!(!crate::door::not_there_yet(&h, &A), "asked again at the next need");
+        assert!(!ask(&mut h, t + OVERDUE_MS + 10_000), "once");
+        crate::door::set_now_ms(t + OVERDUE_MS + 60_000);
+        wakeup(&mut h);
+        assert!(!ask(&mut h, t + OVERDUE_MS + 120_000), "freenet runs them again: left to it");
+    }
 }
