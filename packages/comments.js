@@ -9,6 +9,24 @@
 //   const t = await cm.create({ item, outside, app: "board" })   // item: from items.get
 //   host.append(t.el)          // the box to comment, then the thread
 //   await t.refresh()          // read again
+
+// THE THREADS OF A LIST, APART: those someone near wrote in (`near(comment)`: this person's, or of one they follow, who made the item,
+// a member of its space), whole, before those only strangers did. Each part keeps its order. [near, strangers]
+export function apart(cs, near) {
+  const has = c => near(c) || (c.replies ?? []).some(has);
+  const parts = Map.groupBy(cs, c => !has(c));
+  return [parts.get(false) ?? [], parts.get(true) ?? []];
+}
+
+// STRANGERS' THREADS (`apart`), under a line of their own that folds them: how many there are, replies included.
+function strangers(h, threads, n, { folded, onfold }) {
+  const box = h("div", { className: "tree", hidden: folded }, ...threads);
+  const words = () => `From people you don't follow · ${n}${box.hidden ? " · show" : ""}`;
+  const line = h("button", { type: "button", className: "far", textContent: words(), ariaExpanded: String(!folded) });
+  line.onclick = () => ((box.hidden = !box.hidden), (line.textContent = words()), (line.ariaExpanded = String(!box.hidden)), onfold(box.hidden));
+  return [line, box];
+}
+
 export async function start(ctx) {
   const [items, directory, person, theme, space, roles, attachments, markdown, mdEditor] = await Promise.all(
     ["items", "directory", "person", "theme", "space", "roles", "attachments", "markdown", "md-editor"].map(n => ctx.require(n)),
@@ -40,6 +58,10 @@ export async function start(ctx) {
     .cw-cm .c .kids:empty { display: none; }
     .cw-cm .c.folded .text, .cw-cm .c.folded .acts, .cw-cm .c.folded .kids, .cw-cm .c.folded form { display: none; }
     .cw-cm .c .fold { border: 0; background: none; color: var(--cw-muted); font-size: var(--cw-text-xs); padding: 0; }
+    .cw-cm .far { display: flex; align-items: center; gap: var(--cw-space-3); width: 100%; border: 0; background: none; padding: 6px 0; color: var(--cw-muted); font-size: var(--cw-text-sm); font-weight: 600; text-align: left; }
+    .cw-cm .far::after { content: ""; flex: 1; height: 1px; background: var(--cw-line); }
+    .cw-cm .far:hover { color: var(--cw-fg); }
+    @media (pointer: coarse) { .cw-cm .far { min-height: 44px; } }
     .cw-cm .none { color: var(--cw-muted); text-align: center; padding: var(--cw-space-4); margin: 0; }
     .cw-cm .said { color: var(--cw-danger); font-size: var(--cw-text-sm); margin: 0; }
 }`;
@@ -186,11 +208,17 @@ export async function start(ctx) {
     const tree = h("div", { className: "tree" }, theme.loading("Reading the comments…"));
     // HOW MANY: every comment drawn, replies included (`onCount`: the page's heading shows it).
     const counted = [];
-    let lastCount = null;
+    let lastCount = null, farFolded = false;
     async function refresh() {
       const cs = await items.thread(ref, { outside });
       soughtBox = null;
-      tree.replaceChildren(...(cs.length ? cs.map(commentTree) : [theme.state("No comments yet.")]));
+      const [near, far] = apart(cs, c => c.followed || c.by === me || c.by === item.by || !!r?.role(c.by));
+      // (Nobody one knows wrote here but oneself and the item's maker: one list, as for a visitor.)
+      const split = me && far.length && all_(near).some(c => c.followed || (c.by !== me && !!r?.role(c.by)));
+      const first = (split ? near : cs).map(commentTree);
+      const last = split ? far.map(commentTree) : [];
+      if (soughtBox && last.some(x => x.contains(soughtBox))) farFolded = false;
+      tree.replaceChildren(...first, ...(split ? strangers(h, last, all_(far).length, { folded: farFolded, onfold: on => (farFolded = on) }) : []), ...(cs.length ? [] : [theme.state("No comments yet.")]));
       requestAnimationFrame(goToSought);
       lastCount = all_(cs).length;
       counted.forEach(f => f(lastCount));

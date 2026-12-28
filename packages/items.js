@@ -146,6 +146,10 @@ export async function start(ctx) {
     const p = await edge.people();
     return [...new Set([...p.list("follow"), ...p.list("friend")])].filter(id => id.startsWith("did:"));
   };
+  // THIS PERSON's CIRCLE (their DIDs): what tells people they know from strangers — in an item's votes (`near`), its
+  // comments (`followed`) and what is asked for. It decides where something is shown, never whether it counts. (Never given to
+  // an app: its frame gets the mark on each item it shows, not the list of whom one follows.)
+  const circle = async () => new Set(await ctx.optional("items: whom this person follows", following(), () => []));
   // The SHARED spaces followed (not joined): each read from outside, as Discover reads a public one.
   const followedSpaces = async () => {
     const p = await edge.people();
@@ -553,10 +557,13 @@ export async function start(ctx) {
     if (of.size) votes.counts.set(key, of);
   }
   // An item's counts: its votes (`score`, `ups`, `downs`, `mine`), and `counts` — per signal, how many people gave it
-  // (a many-signal: per value) — and `signaled`: this person's own (a save's state, the tags they put).
-  const scored = (key, votes, self) => {
+  // (a many-signal: per value) — and `signaled`: this person's own (a save's state, the tags they put). `near`: of the
+  // votes, those of the people they follow (`known`: their `circle`), where there are any.
+  const scored = (key, votes, self, known = null) => {
     const on = votes.get(key);
     const vs = on ? [...on.values()] : [];
+    const theirs = known?.size && on ? [...on].filter(([by, v]) => v && by !== self && known.has(by)).map(x => x[1]) : [];
+    const near = theirs.length ? { near: { ups: theirs.filter(v => v > 0).length, downs: theirs.filter(v => v < 0).length } } : {};
     const counts = {};
     const signaled = {};
     for (const [id, by] of votes.counts?.get(key) ?? []) {
@@ -578,7 +585,7 @@ export async function start(ctx) {
       } else counts[id] = by.size;
       if (by.has(self)) signaled[id] = many ? [...by.get(self)] : true;
     }
-    return { score: vs.reduce((n, v) => n + v, 0), ups: vs.filter(v => v > 0).length, downs: vs.filter(v => v < 0).length, mine: on?.get(self) ?? 0, counts, signaled, ...(votes.more?.has(key) ? { countsMore: true } : {}) };
+    return { score: vs.reduce((n, v) => n + v, 0), ups: vs.filter(v => v > 0).length, downs: vs.filter(v => v < 0).length, mine: on?.get(self) ?? 0, ...near, counts, signaled, ...(votes.more?.has(key) ? { countsMore: true } : {}) };
   };
   // Who may give a signal, by its policy action: a READ one (a view, a save, a share) whoever reads it — they read it.
   const signalPasses = (emoji, check) => {
@@ -620,7 +627,7 @@ export async function start(ctx) {
       if (!since) await r.loadAll?.();
       else await r.since?.(since);
     }
-    const self = await me();
+    const [self, known] = [await me(), await circle()];
     const items = r.list();
     const votes = tally(r.reactions(), new Map(), since);
     // (Its OUTSIDERS' use, from the space's list: `outsideSource`.)
@@ -634,7 +641,7 @@ export async function start(ctx) {
     for (const it of items) if (it.kind === "comment" && it.at >= since) counts.set(postOf(it), (counts.get(postOf(it)) ?? 0) + 1);
     const out = items
       .filter(it => kinds.includes(it.kind))
-      .map(it => ({ ...shape(it, `space:${sp.id}/${it.id}`, { id: sp.id, name: sp.name }), pub: it.pub, comments: counts.get(it.id) ?? 0, ...scored(it.id, votes, self), mayRemove: r.mayRemove(it), mayEdit: !!r.mayEdit?.(it) }));
+      .map(it => ({ ...shape(it, `space:${sp.id}/${it.id}`, { id: sp.id, name: sp.name }), pub: it.pub, comments: counts.get(it.id) ?? 0, ...scored(it.id, votes, self, known), mayRemove: r.mayRemove(it), mayEdit: !!r.mayEdit?.(it) }));
     // ITS ROOM's READ STATE on what it gives (`ctx.stated`): still arriving is said with what it holds, never as all of it.
     return ctx.stated(out, r.state);
   }
@@ -738,6 +745,7 @@ export async function start(ctx) {
       const more = [...new Set((await Promise.all([...new Set(listed)].map(async ref => (abouts.set(ref, await index.about(ref, { bags })), abouts.get(ref).from)))).flat())].filter(d => !held.has(d));
       if (more.length) rs = [...rs, ...(await profiles(more))];
     }
+    const known = await circle();
     const votes = new Map();
     const counts = new Map();
     // What counts about an item: by its rule (`roles.mayWrite`: the one check, as in a space) — as it was when written.
@@ -757,7 +765,7 @@ export async function start(ctx) {
         // One made in a SPACE (an outsider's post there) is that space's: listed in its room, not here.
         if (!kinds.includes(it.kind) || !authorSet.has(it.by) || it.meta?.space) continue;
         const ref = itemRef(it.by, it.id);
-        out.push({ ...shape(it, ref, null), comments: counts.get(ref) ?? 0, ...scored(ref, votes, self), mayRemove: it.by === self, mayEdit: it.by === self });
+        out.push({ ...shape(it, ref, null), comments: counts.get(ref) ?? 0, ...scored(ref, votes, self, known), mayRemove: it.by === self, mayEdit: it.by === self });
       }
     // (Whether each author's profile has answered: `ctx.stated`, as a space's items say it.)
     return ctx.stated(out, ctx.least(rs.slice(0, authorSet.size).map(r => r.state)));
@@ -1825,7 +1833,7 @@ export async function start(ctx) {
     return [...here, ...before.flat()];
   }
   async function threadHere(ref, { outside = null } = {}) {
-    const self = await me();
+    const [self, known] = [await me(), await circle()];
     const all = [];
     if (ref.startsWith("space:")) {
       const sp = outside ?? (await boardOf(ref));
@@ -1838,7 +1846,7 @@ export async function start(ctx) {
       const post = idOf(ref);
       for (const it of r.list())
         if (it.kind === "comment" && postOf(it) === post)
-          all.push({ ...it, ref: `space:${sp.id}/${it.id}`, parent: it.re === post ? ref : `space:${sp.id}/${it.re}`, ...scored(it.id, votes, self), mayRemove: r.mayRemove(it), replies: [] });
+          all.push({ ...it, ref: `space:${sp.id}/${it.id}`, parent: it.re === post ? ref : `space:${sp.id}/${it.re}`, ...scored(it.id, votes, self, known), followed: known.has(it.by), mayRemove: r.mayRemove(it), replies: [] });
     } else {
       const rs = await profiles([whereOf(ref), self, ...(await following()), ...(await pointersTo(ref))]);
       // The post's rule (`roles.mayWrite`): who may comment and vote on it, as it was when each was written (a rule made
@@ -1851,7 +1859,7 @@ export async function start(ctx) {
         for (const it of r.list())
           if (it.kind === "comment" && postOf(it) === ref && may("comment", it.by, it.meta?.cred, it.at)) {
             const cref = itemRef(it.by, it.id);
-            all.push({ ...it, ref: cref, parent: it.re, ...scored(cref, votes, self), mayRemove: it.by === self, replies: [] });
+            all.push({ ...it, ref: cref, parent: it.re, ...scored(cref, votes, self, known), followed: known.has(it.by), mayRemove: it.by === self, replies: [] });
           }
     }
     const byRef = new Map(all.map(c => [c.ref, c]));

@@ -5,6 +5,14 @@
 //   const page = await ctx.require("request-page");
 //   page.reads(sub)                              // this address (after the place's) is one of its own
 //   const v = page.open({ at, app, domain });    host.append(v.el);   v.stop()
+// WHO OF THOSE ONE FOLLOWS asks: two by name, how many more.
+const nearOf = (nameEl, ds) => [...ds.slice(0, 2).flatMap((d, i) => [i ? (ds.length > 2 ? ", " : " and ") : null, nameEl(d, "span")]), ds.length > 2 ? ` and ${ds.length - 2} more` : null, ds.length > 1 ? " ask" : " asks"].filter(Boolean);
+// …and THE LIST APART: what they ask for before what only others do, each under its words (all of one sort: no words).
+const sections = (h, gs, row) => {
+  const parts = Map.groupBy(gs, g => (g.near.length ? "Wanted by people you follow" : "Wanted by others"));
+  return parts.size < 2 ? gs.map(row) : ["Wanted by people you follow", "Wanted by others"].flatMap(t => [h("h2", { textContent: t }), ...parts.get(t).map(row)]);
+};
+
 export async function start(ctx) {
   const [requests, M, kinds, theme, directory, details, items] = await Promise.all([ctx.require("requests"), ctx.require("media-catalog"), ctx.require("kinds"), ctx.require("theme"), ctx.require("directory"), ctx.require("media-details"), ctx.require("items")]);
   const { h, icon } = theme;
@@ -26,6 +34,10 @@ export async function start(ctx) {
     .cw-req .n span { font-size: var(--cw-text-xs); font-weight: 600; }
     .cw-req .what { display: grid; gap: 4px; min-width: 0; }
     .cw-req .what > b { font-size: 1.08rem; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+    .cw-req .rows h2 { margin: var(--cw-space-5) 0 0; font-size: var(--cw-text-lg); }
+    .cw-req .rows h2:first-child { margin-top: 0; }
+    .cw-req .near { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--cw-accent); font-size: var(--cw-text-sm); font-weight: 600; overflow-wrap: anywhere; }
+    .cw-req .near .cw-i { margin: 0; flex: none; }
     .cw-req .note { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: var(--cw-text-sm); }
     .cw-req .do { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); justify-content: flex-end; }
     .cw-req .here { display: grid; gap: 4px; margin-top: 4px; }
@@ -93,6 +105,7 @@ export async function start(ctx) {
           h("div", { className: "what" },
             h("b", { textContent: M.wantName(g) }),
             h("span", { className: "s", textContent: facts(g) }),
+            g.near.length ? h("span", { className: "near" }, icon("people"), h("span", {}, ...nearOf(directory.nameEl, g.near))) : null,
             g.note ? h("p", { className: "note" }, "“", g.note.text, "” ", directory.nameEl(g.note.by, "span")) : null,
             here ? h("div", { className: "here" }, h("span", { className: "s", textContent: g.wanting ? "Uploaded, but not what everyone asked for:" : "It is here:" }), ...g.answers.slice(0, 3).map(answer)) : null),
           h("div", { className: "do" }, ...acts));
@@ -118,7 +131,7 @@ export async function start(ctx) {
           out.next = from;
           return ctx.stated(out, { s: arriving ? "unknown" : "present" });
         },
-        draw: gs => h("div", { className: "rows" }, ...gs.map(row), gs.next !== null ? h("button", { type: "button", className: "cw-btn more", textContent: "Show more", onclick: () => (pages++, view.refresh()) }) : null),
+        draw: gs => h("div", { className: "rows" }, ...(show === "most" ? sections(h, gs, row) : gs.map(row)), gs.next !== null ? h("button", { type: "button", className: "cw-btn more", textContent: "Show more", onclick: () => (pages++, view.refresh()) }) : null),
         looks: { empty: () => theme.state(NONE, { act: ask() }), loading: "Reading the requests…" },
       });
       el.append(

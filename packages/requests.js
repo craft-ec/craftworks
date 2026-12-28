@@ -87,6 +87,7 @@ export async function start(ctx) {
         wanting: Math.round(waiting * times),
         about: times > 1,
         who: people.slice(0, 5).map(it => it.by),
+        near: [...new Set(people.map(it => it.by))].filter(d => d !== me && known.has(d)),
         note: (it => it && { by: it.by, text: it.body })(people.find(it => it.body)) ?? null,
         mine: mine?.ref ?? null,
         mineHas: !!mine && has(mine),

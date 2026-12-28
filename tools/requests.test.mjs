@@ -118,3 +118,9 @@ test("an album with no title is asked for by the album's name; with no name at a
   await assert.rejects(r.ask({ of: "movie", title: " ", meta: {} }), /called/);
   await assert.rejects(r.ask({ of: "photo", title: "x" }), /not something/);
 });
+test("who of those one follows asks is told: not oneself, nor a stranger", async () => {
+  const its = [wish("me", "movie", "Salt", FILM), wish("ann", "movie", "Salt", FILM), wish("x", "movie", "Salt", FILM), wish("y", "movie", "Tide", FILM)];
+  const { r } = await world("me", its, { known: [DID("me"), DID("ann"), "space:s"] });
+  const { groups } = await r.list({ kinds: ["movie"] });
+  assert.deepEqual(groups.map(g => [g.title, g.n, g.near]), [["Salt", 3, [DID("ann")]], ["Tide", 1, []]]);
+});
