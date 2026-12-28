@@ -141,7 +141,8 @@ export async function start(ctx) {
     const writers = new Map();
     // (Told when the map GROWS — a writer learned: what judged their rows before judges again, `onWriters`.)
     const onWriters = [];
-    const learnWriter = (n, did) => !writers.has(n) && (writers.set(n, did), true);
+    // (`known`: from the one map, `writersOf` — it corrects what only an act named, `learned`.)
+    const learnWriter = (n, did, known = false) => (known ? writers.get(n) !== did : !writers.has(n)) && (writers.set(n, did), true);
     const told = grew => grew && onWriters.forEach(f => f());
     let devicesUnread = [];
     let group = [];
@@ -166,7 +167,7 @@ export async function start(ctx) {
       const w = await storage.writersOf(sp, { name: space.tableOf(sp, "acts") });
       group = [...roster].map(did => ({ did }));
       groupRead = t.state?.s === "present" || t.state?.s === "absent";
-      told([...w.byNode].map(([n, x]) => learnWriter(n, x.did)).some(Boolean));
+      told([...w.byNode].map(([n, x]) => learnWriter(n, x.did, true)).some(Boolean));
       // Members whose DEVICES did not read (`account::devices_step`'s why): their acts not looked for — the list short.
       devicesUnread = [...new Set(group.map(m => m.did))].map(d => [d, directory.devicesWhy(d)]).filter(([, why]) => why).map(([d, why]) => `${d}: ${why}`);
       (await ctx.require("lifecycle")).logOnce("roles", sp.id, `${sp.name ?? sp.id.slice(0, 8)}: its list — ${group.length} listed, ${w.byNode.size} writer device(s)${left ? " (this node removed)" : ""}`);
@@ -240,7 +241,7 @@ export async function start(ctx) {
     // the departed record changes (it may arrive after the acts).
     async function authors() {
       const w = await storage.writersOf(sp, { roster: [...known], departedRows: pubDeparted.rows() });
-      told([...w.byNode].map(([n, x]) => learnWriter(n, x.did)).some(Boolean));
+      told([...w.byNode].map(([n, x]) => learnWriter(n, x.did, true)).some(Boolean));
       const caps = new Map([...w.byNode].filter(([, x]) => x.caps).map(([n, x]) => [n, x.caps[pubName]]).filter(([, c]) => typeof c === "number"));
       await pubActs.add([...w.byNode.keys()].filter(n => actWriters.includes(n)), caps);
       replay();

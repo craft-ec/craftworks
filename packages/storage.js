@@ -1609,7 +1609,12 @@ export async function start(ctx) {
       await t.settled;
       return t.rows();
     })());
-    const list = JSON.parse(glue.CraftworksCore.space_writers(JSON.stringify(cur.devices), JSON.stringify(rows.filter(r => r.value).map(r => [r.key, r.value]))));
+    // (WHOSE a departed device was: every device its account has had, asked only of the accounts these rows name whose
+    // devices are known here. Not read: the row says it alone, as before.)
+    const named = new Set(rows.filter(r => r.value).map(r => (/"did":"(did:[^"]+)"/.exec(r.value) ?? [])[1]));
+    const ever = await Promise.all(cur.devices.filter(([d]) => named.has(d)).map(async ([d]) => [d, await ctx.optional("storage: every device they had", directory.devicesEver(d), () => [])]));
+    const departed = rows.filter(r => r.value).map(r => [r.key, r.value, r.id?.slice(0, 64) ?? null]);
+    const list = JSON.parse(glue.CraftworksCore.space_writers(JSON.stringify(cur.devices), JSON.stringify(departed), JSON.stringify(ever)));
     return { members: cur.members, byNode: new Map(list.map(w => [w.node, { did: w.did, caps: w.caps }])) };
   }
 

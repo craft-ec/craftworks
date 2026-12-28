@@ -2172,12 +2172,17 @@ mod js {
 
         /// WHO WROTE A SPACE's ROWS — the one map (`craftworks_account::writers`, the node's too): `members` JSON
         /// `[[did, [node hex…]]…]` (each member's current devices), `departed` JSON `[[node hex, row value]…]` (the
-        /// space's `departed` table). → JSON `[{ node, did, caps }]` (`caps`: table → seq, a departed writer's; null).
-        pub fn space_writers(members: &str, departed: &str) -> Result<String, JsValue> {
-            let m: Vec<(String, Vec<String>)> = serde_json::from_str(members).map_err(|e| err(format!("members: {e}")))?;
-            let d: Vec<(String, String)> = serde_json::from_str(departed).map_err(|e| err(format!("departed: {e}")))?;
-            let m: Vec<(String, Vec<[u8; 32]>)> = m.into_iter().map(|(did, ns)| (did, ns.iter().filter_map(|h| craftworks_identity::unhex32(h)).collect())).collect();
-            let out: Vec<serde_json::Value> = account::writers(&m, &d).into_iter().map(|w| serde_json::json!({ "node": hex(&w.node), "did": w.did, "caps": w.caps })).collect();
+        /// space's `departed` table, each with who wrote it: a third, node hex or null). `ever` JSON as `members`: every
+        /// device an account has had, where its devices contract was read. → JSON `[{ node, did, caps }]` (`caps`: table →
+        /// seq, a departed writer's; null).
+        pub fn space_writers(members: &str, departed: &str, ever: &str) -> Result<String, JsValue> {
+            let sets = |j: &str, what: &str| -> Result<Vec<(String, Vec<[u8; 32]>)>, JsValue> {
+                let v: Vec<(String, Vec<String>)> = serde_json::from_str(j).map_err(|e| err(format!("{what}: {e}")))?;
+                Ok(v.into_iter().map(|(did, ns)| (did, ns.iter().filter_map(|h| craftworks_identity::unhex32(h)).collect())).collect())
+            };
+            let d: Vec<(String, String, Option<String>)> = serde_json::from_str(departed).map_err(|e| err(format!("departed: {e}")))?;
+            let d: Vec<account::Departed> = d.into_iter().map(|(node, value, by)| account::Departed { node, value, by: by.and_then(|h| craftworks_identity::unhex32(&h)) }).collect();
+            let out: Vec<serde_json::Value> = account::writers(&sets(members, "members")?, &d, &sets(ever, "ever")?).into_iter().map(|w| serde_json::json!({ "node": hex(&w.node), "did": w.did, "caps": w.caps })).collect();
             Ok(serde_json::Value::Array(out).to_string())
         }
 

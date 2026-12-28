@@ -223,6 +223,10 @@ pub struct Reading {
     pub retire_of: Option<String>,
     #[serde(default)]
     dropped: Vec<[u8; 32]>,
+    /// EVERY DEVICE each account read here has had, by its devices contract (`account::devices_ever`): whose a departed
+    /// device was (`account::writers`).
+    #[serde(default)]
+    ever: Vec<(String, Vec<[u8; 32]>)>,
     #[serde(default)]
     retiring: Vec<[u8; 32]>,
     /// PUT-OUT DEVICES WHOSE RECORD IS SHORT (`keys_round::stands`): every feed their catalogs list read for where it
@@ -372,6 +376,7 @@ impl Reading {
             directory: None,
             retire_of: None,
             dropped: Vec::new(),
+            ever: Vec::new(),
             retiring: Vec::new(),
             stands: Vec::new(),
             jobs: Vec::new(),
@@ -665,11 +670,14 @@ impl Reading {
                         self.devices_lack.push((dev, params.clone(), e));
                     }
                 }
-                // (THIS NODE's OWN ACCOUNT: every device it has had — `dropped` once the current are known.)
-                if self.retire_of.as_deref() == Some(name.as_str()) {
-                    if let Some(all) = state.as_deref().and_then(craftworks_devices_contract::decode) {
-                        self.dropped = craftworks_account::devices_ever(&did, &all);
+                // (Every device it has had. THIS NODE's OWN ACCOUNT: `dropped` once the current are known.)
+                if let Some(all) = state.as_deref().and_then(craftworks_devices_contract::decode) {
+                    let had = craftworks_account::devices_ever(&did, &all);
+                    if self.retire_of.as_deref() == Some(name.as_str()) {
+                        self.dropped = had.clone();
                     }
+                    self.ever.retain(|(d, _)| *d != name);
+                    self.ever.push((name.clone(), had));
                 }
                 craftworks_account::devices_step(&did, Some(&log), card_read.then_some((creds.as_slice(), marked)), Some(state.as_deref().and_then(craftworks_devices_contract::decode).as_deref()))
             }
@@ -982,9 +990,12 @@ impl Reading {
             by_did.entry(d.clone()).or_default().push(*n);
         }
         let members: Vec<(String, Vec<[u8; 32]>)> = by_did.into_iter().collect();
-        let rows: Vec<(String, String)> = merged.into_iter().filter_map(|(k, row)| Some((String::from_utf8(k).ok()?, String::from_utf8(row.value).ok()?))).collect();
+        let rows: Vec<craftworks_account::Departed> = merged
+            .into_iter()
+            .filter_map(|(k, row)| Some(craftworks_account::Departed { node: String::from_utf8(k).ok()?, value: String::from_utf8(row.value).ok()?, by: Some(row.id.0) }))
+            .collect();
         let mut io = Vec::new();
-        for w in craftworks_account::writers(&members, &rows) {
+        for w in craftworks_account::writers(&members, &rows, &self.ever) {
             let Some(caps) = w.caps else { continue };
             // (Its caps kept: every feed of this writer read to there — `rows`.)
             self.departed_caps.insert(w.node, caps.clone().into_iter().collect());

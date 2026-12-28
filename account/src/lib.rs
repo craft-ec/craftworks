@@ -562,6 +562,14 @@ pub struct Writer {
     pub caps: Option<std::collections::BTreeMap<String, u64>>,
 }
 
+/// A row of a space's `departed` table: the device (hex), what it says, and who wrote the row (None: not known).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Departed {
+    pub node: String,
+    pub value: String,
+    pub by: Option<[u8; 32]>,
+}
+
 /// WHO WROTE A SPACE's ROWS — the one map, the page's and the node's (owner 10-16: "any question about access should
 /// be centralized"): every CURRENT device of every member → its DID, uncapped; and every DEPARTED writer → its DID, its
 /// feeds counted up to their heads. DEPARTED: the space's `departed` rows (`node hex` → `{ did, heads: { table: seq } }`),
@@ -569,20 +577,29 @@ pub struct Writer {
 /// there, never after (a stolen device writes nothing that counts). A node that is a current device is never capped; a
 /// departed row naming no DID or no heads counts for nothing. (Before: each reader mapped current devices only, so a
 /// dropped device's rows had no author — the owner's space read as having no public acts, 10-16.)
-pub fn writers(members: &[(String, Vec<[u8; 32]>)], departed: &[(String, String)]) -> Vec<Writer> {
+/// WHOSE A DEPARTED DEVICE WAS: of an account whose devices are known here, the row holds if that account wrote it
+/// (one of its current devices), or its devices contract has had the device (`ever`, from `devices_ever`, where it was
+/// read) — any member writes these rows, and none makes a device another's.
+pub fn writers(members: &[(String, Vec<[u8; 32]>)], departed: &[Departed], ever: &[(String, Vec<[u8; 32]>)]) -> Vec<Writer> {
     let mut out: std::collections::BTreeMap<[u8; 32], Writer> = std::collections::BTreeMap::new();
     for (did, nodes) in members {
         for n in nodes {
             out.entry(*n).or_insert(Writer { node: *n, did: did.clone(), caps: None });
         }
     }
-    for (node, value) in departed {
+    for Departed { node, value, by } in departed {
         let Some(node) = unhex32(node) else { continue };
         if out.contains_key(&node) {
             continue;
         }
         let Ok(v) = serde_json::from_str::<serde_json::Value>(value) else { continue };
         let Some(did) = v["did"].as_str().filter(|d| d.starts_with("did:craftec:")) else { continue };
+        let now = members.iter().find(|(d, _)| d == did).map(|(_, nodes)| &nodes[..]).unwrap_or_default();
+        // (None read, or as many as the contract holds — one more never got in: it says nothing of this one.)
+        let had = ever.iter().find(|(d, _)| d == did).map(|(_, nodes)| &nodes[..]).filter(|n| (1..craftworks_devices_contract::MAX).contains(&n.len()));
+        if !now.is_empty() && !by.is_some_and(|b| now.contains(&b)) && had.is_some_and(|had| !had.contains(&node)) {
+            continue;
+        }
         let caps: std::collections::BTreeMap<String, u64> = v["heads"].as_object().map(|o| o.iter().filter_map(|(t, s)| Some((t.clone(), s.as_u64()?))).collect()).unwrap_or_default();
         if caps.is_empty() {
             continue;
@@ -859,7 +876,8 @@ mod tests {
             (hx(&junk), r#"{"did":"did:craftec:C","heads":{}}"#.to_string()),
             ("zz".to_string(), r#"{"did":"did:craftec:D","heads":{"t":1}}"#.to_string()),
         ];
-        let w = writers(&members, &departed);
+        let departed: Vec<Departed> = departed.into_iter().map(|(node, value)| Departed { node, value, by: None }).collect();
+        let w = writers(&members, &departed, &[]);
         let of = |n: [u8; 32]| w.iter().find(|x| x.node == n).cloned();
         assert_eq!(of(a).unwrap().caps, None);
         assert_eq!(of(b).unwrap().caps, None, "a current device is never capped");
@@ -868,6 +886,15 @@ mod tests {
         assert_eq!(g.caps.unwrap().get("x1-acts"), Some(&7));
         assert!(of(junk).is_none(), "a departed row with no heads counts for nothing");
         assert_eq!(w.len(), 3);
+        // A's devices contract read: it has had the device, or A's own device wrote the row — else it is not A's.
+        let whose = |by: Option<[u8; 32]>, had: &[[u8; 32]]| {
+            let rows: Vec<Departed> = departed.iter().cloned().map(|d| Departed { by, ..d }).collect();
+            writers(&members, &rows, &[("did:craftec:A".to_string(), had.to_vec())]).iter().any(|x| x.node == gone)
+        };
+        assert!(whose(Some(b), &[a, gone]), "had by A");
+        assert!(!whose(Some(b), &[a]) && !whose(None, &[a]), "another's word alone");
+        assert!(whose(Some(a), &[a]), "A's own word");
+        assert!(whose(Some(b), &[]), "its contract says nothing: as the row says");
     }
 
 

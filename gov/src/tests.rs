@@ -167,17 +167,31 @@ fn a_member_leaves_and_is_gone_until_added_back() {
 #[test]
 fn a_leave_and_a_ban_name_their_nodes_so_their_rows_stay_theirs() {
     let rows = [
-        act("1", "nm2", 1, json!({"act":"leave","did":M,"nodes":["nm2","nm3"]})),
+        act("1", "nm", 1, json!({"act":"leave","did":M,"nodes":["nm","nm3"]})),
         act("2", "no", 2, json!({"act":"ban","did":X,"nodes":["nx2"]})),
     ];
     let g = gov(&rows);
     let learned: BTreeMap<_, _> = g.learned.iter().cloned().collect();
     assert_eq!(learned.get("nm3").map(String::as_str), Some(M), "a leaver out of the group: its nodes from its own act");
     assert!(g.gone.contains(M));
+    assert_eq!(learned.get("nx2").map(String::as_str), Some(X));
     // Naming nodes it was not written by: nothing learned (and not counted: its writer is nobody's).
     let g = gov(&[act("1", "nz", 1, json!({"act":"leave","did":M,"nodes":["nq"]}))]);
     assert!(g.learned.is_empty() && g.gone.is_empty());
-    assert_eq!(learned.get("nx2").map(String::as_str), Some(X));
+}
+
+/// WHOSE A DEVICE IS comes from the accounts, or from an act that counts by them: a device nobody is known to have names
+/// itself nobody's, and a member who may remove no one names no one's. CONTROL: once it is known as theirs, its leave
+/// counts.
+#[test]
+fn an_act_that_does_not_count_makes_no_device_anyones() {
+    let leave = act("1", "nm2", 5, json!({"act":"leave","did":M,"nodes":["nm2"]}));
+    let app = act("2", "nz", 6, json!({"act":"app","app":"chat","on":true}));
+    let g = gov(&[leave.clone(), app.clone(), act("3", "nm", 4, json!({"act":"ban","did":O,"nodes":["nz"]})), act("4", "nz", 4, json!({"act":"leave","did":O,"nodes":["nz"]}))]);
+    assert!(g.learned.is_empty() && g.gone.is_empty() && g.apps.is_empty() && g.counted.is_empty(), "{:?}", g.counted);
+    let mut known = w();
+    known.insert("nm2".into(), M.into());
+    assert!(Gov::replay(&[leave], &known, Some(O), 1e15).gone.contains(M));
 }
 
 // COMPOSED ROLES.

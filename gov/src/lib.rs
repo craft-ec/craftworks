@@ -610,7 +610,28 @@ impl Gov {
 
     /// THE REPLAY. `first`: the space's first owner (its id proves it). `writers`: node key → DID. `now`: the time an
     /// admission carrying none is judged at (the caller's clock).
+    /// THE DEVICES a removal, a ban or a leave names (`nodes`) are the person's — what they wrote stays theirs — once that
+    /// act counts, by the devices known (`writers`): its word is then its writer's to give. Known devices stay whose they are.
     pub fn replay(rows: &[Row], writers: &BTreeMap<String, String>, first: Option<&str>, now: f64) -> Gov {
+        let g = Gov::replay_known(rows, writers, first, now);
+        let mut all = writers.clone();
+        let mut learned = Vec::new();
+        for a in g.counted.iter().filter(|a| matches!(s(a, "act"), Some("remove" | "ban" | "leave"))) {
+            let (Some(did), Some(nodes)) = (some_s(a, "did"), a.get("nodes").and_then(Value::as_array)) else { continue };
+            for n in nodes.iter().filter_map(Value::as_str) {
+                if !all.contains_key(n) {
+                    all.insert(n.to_string(), did.to_string());
+                    learned.push((n.to_string(), did.to_string()));
+                }
+            }
+        }
+        if learned.is_empty() {
+            return g;
+        }
+        Gov { learned, ..Gov::replay_known(rows, &all, first, now) }
+    }
+    /// The replay by the devices `writers` alone.
+    fn replay_known(rows: &[Row], writers: &BTreeMap<String, String>, first: Option<&str>, now: f64) -> Gov {
         let g = Gov::replay_by(rows, writers, first, now, &BTreeSet::new());
         // THE SPACE HANDED ON: its owner vouches for joins from before it was theirs too — who came to own it is known
         // only once replayed (a vouch moves no ownership), so its vouches are judged in a second pass.
@@ -639,28 +660,6 @@ impl Gov {
     fn replay_held(rows: &[Row], writers: &BTreeMap<String, String>, first: Option<&str>, now: f64, later: &BTreeSet<String>, held: Option<&BTreeSet<usize>>) -> Gov {
         let mut g = Gov { owner: first.map(str::to_string), ..Gov::default() };
         let parsed: Vec<(&Row, Value)> = rows.iter().filter_map(|r| Some((r, serde_json::from_str::<Value>(&r.value).ok().filter(Value::is_object)?))).collect();
-        // Removed, banned and leaving members' nodes, as their act names them: theirs (what they wrote still counts as
-        // theirs once they are out of the group). A leave names its own writer.
-        let mut writers = writers.clone();
-        for (row, v) in &parsed {
-            let act = s(v, "act");
-            let did = match act {
-                Some("remove" | "ban") => some_s(v, "did").map(str::to_string),
-                // Self-certifying: written by one of the nodes it names (a node already known stays whose it is).
-                Some("leave") => some_s(v, "did")
-                    .filter(|_| row.writer.as_deref().is_some_and(|w| v.get("nodes").and_then(Value::as_array).is_some_and(|ns| ns.iter().any(|n| n.as_str() == Some(w)))))
-                    .map(str::to_string),
-                _ => None,
-            };
-            if let (Some(did), Some(nodes)) = (did.as_deref(), v.get("nodes").and_then(Value::as_array)) {
-                for n in nodes.iter().filter_map(Value::as_str) {
-                    if !writers.contains_key(n) {
-                        writers.insert(n.to_string(), did.to_string());
-                        g.learned.push((n.to_string(), did.to_string()));
-                    }
-                }
-            }
-        }
         let acts: Vec<(Value, &str)> = parsed
             .into_iter()
             .map(|(r, mut v)| {
