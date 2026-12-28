@@ -14,7 +14,7 @@ const root = new URL("..", import.meta.url).pathname;
 const FILE = join(root, "THIRD-PARTY-LICENSES.txt");
 // As build.sh builds each.
 const BUILT = [
-  ["craftworks-core"], ["craftworks-groups", "page"], ["craftworks-doc", "page"], ["craftworks-feed"], ["craftworks-beacon-step"],
+  ["craftworks-core"], ["craftworks-groups", "page"], ["craftworks-doc", "page"], ["craftworks-feed"],
   ["craftworks-delegate", "freenet-main-delegate"], ["craftworks-copies", "freenet-main-delegate"],
 ];
 const tree = (cwd, args) => execFileSync("cargo", ["tree", "--locked", "--target", "wasm32-unknown-unknown", "-e", "normal,no-proc-macro", "--prefix", "none", "-f", "{p}|{l}|{r}", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 1 << 26 });

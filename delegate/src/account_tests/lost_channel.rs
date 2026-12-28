@@ -312,7 +312,7 @@ fn a_channel_only_this_device_s_copies_still_hold_is_put_back_as_it_was() {
                 let reply = match &io {
                     Io::Get { id, .. } if *id == ch => {
                         asked += 1;
-                        super::upkeep::Reply::Got { id: ch, state: if asked == 1 { Some(state.clone()) } else { there.clone().or_else(|| sent.iter().any(|x| matches!(x, Io::Put { params, .. } if *params == w.net.params[&ch])).then(|| state.clone())) } }
+                        crate::upkeep::Reply::Got { id: ch, state: if asked == 1 { Some(state.clone()) } else { there.clone().or_else(|| sent.iter().any(|x| matches!(x, Io::Put { params, .. } if *params == w.net.params[&ch])).then(|| state.clone())) } }
                     }
                     _ => w.net.answer(&io),
                 };
