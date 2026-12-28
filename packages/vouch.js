@@ -1,5 +1,5 @@
 // VOUCH, a capability: an account's public VOUCHES (docs/REPUTATION.md §8) — "I vouch for B" or its withdrawal — each a
-// SIGNED ITEM (`reputation::item`: signed by this node, the account's device, through the identity's `VouchSign`)
+// SIGNED ITEM (`reputation::item`: signed by this node, the account's device, through the identity's `TokenSign`)
 // stored as the row for B in the account's public tail `vouches`, which only the account writes: what stands is what is
 // there. Dated by the voucher's own clock (unix seconds): a claim, used only to tell the newer of two statements by the
 // same person — no shared clock, so nobody has to be online for a vouch to be made. And B's LIST (`index.pointAbout`,
@@ -21,15 +21,17 @@ export async function start(ctx) {
   const bytes = (await ctx.require("node")).bytes;
   const hexOf = (await ctx.require("node")).hex;
   let mineOpen = null;
-  // (One that failed is asked again, never kept: a page opened before its login would not read them until a reload.)
-  const mine = () =>
-    (mineOpen ??= space.account.strict().then(me => {
-      if (!me) throw new Error("nobody is logged in");
-      return directory.publicOf.strict(me.id, TABLE);
-    }).catch(e => {
+  // (A VISITOR has none, and nothing is kept for one: someone logging in is asked again. Until 12-28 it read the id of
+  // nobody, on every page a visitor opened that shows a person.)
+  const mine = async () => {
+    const me = await space.account.strict();
+    if (!me) return null;
+    // (One that failed is asked again, never kept.)
+    return (mineOpen ??= directory.publicOf.strict(me.id, TABLE).catch(e => {
       mineOpen = null;
       throw e;
     }));
+  };
   // A table's rows as signed items (rows from before signing — not items — are left out).
   const items = t =>
     (t?.rows() ?? []).flatMap(r => {
@@ -50,7 +52,7 @@ export async function start(ctx) {
   async function sign(to, on, at) {
     const me = await auth.check.strict();
     const toBytes = glue.did_bytes(to);
-    const a = await auth.identity.vouchSign(Core.vouch_message(me.didBytes, toBytes, at, on));
+    const a = await auth.identity.tokenSign(Core.vouch_message(me.didBytes, toBytes, at, on));
     if (!a?.signed) throw new Error(`this node did not sign (${a?.refused ?? "no answer"})`);
     const creds = await membership.credentials();
     for (let round = 0; round < 4; round++) {
@@ -65,6 +67,7 @@ export async function start(ctx) {
 
   async function set(did, on) {
     const t = await mine();
+    if (!t) throw space.loginNeeded();
     const standing = items(t).filter(v => v.on && v.to !== did).length;
     if (on && standing >= BUDGET) throw new Error(`you vouch for ${BUDGET} people at most — withdraw one first`);
     const item = await sign(did, on, stamp(t, did));
@@ -89,11 +92,9 @@ export async function start(ctx) {
   }
   const claims = async did => (await index.about(listOf(did), { bags: 2 })).from;
   let held = [];
-  ctx.background("vouch: mine", space.account.strict().then(async me => {
-    if (!me) return; // (a visitor vouches for nobody)
-    const t = await mine();
+  ctx.background("vouch: mine", mine().then(t => {
     held = items(t);
-    t.onChange?.(() => (held = items(t)));
+    t?.onChange?.(() => (held = items(t)));
   }));
   const has = did => held.some(v => v.to === did && v.on);
 
