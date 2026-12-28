@@ -205,10 +205,15 @@ export async function start(ctx) {
   // is silent or `enough()`. (12-24, freenet 0.2.160: a node held v467's queue for 44 s — read once and given up after 30,
   // the accounts it holds were on no list.)
   const silentNow = () => ctx.identityPrior.filter(p => at(p).s === "SILENT");
+  // NOT WHILE THE WORDS (or a registration) LOG IN (`joins`): they need nothing of a build that stays silent, and each ask
+  // of one that freenet cuts off is another run of it, 5 to 10 s in which the node answers nobody (12-28, 1.0.0, v493's
+  // build cut off at every run: a words login took 299 s, a registration's PUT was refused beside such a run).
+  let joins = 0;
   async function readAgain(enough = () => false, seen = () => {}) {
     if (!silentNow().length || enough()) return;
     await fault
       .attempt("earlier build", "reading the earlier builds not answering yet", async () => {
+        if (joins) throw new fault.Fault("not-yet", "a login with the words goes first");
         for (const [p, a] of parkedAsked) if ((await a)?.silent) parkedAsked.delete(p);
         for (const p of silentNow()) reads.delete(p);
         await readAll("the ones not answering before");
@@ -470,8 +475,9 @@ export async function start(ctx) {
   // In order: this build's, then the earlier builds' newest first (each account under the newest build listing it).
   // `seen(list)`: what is known so far, as it is — this build's, then with the newest earlier builds' — for a page to
   // show while the rest are read (a node with ~160 of them: up to a minute after an update).
-  // `wanted`: an account a login names — no more is waited for than the newest build naming it.
-  async function accounts(seen = null, wanted = null) {
+  // `wanted`: an account a login names — no more is waited for than the newest build naming it. `once`: each build asked
+  // once, a silent one not again.
+  async function accounts(seen = null, wanted = null, { once = false } = {}) {
     const own = await ownAccounts();
     const listed = () => {
       const out = new Map(own.map(did => [did, null]));
@@ -492,7 +498,7 @@ export async function start(ctx) {
       const a = wanted && listed().find(a => a.did === wanted);
       return !!a && !silentNow().some(p => !a.prior || ctx.identityPrior.indexOf(p) < ctx.identityPrior.indexOf(a.prior));
     };
-    if (!found()) await readAgain(found, tell);
+    if (!once && !found()) await readAgain(found, tell);
     if (!found()) (await readKeptUnread(tell), tell());
     return listed();
   }
@@ -647,7 +653,9 @@ export async function start(ctx) {
     const own = await ownRead();
     const here = !own || own.includes(did) ? await from(null) : null;
     if (here || own?.includes(did)) return here;
-    const prior = (await accounts(null, did)).find(a => a.did === did)?.prior;
+    // (ONCE: a build silent now keeps its old PIN there, as v467 does; this build has the account from here on, and is
+    // the one asked.)
+    const prior = (await accounts(null, did, { once: true })).find(a => a.did === did)?.prior;
     return prior && (await reach(prior, did)) ? from(prior) : null;
   }
   // Where: every earlier build naming the account, one unregistered registered again for it (v467 under a newer build that
@@ -680,7 +688,15 @@ export async function start(ctx) {
   let joining = null;
   const joined = [];
   // (`did`: the account the person said is theirs — words that open another are refused before anything is made.)
-  async function join(entropy, pin, { fresh = false, own = false, did = null } = {}) {
+  async function join(entropy, pin, how = {}) {
+    joins += 1;
+    try {
+      return await join_(entropy, pin, how);
+    } finally {
+      joins -= 1;
+    }
+  }
+  async function join_(entropy, pin, { fresh = false, own = false, did = null }) {
     if (!joining || joining.entropyHex !== hex(entropy) || joining.wanted !== did) {
       const member = crypto.getRandomValues(new Uint8Array(32));
       const a = await id.accountOf(entropy, { fresh, own, did });

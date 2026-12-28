@@ -112,6 +112,27 @@ test("a build the node lacks, its Register refused: asked and registered again, 
   assert.deepEqual(w.sent.map(x => x.call), ["frames_who", "frames_register_identity", "frames_who", "frames_register_identity"]);
 });
 
+// AN ACCOUNT's KEY LOG REFUSED WITH NO MORE THAN "operation_error" (12-28, 1.0.0, beside a delegate the node was cutting
+// off): sent again, the same state. (NEGATIVE CONTROL: a57327e5's identity.js — the registration ended there.)
+test("a registration whose key log the node refuses is sent again, twice at most", async () => {
+  for (const [refusals, ends] of [[2, "made"], [3, "refused"]]) {
+    let left = refusals;
+    const w = world(f => (f.call === "frames_who" ? here(f) : left-- > 0 ? { kind: "refused", said: "operation_error" } : { kind: "put", key: "LOG" }));
+    Object.assign((await w.ctx.require("node")).core, {
+      words_plan: () => ({ inceptionDid: "did" }),
+      join_account: () => ({ did: "did", didBytes: "aa", data: "d", log: { id: "LOG", frames: [{ call: "PUT log", n: 1 }] } }),
+    });
+    const load1 = w.ctx.require;
+    w.ctx.require = async name => (/-wasm$/.test(name) ? new Uint8Array(1) : load1(name));
+    const id = await (await load(IDENTITY)).start(w.ctx);
+    const real = globalThis.setTimeout;
+    globalThis.setTimeout = (g, ms, ...a) => real(g, ms / 100, ...a);
+    const got = await id.accountOf(new Uint8Array(16), { fresh: true }).then(() => "made", e => (assert.match(e.message, /refused the account's key log \(operation_error\)/), "refused")).finally(() => (globalThis.setTimeout = real));
+    assert.equal(got, ends);
+    assert.equal(w.sent.filter(x => x.call === "PUT log").length, 3);
+  }
+});
+
 // THE READS ITS DELEGATE WAITS ON, told in the same message as an answer this page waits for (`FIRST_ID`): a message a
 // question took reaches no listener, so they were got only when asked for again, up to 10 s later (12-25, 0.2.160: a
 // newcomer's old messages after 26 s, 11 s on v472). Got at once, and said THERE.
