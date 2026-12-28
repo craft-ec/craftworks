@@ -132,15 +132,64 @@ export async function start(ctx) {
   }
   const spaceOf = async id => (id ? ((await space.mine()).find(s => s.id === id) ?? undefined) : null);
 
-  // A REFERENCE AS IT IS NOW: its key and root from its space's row, where this person reads that space.
-  async function current(ref) {
-    if (!ref || ref.inline || !ref.id) return ref;
+  // WHERE A REFERENCE's FILE IS NOW. Its space's rows say it (`k/<id>`, each re-key writes one); a row counts only if it
+  // is of the SAME CONTENT. The content's hash `h` is the reference's own, or — a reference from before it named one — the hash of the row whose key the reference itself had: that key is made from the hash
+  // and a salt of the space, so no other hash gives it. Each writer's own rows (`each`): one row never hides another.
+  // `{ h, rows }`, the best first: the table's current row, then the newest. No hash found (a file from another space, an
+  // old salt no row holds): the rows as they stand, unjudged.
+  const keysOf = (h, salts) => new Set([new Uint8Array(0), ...salts].map(s => hex(glue.file_key(bytes(h), s))));
+  const HASH = /^[0-9a-f]{64}$/;
+  async function judged(ref, sp) {
+    const t = await table(sp);
+    const all = shared(sp) ? (t.each?.() ?? t.rows()) : t.rows();
+    const k = `k/${ref.id}`;
+    const seen = new Set();
+    const found = [...t.rows().filter(r => r.key === k), ...all.filter(r => r.key === k)]
+      .filter(r => r.value)
+      .map(parseRow)
+      .filter(r => r && !seen.has(`${r.key}/${r.root}/${r.h}`) && seen.add(`${r.key}/${r.root}/${r.h}`));
+    // (The account's own files: only its own devices write there.)
+    if (!shared(sp) || !found.length) return { h: ref.h ?? null, rows: found };
+    const salts = all.flatMap(r => (r.key === "salt" ? [parseSalt(r.value)?.s] : /^salt\/\d+$/.test(r.key) && HASH.test(r.value ?? "") ? [bytes(r.value)] : [])).filter(Boolean);
+    const h = ref.h ?? found.find(r => HASH.test(r.h ?? "") && keysOf(r.h, salts).has(ref.key))?.h ?? null;
+    if (!HASH.test(h ?? "")) return { h: null, rows: found };
+    const keys = keysOf(h, salts);
+    const rank = r => (keys.has(r.key) ? 1 : 0);
+    const newest = (a, b) => (b.n ?? -2) - (a.n ?? -2) || (b.at ?? 0) - (a.at ?? 0);
+    const same = found.filter(r => r.h === h).sort((a, b) => (b === found[0]) - (a === found[0]) || newest(a, b));
+    return { h, rows: same.sort((a, b) => rank(b) - rank(a)) };
+  }
+  // The row of `ref` in `sp` as judged (`judged`), or null.
+  const rowFor = async (sp, ref) => (await judged(ref, sp)).rows[0] ?? null;
+
+  // THE PLACES a reference's file may be read at, the best first, its own last. (`wrong`: places read whole whose bytes
+  // were not the file's.)
+  const wrong = new Set();
+  const PLACES = 6;
+  async function places(ref) {
+    if (!ref || ref.inline || !ref.id) return [ref];
     const sp = await spaceOf(ref.in);
-    if (sp === undefined) return ref;
-    const row = await ctx.optional("files: rowOf", rowOf(sp, ref.id), () => null);
-    if (!row) return ref;
+    if (sp === undefined) return [ref];
+    const { h, rows: found } = await ctx.optional("files: judged", judged(ref, sp), () => ({ h: ref.h ?? null, rows: [] }));
+    if (!found.length) return [ref];
     const { b, ...was } = ref;
-    return { ...was, key: row.key, root: row.root, ...(row.b !== undefined ? { b: row.b } : {}) };
+    const at = found.slice(0, PLACES).map(row => ({ ...was, ...(h ? { h } : {}), key: row.key, root: row.root, ...(row.b !== undefined ? { b: row.b } : {}) }));
+    if (shared(sp) && !at.some(p => p.key === ref.key && p.root === ref.root)) at.push(h ? { ...ref, h } : ref);
+    const left = at.filter(p => !wrong.has(`${p.key}/${p.root}`));
+    return left.length ? left : at;
+  }
+  // A REFERENCE AS IT IS NOW: its key and root from its space's row, where this person reads that space.
+  const current = async ref => (await places(ref))[0];
+  // …and OPENED: the first of its places that opens.
+  async function reach(ref) {
+    let failed;
+    for (const p of await places(ref))
+      try {
+        return { ref: p, f: await open(p) };
+      } catch (e) {
+        failed ??= e;
+      }
+    throw failed;
   }
 
   // ADOPT a file into a space (attached there from another space's Drive, saved to yours): listed at once with the key
@@ -149,14 +198,15 @@ export async function start(ctx) {
     if (!ref || ref.inline || (ref.id && (ref.in ?? null) === inOf(sp))) return ref;
     const now = await current(ref);
     const from = ref.id ? await spaceOf(ref.in) : undefined;
-    const src = from !== undefined && ref.id ? await ctx.optional("files: rowOf", rowOf(from, ref.id), () => null) : null;
+    const src = from !== undefined && ref.id ? await ctx.optional("files: rowFor", rowFor(from, ref), () => null) : null;
+    const h = now.h ?? src?.h;
     const id = ref.id ?? ref.root;
     const had = await ctx.optional("files: rowOf", rowOf(sp, id), () => null);
-    if (!had) await setRow(sp, { id, key: now.key, root: now.root, ...(now.b !== undefined ? { b: now.b } : {}), ...(src?.h ? { h: src.h } : {}), pub: !!pub, app, n: -2 });
+    if (!had) await setRow(sp, { id, key: now.key, root: now.root, ...(now.b !== undefined ? { b: now.b } : {}), ...(h ? { h } : {}), pub: !!pub, app, n: -2 });
     // (Into this person's OWN files: their nodes copy it under their own salt — asked here, as an upload asks it: G2c 4a
     // unit d, `rekey_round::plan_own`; not waited on.)
     if (!had && !shared(sp)) ctx.background("files: the account's own salt", salt(null));
-    return { ...now, id, in: inOf(sp) };
+    return { ...now, ...(h ? { h } : {}), id, in: inOf(sp) };
   }
 
   // PUBLICITY: the items holding these files are read by anyone (or no longer): their rows say so, and a row keyed
@@ -166,7 +216,7 @@ export async function start(ctx) {
   async function publicity(refs, sp, pub, dom = null) {
     for (const ref of refs ?? []) {
       if (!ref?.id || (ref.in ?? null) !== inOf(sp)) continue;
-      const row = await ctx.optional("files: rowOf", rowOf(sp, ref.id), () => null);
+      const row = await ctx.optional("files: rowFor", rowFor(sp, ref), () => null);
       if (row && (!!row.pub !== !!pub || (dom && row.dom !== dom))) await setRow(sp, { ...row, pub: !!pub, ...(dom ? { dom } : {}) });
     }
   }
@@ -208,7 +258,8 @@ export async function start(ctx) {
     // keeps it as theirs once they leave that space (`rekey_round::keep_own`; file-keys.js `keepOwn` before).
     if (!bare && shared(sp)) await uploaded(sp, { id, key: keyHex, root, b: hex(burn), h: hex(hash), app });
     // (`rules::rekey::file_ref`, the node's too.)
-    return JSON.parse(glue.file_ref(id, inOf(sp) ?? undefined, key, root, hex(burn), size, name, type));
+    // (`h`: its content's hash — what a row must be of, and what a whole read is checked against.)
+    return { ...JSON.parse(glue.file_ref(id, inOf(sp) ?? undefined, key, root, hex(burn), size, name, type)), h: hex(hash) };
   }
 
   // The KEY a file would have (public: its content alone; otherwise with its space's salt) — without storing it: what
@@ -426,27 +477,43 @@ export async function start(ctx) {
     return plain;
   }
 
-  async function* stream(ref, { from = 0 } = {}) {
-    if (ref.inline) return yield unb64(ref.inline);
-    ref = await current(ref);
-    const f = await open(ref);
+  async function* parts(ref, f, from = 0) {
     for (let g = from; g < f.plan.gens; g++) yield await generation(ref, f, g);
   }
+  async function* stream(ref, { from = 0 } = {}) {
+    if (ref.inline) return yield unb64(ref.inline);
+    const at = await reach(ref);
+    yield* parts(at.ref, at.f, from);
+  }
 
+  // A FILE WHOLE, CHECKED: the size its reference says (its reader chose by that size) and, its content's hash known, that
+  // hash. One of its places that fails either is passed over for the next.
   async function get(ref, { onProgress = () => {} } = {}) {
-    // (Held whole here: one that is not the size its reference says is not read — its reader chose by that size.)
-    if (!ref.inline && Number.isFinite(ref.size)) {
-      const { size } = (await open(await current(ref))).plan;
-      if (size !== ref.size) throw new Fault("refused-expected", "reading a file", { message: "This file is not the size it says, so it was not opened." });
-    }
-    const parts = [];
-    let done = 0;
-    for await (const b of stream(ref)) {
-      parts.push(b);
-      done += b.length;
-      onProgress({ done, size: ref.size });
-    }
-    return new Blob(parts, { type: ref.type });
+    if (ref.inline) return new Blob([unb64(ref.inline)], { type: ref.type });
+    const refused = message => new Fault("refused-expected", "reading a file", { message });
+    let failed;
+    for (const p of await places(ref))
+      try {
+        const f = await open(p);
+        if (Number.isFinite(ref.size) && f.plan.size !== ref.size) throw refused("This file is not the size it says, so it was not opened.");
+        const hasher = HASH.test(p.h ?? "") ? new glue.FileHasher() : null;
+        const got = [];
+        let done = 0;
+        for await (const b of parts(p, f)) {
+          hasher?.update(b);
+          got.push(b);
+          done += b.length;
+          onProgress({ done, size: ref.size });
+        }
+        if (hasher && hex(hasher.finish()) !== p.h) {
+          wrong.add(`${p.key}/${p.root}`);
+          throw refused("What was found for this file is not what was uploaded, so it was not opened.");
+        }
+        return new Blob(got, { type: ref.type });
+      } catch (e) {
+        failed ??= e;
+      }
+    throw failed;
   }
 
   // ONE CHUNK alone (a seek, a range's few chunks in a generation): its systematic fragment — HEDGED: not back in
@@ -456,8 +523,9 @@ export async function start(ctx) {
   const HEDGE = 2000;
   async function chunk(ref, i, { urgent = false } = {}) {
     if (ref.inline) return unb64(ref.inline);
-    ref = await current(ref);
-    const f = await open(ref);
+    const place = await reach(ref);
+    ref = place.ref;
+    const f = place.f;
     const g = Math.floor(i / GEN);
     const listed = await f.listed(g);
     const at = (i % GEN) * f.plan.chunk;
@@ -579,8 +647,10 @@ export async function start(ctx) {
   // `urgent`: what the page needs NOW (the fragment playback reaches next) — first in the node's queue of gets.
   async function range(ref, start, len, { urgent = false } = {}) {
     if (ref.inline) return unb64(ref.inline).subarray(start, start + len);
-    ref = await current(ref);
-    const size = (await open(ref)).plan.chunk;
+    const place = await reach(ref);
+    ref = place.ref;
+    const f = place.f;
+    const size = f.plan.chunk;
     const end = Math.min(ref.size, start + len);
     const out = new Uint8Array(Math.max(0, end - start));
     // ALL the range's chunks asked AT ONCE: one after another ran at a get's round trip per chunk, not the link. Where
@@ -588,7 +658,6 @@ export async function start(ctx) {
     // fragment asked, decoded on the first 16 — so no one slow piece holds it; a few chunks are read alone.
     const at = [];
     for (let i = Math.floor(start / size); i * size < end; i++) at.push(i);
-    const f = await open(ref);
     const perGen = new Map();
     for (const i of at) perGen.set(Math.floor(i / GEN), (perGen.get(Math.floor(i / GEN)) ?? 0) + 1);
     const raced = g => perGen.get(g) * 2 >= Math.min(GEN, f.plan.chunks - g * GEN);
@@ -627,5 +696,5 @@ export async function start(ctx) {
   }
   // Told when the uploads change (a page's or another device's): what shows them redraws then, never on a timer.
   const onUploads = async fn => (await storage.table("uploads")).onChange(fn);
-  return { keep, pieces, put, uploads, onUploads, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), salt, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
+  return { keep, pieces, put, uploads, onUploads, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), rowFor: ctx.total("files.rowFor", () => null, rowFor), salt, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
 }

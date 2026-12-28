@@ -2230,6 +2230,9 @@ export async function start(ctx) {
         // rows before its removal).
         settled,
         rows: () => rows,
+        // EACH WRITER's OWN rows, a key once for each who wrote it (`rows`: its current version alone): an act is its
+        // writer's word, so another's row under its key never stands in for it (`roles`; the node's `rows_each`).
+        each: () => all.flatMap(f => own(f)),
         // ITS HISTORY of one row, across every writer's feed: each version it had at each root a feed logged —
         // `[{ at, key, value, id }]` (text; `at`: when that tree was replaced), deletions left out.
         history: async key => {
@@ -2353,6 +2356,7 @@ export async function start(ctx) {
       whole: async () => {},
       settled: Promise.resolve(),
       rows: () => [],
+      each: () => [],
       history: async () => [],
       onChange: () => {},
       put: refuse(2),
@@ -2580,6 +2584,7 @@ export async function start(ctx) {
     // while a writer's feed is still opening.)
     return {
       rows: () => rows,
+      each: () => all.filter(t => !t.absent).flatMap(t => own(t)), // (each writer's own rows — as a merged table's)
       onChange: f => changed.push(f),
       settled,
       add,

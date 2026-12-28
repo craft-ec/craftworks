@@ -34,7 +34,7 @@ export async function start(ctx) {
       if (!sp) continue;
       // (Its key, root and content HASH as its space's row holds them now — the node copies by the hash: a row with
       // none it cannot re-key, `recode`.)
-      const row = await ctx.optional("file-keys: rowOf", files.rowOf(sp, ref.id), () => null);
+      const row = await ctx.optional("file-keys: rowFor", files.rowFor(sp, ref), () => null);
       if (row?.h) await files.uploaded(sp, { id: ref.id, key: row.key, root: row.root, ...(row.b ? { b: row.b } : {}), h: row.h, app: "drive" });
     }
     await own.put("u-backfilled", String(Date.now()));
