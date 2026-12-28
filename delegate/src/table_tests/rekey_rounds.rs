@@ -75,7 +75,7 @@ pub(crate) struct AfterRound {
     pub(crate) batches: Vec<Vec<[u8; 32]>>,
 }
 /// The space as the round finds it.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Shape {
     /// A member removed: the salt and the file due here.
     Removal,
@@ -421,6 +421,72 @@ fn where_a_delegates_new_contracts_stay_on_its_node_the_salt_rotates_and_the_fil
     assert_eq!(row["key"].as_str(), Some(table::hex(&a.old_key).as_str()), "the row untouched: {said:?}");
     assert_eq!(read_file(&a.net, &a.old_key, &a.root0).as_deref(), Some(a.content.as_slice()), "the file still reads: nothing burned");
     assert!(said.iter().any(|l| l.starts_with("files-left-to-page: ")), "it says so: {said:?}");
+}
+
+/// AN UPLOAD's OLD COPY IS ITS UPLOADER's TO BURN (`rekey_round::next_wipe`), re-keyed here (`Removal`) or by another node
+/// (`ReKeyedElsewhere`): burned by the node whose account holds its secret, the new copy whole and burnable by nobody.
+/// Left as it is: by a member's node with no such record; where the new copy's pieces name a burn secret; where the new
+/// copy is not the same content.
+#[test]
+fn an_uploads_old_copy_is_burned_by_its_uploaders_node_alone() {
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Case {
+        Mine,
+        NotMine,
+        Burnable,
+        Other,
+    }
+    let ends = |shape: Shape, case: Case| {
+        let World { mut h, mut n, content, hsh, old_key, root0, me_key, ep } = world_of_shape(true, true, shape);
+        let me = me_key.verifying_key().to_bytes();
+        let x = [0x5A; 32];
+        // THE UPLOAD as a page stores it: its pieces name the secret's hash, its row no secret.
+        let salted = sha256(&recode::burn_secret(&[0x70; 32], &old_key));
+        let salt1 = craftworks_rules::rekey::next_salt(&[0x70; 32], 0, &ep[0].1);
+        let key1 = files::content_key(&hsh, Some(&salt1));
+        let salted1 = sha256(&recode::burn_secret(&salt1, &key1));
+        for st in n.net.0.values_mut().filter(|st| st.first() == Some(&2) && st.len() > 33) {
+            if st[1..33] == salted {
+                st[1..33].copy_from_slice(&sha256(&x));
+            } else if st[1..33] == salted1 && case != Case::Burnable {
+                st[1..33].fill(0);
+            }
+        }
+        let mut f = Feed::new(&me_key, &table::table_name(&SPACE, "files"), &blinded("files"), &ep);
+        f.o.absorb(&n.net.0[&f.o.id_bytes()].clone());
+        let row = |key: &[u8; 32], root: &[u8; 32], b: [u8; 32], at: u64, n: i64| serde_json::json!({ "key": table::hex(key), "root": table::hex(root), "b": table::hex(&b), "h": table::hex(&hsh), "n": n, "pub": false, "app": "drive", "at": at }).to_string();
+        if shape == Shape::Removal {
+            f.put(&mut n.net, "k/file1", &row(&old_key, &root0, sha256(&x), 3, 0), None);
+        } else if case == Case::Other {
+            let other: Vec<u8> = content.iter().map(|b| b ^ 1).collect();
+            let root = store_file(&mut n.net, &key1, &other, &[0; 32]);
+            f.put(&mut n.net, "k/file1", &row(&key1, &root, [0; 32], 3, 1), None);
+        }
+        n.seed_tail(&f.o);
+        if case != Case::NotMine {
+            let v = serde_json::json!({ "in": table::hex(&SPACE), "id": "file1", "key": table::hex(&old_key), "root": table::hex(&root0), "h": table::hex(&hsh), "x": table::hex(&x), "app": "drive", "at": 1 }).to_string();
+            let rec = craftworks_feed::Row { value: v.into_bytes(), id: (me, 1) };
+            crate::rekey_round::note_uploads_for_tests(&mut h, &me, &BTreeMap::from([(b"u/file1".to_vec(), rec)]));
+        }
+        round_in(&mut h, &mut n, false);
+        let ep_map: BTreeMap<u64, [u8; 32]> = ep.iter().copied().collect();
+        let (mut r, first) = Reading::new(&codes(), SPACE, ep_map, vec![me], &["files"]);
+        run(&mut r, first, &n.net);
+        let v: serde_json::Value = serde_json::from_slice(&r.rows("files")[b"k/file1".as_slice()].value).unwrap();
+        let un = |k: &str| identity::unhex32(v[k].as_str().unwrap()).unwrap();
+        let burned = read_file(&n.net, &old_key, &root0).is_none();
+        assert_ne!(un("key"), old_key, "{shape:?} {case:?}: re-keyed");
+        if shape == Shape::Removal {
+            assert!(v.get("x").is_none() && un("b") == [0; 32], "{case:?}: the new copy's row names no secret: {v}");
+        }
+        (burned, read_file(&n.net, &un("key"), &un("root")).as_deref() == Some(&content[..]))
+    };
+    for shape in [Shape::Removal, Shape::ReKeyedElsewhere] {
+        assert_eq!(ends(shape, Case::Mine), (true, true), "{shape:?}: the old copy burned by its uploader's node");
+        assert_eq!(ends(shape, Case::NotMine), (false, true), "{shape:?}: another member's node leaves it");
+    }
+    assert_eq!(ends(Shape::ReKeyedElsewhere, Case::Burnable), (false, true), "a new copy somebody could burn: the old one stays");
+    assert_eq!(ends(Shape::ReKeyedElsewhere, Case::Other), (false, false), "a new copy of other content: the old one stays");
 }
 
 #[test]

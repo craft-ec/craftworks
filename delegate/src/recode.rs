@@ -1,6 +1,7 @@
 //! A FILE RE-KEYED with no page open (R4d) — `files.recode` as a step machine: the file read under the key its row has
 //! (its root, its leaves, each generation's listed fragments), coded under the NEW key (from its content hash and the
-//! space's salt now; public: the content alone), put in `piece` contracts named by the new burn hash, its index last.
+//! space's salt now; public: the content alone), put in `piece` contracts named by the new burn hash (a shared space's:
+//! none), its index last.
 //! Then (the round's part) its row changed and its OLD pieces BURNED with the secret its row kept.
 //!
 //! One generation at a time: its fragments GOT (each kept in a secret of its own until enough are in — a generation
@@ -54,6 +55,8 @@ pub struct Recode {
     /// The keys of the copies tried.
     #[serde(default)]
     pub tried: Vec<[u8; 32]>,
+    /// Keyed under a shared space's salt (`Target::shared`).
+    shared: bool,
 }
 
 /// What the re-key ended in.
@@ -70,6 +73,9 @@ pub enum End {
 pub struct Target {
     /// Public (the content alone), or the space's salt now `(s, n)`.
     pub salt: Option<([u8; 32], i64)>,
+    /// A space SHARED with others: every member holds its salt, so its new pieces name no burn secret (zero: nobody
+    /// burns them). What its uploader's page stored is burned by the uploader's own nodes (`rekey_round`'s `Wiping`).
+    pub shared: bool,
 }
 
 impl Recode {
@@ -83,12 +89,12 @@ impl Recode {
             None => (files::content_key(&h, None), None, -1),
             Some((s, n)) => {
                 let k = files::content_key(&h, Some(&s));
-                (k, Some(burn_secret(&s, &k)), n)
+                (k, (!to.shared).then(|| burn_secret(&s, &k)), n)
             }
         };
         let burn = secret.map(|s| sha(&s)).unwrap_or([0; 32]);
         let (read, io) = FileRead::start(SLOT, piece_hash, old_key, old_root);
-        Ok((Recode { id: id.to_string(), row: row.to_string(), old_key, new_key, burn, secret, n, h, read, write: None, root: None, parts: None, tried: vec![old_key] }, io))
+        Ok((Recode { id: id.to_string(), row: row.to_string(), old_key, new_key, burn, secret, n, h, read, write: None, root: None, parts: None, tried: vec![old_key], shared: to.shared && to.salt.is_some() }, io))
     }
     /// Begun again FROM ANOTHER COPY of the file (its own could not be read): the same new pieces, once the copy is found to
     /// hold the row's content. The first GET: its root.
@@ -118,18 +124,22 @@ impl Recode {
     /// The same key and burn hash it has: nothing to move (its row's fields brought up to date only).
     pub fn same(&self) -> bool {
         let v: serde_json::Value = serde_json::from_str(&self.row).unwrap_or_default();
-        v["key"].as_str() == Some(&hex(self.new_key)) && v["b"].as_str() == Some(&hex(self.burn))
+        v["key"].as_str() == Some(&hex(self.new_key)) && (self.shared || v["b"].as_str() == Some(&hex(self.burn)))
     }
 
     /// The new row: its key, root, burn hash and secret, hash and salt number (`at` set by its writer).
     fn new_row(&self) -> String {
         let mut v: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&self.row).unwrap_or_default();
-        v.remove("x");
+        // (The same pieces, a shared space's: named as they were.)
+        let stays = self.shared && self.root.is_none();
+        if !stays {
+            v.remove("x");
+            v.insert("b".into(), hex(self.burn).into());
+        }
         v.insert("key".into(), hex(self.new_key).into());
         if let Some(root) = self.root {
             v.insert("root".into(), hex(root).into());
         }
-        v.insert("b".into(), hex(self.burn).into());
         if let Some(s) = self.secret {
             v.insert("x".into(), hex(s).into());
         }

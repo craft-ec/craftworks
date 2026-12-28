@@ -168,7 +168,7 @@ fn g2c4a_an_own_catalog_the_directory_does_not_list_is_never_asked() {
 /// This device's feed of the account's own `files` with an UPLOAD RECORD (`u/<id>`, `files.uploaded`): a file uploaded
 /// to space `sp`.
 fn own_upload(w: &mut World, sp: &[u8; 32], id: &str) {
-    let v = serde_json::json!({ "in": hex(sp), "key": "aa".repeat(32), "root": "bb".repeat(32), "b": "cc".repeat(32), "h": "dd".repeat(32), "app": "drive", "at": 1 }).to_string();
+    let v = serde_json::json!({ "in": hex(sp), "key": "aa".repeat(32), "root": "bb".repeat(32), "b": "cc".repeat(32), "h": "dd".repeat(32), "x": "ee".repeat(32), "app": "drive", "at": 1 }).to_string();
     own_row(w, &format!("u/{id}"), &v);
 }
 /// This device's feed of the account's own `files` made with ONE row (`row` → `v`), listed in its catalog.
@@ -219,6 +219,7 @@ fn g2c4a_an_upload_to_a_space_left_is_kept_as_their_own_by_the_node() {
         let first = crate::rekey_round::woke(&mut w.h);
         own_round(&mut w, first);
         assert!(own_files(&w).contains_key("u/f1"), "in the space: a record still, nothing kept: {:?} {:?}", own_files(&w).keys().collect::<Vec<_>>(), identity::upkeep_decided(&w.h, &w.member).into_iter().map(|d| d.why).collect::<Vec<_>>());
+        assert_eq!(crate::rekey_round::uploads_for_tests(&w.h, &w.member), ["f1"], "its burn secret known to that space's rounds here");
         // LEFT: the mandate names `left` no more.
         mandate_of(&mut w, &[still]);
         let first = crate::rekey_round::woke(&mut w.h);
@@ -228,6 +229,7 @@ fn g2c4a_an_upload_to_a_space_left_is_kept_as_their_own_by_the_node() {
     let rows = go(false);
     let k = rows.get("k/f1").map(|v| serde_json::from_str::<serde_json::Value>(v).unwrap()).expect("kept as their own");
     assert_eq!((k["n"].as_i64(), k["key"].as_str(), k["root"].as_str()), (Some(-2), Some("aa".repeat(32).as_str()), Some("bb".repeat(32).as_str())), "adopted, its key and root: {k}");
+    assert!(k.get("x").is_none(), "its burn secret not kept with it: {k}");
     assert!(!rows.contains_key("u/f1"), "the record taken");
     let rows = go(true);
     assert!(!rows.contains_key("k/f1") && rows.contains_key("u/f1"), "control (`NO_KEEP_OWN`): nothing kept");
