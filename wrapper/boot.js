@@ -34,7 +34,8 @@ const hex = buf => [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2, 
 // never an answer. So a 503 is asked again, saying what it waits for, until LOADING_LIMIT; then it fails by name.
 // WANT (a sha256, hex; the runtime's): `runtime/<sha256>.js` in THIS APP's OWN SITE comes before `url`. The manifest that
 // names the hash is in the same site, so the two always arrive together; the loader's site arrives apart from it. (12-25, v470: a node held the new app beside the loader's site of v469, whose runtime.js was another, and no
-// page opened there.) A body at `url` hashing otherwise is "not yet" too: the version before (11-03, v454).
+// page opened there.) BOTH ARE ASKED EACH TIME: a loader's site that stays behind never has it, so an own copy that failed
+// to come at first (the node just started, say) must be asked for again. A body at `url` hashing otherwise is "not yet" too: the version before (11-03, v454).
 const LOADING_LIMIT = 120_000;
 const sha256 = async bytes => hex(await crypto.subtle.digest("SHA-256", bytes));
 async function get(url, what, want = null) {
@@ -47,12 +48,12 @@ async function get(url, what, want = null) {
     const r = await fetch(from, { cache: "no-cache" });
     return { status: r.status, bytes: r.ok ? new Uint8Array(await r.arrayBuffer()) : null };
   };
-  if (want) {
-    const { bytes } = await ask(new URL(`runtime/${want}.js`, location.href)).catch(() => ({ bytes: null }));
-    if (bytes && (await sha256(bytes)) === want) return { bytes, ms: took() };
-    log("waiting", { what: `${what}: not in the app's own site${bytes ? " with the hash its manifest names" : ""}`, ms: took() });
-  }
   for (let tries = 1; ; tries++) {
+    if (want) {
+      const own = await ask(new URL(`runtime/${want}.js`, location.href)).catch(e => ({ status: e.message, bytes: null }));
+      if (own.bytes && (await sha256(own.bytes)) === want) return { bytes: own.bytes, ms: took() };
+      if (tries === 1) log("waiting", { what: `${what}: not in the app's own site (${own.bytes ? "not with the hash its manifest names" : own.status})`, ms: took() });
+    }
     const { status, bytes } = await ask(url);
     const got = bytes && want ? await sha256(bytes) : null;
     if (bytes && (!want || got === want)) return { bytes, ms: took() };
