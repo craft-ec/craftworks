@@ -362,6 +362,7 @@ export async function start(ctx) {
           ),
           one ? preview(one) : null,
         ),
+        h("p", { className: "s", textContent: kinds.FADES }),
         h("div", { className: "foot" }, said, go, h("button", { type: "button", className: "cw-btn big", textContent: "Cancel", onclick: () => (letGo(), onCancel ? onCancel() : pick()) }), seen),
       );
     }

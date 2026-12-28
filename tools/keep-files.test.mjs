@@ -1,6 +1,6 @@
-// PUBLIC MEDIA IS NOT KEPT (12-28, `keep.js`): the login build reads 4,096 ids for one's tables, private files and the
-// app; public files and what one played filled it. Here: none of them handed, those handed before let go, private ones kept.
-// Run with no node and no page:   node --test tools/keep-public.test.mjs
+// NO FILE IS KEPT (12-28, `keep.js`): the login build reads 4,096 ids for one's tables and the app; files and what one
+// played filled it. Here: none of them read or handed, those handed before let go, once a build on each node.
+// Run with no node and no page:   node --test tools/keep-files.test.mjs
 // NEGATIVE CONTROL: `KEEP_JS` = 03c8a850's packages/keep.js — the first three fail.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -44,14 +44,14 @@ async function page(n, { files = [], played = [], records = {}, build = "b1", se
   });
   return { keep, read, failed, ticks: async t => { for (let i = 0; i < t; i++) await run(); KEEP_JS_GIVEN || assert.deepEqual(failed, []); } };
 }
-const OPEN = { id: "song", pub: true }, OLD = { id: "old", n: -1 }, MINE = { id: "letter", pub: false, n: 0 };
+const OPEN = { id: "song", pub: true }, MINE = { id: "letter", pub: false, n: 0 };
 
-test("a public file is neither read nor handed; a private one is, both", async () => {
+test("a file is neither read nor handed, public or private; the app is", async () => {
   const n = node();
-  const p = await page(n, { files: [OPEN, OLD, MINE] });
+  const p = await page(n, { files: [OPEN, MINE] });
   await p.ticks(5);
-  assert.deepEqual(p.read, ["letter"]);
-  assert.deepEqual([...n.on.keys()].filter(k => k.startsWith("f/")), ["f//letter"]);
+  assert.deepEqual(p.read, []);
+  assert.deepEqual([...n.on.keys()].filter(k => k.startsWith("f/")), []);
   assert.equal(n.on.get("app").length, 1700);
 });
 const HAD = { "f//song": ids("s", 26), "f//letter": ids("l", 26), "w/r1": ids("r", 26), app: ids("app", 9) };
@@ -59,21 +59,21 @@ test("what this node was handed before is let go, once a build", async () => {
   const n = node(HAD);
   const p = await page(n, { files: [OPEN, MINE], played: ["r1"], records: { "f//song": JSON.stringify({ file: "song", at: Date.now(), onNode: true, by: "b1" }), "f//letter": JSON.stringify({ file: "letter", at: Date.now(), onNode: true, by: "b1" }) } });
   await p.ticks(1);
-  assert.deepEqual([...n.on.keys()].filter(k => /^[fw]\//.test(k)), ["f//letter"]);
-  assert.equal(p.keep.has("f//song"), false);
+  assert.deepEqual([...n.on.keys()].filter(k => /^[fw]\//.test(k)), []);
+  assert.equal(n.on.get("app").length, 1700);
   n.asked.length = 0;
   await p.ticks(2);
-  assert.deepEqual(n.asked.filter(k => k.startsWith("w/") || k === "f//song"), [], "not asked again");
+  assert.deepEqual(n.asked.filter(k => /^[fw]\//.test(k)), [], "not asked again");
 });
 test("another node of the account lets go of its own", async () => {
   const n = node(HAD);
-  const p = await page(n, { files: [OPEN], played: ["r1"], self: "phone", records: { "let/me": JSON.stringify({ by: "b1", at: 1 }) } });
+  const p = await page(n, { files: [OPEN, MINE], played: ["r1"], self: "phone", records: { "let/me": JSON.stringify({ by: "b1", at: 1 }) } });
   await p.ticks(1);
-  assert.deepEqual([...n.on.keys()].filter(k => /^w\/|song/.test(k)), []);
+  assert.deepEqual([...n.on.keys()].filter(k => /^[fw]\//.test(k)), []);
 });
 test("no answer: the rest at a later turn", async () => {
   const n = node(HAD, { silentAfter: 1 });
-  const p = await page(n, { files: [OPEN], played: ["r1"] });
+  const p = await page(n, { files: [OPEN, MINE], played: ["r1"] });
   await p.ticks(1);
   assert.equal(p.keep.has("let/me"), false);
 });
