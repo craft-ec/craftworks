@@ -18,15 +18,12 @@ export async function mount(ctx, el) {
     .nd .node > header .pic { width: 40px; height: 40px; border-radius: var(--cw-radius-sm); background: var(--cw-accent-soft); color: var(--cw-accent); display: grid; place-items: center; font-size: var(--cw-text-lg); }
     .nd .node code { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .nd .tag { border-radius: var(--cw-radius-pill); padding: 2px 10px; background: var(--cw-accent-soft); color: var(--cw-accent); font-size: var(--cw-text-xs); font-weight: 600; }
-    .nd .keep { display: grid; gap: var(--cw-space-2); }
-    .nd .bar { height: 10px; border-radius: 5px; overflow: hidden; background: var(--cw-chrome); }
-    .nd .bar i { display: block; height: 100%; background: var(--cw-accent); border-radius: 5px; }
   }</style><div class="nd"><div data-x="body"></div></div>`;
   const body = el.querySelector('[data-x="body"]');
-  const PAGES = [["", "Nodes"], ["keeper", "Keeper"], ["data", "Data used"]];
-  const TITLES = { "": ["Your nodes", "The machines on your account, and the work they do for the network"], keeper: ["Keeper", "What this node keeps for others"], data: ["Data used", "What you watched, listened to and opened, and the data it took"] };
+  const PAGES = [["", "Nodes"], ["data", "Data used"]];
+  const TITLES = { "": ["Your nodes", "The machines on your account, and the work they do for the network"], data: ["Data used", "What you watched, listened to and opened, and the data it took"] };
   const page = PAGES.some(([k]) => k === (ctx.sub ?? "")) ? (ctx.sub ?? "") : "";
-  (await ctx.require("where")).menu(PAGES.map(([k, label]) => ({ label, icon: { keeper: "archive", data: "chart" }[k] ?? "nodes", href: k ? `#/nodes/${k}` : "#/nodes", on: k === page })));
+  (await ctx.require("where")).menu(PAGES.map(([k, label]) => ({ label, icon: { data: "chart" }[k] ?? "nodes", href: k ? `#/nodes/${k}` : "#/nodes", on: k === page })));
   const size = b => (b >= 1e9 ? `${(b / 1e9).toFixed(2)} GB` : b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : b >= 1e3 ? `${Math.round(b / 1e3)} KB` : `${b} B`);
   const craft = n => (Number(BigInt(n ?? "0") / 1000000n) / 1000).toLocaleString(undefined, { maximumFractionDigits: 3 });
   const section = (title, note, n) => h("section", {}, title ? h("h3", { textContent: title }) : null, note ? h("p", { className: "note", textContent: note }) : null, n);
@@ -69,7 +66,6 @@ export async function mount(ctx, el) {
     const seats = [c, c + 1].map(x => (seat[x] ? `Epoch ${x}: node ${seat[x].key.slice(0, 8)}, ${craft(seat[x].amount)} staked` : `Epoch ${x}: no seat`)).join(". ");
     // NODES: each node's standing record (its key names it).
     const list = (await membership.nodes()) ?? [{ index: 0, key: me.member, me: true }];
-    const limits = await ctx.optional("nodes-app: limits", (await ctx.require("keep")).limits(list.map(n => n.key)), () => ({}));
     const rows = [];
     for (const n of list) {
       const key = n.key.toLowerCase();
@@ -83,7 +79,6 @@ export async function mount(ctx, el) {
         h("article", { className: "node" },
           h("header", {}, h("span", { className: "pic" }, icon("nodes")), h("b", { textContent: `Node ${n.index}` }), h("code", { textContent: `${key.slice(0, 16)}…` }), n.me ? h("span", { className: "tag", textContent: "This node" }) : null, holds ? h("span", { className: "tag", textContent: "Holds your witness seat" }) : null),
           stats([
-            ["Storage limit", limits[key] != null ? size(limits[key]) : "—"],
             ["Keeping", now ? size(now.bytes) : "—"],
             ["Pieces", now ? String(now.pieces) : "—"],
             ["Checks answered", String(now?.answers ?? 0)],
@@ -96,34 +91,6 @@ export async function mount(ctx, el) {
       ...rows,
       section("What your account earned", `All your nodes together. Witness seat: ${seats}.`, table([["Epoch", "num"], ["Counted as keeper"], ["As keeper ($CRAFT, staked)", "num"], ["As witness ($CRAFT)", "num"]], acct)),
     ];
-  }
-
-  // KEEPER: what this node keeps for others, within its limit.
-  async function keeper() {
-    const [keep, items] = await Promise.all(["keep", "items"].map(n => ctx.require(n)));
-    const k = await keep.kept();
-    const LIMITS = [["0", "Off"], ["256000000", "256 MB"], ["512000000", "512 MB"], ["1000000000", "1 GB"], ["5000000000", "5 GB"]];
-    const limit = Object.assign(document.createElement("select"), { title: "How much this node keeps" });
-    limit.append(...LIMITS.map(([v, t]) => Object.assign(document.createElement("option"), { value: v, textContent: t })));
-    limit.value = String(LIMITS.find(([v]) => Number(v) === k.limit)?.[0] ?? "512000000");
-    limit.onchange = async () => (await keep.setLimit(Number(limit.value)), show());
-    const pct = k.limit ? Math.min(100, Math.round((100 * k.total) / k.limit)) : 0;
-    const used = h("i");
-    used.style.width = `${pct}%`;
-    const row = h("div", { className: "keep" }, theme.setting("How much this node keeps", "Space on this machine for other people's files.", limit), h("div", { className: "bar" }, used), h("p", { className: "note", textContent: `${size(k.total)} of ${size(k.limit)} used · ${k.files.length} file${k.files.length === 1 ? "" : "s"}` }));
-    const ago = t => {
-      if (!t) return "not yet";
-      const m = Math.round((Date.now() - t) / 60000);
-      return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
-    };
-    const rows = k.files.map(f => {
-      const what = document.createElement("td");
-      what.append(f.item ? Object.assign(document.createElement("a"), { href: items.pageOf(f.item, f.kind ?? "video"), textContent: f.title || "an item" }) : `${f.root.slice(0, 8)}…`);
-      const who = cell("…", "num");
-      ctx.optional("nodes-app: keep.keepers", keep.keepers(f.root).then(ds => (who.textContent = String(ds.length))), () => who.textContent = "—");
-      return [what, cell(size(f.size), "num"), cell(ago(f.used)), cell(ago(f.at)), cell(f.error ? f.error : f.gens ? `${f.whole}/${f.gens} whole${f.missing ? `, ${f.missing} unanswered` : ""}` : "—"), who];
-    });
-    return [row, section("Files it keeps", "Read again now and then, so the network does not drop them.", table([["What"], ["Size", "num"], ["Played"], ["Last read"], ["Health"], ["Keepers", "num"]], rows))];
   }
 
   // DATA USED: what the account watched, listened to and opened, and the data it took (its `usage` table).
@@ -151,7 +118,7 @@ export async function mount(ctx, el) {
   const view = ctx.view(body, {
     render: async () => {
       const box = h("div", { style: "display:contents" });
-      box.append(...(await (page === "keeper" ? keeper() : page === "data" ? data() : nodes())));
+      box.append(...(await (page === "data" ? data() : nodes())));
       return box;
     },
   });

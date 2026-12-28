@@ -246,9 +246,10 @@ export async function start(ctx) {
   const urlOf = async (key, ref) => {
     return ctx.cache(urls, key, async () => URL.createObjectURL(await (await ctx.require("files")).get(ref)));
   };
+  const unread = (ref, e) => Object.assign(document.createElement("span"), { className: "cw-md-missing", textContent: `${ref.name}: ${ctx.say(e)}` });
   function media(key, ref, alt, item = null) {
     const kind = kindOf(ref);
-    // COUNTED for its ITEM once it is READ — loaded, or taken — and kept for others (`usage.trackItem`); a player counts
+    // COUNTED for its ITEM once it is READ — loaded, or taken — (`usage.trackItem`); a player counts
     // its own plays (`media-look`).
     const counted = () => item && !ref.inline && ctx.background("markdown: usage", ctx.require("usage").then(u => u.trackItem(item, [ref])));
     const spec = K.mediaOf(ref);
@@ -256,7 +257,11 @@ export async function start(ctx) {
       const img = Object.assign(document.createElement("img"), { className: "cw-md-media", alt: alt || ref.name || "", title: ref.name || "" });
       const small = ref.preview ?? (ref.inline ? `data:${ref.type};base64,${ref.inline}` : null);
       if (small) img.src = small;
-      if (!ref.inline) whenSeen(img, () => ctx.background("markdown: urlOf", urlOf(key, ref).then(u => ((img.src = u), counted()))));
+      if (!ref.inline) whenSeen(img, () => ctx.background("markdown: urlOf", urlOf(key, ref).then(u => ((img.src = u), counted()), e => {
+        // (No small one to show in its place: why it is not there.)
+        if (!small) img.replaceWith(unread(ref, e));
+        throw e;
+      })));
       img.onclick = () => img.src && window.open(img.src, "_blank", "noopener");
       return img;
     }
@@ -266,7 +271,7 @@ export async function start(ctx) {
       const ph = Object.assign(document.createElement("span"), { className: `cw-md-media cw-md-ph${kind === "audio" ? " audio" : ""}` });
       ctx.require(spec.view).then(
         mv => ph.replaceWith(mv.create({ file: ref, item, cover: true }).el),
-        e => ph.replaceWith(Object.assign(document.createElement("span"), { className: "cw-md-missing", textContent: `${ref.name}: ${ctx.say(e)}` })),
+        e => ph.replaceWith(unread(ref, e)),
       );
       return ph;
     }
@@ -276,7 +281,10 @@ export async function start(ctx) {
     const a = Object.assign(document.createElement("a"), { href: "#", textContent: text || ref.name || "file" });
     a.onclick = async e => {
       e.preventDefault();
-      const u = await ctx.optional("markdown: urlOf", urlOf(key, ref), () => null);
+      const u = await ctx.optional("markdown: urlOf", urlOf(key, ref).catch(e => {
+        if (!a.nextElementSibling?.classList.contains("cw-md-missing")) a.after(unread(ref, e));
+        throw e;
+      }), () => null);
       if (!u) return;
       const d = Object.assign(document.createElement("a"), { href: u, download: ref.name || "file" });
       document.body.append(d);

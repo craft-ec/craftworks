@@ -30,10 +30,8 @@ export async function start(ctx) {
   const { h } = theme;
   const fileOf = v => v.files?.find(f => f.type === studio.MANIFEST || /^(video|audio)\//.test(f.type ?? "")) ?? v.files?.[0] ?? null;
 
-  // ITS USE counted and its file KEPT for others (`usage.track` with the file's REF: data counted for the item, and
-  // `keep.watched` once it brings bytes here) — a picture's and a book's, as a video's in `begin` (owner 10-07: a book
-  // opened did not show in Kept for others).
-  const trackFile = (v, f) => f && ctx.background("media-look: ctx.require", ctx.require("usage").then(u => u.trackItem(v.ref, [f], { kind: v.kind, title: v.title ?? f.name ?? null, by: v.by })));
+  // ITS USE counted (`usage.trackItem`: the data its file brings, for the item) — a picture's and a book's, as a video's in `begin`.
+  const trackFile = (v, f) => f && ctx.background("media-look: ctx.require", ctx.require("usage").then(u => u.trackItem(v.ref, [f], { kind: v.kind, title: v.title ?? f.name ?? null })));
 
   // AN IMAGE whole: its preview at once, the picture itself when read; a click shows it at its own size.
   function picture(v, { outside = null } = {}) {
@@ -99,8 +97,7 @@ export async function start(ctx) {
     };
     // STILL BEING MADE (the uploader's devices, in the background): what is done, and what now.
     const making = h("span", { className: "level" });
-    const kept = h("span", { className: "level" });
-    const el = h("div", { className: "cw-media" }, audio ? view.el : stage, h("div", { className: "made" }, making, kept), view.note, audio ? null : view.said);
+    const el = h("div", { className: "cw-media" }, audio ? view.el : stage, h("div", { className: "made" }, making), view.note, audio ? null : view.said);
     let quiet = 0; // checks in a row with nothing being made (the work may not have started yet)
     const showMaking = async () => {
       if (!el.isConnected || v.by !== (await space.me.strict())) return;
@@ -117,19 +114,11 @@ export async function start(ctx) {
         const info = { kind: v.kind, title: v.title ?? f?.name ?? null };
         if (!audio) u.watch(video, v.ref, info); // (an audio's time is counted where it plays: `now-playing`)
         if (!f) return;
-        // File REFS (not only roots): what brings bytes here is also kept for others (`keep.watched`) — not one's own.
-        const mine = v.by === await space.me.strict();
-        u.track(v.ref, { ...info, mine }, [f]);
-        let roots = [f.root];
+        u.track(v.ref, info, [f]);
         if (f.type === studio.MANIFEST) {
           const m = await ctx.optional("media-look: player.manifest", player.manifest(f), () => null);
-          if (m) u.track(v.ref, { ...info, mine }, [m.strip?.ref, ...m.renditions.map(r => r.ref)]);
-          if (m) roots = m.renditions.map(r => r.ref?.root).filter(Boolean);
+          if (m) u.track(v.ref, info, [m.strip?.ref, ...m.renditions.map(r => r.ref)]);
         }
-        // WHO KEEPS IT (the keepers bag, `keep.keepers`): the people keeping any of its files this month or last.
-        const keep = await ctx.require("keep");
-        const ds = new Set((await Promise.all(roots.map(r => keep.keepers(r)))).flat());
-        if (ds.size && el.isConnected) kept.textContent = ` · kept by ${ds.size} ${ds.size === 1 ? "person" : "people"}`;
       }));
       if (f) view.prepare().catch(e => (view.note.textContent = ctx.say(e)));
       if (f && !audio)

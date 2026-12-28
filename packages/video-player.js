@@ -65,7 +65,7 @@ export async function start(ctx) {
   const anyUpdating = ms => [...ms.sourceBuffers].some(b => b.updating);
 
   // STREAM: true once a playable track started; false (nothing played) to load it whole.
-  async function stream(video, ref) {
+  async function stream(video, ref, { onNote = () => {}, onGone = () => {} } = {}) {
     if (!canStream() || !/mp4|quicktime|m4v/.test(ref.type ?? "")) return false;
     const MP4Box = await ctx.optional("video-player: mp4box", mp4box(), () => null);
     if (!MP4Box) return false;
@@ -79,11 +79,14 @@ export async function start(ctx) {
     let feeding = false;
     let offset = 0;
     let eof = false;
+    let gone = null; // a part no longer there: said, and asked again only after a seek
+    let failed = null; // …before anything played: `ready` told
     video.src = URL.createObjectURL(ms);
     const opened = await Promise.race([new Promise(r => ms.addEventListener("sourceopen", () => r(true), { once: true })), new Promise(r => setTimeout(() => r(false), 8000))]);
     if (!opened) return false;
     ms.addEventListener("sourceclose", () => (closed = true)); // (another source in its place: nothing more read for this one)
-    const ready = new Promise(resolve => {
+    const ready = new Promise((resolve, reject) => {
+      failed = reject;
       mp4.onError = () => resolve(started);
       mp4.onReady = moov => {
         try {
@@ -117,7 +120,7 @@ export async function start(ctx) {
       return false;
     };
     const feed = async () => {
-      if (feeding || ended || closed) return;
+      if (feeding || ended || closed || gone) return;
       feeding = true;
       try {
         while (!ended && !closed && offset < size) {
@@ -133,6 +136,7 @@ export async function start(ctx) {
         if (eof && !ended && !closed) mp4.flush();
       } catch (e) {
         ctx.failed("video", e, `${ref.name}: ${e.message ?? e}`);
+        if (e?.kind === "gone") (gone = e), onNote(ctx.say(e)), started || (onGone(e), failed(e));
       } finally {
         feeding = false;
       }
@@ -164,6 +168,7 @@ export async function start(ctx) {
       const [t, b] = [video.currentTime, video.buffered];
       for (let i = 0; i < b.length; i++) if (b.start(i) <= t && t < b.end(i)) return;
       if (closed) return;
+      gone = null;
       try {
         for (const a of Object.values(apps)) a.clear();
         const s = mp4.seek(t, true);
@@ -279,13 +284,15 @@ export async function start(ctx) {
           lowest = cur;
           running++;
           const i = segAt(rs[cur], t);
-          ctx.optional("video-player: Promise.all", Promise.all([initOf_(cur), fetchSeg(cur, i, true)]).then(([init, bytes]) => finish({ lv: cur, i, init, bytes })), () => (running--, lower()));
+          ctx.optional("video-player: Promise.all", Promise.all([initOf_(cur), fetchSeg(cur, i, true)]).then(([init, bytes]) => finish({ lv: cur, i, init, bytes }), e => Promise.reject((why = e))), () => (running--, lower()));
           timer = setTimeout(lower, Math.max(2000, (ahead() - 4) * 1000));
         };
         start(lv);
       });
     // GAPS: a moment no rendition could give is skipped (playback jumps it, below).
     const gaps = [];
+    let why = null; // the last moment's failure
+    let stopped = ""; // why nothing plays, said
     let done = false;
     const segAt = (r, t) => Math.max(0, r.index.segments.findLastIndex(s => s.t <= t + 0.05));
     const ahead = () => {
@@ -313,6 +320,12 @@ export async function start(ctx) {
           const got = await obtain(level, next);
           if (e !== epoch) continue;
           if (!got) {
+            // (Nothing of it read yet, twice over, and its parts not there: the video is gone — said, not looked for moment
+            // by moment to its end.)
+            if (initOf === -1 && gaps.length && why?.kind === "gone") {
+              done = true;
+              throw why;
+            }
             // No rendition could give this moment: skipped (a gap playback jumps), the rest goes on.
             const seg = rs[level].index.segments[i0];
             const after = rs[level].index.segments[i0 + 1];
@@ -352,7 +365,7 @@ export async function start(ctx) {
           } else next = after.t;
         }
       } catch (e) {
-        onNote(e.message ?? String(e));
+        onNote((stopped = ctx.say(e)));
       } finally {
         busy = false;
       }
@@ -400,14 +413,14 @@ export async function start(ctx) {
     };
     ctx.every(video, 1000, () => (jump(), pump()));
     await pump();
-    onNote("");
+    onNote(stopped);
     return true;
   }
 
   async function play(video, ref, { onNote = () => {}, onLevel = null, onLevels = null } = {}) {
     onNote("Loading…");
     if (ref.type === MANIFEST) {
-      if (await adaptive(video, ref, { onNote, onLevel, onLevels }).catch(e => (onNote(e.message ?? String(e)), false))) return "adaptive";
+      if (await adaptive(video, ref, { onNote, onLevel, onLevels }).catch(e => (onNote(ctx.say(e)), false))) return "adaptive";
       // No MediaSource here: the lowest H.264 rendition whole.
       const m = await manifest(ref);
       const low = m.renditions.filter(r => r.codec === "avc").sort((a, b) => a.height - b.height)[0];
@@ -421,7 +434,11 @@ export async function start(ctx) {
       onNote("");
       return "whole";
     };
-    if (await ctx.optional("video-player: stream", stream(video, ref), () => false)) {
+    // (Gone: said at once — read whole, it would be looked for all over again.)
+    let gone = null;
+    const streams = await ctx.optional("video-player: stream", stream(video, ref, { onNote, onGone: e => (gone = e) }), () => false);
+    if (gone) throw gone;
+    if (streams) {
       onNote("");
       // (A browser that takes the pieces and then cannot decode them — WebKit, 12-24 — plays the file itself: loaded
       // whole then, from where it stopped.)

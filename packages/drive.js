@@ -29,6 +29,7 @@ export async function mount(ctx, el) {
       @media (max-width: 640px) { .dv .grid, .dv .folders { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--cw-space-2); } }
       .dv .ups { display: grid; gap: 4px; font-size: var(--cw-text-sm); color: var(--cw-muted); }
       .dv .none { color: var(--cw-muted); text-align: center; padding: var(--cw-space-5); }
+      .dv .fades { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
       .dv .said { color: var(--cw-danger); font-size: var(--cw-text-sm); margin: 0; }
       .dv-ask { border: 0; border-radius: var(--cw-radius); padding: var(--cw-space-4); width: min(360px, calc(100vw - 32px)); box-shadow: var(--cw-shadow-lg);
         background: var(--cw-surface); color: var(--cw-fg); }
@@ -148,7 +149,7 @@ export async function mount(ctx, el) {
     // THE FOLDER: a VIEW (`ctx.view` — loading, empty, redrawn when what it read changes: an upload here or on another
     // device, a folder made); the path and the tools drawn once.
     const host = h("div");
-    root.replaceChildren(top, ups, said, host);
+    root.replaceChildren(...[top, others ? null : h("p", { className: "fades", textContent: kinds.FADES }), ups, said, host].filter(Boolean));
     grid?.stop();
     grid = ctx.view(host, {
       read: async () => {
