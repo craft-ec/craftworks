@@ -7,7 +7,16 @@ mod common;
 
 const SOURCES: &[(&str, &str)] = &[
     ("page/src", common::PAGE),
-    ("page-io/src/lib.rs", include_str!("../../page-io/src/lib.rs")),
+    (
+        "page-io/src",
+        concat!(
+            include_str!("../../page-io/src/inbound.rs"),
+            include_str!("../../page-io/src/outbound.rs"),
+            include_str!("../../page-io/src/publishing.rs"),
+            include_str!("../../page-io/src/standing.rs"),
+            include_str!("../../page-io/src/lib.rs"),
+        ),
+    ),
 ];
 
 /// The production lines of `src`: every `#[cfg(test)] mod … { … }` block left out (by brace count).
