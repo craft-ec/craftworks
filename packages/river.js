@@ -442,8 +442,8 @@ export async function start(ctx) {
       kind: m.kind === "joined" ? "system" : "message",
       body: m.body ?? "",
       // (A picture from elsewhere is a link here: showing it would tell its host who reads this room, and when.)
-      shown: m.kind === "joined" ? `${m.name} joined the room` : m.kind === "other" ? "*Craftworks cannot show this message yet.*" : m.body.replace(/!\[/g, "["),
-      quote: m.quote,
+      shown: m.kind === "joined" ? `${nameOf(m.by)} joined the room` : m.kind === "other" ? "*Craftworks cannot show this message yet.*" : m.body.replace(/!\[/g, "["),
+      quote: m.quote && { ...m.quote, name: plain(m.quote.name) },
       closed: m.kind === "other",
     });
     async function load() {
