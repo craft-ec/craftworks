@@ -160,7 +160,7 @@ fn entry<H: Host>(h: &H, id: &[u8; 32]) -> Option<Entry> {
 /// wake-ups, nothing naming which, nor whether it was out, parked on the page, or answered to no one).
 pub fn entry_said<H: Host>(h: &H, id: &[u8; 32]) -> String {
     let e = entry(h, id).map(|e| format!("{:?}{}", e.s, if e.subscribed { "+sub" } else { "" })).unwrap_or_else(|| "-".into());
-    let out = if list::<H, [u8; 32]>(h, ASKED).contains(id) { " asked" } else { "" };
+    let out = if listed(h, ASKED, id) { " asked" } else { "" };
     format!("{e}{out}")
 }
 fn put_entry<H: Host>(h: &mut H, id: &[u8; 32], e: Option<Entry>) {
@@ -168,6 +168,10 @@ fn put_entry<H: Host>(h: &mut H, id: &[u8; 32], e: Option<Entry>) {
 }
 fn list<H: Host, T: for<'a> Deserialize<'a>>(h: &H, k: &[u8]) -> Vec<T> {
     h.get_secret(k).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+/// Whether a list of ids kept holds `id` (never decoded for it: `bytes::ids_have`).
+fn listed<H: Host>(h: &H, k: &[u8], id: &[u8; 32]) -> bool {
+    h.get_secret(k).is_some_and(|b| crate::bytes::ids_have(&b, id))
 }
 fn put_list<H: Host, T: Serialize>(h: &mut H, k: &[u8], v: &[T]) {
     // (Written only when it changed: an idle wake-up's door writes nothing — R7, the cost gate.)
@@ -678,7 +682,7 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
             return out;
         }
         io = Vec::new();
-        // A RUN's WORK BOUNDED BY ITS WRITES (`RUN_WRITES`): past it, the rest of what the door answered from its
+        // A RUN's WORK BOUNDED BY ITS WRITES AND ITS TIME (`over`): past it, the rest of what the door answered from its
         // copies is carried to the next call, as past the cap — what the answers stepped so far asks goes on below.
         let mut left = Vec::new();
         for r in here {
@@ -703,7 +707,7 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
     said(h, &net, &here);
     out.extend(net);
     let carried = carry(h, &asked, &here);
-    let why = if bounded { format!("wrote {} keys in one run (bound {RUN_WRITES})", h.run_writes()) } else { format!("answered from its copies {PUMPS} times in one call") };
+    let why = if bounded { over_said(h) } else { format!("answered from its copies {PUMPS} times in one call") };
     identity::upkeep_trace(h, &[format!("door: {why} — {} sent, {carried} carried to the next call", out.len())]);
     out
 }
@@ -713,9 +717,41 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
 /// more rounds — what the door would answer from its copies is CARRIED (`door/carry`), answered first by the next call.
 /// (Measured 12-10, the cost gate's node of 20 accounts settling: one GET answer's run took its batch together and
 /// stepped every account's round — 473 keys, 2.8–5.7 s of writes.)
+///
+/// …AND BY ITS TIME (`RUN_MS`): a run computing that long steps no more either. (12-28, freenet 1.0.0, a newcomer's node
+/// with three accounts in a space of 19: 23 runs in a row killed at 5 s with ~10,000 store reads and hardly a write — all
+/// each did was lost, the next began the same work again, and nothing there moved for two minutes.)
 pub const RUN_WRITES: usize = 120;
+pub const RUN_MS: u64 = 1_500;
 pub fn over<H: Host>(h: &H) -> bool {
-    h.run_writes() >= RUN_WRITES
+    h.run_writes() >= RUN_WRITES || ran_ms() >= RUN_MS
+}
+/// What this run did, against its bounds: said where it stops at one.
+pub fn over_said<H: Host>(h: &H) -> String {
+    format!("this run wrote {} keys (bound {RUN_WRITES}) in {} ms (bound {RUN_MS})", h.run_writes(), ran_ms())
+}
+/// What this run took so far, ms (0: no clock known).
+#[cfg(all(not(test), feature = "freenet-main-delegate"))]
+pub fn ran_ms() -> u64 {
+    match now_ms() {
+        0 => 0,
+        at => (freenet_stdlib::time::now().timestamp_millis().max(0) as u64).saturating_sub(at),
+    }
+}
+#[cfg(all(not(test), not(feature = "freenet-main-delegate")))]
+pub fn ran_ms() -> u64 {
+    0
+}
+#[cfg(test)]
+thread_local!(static RAN_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+/// (A test's run: as long as it says.)
+#[cfg(test)]
+pub fn set_ran_ms(ms: u64) {
+    RAN_MS.set(ms);
+}
+#[cfg(test)]
+pub fn ran_ms() -> u64 {
+    RAN_MS.get()
 }
 /// Answers the door has (`here`, from its copies) carried to the next call, each read as it was asked (`asked`: followed
 /// or not; not named there — as an unfollowed read). How many are carried now.
@@ -1062,7 +1098,7 @@ pub fn waits<H: Host>(h: &H, id: &[u8; 32]) -> bool {
 /// Whether it is to be SUBSCRIBED now that its read is answered (`first`): followed, its place taken (`issue`), its
 /// subscription not answered yet.
 pub fn to_subscribe<H: Host>(h: &H, id: &[u8; 32]) -> bool {
-    entry(h, id).is_some_and(|e| e.follows && !e.subscribed) && list::<H, [u8; 32]>(h, SUBS).contains(id)
+    entry(h, id).is_some_and(|e| e.follows && !e.subscribed) && listed(h, SUBS, id)
 }
 /// AN ASK STILL OUT (sent, not answered): the rounds are driven when none is — the answers taken together.
 pub fn outstanding<H: Host>(h: &H) -> bool {
@@ -1109,7 +1145,7 @@ pub fn take_answered<H: Host>(h: &mut H) -> Vec<Reply> {
 /// A contract WRITTEN here (a PUT answered — its id known only then; an UPDATE is let go as it is sent): the door's
 /// copy is the old one — read again on the next ask.
 pub fn written<H: Host>(h: &mut H, id: &[u8; 32]) {
-    if list::<H, [u8; 32]>(h, ASKED).contains(id) {
+    if listed(h, ASKED, id) {
         return;
     }
     if let Some(e) = entry(h, id).filter(|e| e.s == S::Held) {
@@ -1832,6 +1868,39 @@ mod tests {
         let out = pump(&mut h, vec![], &mut chain(41));
         assert_eq!(out, vec![get(41, false)], "carried, answered first in the next call, and the read beyond it sent");
         assert!(pump(&mut h, vec![], &mut chain(41)).is_empty(), "carried once, not again");
+    }
+
+    /// A RUN PAST ITS TIME (`RUN_MS`) steps no more: what the copies would answer is carried, a read needing the network
+    /// still sent, and the next run takes the rest — nothing lost, nothing answered twice.
+    #[test]
+    fn a_run_past_its_time_carries_the_rest_to_the_next() {
+        let mut h = Map::default();
+        for i in 1..=6 {
+            issue(&mut h, vec![get(i, false)]);
+            assert!(got(&mut h, &[i; 32], Some(b"held")));
+        }
+        let mut taken = Vec::new();
+        let run = |h: &mut Map, io: Vec<Io>, taken: &mut Vec<u8>| {
+            set_ran_ms(0);
+            // (Each answer a second of computing; the first asks one the network has.)
+            let out = pump(h, io, &mut |_, id, _| {
+                set_ran_ms(ran_ms() + 1000);
+                taken.push(id[0]);
+                if id[0] == 1 { vec![get(9, false)] } else { vec![] }
+            });
+            let t = ran_ms();
+            set_ran_ms(0);
+            (out, t)
+        };
+        let (out, t) = run(&mut h, (1..=6).map(|i| get(i, false)).collect(), &mut taken);
+        assert_eq!((out, t, taken.len()), (vec![get(9, false)], 2000, 2), "stopped at its bound, the network's read out");
+        for n in [4, 6] {
+            let (out, t) = run(&mut h, vec![], &mut taken);
+            assert_eq!((out, t, taken.len()), (vec![], 2000, n));
+        }
+        taken.sort();
+        assert_eq!(taken, [1, 2, 3, 4, 5, 6], "each answered once");
+        assert_eq!(run(&mut h, vec![], &mut taken), (vec![], 0), "nothing left");
     }
 
     /// A contract is got and subscribed ONCE; held and subscribed, it is answered here — no second GET.

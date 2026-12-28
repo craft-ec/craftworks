@@ -1734,3 +1734,68 @@ fn two_members_removing_one_at_once_merge_into_one_removal_and_one_chain() {
     // (`counts`: a removal not counted — a space's of a member its account replaced — leaves the other.)
     assert_eq!(gc.removal_chain(&|m| *m != id(&x)).0, 1);
 }
+
+/// `List`, counting the operations it was asked about — each one's signature was verified just before (`Group::merge`).
+struct Counting<'a>(&'a List, std::cell::Cell<usize>);
+impl Check for Counting<'_> {
+    fn account_of(&self, member: &[u8; 32]) -> Option<String> {
+        self.0.account_of(member)
+    }
+    fn listed(&self, did: &str) -> bool {
+        self.0.listed(did)
+    }
+    fn ever_in(&self, did: &str) -> bool {
+        self.0.ever_in(did)
+    }
+    fn allows(&self, act: &[u8; 32], add: bool, target: &[u8; 32]) -> bool {
+        self.0.allows(act, add, target)
+    }
+    fn creator(&self) -> Option<String> {
+        self.0.creator()
+    }
+    fn root_maker(&self) -> Option<String> {
+        self.0.root_maker()
+    }
+    fn leaf_of(&self, member: &[u8; 32]) -> Option<[u8; 32]> {
+        self.0.leaf_of(member)
+    }
+    fn whole(&self) -> bool {
+        self.1.set(self.1.get() + 1);
+        true
+    }
+}
+
+/// 12-28: a device that joins reads a space's operations feed by feed, so in another order than they were made. Each is
+/// verified once, and once more at most when what it is built on is held — not again at every pass (205 operations:
+/// about 17,000 signatures, 6 s in one step); and a history deeper than any number of passes is merged whole.
+#[test]
+fn operations_in_any_order_are_each_verified_at_most_twice() {
+    let mut rng = StdRng::seed_from_u64(64);
+    let (a, b) = (account(1), account(2));
+    let l = list(&[(&a, "did:a"), (&b, "did:b")]);
+    let (mut ga, root) = Group::create(&SPACE, a.clone()).unwrap();
+    let mut ops = vec![root, ga.add_member(&id(&b), &b.leaf_key(), &act_in(&b)).unwrap().unwrap()];
+    for _ in 0..100 {
+        ops.push(ga.rotate(&mut rng).unwrap().0);
+    }
+    let mut in_order = Group::empty(&SPACE, b.clone());
+    assert_eq!(in_order.merge_all(&ops, &l).applied, ops.len());
+    // The latest first: the order in which every pass finds one more.
+    let last_first: Vec<Vec<u8>> = ops.iter().rev().cloned().collect();
+    let check = Counting(&l, Default::default());
+    let mut gb = Group::empty(&SPACE, b.clone());
+    let m = gb.merge_all(&last_first, &check);
+    assert_eq!((m.applied, m.waiting, m.refused.len(), m.aside.len()), (ops.len(), 0, 0, 0), "all merged: {:?}", m.waits);
+    assert!(check.1.get() <= 2 * ops.len(), "{} verified for {} operations", check.1.get(), ops.len());
+    assert_eq!(gb.generations(), in_order.generations(), "the same keys as in order");
+    // One missing: those built on it wait, each still verified once.
+    let without: Vec<Vec<u8>> = last_first.iter().filter(|o| **o != ops[50]).cloned().collect();
+    let check = Counting(&l, Default::default());
+    let mut gb = Group::empty(&SPACE, b);
+    let m = gb.merge_all(&without, &check);
+    assert_eq!((m.applied, m.waiting), (50, ops.len() - 51));
+    assert!(check.1.get() <= 2 * without.len());
+    assert_eq!(gb.merge_all(&[ops[50].clone()], &check).applied, 1, "it arrives");
+    assert_eq!(gb.merge_all(&without, &check).waiting, 0, "and the rest follow");
+    assert_eq!(gb.generations(), in_order.generations());
+}
