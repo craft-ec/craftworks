@@ -62,6 +62,9 @@ use serde::{Deserialize, Serialize};
 pub const VOUCH_DOMAIN: &[u8] = b"craftworks vouch 2026-10-10\0";
 /// What every signed NOTICE's message begins with (a friend request, its yes, its end, a follow: `notice_message`).
 pub const NOTICE_DOMAIN: &[u8] = b"craftworks notice 2026-12-28\0";
+/// From when a notice counts only signed (ms): THE ONE DATE, the page's (`core`) and the nodes' (`circles`). An unsigned one
+/// is taken only while the clock is before it, and it says it is from before it.
+pub const NOTICE_SIGNED_SINCE_MS: u64 = 1_799_107_200_000; // (2027-01-05: set with the release that has it)
 /// What a device signs of a notice it sends: from whom, to whom, its kind, its time and the credential it cites — so it
 /// is that person's word, to that person alone.
 pub fn notice_message(from: &[u8; 32], to: &[u8; 32], kind: &str, at: u64, cred: &str) -> Vec<u8> {

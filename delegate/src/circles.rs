@@ -31,6 +31,10 @@ fn circles_of(rule: &str) -> &'static [&'static str] {
 
 /// A NOTICE kept from the inbox: the newest `follow`/`unfollow` of each sender (`kind` "follow" | "unfollow", `cred` the
 /// credential it cites), and the newest `cred` handed by each sender for each circle (`circle`, `token`).
+///
+/// WHOSE A FOLLOW IS: signed by the device `node` to this account (`identity::notice_ok`, checked as it is opened), it counts
+/// once that device is known to be its sender's (`own`: `judge`). Each device keeps its own slot, so no one's word takes
+/// the place of another's. An unsigned one: `identity::NOTICE_SIGNED_SINCE_MS`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notice {
     pub from: String,
@@ -39,6 +43,13 @@ pub struct Notice {
     pub cred: Option<String>,
     pub circle: Option<String>,
     pub token: Option<String>,
+    /// The device that signed it (none: unsigned), and whether its sender's account was read to have it.
+    pub node: Option<[u8; 32]>,
+    pub own: bool,
+    /// How often its sender's devices were asked for.
+    pub tries: u8,
+    /// Unsigned, and opened here only after unsigned ones stopped counting: it adds no follower.
+    pub late: bool,
 }
 const NOTICES: &[u8] = b"identity_circles/notices/";
 /// At most this many notices kept (the newest).
@@ -76,29 +87,128 @@ pub(crate) fn noticed<H: Host>(h: &mut H, m: &[u8; 32], v: &Value) -> bool {
         changed = true;
     }
     let n = match kind {
-        "follow" | "unfollow" => Notice { from: from.into(), kind: kind.into(), at: at_of(v), cred: v["cred"].as_str().map(str::to_string), circle: None, token: None },
+        "follow" | "unfollow" => {
+            let since = identity::NOTICE_SIGNED_SINCE_MS;
+            let (at, cred) = (at_of(v), v["cred"].as_str().map(str::to_string));
+            let node = if v["sig"].is_null() {
+                if at >= since {
+                    return changed;
+                }
+                None
+            } else {
+                // (Its sender's word to this account, or nobody's.)
+                let node = v["node"].as_str().and_then(identity::unhex32);
+                let sig = v["sig"].as_str().and_then(unhex);
+                let (Some(node), Some(sig), Some(me), Some(them)) = (node, sig, identity::upkeep_account(h, m).map(|a| a.0), craftworks_account::did_bytes(from)) else { return changed };
+                if !identity::notice_ok(&node, &sig, &identity::notice_message(&them, &me, kind, at, cred.as_deref().unwrap_or(""))) {
+                    return changed;
+                }
+                Some(node)
+            };
+            Notice { from: from.into(), kind: kind.into(), at, cred, circle: None, token: None, node, own: false, tries: 0, late: node.is_none() && identity::upkeep_now_ms(h) >= since }
+        }
         "cred" => {
             let (Some(circle), Some(token)) = (v["circle"].as_str().filter(|c| AUDIENCES.iter().any(|(w, _)| w == c)), v["token"].as_str().filter(|t| hex32(t))) else { return changed };
-            Notice { from: from.into(), kind: kind.into(), at: at_of(v), cred: None, circle: Some(circle.into()), token: Some(token.into()) }
+            Notice { from: from.into(), kind: kind.into(), at: at_of(v), cred: None, circle: Some(circle.into()), token: Some(token.into()), node: None, own: false, tries: 0, late: false }
         }
         _ => return changed,
     };
-    // ITS SLOT: a sender's follow/unfollow, or a sender's credential for a circle — the newest kept (ties: by the whole
+    // ITS SLOT: a sender's follow/unfollow by one device, or a sender's credential for a circle — the newest kept (ties: by the whole
     // notice, so every node keeps the same one whatever order the inbox gives).
-    let slot = |x: &Notice| (x.from.clone(), x.kind == "cred", x.circle.clone());
+    // (One known to be its sender's stays until the newer one is known to be too: a device can have been dropped since.)
     let mut all = notices(h, m);
-    let order = |x: &Notice| (x.at, x.kind.clone(), x.cred.clone(), x.token.clone());
+    if all.iter().any(|x| x.own && slot(x) == slot(&n) && order(x) >= order(&n)) {
+        return changed;
+    }
+    let slot = |x: &Notice| (slot(x), x.own);
     match all.iter().position(|x| slot(x) == slot(&n)) {
         Some(i) if order(&all[i]) >= order(&n) => return changed,
         Some(i) => all[i] = n,
         None => all.push(n),
     }
     if all.len() > NOTICES_MAX {
-        all.sort_by_key(|x| std::cmp::Reverse(x.at));
+        // (Those known to be their senders' first: what anyone can send never pushes them out.)
+        all.sort_by_key(|x| (!x.own, std::cmp::Reverse(x.at)));
         all.truncate(NOTICES_MAX);
     }
     h.set_secret(&[NOTICES, &m[..]].concat(), &bincode::serialize(&all).expect("notices encode"));
     true
+}
+
+type Slot = (String, bool, Option<String>, Option<[u8; 32]>);
+fn slot(x: &Notice) -> Slot {
+    (x.from.clone(), x.kind == "cred", x.circle.clone(), x.node)
+}
+/// Which of a slot is kept: the newest (an unsigned one opened late, never before one opened in time).
+fn order(x: &Notice) -> (bool, u64, String, Option<String>, Option<String>) {
+    (!x.late, x.at, x.kind.clone(), x.cred.clone(), x.token.clone())
+}
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    (s.len() % 2 == 0 && s.is_ascii()).then(|| (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()).collect()).flatten()
+}
+/// At most this many senders' devices asked in one round, and how often one is asked for at every wake-up (then only with
+/// a round begun for another reason).
+const SENDERS_A_ROUND: usize = 16;
+const SENDER_TRIES: u8 = 5;
+/// THE SENDERS whose signed notices wait for their devices to be known, the least asked first. A rule that takes nobody:
+/// none.
+pub(crate) fn senders_wanted(all: &[Notice], rule: Option<&str>) -> Vec<[u8; 32]> {
+    if !rule.is_some_and(|r| r == "anyone" || !circles_of(r).is_empty()) {
+        return Vec::new();
+    }
+    let mut w: Vec<(u8, &str)> = all.iter().filter(|n| n.node.is_some() && !n.own).map(|n| (n.tries, n.from.as_str())).collect();
+    w.sort();
+    let mut out: Vec<[u8; 32]> = Vec::new();
+    for d in w.into_iter().filter_map(|(_, d)| craftworks_account::did_bytes(d)) {
+        if !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    out.truncate(SENDERS_A_ROUND);
+    out
+}
+/// Whether sender `did` is worth asking for at the next wake-up.
+pub(crate) fn soon(all: &[Notice], did: &[u8; 32]) -> bool {
+    let d = craftworks_account::did(did);
+    all.iter().any(|n| n.from == d && n.node.is_some() && !n.own && n.tries < SENDER_TRIES)
+}
+fn change<H: Host>(h: &mut H, m: &[u8; 32], f: impl Fn(&mut Notice)) {
+    let was = notices(h, m);
+    let mut all = was.clone();
+    all.iter_mut().filter(|n| n.node.is_some() && !n.own).for_each(f);
+    if all != was {
+        // (Two of one slot now known to be theirs: the newer one kept.)
+        let mut best: BTreeMap<(Slot, bool), Notice> = BTreeMap::new();
+        for n in all {
+            let k = (slot(&n), n.own);
+            if best.get(&k).is_none_or(|b| order(b) < order(&n)) {
+                best.insert(k, n);
+            }
+        }
+        let all: Vec<Notice> = best.into_values().collect();
+        h.set_secret(&[NOTICES, &m[..]].concat(), &bincode::serialize(&all).expect("notices encode"));
+    }
+}
+/// These senders' devices asked for now.
+pub(crate) fn asked<H: Host>(h: &mut H, m: &[u8; 32], dids: &[[u8; 32]]) {
+    let dids: Vec<String> = dids.iter().map(craftworks_account::did).collect();
+    change(h, m, |n| if dids.contains(&n.from) { n.tries = n.tries.saturating_add(1) });
+}
+/// THE SENDERS' DEVICES READ (`Reading::others`): each notice signed by one of its sender's is theirs from now on. One that is
+/// not waits: a device just added may not be read yet.
+pub(crate) fn judge<H: Host>(h: &mut H, m: &[u8; 32], read: &[(String, Vec<[u8; 32]>)]) {
+    if !read.is_empty() {
+        change(h, m, |n| n.own = read.iter().any(|(d, nodes)| *d == n.from && n.node.is_some_and(|x| nodes.contains(&x))));
+    }
+}
+/// EACH SENDER's FOLLOW OR UNFOLLOW that counts: the newest of those known to be theirs; none, the unsigned one.
+fn follows(all: &[Notice]) -> Vec<&Notice> {
+    let mut by: BTreeMap<&str, &Notice> = BTreeMap::new();
+    for n in all.iter().filter(|n| (n.kind == "follow" || n.kind == "unfollow") && (n.own || n.node.is_none())) {
+        let order = |x: &Notice| (x.own, x.at, x.kind.clone(), x.cred.clone(), x.node);
+        by.entry(&n.from).and_modify(|b| if order(b) < order(n) { *b = n }).or_insert(n);
+    }
+    by.into_values().collect()
 }
 
 /// THE FOLLOW RULE (roles.js `followable`: the card's personal policy `profile`/`follow`, walked up to the space's —
@@ -260,7 +370,7 @@ impl People {
 }
 
 /// THE DECISIONS (pure — circles.js `takeFollows`, `takeCreds`, `issue` and `sync`'s lists, in that order):
-///  - FOLLOWERS: each sender's newest notice — a `follow` counts where the rule lets them (anyone; nobody/author never;
+///  - FOLLOWERS: each sender's newest notice (`follows`: known to be theirs) — a `follow` counts where the rule lets them (anyone; nobody/author never;
 ///    friends/followers by the credential it cites — one of those circles' credentials HELD by them: the token their
 ///    `cred-<circle>` row names, or the one derived for them now); an `unfollow` never. `follower/<did>` set or removed.
 ///  - HELD: each sender's newest `cred` for a circle, newer than the `credin-<circle>/<from>` row, with another token.
@@ -279,8 +389,9 @@ pub fn decide(i: &Inputs) -> Decided {
         pb.token(&format!("cred-{circle}"), did) == Some(cred) || (pb.want(i.me, rel).iter().any(|d| d == did) && !pb.is(&format!("cred-{circle}"), did) && token(i.names, did, circle, pb.at(rel, did)) == cred)
     };
     if let Some(rule) = i.rule {
-        for n in i.notices.iter().filter(|n| n.kind == "follow" || n.kind == "unfollow") {
-            if n.from == i.me {
+        for n in follows(i.notices) {
+            // (An unsigned one opened late: nobody added, nobody taken off on its word; the rule still holds for a follower.)
+            if n.from == i.me || (n.late && (n.kind == "unfollow" || !p.is("follower", &n.from))) {
                 continue;
             }
             let on = n.kind == "follow"
@@ -396,7 +507,7 @@ mod tests {
         rows.iter().map(|(k, v)| (k.as_bytes().to_vec(), craftworks_feed::Row { value: v.as_bytes().to_vec(), id: ([1; 32], 1) })).collect()
     }
     fn follow(from: &str, at: u64, cred: Option<&str>) -> Notice {
-        Notice { from: from.into(), kind: "follow".into(), at, cred: cred.map(str::to_string), circle: None, token: None }
+        Notice { from: from.into(), kind: "follow".into(), at, cred: cred.map(str::to_string), circle: None, token: None, node: None, own: false, tries: 0, late: false }
     }
     fn run(p: &BTreeMap<Vec<u8>, craftworks_feed::Row>, n: &[Notice], rule: Option<&str>) -> Decided {
         decide(&Inputs { me: ME, names: &NAMES, people: p, notices: n, rule })
@@ -406,6 +517,48 @@ mod tests {
     }
     fn text(v: &Option<Vec<u8>>) -> Option<String> {
         v.as_ref().map(|b| String::from_utf8(b.clone()).unwrap())
+    }
+
+    /// WHICH NOTICE OF A SENDER COUNTS (`follows`): the newest one known to be theirs, before any unsigned one; one signed by a
+    /// device not known to be theirs, never, however new. An unsigned one opened late adds nobody and takes nobody off,
+    /// and the rule still holds for a follower. Who waits to be known: the least asked first, none where the rule takes
+    /// nobody.
+    #[test]
+    fn a_follow_counts_once_its_device_is_its_senders() {
+        let f = "did:craftec:f";
+        let by = |kind: &str, at: u64, node: Option<u8>, own: bool, late: bool| Notice { kind: kind.into(), node: node.map(|n| [n; 32]), own, late, ..follow(f, at, None) };
+        let (none, had) = (people(&[]), people(&[("follower/did:craftec:f", r#"{"at":1}"#)]));
+        let after = |p: &BTreeMap<Vec<u8>, craftworks_feed::Row>, n: &[Notice], rule: &str| row(&run(p, n, Some(rule)), "follower/did:craftec:f").map(|v| v.is_some());
+        assert_eq!(after(&none, &[by("follow", 7, Some(1), true, false)], "anyone"), Some(true));
+        assert_eq!(after(&none, &[by("follow", 7, Some(2), false, false)], "anyone"), None, "not known to be theirs");
+        assert_eq!(after(&had, &[by("follow", 7, Some(1), true, false), by("unfollow", 99, Some(2), false, false), by("unfollow", 98, None, false, false)], "anyone"), None, "their own word stands");
+        assert_eq!(after(&had, &[by("follow", 7, Some(1), true, false), by("unfollow", 9, Some(3), true, false)], "anyone"), Some(false), "another device of theirs, newer");
+        assert_eq!(after(&none, &[by("follow", 7, None, false, true)], "anyone"), None, "late: adds nobody");
+        assert_eq!(after(&had, &[by("unfollow", 7, None, false, true)], "anyone"), None, "late: takes nobody off");
+        assert_eq!(after(&had, &[by("follow", 1, None, false, true)], "friends"), Some(false), "late: the rule still holds");
+        let did = |b: u8| craftworks_account::did(&[b; 32]);
+        let w = |b: u8, tries: u8, own: bool| Notice { from: did(b), tries, own, ..by("follow", 7, Some(1), false, false) };
+        let all = [w(1, 3, false), w(2, 0, false), w(3, 0, true), w(4, SENDER_TRIES, false)];
+        assert_eq!(senders_wanted(&all, Some("anyone")), [[2; 32], [1; 32], [4; 32]]);
+        assert!(senders_wanted(&all, Some("nobody")).is_empty() && senders_wanted(&all, None).is_empty());
+        assert!(soon(&all, &[1; 32]) && !soon(&all, &[4; 32]) && !soon(&all, &[3; 32]));
+        assert_eq!(senders_wanted(&(0..40).map(|b| w(b, 0, false)).collect::<Vec<_>>(), Some("anyone")).len(), SENDERS_A_ROUND);
+    }
+
+    /// A DEVICE's NEWER NOTICE is asked about anew (it may have been dropped since), and the one known to be its sender's stands
+    /// until then; once known too, the newer one alone is kept.
+    #[test]
+    fn a_devices_newer_follow_is_judged_anew() {
+        let mut h = crate::testhost::Map::default();
+        let m = [1u8; 32];
+        let n = |kind: &str, at: u64, own: bool| Notice { kind: kind.into(), node: Some([7; 32]), own, ..follow("did:craftec:f", at, None) };
+        let two = vec![n("follow", 7, true), n("unfollow", 9, false)];
+        assert_eq!(follows(&two), [&two[0]], "the known one stands");
+        h.set_secret(&[NOTICES, &m[..]].concat(), &bincode::serialize(&two).unwrap());
+        judge(&mut h, &m, &[("did:craftec:f".into(), vec![[8; 32]])]);
+        assert_eq!(notices(&h, &m), two, "dropped since: nothing taken from it");
+        judge(&mut h, &m, &[("did:craftec:f".into(), vec![[7; 32]])]);
+        assert_eq!(notices(&h, &m), [n("unfollow", 9, true)]);
     }
 
     /// FOLLOWERS BY THE RULE (circles.js `takeFollows` — roles.js `mayWrite` for `follow`): anyone — the follower counted
@@ -475,7 +628,7 @@ mod tests {
     #[test]
     fn credentials_handed_to_this_account_are_held() {
         let t = "ef".repeat(16);
-        let n = Notice { from: "did:craftec:h".into(), kind: "cred".into(), at: 50, cred: None, circle: Some("friends".into()), token: Some(t.clone()) };
+        let n = Notice { from: "did:craftec:h".into(), kind: "cred".into(), at: 50, cred: None, circle: Some("friends".into()), token: Some(t.clone()), node: None, own: false, tries: 0, late: false };
         let d = run(&people(&[]), std::slice::from_ref(&n), None);
         assert_eq!(row(&d, "credin-friends/did:craftec:h").and_then(text), Some(format!(r#"{{"at":50,"about":{{"token":"{t}"}}}}"#)));
         let held = people(&[("credin-friends/did:craftec:h", &format!(r#"{{"at":50,"about":{{"token":"{t}"}}}}"#))]);

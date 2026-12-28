@@ -3556,6 +3556,9 @@ mod js {
         pub fn notice_message(from: &[u8], to: &[u8], kind: &str, at: f64, cred: &str) -> Result<js_sys::Uint8Array, JsValue> {
             Ok(js_sys::Uint8Array::from(&craftworks_identity::notice_message(&b32(from)?, &b32(to)?, kind, at as u64, cred)[..]))
         }
+        pub fn notice_signed_since() -> f64 {
+            craftworks_identity::NOTICE_SIGNED_SINCE_MS as f64
+        }
         pub fn notice_ok(node: &[u8], sig: &[u8], message: &[u8]) -> bool {
             b32(node).is_ok_and(|n| craftworks_identity::notice_ok(&n, sig, message))
         }

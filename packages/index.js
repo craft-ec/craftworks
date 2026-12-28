@@ -59,8 +59,9 @@ export async function start(ctx) {
   }
 
   const NOTICES = new Set(["friend", "friend-yes", "unfriend", "follow", "unfollow"]);
-  // (Unsigned ones count while they say they are from before pages signed them: nothing agreed since rests on one.)
-  const SIGNED_SINCE = Date.UTC(2027, 0, 5);
+  // (Unsigned ones count until pages all sign them — `identity::NOTICE_SIGNED_SINCE_MS`, the nodes' too; after it an old
+  // request alone is still shown: it waits for this person's own yes.)
+  const SIGNED_SINCE = Core.notice_signed_since();
   const messageOf = (from, to, it) => Core.notice_message(from, to, it.kind, Number(it.at) || 0, String(it.cred ?? ""));
   async function signed(did, item) {
     const me = await auth.check.strict();
@@ -73,7 +74,7 @@ export async function start(ctx) {
   // has now. (Their devices not read here: not yet — looked at again the next time.)
   async function isFrom(it) {
     if (!it?.from) return false;
-    if (!it.sig) return Number(it.at) < SIGNED_SINCE;
+    if (!it.sig) return Number(it.at) < SIGNED_SINCE && (it.kind === "friend" || Date.now() < SIGNED_SINCE);
     try {
       const me = await space.account.strict();
       if (!Core.notice_ok(bytes(it.node), bytes(it.sig), messageOf(didBytes(it.from), me.idBytes, it))) return false;

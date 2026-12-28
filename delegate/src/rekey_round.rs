@@ -1748,6 +1748,7 @@ fn write_step<H: Host>(h: &mut H, c: &Held, mut r: Round, rows: Vec<(Vec<u8>, Op
 
 /// THE ACCOUNT's CIRCLES (G2c 4a — circles.js `sync`, the page's before; `circles`): decided from its `people` READ
 /// WHOLE, its inbox's notices and its card's follow rule — the same on every device's node, written at once:
+///  0. whose each signed notice is: its sender's devices read with 1. (`circles::judge`);
 ///  1. the holders' inbox keys not known here read first (their cards — `Reading::cards_of`, once a round);
 ///  2. each circle's VIEW kept (`circles::view`, at `member ‖ the account`) — changed, its circles' rounds MARKED (they
 ///     keep their lists to it: `acts::kept`, `Group::Circle`);
@@ -1764,18 +1765,29 @@ fn circles_step<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<
         r.circled = true;
         return plan_own(h, c, r, now_ms);
     };
-    let (people, notices, rule) = (r.reading.rows("people"), crate::circles::notices(h, &r.member), crate::circles::rule(h, &r.member));
+    let (people, rule) = (r.reading.rows("people"), crate::circles::rule(h, &r.member));
+    // 0. WHOSE EACH SIGNED NOTICE IS (`circles::judge`): the devices of the senders read last, then of those still to know.
+    crate::circles::judge(h, &r.member, &r.reading.others);
+    let notices = crate::circles::notices(h, &r.member);
+    let senders: Vec<[u8; 32]> = if r.reading.cards_asked() { Vec::new() } else { crate::circles::senders_wanted(&notices, rule.as_deref()) };
     let d = crate::circles::decide(&crate::circles::Inputs { me: &r.me, names: &names, people: &people, notices: &notices, rule: rule.as_deref() });
     crate::circles::keep_inbox_keys(h, &r.member, &r.reading.inbox_keys);
     let known = crate::circles::inbox_keys(h, &r.member);
     // 1. THE HOLDERS' INBOX KEYS: their cards read, once a round (a card naming none: told nothing — the page's
     // `index.send` refused the same).
     let missing: Vec<[u8; 32]> = crate::circles::inbox_wanted(&d, &known).iter().filter_map(|x| craftworks_account::did_bytes(x)).collect();
-    if !missing.is_empty() && !r.reading.cards_asked() {
-        let io = r.reading.cards_of(&c.codes(), &missing);
+    if !(missing.is_empty() && senders.is_empty()) && !r.reading.cards_asked() {
+        crate::circles::asked(h, &r.member, &senders);
+        let missing: Vec<[u8; 32]> = missing.into_iter().filter(|d| !senders.contains(d)).collect();
+        let mut io = r.reading.cards_of(&c.codes(), &missing);
+        io.extend(r.reading.devices_of(&c.codes(), &senders));
         r.step = Step::Reading;
         keep(h, Some(&r));
         return io;
+    }
+    // (Senders still not known — not read, or more than one round asks: again at the next wake-up, a few times each.)
+    if crate::circles::senders_wanted(&notices, rule.as_deref()).iter().any(|d| crate::circles::soon(&notices, d)) {
+        mark(h, vec![(r.member, r.space)]);
     }
     // 2. EACH CIRCLE's VIEW: changed, its circles marked.
     let view = crate::circles::view(&d, &known);
