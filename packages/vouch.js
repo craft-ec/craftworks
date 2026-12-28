@@ -25,7 +25,12 @@ export async function start(ctx) {
   // nobody, on every page a visitor opened that shows a person.)
   const mine = async () => {
     const me = await space.account.strict();
-    return me ? (mineOpen ??= directory.publicOf.strict(me.id, TABLE)) : null;
+    if (!me) return null;
+    // (One that failed is asked again, never kept.)
+    return (mineOpen ??= directory.publicOf.strict(me.id, TABLE).catch(e => {
+      mineOpen = null;
+      throw e;
+    }));
   };
   // A table's rows as signed items (rows from before signing — not items — are left out).
   const items = t =>
