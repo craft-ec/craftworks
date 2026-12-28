@@ -284,7 +284,7 @@ pub fn create(g: &mut Group, p: &SpacePicture, _: Proof, waiting: usize, space: 
 /// account, listed and not put out, not placed in a tree that exists, adds ITS OWN member (its published leaf, naming
 /// its latest act letting it in; the owner none) and makes one key change. Added meanwhile by another too, both adds
 /// converge (`groups` `a_device_added_while_it_enters_by_itself_converges`). Its operations.
-pub fn enter(g: &mut Group, p: &SpacePicture, proof: Proof, rand: [u8; 32]) -> Result<Vec<Vec<u8>>, String> {
+pub fn enter(g: &mut Group, p: &SpacePicture, proof: Proof, waiting: usize, rand: [u8; 32]) -> Result<Vec<Vec<u8>>, String> {
     #[cfg(test)]
     if NO_ENTER.with(|f| f.get()) {
         return Ok(Vec::new());
@@ -299,16 +299,23 @@ pub fn enter(g: &mut Group, p: &SpacePicture, proof: Proof, rand: [u8; 32]) -> R
     // NEVER AGAIN, NEVER AS A REPLACED MEMBER (fx 11-29, k90's run, a space an earlier probe's rotation left: the node's
     // member was one its account had REPLACED — K8.7, its card naming a newer one — so every round it entered, its add
     // never placed it, and it entered again: an add and a key change every second wake-up): an account whose member here
-    // is superseded enters nothing (its new member is added as any listed member is), and one whose own add of itself is
-    // already on a feed and did not place it does not enter again — it waits or was refused, and another add of the same
-    // changes nothing.
+    // is superseded enters nothing (its new member is added as any listed member is), and one whose own add of itself BY
+    // THE SAME ACT is already on a feed and did not place it does not enter again — it waits or was refused, and another
+    // add of the same changes nothing.
+    // ONCE AN ACT, NEVER ONCE FOR GOOD: put out and let in again, its add names a new act, and the one before was undone by
+    // the removal between (28 Dec 2026, a space of many returns: C's steps lost on the way to the others, C refused here
+    // for its add of an invitation long over). Not while an operation waits: what places it may rest on that.
     if p.list.superseded.contains(&id) {
         return Err("this node's member is one its account replaced: it enters nothing".into());
     }
-    if p.ops.iter().any(|o| craftworks_groups::add_of(o) == Some((id, id))) {
+    let act = if me == p.list.owner { [0; 32] } else { p.ins.get(&me).copied().unwrap_or([0; 32]) };
+    let own: Vec<Option<[u8; 32]>> = p.ops.iter().filter(|o| craftworks_groups::add_of(o) == Some((id, id))).map(|o| craftworks_groups::add_act(o)).collect();
+    if !own.is_empty() && (act == [0; 32] || own.contains(&Some(act))) {
         return Err("its own add of itself is on a feed and did not place it: not entered again".into());
     }
-    let act = if me == p.list.owner { [0; 32] } else { p.ins.get(&me).copied().unwrap_or([0; 32]) };
+    if !own.is_empty() && waiting > 0 {
+        return Err("let in again, and an operation waits: not entered again before it is taken".into());
+    }
     let mut ops = Vec::new();
     if let Some(add) = g.add_member_raw(&id, &leaf, &act)? {
         ops.push(add);

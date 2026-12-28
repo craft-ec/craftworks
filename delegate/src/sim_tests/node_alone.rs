@@ -430,3 +430,42 @@ fn a_members_new_device_opens_a_space_someone_was_removed_from() {
     // change of its own beside everyone's.
     assert_eq!(run(false, false, false, false, false, 0), (1, false, false, 1), "before, nobody removed: alone, forked");
 }
+
+/// A STEP FREENET LOST COMES BACK FROM WHO HOLDS IT (`keys_round::feeds_again`): A's last key step reached C's node and
+/// no other (28 Dec 2026, private nodes: "Broadcast queue full", never sent again — and whoever waited on it waited for
+/// good). C, listed and not placed, A and B away: C PUTs the key feeds again as it read them, and the network has A's
+/// step. Off (45ae63c4): it never has.
+#[test]
+fn a_lost_key_step_comes_back_from_a_member_that_waits() {
+    let people = People::new();
+    let run = |off: bool| {
+        crate::decide::NO_ENTER.with(|f| f.set(true));
+        let mut w = world(&people, &[json!({ "act": "added", "did": people.did(1), "at": 10 })], &[1]);
+        let mut count = Count::default();
+        settle(&mut w, &people, &mut count, &[]);
+        w.acts.push((format!("a{}", w.acts.len()), json!({ "act": "added", "did": people.did(2), "at": 11 })));
+        write_acts(&mut w);
+        writer(&mut w, &people, 2);
+        w.down = [0, 1].into_iter().collect();
+        crate::upkeep::keys_round::NO_FEEDS_AGAIN.with(|f| f.set(true));
+        settle(&mut w, &people, &mut count, &[]);
+        let feed = data::Open::new(TAIL, &w.nodes[0].member, &table::table_name(&SPACE, "pub-keyops"));
+        let id = feed.id_bytes();
+        let now = w.net.st[&id].clone();
+        let seq = |st: &[u8]| crate::versioned::seq_of(&feed.params, st).expect("a tail");
+        // (The network's other holders have none of it; C's node was told the last step.)
+        w.net.st.remove(&id);
+        for n in &mut w.nodes {
+            n.told.remove(&id);
+        }
+        assert!(crate::door::held(&w.nodes[2].h, &id).is_some_and(|s| seq(&s) == seq(&now)), "C's node holds the last step");
+        crate::upkeep::keys_round::NO_FEEDS_AGAIN.with(|f| f.set(off));
+        settle(&mut w, &people, &mut count, &[]);
+        settle(&mut w, &people, &mut count, &[]);
+        crate::upkeep::keys_round::NO_FEEDS_AGAIN.with(|f| f.set(false));
+        crate::decide::NO_ENTER.with(|f| f.set(false));
+        w.net.st.get(&id).map(|s| seq(s) == seq(&now))
+    };
+    assert_eq!(run(false), Some(true), "A's step is on the network again");
+    assert_eq!(run(true), None, "before: never");
+}

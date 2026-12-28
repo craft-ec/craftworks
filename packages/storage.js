@@ -1016,7 +1016,10 @@ export async function start(ctx) {
         await sealOwn(idHex, t);
         if (t.sealing.epoch === -1) {
           const why = said?.why || "the node marked no generation to write with";
-          throw new Fault("not-yet", `${app}: not saved, no generation to write with (${why})`, { message: `${app}: not saved — its keys are not ready to write with (${why}); try again in a moment`, d: { app, still: "Your node has not said yet which key to lock it with" } });
+          // (LET IN, and what the others changed not all here: said as that, never the round's own account of it — a
+          // person was shown its member ids and counts, 28 Dec 2026. The whole of it stays in the log, `why` above.)
+          const words = why.startsWith("keys-not-placed") ? "you are in this space, but some of its changes have not reached your node yet, so nothing can be saved here. Your node keeps asking for them; try again in a few minutes" : `its keys are not ready to write with (${why}); try again in a moment`;
+          throw new Fault("not-yet", `${app}: not saved, no generation to write with (${why})`, { message: `${app}: not saved — ${words}`, d: { app, still: "Your node has not said yet which key to lock it with" } });
         }
       }
       // A LISTING NAMES WHAT IS THERE: everything OTHERS read by — its writer's catalog, the space's writers list, its

@@ -1160,17 +1160,36 @@ mod tests {
         let Whole::Whole(proof) = judge(Vec::new()) else { panic!("whole") };
         let p = pic(vec![root.clone()], false);
         let mut g = tree(&p);
-        let entered = crate::decide::enter(&mut g, &p, proof, [7; 32]).expect("enters");
+        let entered = crate::decide::enter(&mut g, &p, proof, 0, [7; 32]).expect("enters");
         assert_eq!(entered.len(), 2, "control: B enters — its add, a key change");
         let own_add = entered[0].clone();
         assert_eq!(craftworks_groups::add_of(&own_add), Some((bi, bi)), "its add of itself");
         let p = pic(vec![root.clone(), own_add], false);
         let mut g = Group::empty(&space, b.clone());
         g.merge_all(&p.ops[..1], &p.list);
-        assert!(crate::decide::enter(&mut g, &p, proof, [8; 32]).is_err(), "its own add already on a feed: not again");
+        assert!(crate::decide::enter(&mut g, &p, proof, 0, [8; 32]).is_err(), "its own add already on a feed: not again");
+        // PUT OUT AND LET IN AGAIN, many times, each entry lost on its way to the others: it enters by the act that lets it
+        // in now, once — whatever adds of itself by the acts before are on its feed. (45ae63c4: refused for good.)
+        let act = |n: u8| [n; 32];
+        let mut on_feed = vec![root.clone()];
+        for n in 1..=12u8 {
+            let mut p = pic(on_feed.clone(), false);
+            p.ins.insert("did:b".into(), act(n));
+            let fresh = || {
+                let mut g = Group::empty(&space, b.clone());
+                g.merge_all(std::slice::from_ref(&root), &p.list);
+                g
+            };
+            assert!(n == 1 || crate::decide::enter(&mut fresh(), &p, proof, 1, [n; 32]).is_err(), "an operation waiting: not yet");
+            let ops = crate::decide::enter(&mut fresh(), &p, proof, 0, [n; 32]).unwrap_or_else(|e| panic!("let in the {n}th time: {e}"));
+            assert_eq!(craftworks_groups::add_act(&ops[0]), Some(act(n)), "by the act letting it in now");
+            on_feed.push(ops[0].clone());
+            p.ops = on_feed.clone();
+            assert!(crate::decide::enter(&mut fresh(), &p, proof, 0, [99; 32]).is_err(), "once an act");
+        }
         let p = pic(vec![root], true);
         let mut g = tree(&p);
-        assert!(crate::decide::enter(&mut g, &p, proof, [9; 32]).is_err(), "a replaced member enters nothing");
+        assert!(crate::decide::enter(&mut g, &p, proof, 0, [9; 32]).is_err(), "a replaced member enters nothing");
     }
 
     /// `Request::Decide` (G2c): answered `Decided` from the last round's state, the ask kept for the delegate (taken once:

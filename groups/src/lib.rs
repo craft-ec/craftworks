@@ -350,6 +350,14 @@ pub fn add_of(op: &[u8]) -> Option<([u8; 32], [u8; 32])> {
         _ => None,
     }
 }
+/// AN ADD's authorization: the act letting its target in (`None`: not an add, or authorized by no act).
+pub fn add_act(op: &[u8]) -> Option<[u8; 32]> {
+    let op = bincode::deserialize::<Signed<CgkaOperation>>(op).ok()?;
+    match &op.payload {
+        CgkaOperation::Add { authorization: CgkaAuthorization::Delegation(act), .. } => Some(*act),
+        _ => None,
+    }
+}
 /// THE BINDINGS A MERGER OWES (#68, FOUNDATION "THE BINDING TRAVELS WITH THE ADD"; page and node one rule): for each
 /// member its tree PLACES (`placed`) by an add in `ops` — never itself (`me`) — a `b/<member>` row in its OWN feed
 /// when no binding for it is visible yet (`visible`), or when the member ENTERED BY ITSELF and this merger has not
