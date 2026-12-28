@@ -178,6 +178,8 @@ pub enum Incoming {
     /// not with an empty state. An empty `GetResponse` stays unusable, and to
     /// a cold read it is a GET that did not answer.
     Got { id: [u8; 32], state: Vec<u8> },
+    /// The same, asked with its contract (`frame_get_whole`): how it is made — its code and its parameters.
+    GotWhole { id: [u8; 32], state: Vec<u8>, code: Vec<u8>, params: Vec<u8> },
     /// A contract GET the node REFUSED, naming the contract (its
     /// `ContractError::Get { key, .. }`), so the page can tell which of its
     /// GETs this answers. A page GET of a block this node's own delegate wrote
@@ -474,9 +476,16 @@ pub fn frame_connected_peers(stream_id: u32) -> Result<Vec<Vec<u8>>, String> {
 /// also how a head move reaches this page (§5 correction 4). A block is got
 /// without one; `return_contract_code` never, the page has the code.
 pub fn frame_get(id: ContractInstanceId, subscribe: bool, stream_id: u32) -> Result<Vec<Vec<u8>>, String> {
+    get(id, subscribe, false, stream_id)
+}
+/// Frame a GET that brings the CONTRACT too ([`Incoming::GotWhole`]): for whoever must PUT it again without this page.
+pub fn frame_get_whole(id: ContractInstanceId, stream_id: u32) -> Result<Vec<Vec<u8>>, String> {
+    get(id, false, true, stream_id)
+}
+fn get(id: ContractInstanceId, subscribe: bool, return_contract_code: bool, stream_id: u32) -> Result<Vec<Vec<u8>>, String> {
     let req = ClientRequest::ContractOp(freenet_stdlib::client_api::ContractRequest::Get {
         key: id,
-        return_contract_code: false,
+        return_contract_code,
         subscribe,
         blocking_subscribe: false,
     });
@@ -761,10 +770,14 @@ fn classify(r: HostResponse) -> Incoming {
                 Incoming::GetFailed { id, why: GetFail::Empty }
             }
         }
-        HostResponse::ContractResponse(ContractResponse::GetResponse { key, state, .. }) => {
+        HostResponse::ContractResponse(ContractResponse::GetResponse { key, state, contract }) => {
             let mut id = [0u8; 32];
             id.copy_from_slice(&key.id().as_bytes()[..32]);
-            Incoming::Got { id, state: state.as_ref().to_vec() }
+            let state = state.as_ref().to_vec();
+            match contract {
+                Some(c) => Incoming::GotWhole { id, state, code: c.data().to_vec(), params: c.params().as_ref().to_vec() },
+                None => Incoming::Got { id, state },
+            }
         }
         HostResponse::ContractResponse(ContractResponse::UpdateResponse { key, summary }) => {
             Incoming::Ack(AckKind::Updated(key.to_string(), summary.as_ref().to_vec()))

@@ -24,6 +24,7 @@ async function page(n, { files = [], played = [], records = {}, build = "b1", se
   const keep = new Map(Object.entries(records));
   const tables = { keep: table(keep), kept: table(new Map(played.map(r => [`w/${r}`, "{}"]))) };
   const mods = {
+    copies: { build: "c1", hand: async name => (n.copied?.push(name), true), look: async () => null },
     storage: { table: async t => tables[t], own: async () => [], others: async () => [], namedByOthers: async () => [], describe: async () => {}, describeSpaces: async () => {} },
     space: { account: strict(async () => ({ idBytes: "me", self })), mine: strict(async () => []) },
     files: { rows: async () => files, keep: async (_sp, row) => (read.push(row.id), { id: row.id, at: Date.now(), gens: 1, whole: 1, ids: ids(row.id, 26) }) },

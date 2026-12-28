@@ -164,6 +164,7 @@ a domain: Board shows posts, Videos the video kinds, Subtitles the subtitles.
 | `storage` | tables: tail + tree, one sequence per writer merged by readers, sealed nodes, catalog, range and change-only reads |
 | `blocks` | the one door for tree blocks: fetch raced against parity, rebuild, put |
 | `keep` | lifecycle: re-publishing signed states, retention, flushing when quiet, health |
+| `copies` | this person's OWN records held apart from the node's cache by a small delegate of its own (`copies/`; no key, no PIN, so no new login build): the account's catalog, key log, devices and inbox, its tables' heads, its bags, its tables' blocks — never a file, never what others wrote. It looks at them every five minutes, page open or not, follows the first of them on the node, and PUTs from its copy what is found nowhere on two askings ten minutes apart (each device waits its own time more). The contract's merge decides: an older copy undoes nothing newer. At most 40 MB and 4,096 contracts; what is hardest to make again goes first |
 
 ## 4. Apps, pages, components (13)
 
