@@ -209,7 +209,10 @@ t.onState(fn)
     of 5 s or more a page heard within 3 minutes is asked anew before anything more is read here. A tool's request asks
     no page: what it is answered reaches none.
   - THERE IS THE NODE'S WORD, not the page's (`first::there`): a contract the page got and its node did not keep is got
-    again, twice; only then is the network asked here.
+    again at once, twice, then once a wake-up; never read from the network here while a page is (12-28: the publishing
+    node's open page unanswered for 15 and 38 s). The same for following what this node made and no longer holds
+    (`lib.rs` `send`): with a page open its place is given back. A read of 5 s or more here is said in the trace, with
+    how long since a page spoke.
   - NO PAGE: the network is asked as before, nobody waiting behind it; what a page that left did not say is let out by
     the next runs. The daily reading of what the node keeps (`kept.rs`) goes on either way: with a page open it reads
     what is held, and the page gets back what was let go; with none
@@ -233,7 +236,7 @@ t.onState(fn)
   is waited for afresh. The rounds that wanted the write run again after the read. Measured on d90aad2f (0.2.181): a new
   account's page listed `posts` on its card, the node wrote its own row over it from the step before, 10 accounts of 15.
   WHAT ELSE PARKS: a PUT or UPDATE whose contract asks a RELATED contract the store lacks. Tails, bags, sealed blocks and
-  pieces ask none; the keeper's and the witness's token-family UPDATEs ask what their round read first. An UPDATE of a
+  pieces ask none. An UPDATE of a
   contract the node does not hold is answered with an error at once.
   (History: 11-26 to 12-22 the page read first and handed its STATE over, two copies of a fact with two clocks; 919dd753
   removed the page's word and with it the rule, and v467 to v472 parked again. This keeps one read path and the rule.)
@@ -1091,8 +1094,8 @@ WAKE-UP, a page ASKING):
 | `Writing{after}` | impossible | all answered → `Replan`: read again; `Row`: old pieces burned, next file; refused → done | nothing | stuck → dropped |
 | `Taking` | its read (`file_io::FileRead`) on; whole → held; whole or failed → the next row another node re-keyed, else done | impossible | nothing | stuck → dropped |
 
-**Keeper and witness rounds** (`reads::Round`): `(none) → waiting{asked} → (none)`; an answer it asked for is taken, any
-other nothing (R2); paused (its step left work for later) kept; stuck → dropped.
+**The account round's reads** (`reads::Round`): `(none) → waiting{asked} → (none)`; an answer it asked for is taken, any
+other nothing (R2); stuck → dropped.
 
 A **model test** drives these over the real code with seeded random sequences — the real answers, duplicates, strays,
 answers that never come, refusals — and checks R2 and R3 after every event; it fails on a tree where a stray answer
@@ -2218,7 +2221,7 @@ The app machine makes each app what a separately published site already is, and 
 
 - **The OS and the apps (10-15).** The OS is what every app stands on, and stays in the page: Home, Settings, the
   account, Spaces and a space's home, the App Store, Tag (search across every kind), Contacts, Chat and Mail (the
-  MLS groups and their keys), and the token pages (Wallet, Nodes, Network). Everything else is an APP and runs framed:
+  MLS groups and their keys), and the reports desk. Everything else is an APP and runs framed:
   Paste (framed already), then Wiki, Vote, Forms, Notes, Board, Blog, Videos/Audio/Images/Books,
   Captions, Drive, Bundles. `tools/app-check.mjs` holds the line: an app module not framed fails the build unless it
   is on its NOT-YET list, which only shrinks (an app moved is taken off it in the same change).

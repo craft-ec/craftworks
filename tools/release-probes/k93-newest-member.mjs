@@ -168,7 +168,7 @@ const sweptAt = mid.findIndex(l => /→UNREGISTERED/.test(l));
 check("MID retired, and never unregistered before it was (B9)", retiredAt >= 0 && (sweptAt < 0 || sweptAt > retiredAt), mid);
 // (Its keys moved from the build it was taken from: the account's group, every epoch, its spaces, this device's seed.)
 const moved = movedLines(since);
-const newKeys = await until("the account's keys read on NEW", async () => { const k = await accountKeys(U); return Array.isArray(k) && k.length ? k : null; }, 180000).catch(e => `ERR ${e.message}`);
+let lastKeys = null, firstKeys = null; const newKeys = await until("the account's keys read on NEW", async () => { const k = await accountKeys(U); firstKeys ??= k; lastKeys = k; return Array.isArray(k) && (!Array.isArray(midKeys) || midKeys.every(x => k.includes(x))) ? k : null; }, 60000).catch(() => lastKeys).catch(e => `ERR ${e.message}`);
 check("every key the account held on MID is held on NEW", Array.isArray(midKeys) && Array.isArray(newKeys) && midKeys.every(k => newKeys.includes(k)), { mid: midKeys, now: newKeys });
 check("the member's keys moved from MID (the page's own account of the move)", moved.some(l => l.includes(`from the earlier build ${MID.slice(0, 12)}`)) && moved.some(l => / its keys: /.test(l)) && !moved.some(l => l.includes(`from the earlier build ${OLDEST.slice(0, 12)}`)), moved);
 // (READ UNTIL IT READS, BOUNDED — a just-written catalog may still be on its way to NEW's view; the product's fix is the

@@ -53,7 +53,6 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
 const CLOCK = /Date\.now\(\)\s*-\s*[\w$.?]+\s*[<>]=?|Date\.now\(\)\s*\+\s*\d|Date\.now\(\)\s*<\s*[\w$.]+/g;
 const CLOCK_HOMES = {
   "node.js": 3, // the door: a HELD copy's freshness, an ABSENT contract's one backoff, a failed GET's (R6)
-  "beacon.js": 1, // the beacon's stall: a clock protocol (its height must move within STALE)
   "keep.js": 1, // its schedule: a table kept again a DAY on
   "blog-press.js": 1, // scheduled posts: due by their time (checked at most once a minute)
   "storage.js": 1, // the reopen event, at most every 30 s (a redraw's pace, not a read)
