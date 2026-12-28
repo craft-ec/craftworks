@@ -27,6 +27,8 @@ node "$(cd "$(dirname "$0")" && pwd)/tools/writer-check.mjs"
 # asks nothing twice in flight, reads no contract nothing lists, repeats no check or journal row, and asks its identity
 # nothing more as time passes — each with a negative control that must fire (tools/page-cost-gate.test.mjs).
 node --test "$(cd "$(dirname "$0")" && pwd)/tools/page-cost-gate.test.mjs" > /dev/null 2>&1 || { echo "the page fails its cost gate: node --test tools/page-cost-gate.test.mjs" >&2; exit 1; }
+# WHERE GIFTS GO: onlyabrak's own addresses, to the character, in the app and the README (tools/donation-check.mjs).
+node "$(cd "$(dirname "$0")" && pwd)/tools/donation-check.mjs"
 # NO BROWSER STORE in the page (measured 11-25: the app frame is sandboxed without allow-same-origin; localStorage,
 # sessionStorage, IndexedDB, cookies and the Cache API all throw — a write there is silently lost, as v458's login record was).
 if grep -nE '(localStorage|sessionStorage|indexedDB|document\.cookie|caches)\.' "$(cd "$(dirname "$0")" && pwd)"/packages/*.js >&2; then echo "the page uses a browser store it cannot have (above)" >&2; exit 1; fi
@@ -99,3 +101,5 @@ wasm-tools objdump packages/build/copies.wasm | grep -q 'custom "freenet-manifes
 python3 tools/wasm-imports.py packages/build/copies.wasm | awk '$1 !~ /^freenet_/ { bad = 1; print "copies.wasm imports " $1 "::" $2 > "/dev/stderr" } END { exit bad }' || { echo "the copies delegate imports what no node has" >&2; exit 1; }
 echo "copies: $(wc -c < packages/build/copies.wasm | tr -d ' ') B"
 echo "identity: $(wc -c < packages/build/identity.wasm | tr -d ' ') B, sha256 $(shasum -a 256 packages/build/identity.wasm | cut -c1-16)…"
+# WHOSE WORK IS IN IT: every crate built above is in THIRD-PARTY-LICENSES.txt, which the app carries (tools/licences.mjs).
+node tools/licences.mjs --check

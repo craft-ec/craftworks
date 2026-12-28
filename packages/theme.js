@@ -123,6 +123,7 @@ const LINES = {
   inbox: "M4 13l3-8.5h10l3 8.5v6.5H4zM4 13h5a3 3 0 0 0 6 0h5",
   shield: "M12 3.5l7.5 2.8v5.2c0 4.6-3.2 7.7-7.5 9-4.3-1.3-7.5-4.4-7.5-9V6.3z",
   pulse: "M3 12.5h4l3-8 4 15 3-7h4",
+  info: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5.5M12 7.5v.3",
   flag: "M5.5 21V4M5.5 4.5h12l-2.5 4 2.5 4h-12",
   chart: "M4 20h16M6.5 16.5v-5M12 16.5v-11M17.5 16.5V9",
   out: "M10 4H5v16h5M14.5 8l4 4-4 4M18 12H9.5",
@@ -134,6 +135,9 @@ const FACES = ["#5b4bd6", "#1b66c4", "#0b7a75", "#1d7544", "#7d6000", "#9a5200",
 // LIGHT OR DARK: as the system is, or as this person chose (`data-look` on the root: "light" or "dark"; Settings,
 // Appearance). What is dark is written once, for both.
 const night = (at, vars) => `@media (prefers-color-scheme: dark) { ${at}:not([data-look="light"]) { ${vars} } }\n    ${at}[data-look="dark"] { ${vars} }`;
+// WHAT PEOPLE CAN RELY ON (who reads what, what can be lost, what is not promised): the page every short note links to.
+const RELY_ON = "https://github.com/craft-ec/craftworks/blob/main/docs/PRIVACY-AND-RELIABILITY.md";
+
 export async function start(ctx) {
   const style = document.createElement("style");
   style.dataset.theme = "craftworks";
@@ -679,5 +683,5 @@ export async function start(ctx) {
   const state = (text, { failed = false, act = null, icon: pic = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, pic ? h("span", { className: "round" }, blank(pic)) : null, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, field, make, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask };
+  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, field, make, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask, RELY_ON };
 }

@@ -624,6 +624,7 @@ export async function mount(ctx, el) {
   // The side panel: its parts, and Log out.
   (await ctx.require("where")).menu([
     ...Object.entries(titles).map(([k, label]) => ({ label, icon: ICON[k], href: k === "card" ? "#/settings" : `#/settings/${k}`, on: k === sub })),
+    { label: "About Craftworks", icon: "info", href: "#/about", role: "foot" },
     { label: "Log out", icon: "out", run: () => auth.logout(), role: "foot" },
   ]);
   dispatchEvent(new CustomEvent("craftworks:actions"));

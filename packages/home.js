@@ -36,6 +36,7 @@ export async function mount(ctx, el) {
           <li>Your data is sealed for your account and kept on Freenet, on whichever of your nodes you use.</li>
           <li>Every part of this app is fetched from Freenet and checked by its hash before it runs.</li>
         </ul>
+        <p><a href="#/about">About Craftworks</a>: who makes it, and its source code.</p>
       </section>`;
     el.querySelector(".welcome").append(login.buttons());
     const icons = await ctx.require("app-icons");
