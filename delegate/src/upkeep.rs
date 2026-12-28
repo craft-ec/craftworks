@@ -157,8 +157,7 @@ pub fn notified_by<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
     let mut hit = Vec::new();
     for m in identity::upkeep_members(h) {
         for sp in identity::upkeep_mandate(h, &m).map(|(_, s)| s).unwrap_or_default() {
-            let ins: Vec<[u8; 32]> = h.get_secret(&inputs_key(&m, &sp.space)).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-            if ins.contains(id) {
+            if h.get_secret(&inputs_key(&m, &sp.space)).is_some_and(|b| crate::bytes::ids_have(&b, id)) {
                 hit.push((m, sp.space));
             }
         }

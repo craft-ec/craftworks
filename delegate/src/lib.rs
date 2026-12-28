@@ -199,6 +199,16 @@ mod entry {
         };
     }
 
+    /// ONE KEY KEPT AT ONCE, past the run's journal: there should freenet kill the run (`node::overdue_wakeup`). Never a
+    /// key a run also writes through its journal, which is read first.
+    fn keep_now(c: &mut Ctx, key: &[u8], value: &[u8]) {
+        assert!(c.0.set_secret(key, value), "the secret store did not keep a secret");
+    }
+    /// What this run took so far, ms.
+    fn ran_ms() -> u64 {
+        (freenet_stdlib::time::now().timestamp_millis().max(0) as u64).saturating_sub(crate::door::now_ms())
+    }
+
     impl identity::Host for Ctx<'_> {
         fn get_secret(&self, key: &[u8]) -> Option<Vec<u8>> {
             if let Some(v) = pending().get(key) {
@@ -486,7 +496,7 @@ mod entry {
                                 }
                             }
                             // (FREENET RUNS NO WAKE-UP: its step here, `node::overdue_wakeup`.)
-                            if let Some((io, out)) = crate::node::overdue_wakeup(&mut c, "a page's request") {
+                            if let Some((io, out)) = crate::node::overdue_wakeup(&mut c, "a page's request", ran_ms(), keep_now) {
                                 *woke = true;
                                 traced(&mut c, "a wake-up's step, a page asked".into(), &io);
                                 sent.extend(send(&mut c, out));
@@ -579,7 +589,7 @@ mod entry {
                     traced(&mut c, format!("NOTIFIED {} {}B", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), n.new_state.as_ref().len()), &io);
                     let mut sent = send(&mut c, out);
                     // (FREENET RUNS NO WAKE-UP: its step here, `node::overdue_wakeup`.)
-                    if let Some((io, out)) = crate::node::overdue_wakeup(&mut c, "a notification") {
+                    if let Some((io, out)) = crate::node::overdue_wakeup(&mut c, "a notification", ran_ms(), keep_now) {
                         *woke = true;
                         traced(&mut c, "a wake-up's step, a notification".into(), &io);
                         sent.extend(send(&mut c, out));

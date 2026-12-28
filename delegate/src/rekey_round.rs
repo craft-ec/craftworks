@@ -741,7 +741,7 @@ fn pass<H: Host>(h: &mut H, c: &Held) -> Vec<Io> {
 /// Whether contract `id`'s answer is the round's: one it waits on, or one it asked of or put lately (never an
 /// admission round's).
 pub fn wants<H: Host>(h: &H, id: &[u8; 32]) -> bool {
-    issued(h).contains(id)
+    h.get_secret(ISSUED).is_some_and(|b| crate::bytes::ids_have(&b, id))
         || load(h).is_some_and(|r| match &r.step {
             Step::Reading => r.reading.wants(id),
             Step::Writing { waiting, .. } => waiting.contains(id),
