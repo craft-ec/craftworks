@@ -21,3 +21,8 @@ bs58 = "0.5"
 [dev-dependencies]
 craftworks-identity = { path = "../../identity" }
 craftworks-bag-contract = { path = "../../contracts-src/bag", default-features = false }
+craftworks-idlog-contract = { path = "../../contracts-src/idlog", default-features = false }
+craftec-tail-contract = { path = "../../sdk/freenet-contracts/tail", default-features = false }
+blake3 = "1"
+# put_back opens a COPY of a node's store: freenet 0.2.160's own redb (4.x), so the file format matches.
+redb = "=4.3.0"

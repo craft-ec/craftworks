@@ -63,6 +63,12 @@ pub async fn put(ws: &str, c: ContractContainer, state: Vec<u8>) -> Result<(Stri
 
 
 pub async fn get(ws: &str, id: [u8; 32]) -> Result<Option<Vec<u8>>> {
+    Ok(get_said(ws, id).await?.ok())
+}
+
+/// A GET with the node's own word when there is no state: `NotFound` is the only one that says the contract is absent
+/// (`None`: no answer in 60 s).
+pub async fn get_said(ws: &str, id: [u8; 32]) -> Result<Result<Vec<u8>, Option<wire::GetFail>>> {
     let (mut tx, mut rx) = tokio_tungstenite::connect_async(ws).await.context("connecting")?.0.split();
     for f in wire::frame_get(wire::contract_id(id), false, 3).map_err(|e| anyhow::anyhow!(e))? {
         tx.send(Message::Binary(f.into())).await?;
@@ -71,12 +77,12 @@ pub async fn get(ws: &str, id: [u8; 32]) -> Result<Option<Vec<u8>>> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
         match tokio::time::timeout_at(deadline, rx.next()).await {
-            Err(_) => return Ok(None),
+            Err(_) => return Ok(Err(None)),
             Ok(None) => bail!("closed"),
             Ok(Some(Err(e))) => bail!("{e}"),
             Ok(Some(Ok(Message::Binary(b)))) => match wire::unframe(&mut r, &b) {
-                wire::Incoming::Got { state, .. } => return Ok(Some(state.to_vec())),
-                wire::Incoming::GetFailed { .. } => return Ok(None),
+                wire::Incoming::Got { state, .. } => return Ok(Ok(state.to_vec())),
+                wire::Incoming::GetFailed { why, .. } => return Ok(Err(Some(why))),
                 _ => {}
             },
             Ok(Some(Ok(_))) => {}

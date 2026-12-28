@@ -344,6 +344,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "craftworks-idlog-contract"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "ed25519-dalek",
+]
+
+[[package]]
 name = "crypto-common"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -996,15 +1004,19 @@ name = "node-io"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "bs58",
+ "craftec-tail-contract",
  "craftworks-bag-contract",
  "craftworks-beacon-contract",
  "craftworks-data",
  "craftworks-identity",
+ "craftworks-idlog-contract",
  "freenet-stdlib",
  "futures",
  "getrandom 0.2.17",
  "hex",
+ "redb",
  "tokio",
  "tokio-tungstenite",
  "wire",
@@ -1193,6 +1205,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
 dependencies = [
  "getrandom 0.3.4",
+]
+
+[[package]]
+name = "redb"
+version = "4.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb338a6c67830a61bed824b78c2bb034ab1ff401a20616bd7957524f4fdc2f22"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
