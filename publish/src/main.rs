@@ -609,7 +609,7 @@ async fn main() -> Result<()> {
         std::fs::write(&off_config, b"{}").context("writing the token-off config")?;
         println!("token: OFF (no beacon, no tokens; Nodes, Wallet and Network left out)");
     }
-    let packages: [(&str, &str, PathBuf); 184] = [
+    let packages: [(&str, &str, PathBuf); 186] = [
         // The look: design tokens and base styles, applied by the loader before anything mounts.
         ("theme", "service", app.join("packages/theme.js")),
         ("header", "module", app.join("packages/header.js")),
@@ -653,6 +653,9 @@ async fn main() -> Result<()> {
         ("space", "service", app.join("packages/space.js")),
         ("login", "service", app.join("packages/login.js")),
         ("login-page", "module", app.join("packages/login-page.js")),
+        // ABOUT: who makes this, how to give, whose work it is built with; and every licence in full, read when asked for.
+        ("about-page", "module", app.join("packages/about-page.js")),
+        ("licences", "bytes", app.join("THIRD-PARTY-LICENSES.txt")),
         ("access", "service", app.join("packages/access.js")),
         // The account's MLS group on this node: the source of every table key.
         // One agreed order of entries per object (several types: tail now; log, witnessed later).
@@ -1124,7 +1127,7 @@ async fn main() -> Result<()> {
     // guest to its Discover, `where`. CHAT and CONTACT are: their own page is a person's messages and people, and only their
     // Discover is public — the loader's rule.)
     const LOGIN_ONLY: [&str; 12] = ["/studio", "/store", "/settings", "/docs", "/sheets", "/slides", "/chat", "/mail", "/contact", "/nodes", "/usage", "/wallet"];
-    let pages: [(&str, &str); 33] = [("/studio", "studio"), ("/reports", "reports"), ("/docs", "docs"), ("/sheets", "sheets"), ("/slides", "slides"), ("/bundle", "bundle-app"), ("/spaces", "spaces-app"), ("/store", "store"), ("/form", "form"), ("/blog", "blog"), ("/wiki", "wiki"), ("/vote", "vote"), ("/tag", "tag"), ("/nodes", "nodes-app"), ("/usage", "nodes-app"), ("/wallet", "wallet-app"), ("/network", "explorer-app"), ("/explorer", "explorer-app"), ("/paste", "paste"), ("/caption", "caption"), ("/video", "media"), ("/audio", "media"), ("/image", "media"), ("/book", "media"), ("/space", "space-home"), ("/", "home"), ("/settings", "settings"), ("/note", "note"), ("/chat", "chat"), ("/mail", "mail"), ("/contact", "contact"), ("/board", "board"), ("/drive", "drive")];
+    let pages: [(&str, &str); 34] = [("/about", "about-page"), ("/studio", "studio"), ("/reports", "reports"), ("/docs", "docs"), ("/sheets", "sheets"), ("/slides", "slides"), ("/bundle", "bundle-app"), ("/spaces", "spaces-app"), ("/store", "store"), ("/form", "form"), ("/blog", "blog"), ("/wiki", "wiki"), ("/vote", "vote"), ("/tag", "tag"), ("/nodes", "nodes-app"), ("/usage", "nodes-app"), ("/wallet", "wallet-app"), ("/network", "explorer-app"), ("/explorer", "explorer-app"), ("/paste", "paste"), ("/caption", "caption"), ("/video", "media"), ("/audio", "media"), ("/image", "media"), ("/book", "media"), ("/space", "space-home"), ("/", "home"), ("/settings", "settings"), ("/note", "note"), ("/chat", "chat"), ("/mail", "mail"), ("/contact", "contact"), ("/board", "board"), ("/drive", "drive")];
     let mut needs = Vec::new();
     for (route, page) in pages {
         let mut have: Vec<&str> = vec!["theme", "header", "places-side", "footer", page];

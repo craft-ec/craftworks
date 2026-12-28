@@ -419,7 +419,7 @@ export function mount(ctx, el) {
     const { icon, appIcon } = await theme;
     const box = el.querySelector(".name");
     const app = ctx.apps.find(a => a.route === ctx.route);
-    const here = ctx.route === "/" || ctx.route === "/space" ? "Home" : ctx.route === "/settings" ? "Settings" : ctx.route === "/reports" ? "Reports" : (app?.name ?? "");
+    const here = ctx.route === "/" || ctx.route === "/space" ? "Home" : ctx.route === "/settings" ? "Settings" : ctx.route === "/reports" ? "Reports" : ctx.route === "/about" ? "About" : (app?.name ?? "");
     // CLOSE THE APP (×, beside its name): your Home, in a space too (a space's own address opens the Space app, so
     // closing one app opened another) — and out of the dock's open apps (`craftworks:close-app`: the footer drops it).
     const close = app && ctx.route !== "/" && ctx.route !== "/space"

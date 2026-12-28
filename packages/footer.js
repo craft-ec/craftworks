@@ -60,6 +60,7 @@ async function mountDock(ctx, el) {
     .cw-viewer .cats h4 { max-width: 1000px; margin: 18px auto 10px; color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-viewer .all { max-width: 1000px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 18px 8px; }
     .cw-viewer .all a, .cw-viewer .all button { display: grid; justify-items: center; gap: 6px; text-decoration: none; color: inherit; font-size: var(--cw-text-sm); }
+    .cw-viewer .foot { max-width: 1000px; margin: 32px auto 0; display: flex; flex-wrap: wrap; gap: 8px; }
     .cw-viewer .none { max-width: 1000px; margin: 0 auto 32px; color: var(--cw-muted); }
   }</style><div class="cw-np-at"></div><div class="cw-dock-bar"><nav class="cw-dock" aria-label="Dock"></nav></div>`;
   const dock = el.querySelector(".cw-dock");
@@ -150,7 +151,7 @@ async function mountDock(ctx, el) {
           : h("p", { className: "none", textContent: "No app open yet." }),
         h("h3", { textContent: "All apps" }),
         grid(all),
-        h("div", { className: "foot" }, h("button", { type: "button", className: "cw-btn", textContent: "Report a problem", onclick: () => (close(), ctx.background("footer: report", ctx.require("report").then(r => r.open({ from: "menu" })))) })),
+        h("div", { className: "foot" }, h("button", { type: "button", className: "cw-btn", textContent: "Report a problem", onclick: () => (close(), ctx.background("footer: report", ctx.require("report").then(r => r.open({ from: "menu" })))) }), to("#/about", { className: "cw-btn" }, "About Craftworks")),
       );
     };
     // (An app may change its own address while this is open: which one the page is at is drawn again.)
