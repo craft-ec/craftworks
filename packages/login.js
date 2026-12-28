@@ -345,7 +345,7 @@ export async function start(ctx) {
         clearTimeout(slow);
         add(all);
         looking.hidden = !auth.unread();
-        looking.textContent = "An earlier version of Craftworks on this node did not answer, so an account may be missing here. Reload the page to look again.";
+        looking.textContent = "An earlier version of Craftworks on this node did not answer, so an account may be missing here. Reload the page to look again, or log in to it with its recovery words.";
         q("form.find .old").hidden = !auth.unnamed();
         ctx.log("login", { what: `${all.length} account(s) listed` });
         // NONE SAVED HERE: the next step is the only one (unless they went on already).
