@@ -25,7 +25,7 @@ export async function start(ctx) {
   const { Fault } = await ctx.require("fault");
   const TABLE = "river";
   const EVERY = 5 * 60000;
-  const GONE_MS = 9 * 60000; // not found for this long (two rounds on): this page puts the copy back
+  const GONE_MS = 40000; // not found for this long, asked again: this page puts the copy back
   // RIVER's CODE is read when the first room is (0.7 MB): a person with none never loads it.
   let loaded = null;
   const river = () => (loaded ??= (async () => {
@@ -174,7 +174,7 @@ export async function start(ctx) {
       // (GONE from where it should be: this page's copy, once it was not found for a while — the copies delegate does it
       // too, page open or not; freenet to 0.2.160 serves a page only what a page put.)
       if (!old && !state && r.code === now.code) {
-        if (!goneSince.has(r.owner)) goneSince.set(r.owner, Date.now());
+        if (!goneSince.has(r.owner)) goneSince.set(r.owner, Date.now()), setTimeout(() => ctx.background("river: a room not found, asked again", again()), GONE_MS + 5000);
         if (Date.now() - goneSince.get(r.owner) >= GONE_MS) old = await ctx.optional("river: a copy", copies.copy(id), () => null);
       }
       if (old) {
