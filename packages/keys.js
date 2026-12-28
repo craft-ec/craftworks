@@ -121,7 +121,8 @@ export async function start(ctx) {
     // and held it with its own `EpochHold`): the rows as read and the words' encryption seed handed over.
     if (!fresh) {
       const escrows = channel.rows().filter(r => r.key.startsWith("g/") && r.value && Number.isInteger(Number(r.key.slice(2)))).map(r => [Number(r.key.slice(2)), r.value]);
-      const n = escrows.length ? await auth.identity.accountEscrowsOpen(glue.CraftworksCore.account_words_enc(entropy), escrows) : 0;
+      // (NONE THERE: handed over all the same — the identity opens them itself once the channel is back.)
+      const n = await auth.identity.accountEscrowsOpen(glue.CraftworksCore.account_words_enc(entropy), escrows);
       if (n) (ctx.log("account keys", { what: `${n} generation(s) of the account's tree recovered from their escrows (opened by the identity)` }), dispatchEvent(new CustomEvent("craftworks:keys")));
     }
     // …AND THE EPOCHS FROM BEFORE THE TREE (12-26, live: an account last used on v441 logged in with its words and listed

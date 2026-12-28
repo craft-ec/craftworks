@@ -68,6 +68,9 @@ pub enum Missing {
     /// A SET's copy here lacks an element a record names (VERSIONED COPIES, G2c 3c/3d.7): the writers bag not listing
     /// this device though it wrote here — its copy V(bag, device) read; decided once read or let go.
     SetBehind(String),
+    /// The account's tree made again from its channel places fewer devices than the one kept here, no operation read
+    /// removing them: the channel lacks operations, and the tree kept here stays.
+    TreeFewer,
 }
 impl Missing {
     pub fn said(&self) -> String {
@@ -79,6 +82,7 @@ impl Missing {
             Missing::OwnSignedUnread { read, signed } => format!("its own feed read at seq {read}, below seq {signed} its identity signed (a page's write): decided once a read holds it"),
             Missing::ReadersUnread(n) => format!("{n} member(s) named now whose feeds this round did not read: the round that reads them runs now"),
             Missing::OpsUnread(n) => format!("{n} key operation(s) stored as files did not read: decided once they do"),
+            Missing::TreeFewer => "its channel lacks operations of the tree kept here: that tree stays".into(),
             Missing::SetBehind(why) => format!("{why}: its copy read — decided once it is (or let go)"),
         }
     }
@@ -576,11 +580,18 @@ pub(crate) fn stale_again<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32
 /// The seq of `id` this member's pictures last read (0: none) — the sim's I-v.
 #[cfg(test)]
 pub(crate) fn seen_seq<H: Host>(h: &H, member: &[u8; 32], id: &[u8; 32]) -> u64 {
+    last_seen(h, member, id)
+}
+/// THE LAST STEP KNOWN HERE of the tail `id`: read by this member's rounds, or signed by its identity (0: none).
+pub(crate) fn last_known<H: Host>(h: &H, member: &[u8; 32], id: &[u8; 32], params: &[u8]) -> u64 {
+    last_seen(h, member, id).max(identity::signed_seq(h, params).unwrap_or(0))
+}
+pub(crate) fn last_seen<H: Host>(h: &H, member: &[u8; 32], id: &[u8; 32]) -> u64 {
     h.get_secret(&seen_key(member, id)).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(0)
 }
 /// A STATE BEHIND ONE ALREADY READ (a tail's seq only grows): `Some(Missing)`; else the read recorded.
 fn behind<H: Host>(h: &mut H, member: &[u8; 32], id: &[u8; 32], seq: u64) -> Option<Missing> {
-    let seen = h.get_secret(&seen_key(member, id)).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(0);
+    let seen = last_seen(h, member, id);
     if seq < seen {
         return Some(Missing::StateBehind { read: seq, seen });
     }

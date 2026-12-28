@@ -1958,20 +1958,15 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 return Refused(Why::NotHome);
             }
             let m = a.public();
-            let mut n = 0u32;
-            for (num, blob) in escrows {
-                if num < FIRST_GENERATION {
-                    continue;
-                }
-                let Some(secret) = open_with(&enc, &blob).and_then(|s| <[u8; 32]>::try_from(s).ok()) else { continue };
-                if secret_in(h, &m, &None, num).is_none() {
-                    if !hold_epoch(h, &m, None, num, &secret) {
-                        return Refused(Why::NotSaved);
-                    }
-                    n += 1;
-                }
+            // (NONE THERE at a words login — the account's channel lost: opened by this device's own rounds once it is
+            // back, `upkeep_escrows_open`.)
+            if escrows.is_empty() {
+                return if h.set_secret(&of(ESCROWS_WAIT, &m), &[&enc[..], &u64::MAX.to_le_bytes()].concat()) { EscrowsHeld { n: 0 } } else { Refused(Why::NotSaved) };
             }
-            EscrowsHeld { n }
+            match open_escrows(h, &m, &enc, &escrows) {
+                Some((_, n)) => EscrowsHeld { n },
+                None => Refused(Why::NotSaved),
+            }
         }
         // (Answered by the DELEGATE — `account_round::clean_channel`: it holds the groups' leaf check; the identity's
         // crate alone cannot judge it.)
@@ -2037,7 +2032,8 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             // its space mandate cleared.
             let rest: Vec<[u8; KEY_LEN]> = upkeep_members(h).into_iter().filter(|x| *x != m).collect();
             ok &= h.set_secret(UPKEEP_MEMBERS, &bincode::serialize(&rest).expect("members encode"))
-                && h.set_secret(&of(UPKEEP_MANDATE, &m), &[]);
+                && h.set_secret(&of(UPKEEP_MANDATE, &m), &[])
+                && h.set_secret(&of(ESCROWS_WAIT, &m), &[]);
             for (g, t) in grants(h, &m) {
                 ok &= h.set_secret(&grant_key(&m, &g, &t), &[]);
             }
@@ -2723,6 +2719,51 @@ pub fn upkeep_account_tree_said<H: Host>(h: &mut H, m: &[u8; KEY_LEN], said: &st
     h.set_secret(&of(ACCOUNT_TREE_LAST, m), format!("wake-up {w}: {said}").as_bytes());
     // (In the node's debug trace too, by member — 10-30: the account round's every word lived only in this one slot.)
     upkeep_trace(h, &[format!("account [{}]: {said}", m[..6].iter().map(|b| format!("{b:02x}")).collect::<String>())]);
+}
+
+/// THE WORDS' ENCRYPTION SEED OF A LOGIN THAT FOUND NO ESCROW (`AccountEscrowsOpen` with none: the account's channel
+/// lost), kept until the channel is back and its escrows opened here: `seed ‖ the wake-up they were first opened at`
+/// (`u64::MAX`: not yet). Without it that device got only the generations made after it was placed, and read none of the
+/// account's earlier private data, though it could write (28 Dec 2026). It opens what this device then holds anyway; LET
+/// GO `ESCROWS_FOR` wake-ups after the first opened (a long list comes back in several steps), and at `Forget`.
+const ESCROWS_WAIT: &[u8] = b"identity_account_escrows/";
+pub const ESCROWS_FOR: u64 = 10;
+fn escrows_wait<H: Host>(h: &H, m: &[u8; KEY_LEN]) -> Option<([u8; 32], u64)> {
+    let b = h.get_secret(&of(ESCROWS_WAIT, m)).filter(|b| b.len() == 40)?;
+    Some((b[..32].try_into().ok()?, u64::from_le_bytes(b[32..].try_into().ok()?)))
+}
+pub fn upkeep_escrows_waiting<H: Host>(h: &H, m: &[u8; KEY_LEN]) -> bool {
+    escrows_wait(h, m).is_some()
+}
+/// Whether that seed's time is over: its member's account round runs once more and lets it go.
+pub fn upkeep_escrows_over<H: Host>(h: &H, m: &[u8; KEY_LEN]) -> bool {
+    escrows_wait(h, m).is_some_and(|(_, at)| at != u64::MAX && upkeep_wakeups(h) >= at + ESCROWS_FOR)
+}
+/// The channel's escrows (`g/<n>`) as an account round read them, opened with that seed and held; how many were new.
+pub fn upkeep_escrows_open<H: Host>(h: &mut H, m: &[u8; KEY_LEN], escrows: &[(u64, Vec<u8>)]) -> u32 {
+    let Some((enc, at)) = escrows_wait(h, m) else { return 0 };
+    let Some((opened, n)) = open_escrows(h, m, &enc, escrows) else { return 0 };
+    if upkeep_escrows_over(h, m) {
+        h.set_secret(&of(ESCROWS_WAIT, m), &[]);
+    } else if at == u64::MAX && opened > 0 {
+        h.set_secret(&of(ESCROWS_WAIT, m), &[&enc[..], &upkeep_wakeups(h).to_le_bytes()].concat());
+    }
+    n
+}
+/// Each escrow that opens with `enc`, held: `(how many opened, how many were new here)`; none: not saved.
+fn open_escrows<H: Host>(h: &mut H, m: &[u8; KEY_LEN], enc: &[u8; 32], escrows: &[(u64, Vec<u8>)]) -> Option<(u32, u32)> {
+    let (mut opened, mut n) = (0, 0);
+    for (num, blob) in escrows.iter().filter(|(num, _)| *num >= FIRST_GENERATION) {
+        let Some(secret) = open_with(enc, blob).and_then(|s| <[u8; 32]>::try_from(s).ok()) else { continue };
+        opened += 1;
+        if secret_in(h, m, &None, *num).is_none() {
+            if !hold_epoch(h, m, None, *num, &secret) {
+                return None;
+            }
+            n += 1;
+        }
+    }
+    Some((opened, n))
 }
 
 /// UPKEEP SIGNS a step of the ACCOUNT's CHANNEL with no page open (K8.5: its tree's operations, leaves and escrows):

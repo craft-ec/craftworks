@@ -63,8 +63,9 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
         // handover came 45 s later, and the removal's new key was never adopted with the page closed.)
         // (…and one whose round STALLED — a read never answered: `reads::stalled`, begun again as a change begins one.)
         // (…and one whose key log names a NEW CHANNEL not there yet — `new_channel_wait`: asked again on the door's backoff.)
+        // (…and one whose channel is LOST — `channel_lost`: asked again on the same backoff, then written again.)
         // (…and one whose rotation's MOVE is under way — `move_shared`: what is not taken sent again, the new key kept once all is.)
-        if served(h, &member) && !changed(h, &member) && !move_due(h, &member) && !new_channel_due(h, &member) && !reads::stalled(h, &round_of(&member)) && !(crate::door::follows(h, &member) && !served_followed(h, &member)) {
+        if served(h, &member) && !changed(h, &member) && !move_due(h, &member) && !new_channel_due(h, &member) && !lost_due(h, &member) && !identity::upkeep_escrows_over(h, &member) && !reads::stalled(h, &round_of(&member)) && !(crate::door::follows(h, &member) && !served_followed(h, &member)) {
             continue;
         }
         // (Why a member's round does not start, SAID each wake-up.) NOT KEPT OUT OF A PAGE's WAY (as a space's follower is
@@ -175,6 +176,63 @@ fn new_channel_wait<H: Host>(h: &mut H, member: &[u8; 32], absent: bool) {
 }
 fn new_channel_due<H: Host>(h: &H, member: &[u8; 32]) -> bool {
     h.get_secret(&[NEW_CHANNEL, &member[..]].concat()).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize::<(u64, u32)>(&b).ok()).is_some_and(|(due, _)| identity::upkeep_wakeups(h) >= due)
+}
+
+/// THE ACCOUNT's CHANNEL LOST: not there, a block of its tree not there, or only a state below a step read here — round
+/// after round, for `LOST_FOR` wake-ups (an hour: longer than the copies' own clock takes to put it back). Then a device
+/// placed in the tree it keeps WRITES IT AGAIN past the last step known here, from what it holds (`step`, `again`): the
+/// operations, each generation's escrow to the words, its own leaf; every other device adds its own leaf at its next
+/// round. (27 Dec 2026: an account's channel gone, no copy of it; a login with the words got no key, and the devices
+/// that still held every key wrote nothing.) Meanwhile the round is begun again on the door's backoff, as for a new
+/// channel (`new_channel_wait`): nothing else begins it. `(since, due, misses)`.
+const LOST: &[u8] = b"identity_account_tree/lost/";
+/// A device that keeps no tree of this build's knows no step of the channel it lost: it writes past this one, above any
+/// step a channel had — a copy found later, or a step another device read, is below it.
+const LOST_FROM: u64 = 1 << 20;
+const ESCROW_ALL: &[u8] = b"identity_account_tree/escrow-all/";
+pub const LOST_FOR: u64 = 60;
+fn lost_record<H: Host>(h: &H, member: &[u8; 32]) -> Option<(u64, u64, u32)> {
+    h.get_secret(&[LOST, &member[..]].concat()).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok())
+}
+/// What this round read of the channel, recorded: whether it has been lost for `LOST_FOR` wake-ups.
+fn channel_lost<H: Host>(h: &mut H, member: &[u8; 32], lost: bool) -> bool {
+    channel_lost_for(h, member, lost, LOST_FOR)
+}
+fn channel_lost_for<H: Host>(h: &mut H, member: &[u8; 32], lost: bool, wait: u64) -> bool {
+    #[cfg(test)]
+    let lost = lost && !NO_WRITE_BACK.with(|f| f.get());
+    let was = lost_record(h, member);
+    let key = [LOST, &member[..]].concat();
+    if !lost {
+        if was.is_some() {
+            h.set_secret(&key, &[]);
+        }
+        return false;
+    }
+    let w = identity::upkeep_wakeups(h);
+    let (since, _, misses) = was.unwrap_or((w, 0, 0));
+    let misses = misses.saturating_add(1);
+    h.set_secret(&key, &bincode::serialize(&(since, w + crate::door::again_after(misses), misses)).expect("a wait encodes"));
+    w >= since + wait
+}
+fn lost_due<H: Host>(h: &H, member: &[u8; 32]) -> bool {
+    lost_record(h, member).is_some_and(|(_, due, _)| identity::upkeep_wakeups(h) >= due)
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROLS (a4107765): a lost channel is never written again (`NO_WRITE_BACK`); the check made from
+    /// the channel's rows alone (`NO_VOUCH`); a tree made again kept whatever it places (`NO_FEWER`).
+    pub(crate) static NO_WRITE_BACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static NO_VOUCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static NO_FEWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// …and a device logged in with the words makes a new channel at once where the account's is not there.
+    pub(crate) static NO_FIRST_WAIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn no_first_wait() -> bool {
+    #[cfg(test)]
+    return NO_FIRST_WAIT.with(|f| f.get());
+    #[cfg(not(test))]
+    false
 }
 
 /// This member's account round begun again at the next wake-up (as a change of what it reads begins it).
@@ -427,16 +485,58 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
     // no generation of the account's tree (it never had one: a channel it had is never taken for absent). Live k86-reg
     // on 2372, 12-01: "not yet placed in the account's tree (the account's channel is not there)" — the card never
     // written.
+    // (`again`: the channel LOST long enough, this device placed by the tree it keeps — written again past this step.)
+    let mut again: Option<u64> = None;
+    let mut left: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
     let rows = match ch {
-        Some(ch) => match open_rows(r, &c, &mut o, &ch, "channel")? {
-            Ok(rows) => rows,
-            Err(want) => {
+        Some(ch) => match open_rows(r, &c, &mut o, &ch, "channel") {
+            Ok(Ok(rows)) => {
+                let behind = o.seq() < crate::picture::last_seen(h, &member, &ch_id);
+                if channel_lost(h, &member, behind) && writes_again(h, &member, &did, &seed, &log, &creds) {
+                    again = Some(past(h, &member, &did, &seed, &o));
+                }
+                rows
+            }
+            Ok(Err(want)) => {
                 crate::door::content_addressed(h, &want);
                 return Ok((Vec::new(), want, None));
             }
+            Err(why) => {
+                // (A block of its tree gone: what the tail itself holds is kept, the rest written from this device's.)
+                if !why.ends_with("is not there") || !channel_lost(h, &member, true) || !writes_again(h, &member, &did, &seed, &log, &creds) {
+                    return Err(why);
+                }
+                again = Some(past(h, &member, &did, &seed, &o));
+                left = o.tail_only();
+                // (…its operations only beside a kept tree: by themselves they lead to no root.)
+                if !saved_tree(h, &member, &did, &seed).1 {
+                    left.retain(|k, _| !k.starts_with(b"o/"));
+                }
+                o.reset();
+                left.clone()
+            }
         },
-        None if crate::upkeep::creates() && identity::account_generations(h, &member).is_empty() && !no_new_channel() => BTreeMap::new(),
-        None => return Err("the account's channel is not there".into()),
+        // (…and only by the account's ONLY device: another ever credentialed, its channel was there and is lost. A words
+        // login made a new one at once, its tree with none of the account's keys: the new device read none of its data
+        // and said all was well — 28 Dec 2026, 0.2.160. It waits for a device that holds them to write the channel
+        // again; none did for twice that long: made then, for want of any other.)
+        None if crate::upkeep::creates() && identity::account_generations(h, &member).is_empty() && !no_new_channel() => {
+            let others = craftworks_account::device_members_ever(&did, &log, &creds).iter().any(|m| *m != my_id);
+            if others && !no_first_wait() && !channel_lost_for(h, &member, true, 2 * LOST_FOR) {
+                return Err("the account's channel is not there".into());
+            }
+            if others && !no_first_wait() {
+                again = Some(past(h, &member, &did, &seed, &o));
+            }
+            BTreeMap::new()
+        }
+        None => {
+            if !channel_lost(h, &member, true) || !writes_again(h, &member, &did, &seed, &log, &creds) {
+                return Err("the account's channel is not there".into());
+            }
+            again = Some(past(h, &member, &did, &seed, &o));
+            BTreeMap::new()
+        }
     };
     let text = |k: &[u8]| String::from_utf8(k.to_vec()).ok();
     // (WHAT IT READ, named in its trace: the channel's contract, the state's step, how long the round has been out —
@@ -455,19 +555,46 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
     // copy sealed with the account's LAST MLS epoch (`m/<n>/<e>`, written while the MLS bridge was open) opened with the
     // epoch the identity keeps, and HELD for reading — what this device reads before its leaf was placed.
     open_mls_sealed(h, &member, &rows);
-    let mut pic = crate::picture::account(h, &member, &did, &log, &creds, &ch_id, &o.params, o.seq(), &rows, &grown);
+    // (A WORDS LOGIN THAT FOUND THE CHANNEL LOST: its escrows opened now they are there — `identity::upkeep_escrows_open`.)
+    if identity::upkeep_escrows_waiting(h, &member) {
+        let escrows: Vec<(u64, Vec<u8>)> = rows.iter().filter_map(|(k, v)| Some((std::str::from_utf8(k).ok()?.strip_prefix("g/")?.parse().ok()?, identity::unhex(std::str::from_utf8(v).ok()?)?))).collect();
+        let n = identity::upkeep_escrows_open(h, &member, &escrows);
+        if n > 0 {
+            identity::upkeep_trace(h, &[format!("account tree: {n} generation(s) opened from the escrows of a channel that was lost at this device's login (g/)")]);
+        }
+    }
+    let mut pic = crate::picture::account(h, &member, &did, &log, &creds, &ch_id, &o.params, again.unwrap_or(o.seq()), &rows, &grown);
     if set_behind {
         pic.short_of(crate::picture::Missing::SetBehind("the account's devices as read lack a credential its card names".into()));
     }
-    let (check, ops, leaves, current, have) = (&pic.check, &pic.ops, &pic.leaves, &pic.current, &pic.have);
     // (FROM THE SAVED TREE: only what it lacks merged — and what it holds that the channel lacks, our check admitting
     // it, merged again afresh (`Group::rebuilt`) and written again from a whole picture below — the keys round's rule.)
     let (mut g, saved) = saved_tree(h, &member, &did, &seed);
-    let mut merged = g.merge_all(ops, check);
-    let lost: Vec<Vec<u8>> = if saved { g.unpublished(ops, check) } else { Vec::new() };
-    if !lost.is_empty() {
-        (g, merged) = g.rebuilt(&did, ops, &[], check);
+    // (A CHANNEL THAT LOST ROWS names neither the root's maker nor the leaves: the saved tree's own beside its.)
+    #[cfg(test)]
+    let vouch = !NO_VOUCH.with(|f| f.get());
+    #[cfg(not(test))]
+    let vouch = true;
+    if saved && vouch {
+        g.vouch(&pic.ops, &mut pic.check);
     }
+    let mut merged = g.merge_all(&pic.ops, &pic.check);
+    let mut lost: Vec<Vec<u8>> = if saved { g.unpublished(&pic.ops, &pic.check) } else { Vec::new() };
+    if !lost.is_empty() {
+        let (mut made, said) = g.rebuilt(&did, &pic.ops, &[], &pic.check);
+        // (NEVER A SMALLER TREE OVER A BIGGER ONE because operations are missing: the kept one stays, nothing decided.)
+        #[cfg(test)]
+        let keep = !NO_FEWER.with(|f| f.get());
+        #[cfg(not(test))]
+        let keep = true;
+        if keep && g.fewer_by_loss(&mut made, &pic.ops) {
+            lost.clear();
+            pic.short_of(crate::picture::Missing::TreeFewer);
+        } else {
+            (g, merged) = (made, said);
+        }
+    }
+    let (check, ops, leaves, current, have) = (&pic.check, &pic.ops, &pic.leaves, &pic.current, &pic.have);
     if merged.fresh > 0 || !saved || !lost.is_empty() {
         keep_tree(h, &member, &g);
     }
@@ -603,21 +730,29 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
         crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &why);
     }
     let mut out_rows: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    // (What the tail of a lost channel still held goes with it: the state written again is a whole one.)
+    out_rows.extend(left);
     // (Operations the saved tree holds and the channel does not: written again, their authors' signatures as they were.)
     for op in &lost {
         out_rows.push((format!("o/{}", craftworks_rules::members::keyop_key(op)).into_bytes(), identity::hex(op).into_bytes()));
     }
     // (This device's own leaf, signed: what an add encrypts to.)
     if !leaves.contains_key(&my_id) {
-        let (leaf, sig) = Account::of(&seed).signed_leaf();
-        out_rows.push((format!("d/{}", identity::hex(&my_id)).into_bytes(), serde_json::json!({ "leaf": identity::hex(&leaf), "sig": identity::hex(&sig) }).to_string().into_bytes()));
+        out_rows.push(own_leaf(&seed, &my_id));
     }
     // 3c. THE ROOT, OR THIS DEVICE ENTERING BY ITSELF (G2c 3d — members.js `account()` reconcile made both on the page):
     // a registration's empty channel gets its tree from this device's node (`decide::account_create`); a current device
     // not placed in a tree that exists adds itself and makes one key change (`decide::account_enter`).
+    // (EVERY GENERATION THIS IDENTITY HOLDS escrowed, not only those its tree reaches — where the channel was lost, or
+    // this device enters a tree that does not place it: a channel begun again elsewhere holds none of the earlier ones,
+    // and a login with the words opens only what is there. Kept on until a round finds every one there: `ESCROW_ALL`.)
+    let all_key = [ESCROW_ALL, &member[..]].concat();
+    let pending_all = h.get_secret(&all_key).is_some_and(|b| b == [1]);
+    let escrow_all = pending_all || again.is_some() || !lost.is_empty() || !g.placed();
     if !g.placed() {
         let rand = identity::upkeep_random(h).ok_or("no randomness armed")?;
-        let held = !identity::account_generations(h, &member).is_empty();
+        // (A LOST channel written again by a device that keeps no tree: the tree is made anew.)
+        let held = again.is_none() && !identity::account_generations(h, &member).is_empty();
         match crate::decide::account_create(&mut g, &pic, proof, merged.waiting, held, &did, &seed, &my_id)? {
             Some(op) => out_rows.push((format!("o/{}", craftworks_rules::members::keyop_key(&op)).into_bytes(), identity::hex(&op).into_bytes())),
             None => match crate::decide::account_enter(&mut g, &pic, proof, &seed, &my_id, blake3::derive_key("craftworks account enter", &rand)) {
@@ -659,7 +794,17 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
         // a device from before the tree, without the words, opens the generations made before it was placed with it.
         let mls = if craftworks_account::mls_bridge_open(&did, &log, &creds) { identity::account_mls_epochs(h, &member).pop() } else { None };
         let mut eph = blake3::derive_key("craftworks account tree escrow", &rand);
-        for (n, k) in g.generations() {
+        // (Rows LOST: the escrow of every generation this identity keeps, not only those this tree still reaches.)
+        let mut gens = g.generations();
+        if escrow_all {
+            let more: Vec<(u64, [u8; 32])> = identity::account_generations(h, &member).into_iter().filter(|(n, _)| !gens.iter().any(|x| x.0 == *n)).collect();
+            gens.extend(more);
+        }
+        let short = escrow_all && gens.iter().any(|(n, _)| !have.contains(&format!("g/{n}")));
+        if short != pending_all {
+            h.set_secret(&all_key, &[u8::from(short)]);
+        }
+        for (n, k) in gens {
             if !have.contains(&format!("g/{n}")) {
                 eph = blake3::derive_key("craftworks account tree escrow next", &eph);
                 out_rows.push((format!("g/{n}").into_bytes(), identity::hex(&craftworks_account::escrow_seal(&log.head().enc, &k, eph)).into_bytes()));
@@ -698,6 +843,11 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
     if unplaced > 0 {
         identity::upkeep_trace(h, &[format!("account tree: {unplaced} current device(s) with a signed leaf not placed: no new data seed is sealed yet")]);
     }
+    // (WRITTEN AGAIN with nothing to add — a state below the step known here that holds every row: this device's own leaf
+    // once more, so the channel's step goes past it.)
+    if again.is_some() && out_rows.is_empty() {
+        out_rows.push(own_leaf(&seed, &my_id));
+    }
     if !strays.is_empty() {
         crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &format!("the tree still places {} device(s) no longer the account's: no new data seed is sealed yet", strays.len()));
     }
@@ -726,7 +876,7 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
     // 5. WRITTEN in one step — a channel DUE A FLUSH flushed first, by this node (G2c 3d: the page that flushed it as it
     // wrote its key changes holds no tree now; left to a page, the channel stopped taking the node's rows at 32).
     if data::flush_due(o.pending_rows(), out_rows.len()) && o.pending_rows() > 0 {
-        return flush(h, &member, &c, &mut o, &read_of);
+        return flush(h, &member, &c, &mut o, &read_of, again);
     }
     // (MORE ROWS THAN ONE STEP HOLDS on a channel just flushed — operations its saved tree kept while the flush waited:
     // the first `FLUSH_AT - 1` written, the rest the next round's — each kept in the saved tree or made again from what
@@ -737,14 +887,44 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
     let cap = true;
     if cap && out_rows.len() >= data::FLUSH_AT {
         out_rows.truncate(data::FLUSH_AT - 1);
+        // (The rest at the next wake-up, whatever else begins a round.)
+        mark_changed(h, &member);
     } else if !cap && data::flush_due(o.pending_rows(), out_rows.len()) {
-        return flush(h, &member, &c, &mut o, &read_of);
+        return flush(h, &member, &c, &mut o, &read_of, again);
     }
     let step = o.prepare_rows(&out_rows).ok_or("the account's channel would not take the rows")?;
-    let io = crate::write::signed_with(h, &member, &mut o, step, identity::upkeep_sign_channel)?;
+    let io = channel_step(h, &member, &mut o, step, again)?;
+    if let Some(last) = again {
+        identity::upkeep_trace(h, &[format!("account tree: its channel lost for {LOST_FOR} wake-ups, written again past step {last} from the tree kept here ({} operation(s), {} row(s))", lost.len(), out_rows.len())]);
+    }
     crate::write::carried(h, &c, std::slice::from_ref(&io)); // (a registration's channel, made by this step)
     crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &format!("{} row(s) written to the channel ({said}; {read_of})", out_rows.len()));
     Ok((vec![io], Vec::new(), None))
+}
+
+/// This device's own leaf, signed: its `d/` row.
+fn own_leaf(seed: &[u8; 32], me: &[u8; 32]) -> (Vec<u8>, Vec<u8>) {
+    let (leaf, sig) = Account::of(seed).signed_leaf();
+    (format!("d/{}", identity::hex(me)).into_bytes(), serde_json::json!({ "leaf": identity::hex(&leaf), "sig": identity::hex(&sig) }).to_string().into_bytes())
+}
+/// WHO MAY WRITE A LOST CHANNEL AGAIN: a device that is the account's now and either is placed by the tree it KEEPS, or
+/// keeps none though it holds the account's generations (a new login build: the build before hands over the generations,
+/// never its tree). The second makes the tree anew (`decide::account_create`), every generation it holds escrowed.
+fn writes_again<H: Host>(h: &H, member: &[u8; 32], did: &[u8; 32], seed: &[u8; 32], log: &craftworks_idlog_contract::Log, creds: &[Vec<u8>]) -> bool {
+    let (mut g, saved) = saved_tree(h, member, did, seed);
+    crate::upkeep::creates() && (if saved { g.placed() } else { !identity::account_generations(h, member).is_empty() }) && craftworks_account::device_members(did, log, creds).contains(&Account::of(seed).id.0.to_bytes())
+}
+/// The step a lost channel is written past.
+fn past<H: Host>(h: &H, member: &[u8; 32], did: &[u8; 32], seed: &[u8; 32], o: &data::Open) -> u64 {
+    let last = crate::picture::last_known(h, member, &o.id_bytes(), &o.params).max(o.seq());
+    if saved_tree(h, member, did, seed).1 { last } else { last.max(LOST_FROM) }
+}
+/// The channel's prepared step signed — a lost channel's past the last step known here, its wait then begun afresh.
+fn channel_step<H: Host>(h: &mut H, member: &[u8; 32], o: &mut data::Open, step: (u64, [u8; 32]), again: Option<u64>) -> Result<Io, String> {
+    let Some(last) = again else { return crate::write::signed_with(h, member, o, step, identity::upkeep_sign_channel) };
+    let io = crate::write::signed_past(h, member, o, step, last, identity::upkeep_sign_channel)?;
+    h.set_secret(&[LOST, &member[..]].concat(), &[]);
+    Ok(io)
 }
 
 /// THIS ACCOUNT's BEEKEM MEMBER written on its card by its node (step 1b): only on the card of the data key the key log's
@@ -810,7 +990,7 @@ pub fn block_put<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) {
         }
     }
 }
-fn flush<H: Host>(h: &mut H, member: &[u8; 32], c: &crate::table::Codes, o: &mut data::Open, read_of: &str) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option<String>), String> {
+fn flush<H: Host>(h: &mut H, member: &[u8; 32], c: &crate::table::Codes, o: &mut data::Open, read_of: &str, again: Option<u64>) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option<String>), String> {
     #[cfg(test)]
     if NO_ACCOUNT_FLUSH.with(|f| f.get()) {
         return Err("the account's channel is due a flush: a page does it".into());
@@ -830,7 +1010,7 @@ fn flush<H: Host>(h: &mut H, member: &[u8; 32], c: &crate::table::Codes, o: &mut
     let answered_only = true;
     match put {
         Some((root, at, left)) if root == f.hash && at != event && (left.is_empty() || !answered_only) => {
-            let io = crate::write::signed_with(h, member, o, (f.seq, f.hash), identity::upkeep_sign_channel)?;
+            let io = channel_step(h, member, o, (f.seq, f.hash), again)?;
             h.set_secret(&key, &[]);
             let why = format!("the channel flushed: its step naming the new root ({read_of})");
             crate::upkeep::followed(h, member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &why);
