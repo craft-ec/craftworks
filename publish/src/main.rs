@@ -599,7 +599,7 @@ async fn main() -> Result<()> {
 
     // 2. Packages, immutable.
     let built = app.join("packages/build");
-    let packages: [(&str, &str, PathBuf); 162] = [
+    let packages: [(&str, &str, PathBuf); 164] = [
         // The look: design tokens and base styles, applied by the loader before anything mounts.
         ("theme", "service", app.join("packages/theme.js")),
         ("header", "module", app.join("packages/header.js")),
@@ -744,6 +744,8 @@ async fn main() -> Result<()> {
         ("files", "service", app.join("packages/files.js")),
         ("file-keys", "service", app.join("packages/file-keys.js")),
         ("keep", "service", app.join("packages/keep.js")),
+        ("copies", "service", app.join("packages/copies.js")),
+        ("copies-wasm", "bytes", built.join("copies.wasm")),
         ("attachments", "service", app.join("packages/attachments.js")),
         ("markdown", "service", app.join("packages/markdown.js")),
         ("md-editor", "service", app.join("packages/md-editor.js")),
@@ -854,6 +856,18 @@ async fn main() -> Result<()> {
     let named = built.join("identity-build");
     std::fs::write(&named, delegate_id(&read(&built.join("identity.wasm"))?)).context("writing identity-build")?;
     packages.push(("identity-build".to_string(), "bytes", named));
+    // THE COPIES DELEGATE's builds (`contracts/copies-history`, one a line, appended here when this one is new): this
+    // release's first, then the earlier ones, which its page tells to let go (packages/copies.js).
+    let file = contracts.join("copies-history");
+    let this = delegate_id(&read(&built.join("copies.wasm"))?);
+    let mut history: Vec<String> = std::fs::read_to_string(&file).unwrap_or_default().lines().filter(|l| !l.is_empty()).map(String::from).collect();
+    if !history.contains(&this) {
+        history.push(this.clone());
+        std::fs::write(&file, history.join("\n") + "\n").context("writing contracts/copies-history")?;
+    }
+    let named = built.join("copies-build");
+    std::fs::write(&named, [vec![this.clone()], history.into_iter().filter(|b| *b != this).collect()].concat().join("\n")).context("writing copies-build")?;
+    packages.push(("copies-build".to_string(), "bytes", named));
     let ours: Vec<PathBuf> = packages.iter().map(|(_, _, p)| p.clone()).filter(|p| p.extension().is_some_and(|e| e == "js") && !p.starts_with(app.join("vendor"))).collect();
     let stripped = without_comments(&app, &ours)?;
     let code_of = |p: &Path| read(stripped.get(p).map(PathBuf::as_path).unwrap_or(p));

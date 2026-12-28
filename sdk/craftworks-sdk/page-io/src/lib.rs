@@ -1182,7 +1182,7 @@ impl PageIo {
             return false;
         }
         match incoming {
-            Incoming::Got { id, state } => {
+            Incoming::Got { id, state } | Incoming::GotWhole { id, state, .. } => {
                 if id == self.register_id {
                     self.head(HeadEvent::Got, now);
                     // The GET that carried `subscribe` was answered: the node
@@ -1489,7 +1489,7 @@ impl PageIo {
         let mine = |id: &[u8; 32]| *id == self.register_id || self.by_contract.contains_key(id) || self.sites.values().any(|s| s.id == *id);
         let my_key = |k: &String| *k == self.register_key || self.by_key.contains_key(k) || self.sites.values().any(|s| s.published_key() == Some(k.as_str()));
         match incoming {
-            Incoming::Got { id, .. } | Incoming::GetFailed { id, .. } => mine(id),
+            Incoming::Got { id, .. } | Incoming::GotWhole { id, .. } | Incoming::GetFailed { id, .. } => mine(id),
             Incoming::Ack(wire::AckKind::Put(k)) | Incoming::PutFailed { key: k, .. } => my_key(k) || !self.read_only(),
             Incoming::PutFailedByText { key, .. } => my_key(key) || !self.read_only(),
             Incoming::Ack(wire::AckKind::Updated(k, _)) | Incoming::Ack(wire::AckKind::Subscribed(k)) => my_key(k),
