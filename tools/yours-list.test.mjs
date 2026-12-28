@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 globalThis.addEventListener ??= () => {};
 const { start } = await import(new URL("../packages/yours.js", import.meta.url));
+const kinds = await (await import(new URL("../packages/kinds.js", import.meta.url))).start({});
 async function made(state = "present") {
   const rows = new Map();
   const writes = [];
@@ -19,7 +20,7 @@ async function made(state = "present") {
     decided: async () => (await gate, { s: state }),
     putRows: async list => (writes.push(list), list.forEach(([k, v]) => (v === null ? rows.delete(k) : rows.set(k, v)))),
   };
-  const mods = { space: { account: async () => ({}) }, storage: { table: async () => t } };
+  const mods = { kinds, space: { account: async () => ({}) }, storage: { table: async () => t } };
   const yours = await start({ require: async n => mods[n], optional: (_w, p, fb) => p.catch(fb) });
   return { yours, rows, writes, hold };
 }

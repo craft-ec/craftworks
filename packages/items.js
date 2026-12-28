@@ -100,6 +100,7 @@ export async function start(ctx) {
   const signals = await ctx.require("signals");
   // What stands on its own (a post, a video, a movie …: `kinds`): comments and votes answer these.
   const kinds = await ctx.require("kinds");
+  const { dated, newer } = kinds;
   const TOP = new Set(kinds.all());
   // One item BY ITS REFERENCE may also be one that attaches to another (a caption): opened, saved and edited as any is
   // (12-24: `placeOf` a caption answered "that item is not here", so no edit of a caption was ever saved).
@@ -764,7 +765,7 @@ export async function start(ctx) {
 
   // THE RANKS (Grid's), each over its window's counts: HOT — activity (every vote, up or down, and comments); BEST —
   // quality (net votes and comments); RISING — interactions per hour of age; TOP — net votes (or, `by: "comments"`,
-  // comments); NEW — newest. Ties go to the newer.
+  // comments); NEW — newest (`kinds.newer`). Ties go to the newer.
   // ACTIVITY: every vote, comment and signal the catalog counts as activity (`signals`: a save, a share, a tag).
   const activity = p =>
     (p.ups ?? 0) + (p.downs ?? 0) + (p.comments ?? 0) + signals.all().filter(s => s.activity && s.value !== "updown").reduce((n, s) => n + (typeof p.counts?.[s.id] === "object" ? Object.values(p.counts[s.id]).reduce((a, b) => a + b, 0) : (p.counts?.[s.id] ?? 0)), 0);
@@ -777,7 +778,7 @@ export async function start(ctx) {
     top: p => p.score ?? 0,
     comments: p => p.comments ?? 0,
   };
-  const sorter = (sort, by) => (sort === "new" ? (a, b) => b.at - a.at : (a, b) => RANK[sort === "top" && by === "comments" ? "comments" : sort in RANK ? sort : "hot"](b) - RANK[sort === "top" && by === "comments" ? "comments" : sort in RANK ? sort : "hot"](a) || b.at - a.at);
+  const sorter = (sort, by) => (sort === "new" ? newer : (a, b) => RANK[sort === "top" && by === "comments" ? "comments" : sort in RANK ? sort : "hot"](b) - RANK[sort === "top" && by === "comments" ? "comments" : sort in RANK ? sort : "hot"](a) || newer(a, b));
 
   // ONE public space's description (as Discover lists it), or null.
   // (`wait`, ms: a page about to say "not in that space" waits that long for a list still ARRIVING — a visitor opening a
@@ -1131,7 +1132,7 @@ export async function start(ctx) {
       });
     }
     for (let i = 0; ; i++) {
-      const held = [...new Map(places.flatMap(p => p.items())).values()].sort((a, b) => b - a);
+      const held = [...new Map(places.flatMap(p => p.items())).values()].map(dated).sort((a, b) => b - a);
       const floor = Math.max(0, ...places.map(p => p.floor()));
       const sure = held.filter(at => at >= floor);
       if (sure.length >= n) return { since: sure[n - 1], more: floor > 0 || held.length > n };
@@ -1139,7 +1140,7 @@ export async function start(ctx) {
       if (i >= 60) return { since: floor, more: true };
       await Promise.all(places.filter(p => p.floor() === floor).map(p => p.older()));
       // (One that reads no further — its writers silent: what is held is shown, and more is asked for later.)
-      if (Math.max(0, ...places.map(p => p.floor())) === floor && floor === Infinity) return { since: held.at(-1) ?? 0, more: true };
+      if (Math.max(0, ...places.map(p => p.floor())) === floor && floor === Infinity) return { since: held.filter(Boolean).at(-1) ?? 0, more: true };
     }
   }
 
@@ -1394,8 +1395,8 @@ export async function start(ctx) {
         if (id) (by.get(id) ?? by.set(id, { id, space: !!p.sp?.id, name: null, refs: [] }).get(id)).refs.push([p.ref, p.at ?? 0, p.kind]);
       }
     }
-    for (const p of by.values()) p.refs.sort((a, b) => b[1] - a[1]);
-    return [...by.values()].sort((a, b) => b.refs[0][1] - a.refs[0][1]);
+    for (const p of by.values()) p.refs.sort((a, b) => dated(b[1]) - dated(a[1]));
+    return [...by.values()].sort((a, b) => dated(b.refs[0][1]) - dated(a.refs[0][1]));
   }
   // THE NEWEST FEW a room holds: read back a page at a time until it holds them, or a few pages were looked at.
   async function roomFew(r, enough) {
@@ -1478,7 +1479,7 @@ export async function start(ctx) {
       // answers) — never "no posts" (R4; 10-22: a space's public post hidden for minutes on its first read).
       if (read?.state?.s === "unknown" && !read.length) throw new Fault("not-yet", "still arriving", { message: "its posts are still arriving" });
       const once = new Set();
-      const kept = read.filter(p => p && !p.meta?.movedTo && !once.has(p.ref) && once.add(p.ref) && (since === 0 || p.at >= since) && !lists.flagged({ by: p.by, id: p.id, ref: p.ref, space: p.board?.id }));
+      const kept = read.filter(p => p && !p.meta?.movedTo && !once.has(p.ref) && once.add(p.ref) && (since === 0 || dated(p.at) >= since) && !lists.flagged({ by: p.by, id: p.id, ref: p.ref, space: p.board?.id }));
       return { shown: await shownOf(kept, { tag }), state: read.state, arriving: !!read.arriving, bare: read.bare ?? new Set() };
     };
     const slow = () => performance.now() - t0 > WAIT.hint && ctx.log("posts", { what: `the feed ${Object.keys(src).join("+")}: read slowly`, ms: Math.round(performance.now() - t0) });
