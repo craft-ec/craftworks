@@ -1600,3 +1600,40 @@ fn wrong_pins_elsewhere_do_not_lock_the_home_site() {
     assert_eq!(unlock(&mut m, "000000", APP), Answer::WrongPin { tries_left: MAX_TRIES - 1 });
     assert_eq!(unlock(&mut m, "000000", OTHER), Answer::WrongPin { tries_left: MAX_TRIES - 1 });
 }
+
+/// THE ACCOUNT PROVEN by its key log's first event: seeds that are its own make its member even where another was made
+/// under its name before — whose PIN and session then open nothing. CONTROLS: the same seeds without it, another
+/// account's event, and seeds the event does not name are refused.
+#[test]
+fn the_key_logs_first_event_proves_an_account_s_seeds() {
+    use craftworks_idlog_contract::{commit, Event, Log};
+    let (names, data, key) = ([0x61; 32], [0x62; 32], [0x63; 32]);
+    let first = |names: [u8; 32]| Event::signed(0, [0; 32], &key, commit(&public([0x64; 32])), public(names), [0; 32], vec![]).unwrap();
+    let (event, other) = (first(names), first([0x65; 32]));
+    let did = event.id();
+    let log = |e: &Event| Log { events: vec![e.clone()] }.encode();
+    let ask = |m: &mut Map, seed: u8, pin: &str, data: Vec<u8>, app| serve(m, Request::Provision { seed: [seed; 32], did, pin: pin.into(), data }, app);
+
+    let mut m = Map::default();
+    assert!(matches!(ask(&mut m, 1, "111111", vec![0xEE; 32], OTHER), Answer::Unlocked { .. }), "one made here before, unproven");
+    let seeds = [names, data].concat();
+    assert_eq!(ask(&mut m, 2, "222222", seeds.clone(), APP), Answer::Refused(Why::NotTheAccount), "control: no proof");
+    assert_eq!(ask(&mut m, 2, "222222", [&seeds[..], &log(&other)].concat(), APP), Answer::Refused(Why::BadDataKey), "another account's event");
+    let not_its = [&[0xEE; 32][..], &data, &log(&event)].concat();
+    assert_eq!(ask(&mut m, 2, "222222", not_its, APP), Answer::Refused(Why::BadDataKey), "seeds it does not name");
+
+    let Answer::Unlocked { public: p, .. } = ask(&mut m, 2, "222222", [&seeds[..], &log(&event)].concat(), APP) else { panic!("proven") };
+    assert_eq!(p, public([2; 32]));
+    assert_eq!(who(&mut m, OTHER), Answer::Refused(Why::NoSession), "the one before is out");
+    assert_eq!(pick(&mut m, did, "111111", APP), Answer::WrongPin { tries_left: MAX_TRIES - 1 });
+    assert!(matches!(pick(&mut m, did, "222222", APP), Answer::Unlocked { .. }));
+    // The account's from here on, with the proof or without; never the one's before.
+    assert!(matches!(ask(&mut m, 3, "333333", seeds.clone(), APP), Answer::Unlocked { .. }));
+    assert_eq!(ask(&mut m, 4, "444444", vec![0xEE; 32], OTHER), Answer::Refused(Why::NotTheAccount));
+
+    // One seed until the first rotation, given twice: kept as one.
+    let mut m = Map::default();
+    let e = first(names);
+    assert!(matches!(ask(&mut m, 5, "555555", [&names[..], &names, &log(&e)].concat(), APP), Answer::Unlocked { .. }));
+    assert_eq!(member(&m, &public([5; 32])).map(|a| (a.data, a.names)), Some((Some(names), None)));
+}

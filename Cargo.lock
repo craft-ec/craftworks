@@ -784,6 +784,7 @@ dependencies = [
  "blake3",
  "chacha20poly1305",
  "craftec-register-contract",
+ "craftworks-idlog-contract",
  "ed25519-dalek",
  "hex",
  "serde",

@@ -1859,6 +1859,21 @@ fn seeds_of(b: &[u8]) -> Option<(Option<[u8; 32]>, Option<[u8; 32]>)> {
     }
 }
 
+/// `Provision`'s `data`: the account's seeds (`seeds_of`), and after `names ‖ data` (64 bytes: both given, the same or
+/// not) the account's key log cut to its FIRST EVENT, where the page has it. → `(data, names, proven)`: that event is
+/// the DID (its hash) and names the public half of the names seed (`Member::names_seed`, never rotating), so whoever
+/// brings that seed holds the account.
+type Provided = (Option<[u8; 32]>, Option<[u8; 32]>, bool);
+fn provided(did: &[u8; 32], b: &[u8]) -> Option<Provided> {
+    let Some((seeds, first)) = b.split_at_checked(64).filter(|(_, first)| !first.is_empty()) else {
+        return seeds_of(b).map(|(data, names)| (data, names, false));
+    };
+    let (data, names) = seeds_of(seeds)?;
+    let log = craftworks_idlog_contract::read(did, first)?;
+    let proven = log.events[0].data == SigningKey::from_bytes(&names?).verifying_key().to_bytes();
+    proven.then_some((data, names.filter(|n| Some(*n) != data), true))
+}
+
 /// One request from the web app `app` (the node's attested origin), answered. Pure over the host.
 pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
     match req {
@@ -1877,14 +1892,15 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 return Refused(Why::BadPin);
             }
             // (`names ‖ data` — 64 bytes — after a rotation, K8.7; the one seed before.)
-            let Some((data, names)) = seeds_of(&data) else { return Refused(Why::BadDataKey) };
+            let Some((data, names, proven)) = provided(&did, &data) else { return Refused(Why::BadDataKey) };
             let pin = pin_hash(&did, &pin);
             let public = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
             let existing = member(h, &public);
             // A NEW MEMBER OF AN ACCOUNT ALREADY HERE brings that account's data key (only its words give it), locked or
             // not: anyone else's would open under this account's name with a PIN of their own, and take its tries back.
-            // (Nothing is said of the PIN: another account may have it — 12-24.)
-            if existing.is_none() && h.get_secret(&[ACCOUNT_CHECK, &did[..]].concat()).is_some() && !names.or(data).is_some_and(|d| owns_account(h, &did, &d)) {
+            // (Nothing is said of the PIN: another account may have it — 12-24.) PROVEN by the account's key log, it is the
+            // account's whatever is kept here: what was here under its name without that proof is replaced.
+            if existing.is_none() && !proven && h.get_secret(&[ACCOUNT_CHECK, &did[..]].concat()).is_some() && !names.or(data).is_some_and(|d| owns_account(h, &did, &d)) {
                 return Refused(Why::NotTheAccount);
             }
             let a = match existing {

@@ -530,6 +530,19 @@ pub fn devices_step(did: &[u8; 32], log: Option<&Log>, card: Option<(&[Vec<u8>],
     DevicesStep::Done { devices, unread }
 }
 
+/// An account's key log cut to its FIRST EVENT: a log by itself, small whatever the changes since. The DID is its hash.
+pub fn first_event(log: &Log) -> Vec<u8> {
+    Log { events: log.events.iter().take(1).cloned().collect() }.encode()
+}
+/// What `Provision` is given: the account's seeds as they are, or — its key log's `first` event there — both seeds and
+/// that event (`names ‖ data ‖ first`), which proves them the account's.
+pub fn provided(seeds: &[u8], first: &[u8]) -> Vec<u8> {
+    match Seeds::of(seeds) {
+        Some(s) if !first.is_empty() => [&s.names[..], &s.data, first].concat(),
+        _ => seeds.to_vec(),
+    }
+}
+
 /// EVERY DEVICE THE ACCOUNT HAS HAD: each credential its devices contract holds for this DID (a grow-only set — each
 /// signed by a key its key log has had, `craftworks_devices_contract::valid`), current or not. What a dropped device
 /// wrote before it was dropped is still its account's (`writers`: up to where it stood) — this is how it is known.
@@ -785,6 +798,22 @@ mod tests {
         // …and again (a second removal): names still the inception's.
         let r2 = rotate_data(&r, &words, &[0x5F; 32]).unwrap();
         assert_eq!(open_log(&words, &r2).unwrap().2, Seeds { names, data: [0x5F; 32] });
+    }
+
+    /// What proves an account's seeds: its first event, a log by itself, naming the names seed — still after a rotation.
+    #[test]
+    fn the_first_event_names_the_names_seed_after_a_rotation() {
+        let words = [3u8; 16];
+        let e = inception(&words).unwrap();
+        let did = e.id();
+        let log = Log { events: vec![e] };
+        let rotated = rotate_data(&log, &words, &[0x5E; 32]).unwrap();
+        let seeds = open_log(&words, &rotated).unwrap().2;
+        let first = first_event(&rotated);
+        assert_eq!(craftworks_idlog_contract::read(&did, &first).unwrap().events[0].data, public_of(&seeds.names));
+        assert_eq!(provided(&seeds.bytes(), &first), [&seeds.names[..], &seeds.data, &first].concat());
+        assert_eq!(provided(&[7; 32], &first)[..64], [7; 64], "one seed: given as both");
+        assert_eq!((provided(&[7; 32], &[]), provided(&[], &first)), (vec![7; 32], vec![]), "no event, or no seeds: as they are");
     }
 
     /// THE ONE DEVICES STEP (page and node): the devices contract asked ONLY where the card says it exists — an unread

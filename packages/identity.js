@@ -213,6 +213,18 @@ export async function start(ctx) {
     return core.idlog_info((await codes())[0], did);
   }
 
+  // THE FIRST EVENT of an account's key log: what proves to the login build that the seeds given with it are the
+  // account's (`provision`). From the log just made or opened here (`accountOf`), else read, a few seconds at most:
+  // without it the seeds go as they are.
+  const firstEvents = new Map(); // did → bytes
+  async function firstEvent(didBytes) {
+    const did = glue.did_of(didBytes);
+    if (firstEvents.has(did)) return firstEvents.get(did);
+    const got = await ctx.optional("identity: the key log's first event", (async () => (await readKeyLog(did, { ms: 5000 }), core.first_event((await codes())[0], didBytes)))(), () => null);
+    if (got?.length) firstEvents.set(did, got);
+    return got ?? new Uint8Array(0);
+  }
+
   // WHICH ACCOUNT words hold: either their own inception's (an account's original words) or the one their whoami names
   // (words rotated in) — both asked AT ONCE, the first that answers wins, so the one that does not exist never holds
   // the way in up. `null`: no account has these words.
@@ -241,6 +253,7 @@ export async function start(ctx) {
     const did = fresh ? plan.inceptionDid : held;
     if (wanted && glue.did_of(did) !== wanted) throw new Error("those are the recovery words of a different account");
     const a = core.join_account(idlogCode, entropy, did);
+    firstEvents.set(a.did, a.first);
     await put(a.log, "the account's key log");
     ctx.log("account", { what: a.did });
     return { did: a.did, didBytes: a.didBytes, data: a.data };
@@ -598,7 +611,10 @@ export async function start(ctx) {
     onWordsChanged: f => wordsChanged.push(f),
     // A new member on this node: its key minted here and the account's data key, handed to the delegate once, never
     // kept by the page.
-    provision: (seed, did, pin, data) => changing(null, call(() => core.frames_provision(seed, did, pin, data), "adding this node", undefined, { once: true })),
+    provision: async (seed, did, pin, data) => {
+      const first = data?.length ? await firstEvent(did) : new Uint8Array(0);
+      return changing(null, call(() => core.frames_provision(seed, did, pin, data, first), "adding this node", undefined, { once: true }));
+    },
     // (`did`: the account picked — the PIN is that account's, or a wrong one.)
     unlock: (pin, did) => changing(null, call(() => core.frames_unlock(pin, node.didBytes(did)), "unlocking with the PIN", undefined, { once: true })),
     lock: () => changing(null, call(() => core.frames_lock(), "logging out")),

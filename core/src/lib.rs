@@ -1300,19 +1300,21 @@ mod js {
                 .collect())
         }
         /// `[id, frames]` for each identity request.
-        /// `data`: the account's data key seed (32 bytes), or empty.
+        /// `data`: the account's seeds (`Seeds::bytes`), or empty; `first`: its key log's first event (`first_event`), or
+        /// empty — given, it proves the seeds are the account's.
         pub fn frames_provision(
             &mut self,
             seed: &[u8],
             did: &[u8],
             pin: String,
             data: &[u8],
+            first: &[u8],
         ) -> Result<js_sys::Array, JsValue> {
             self.ask(Request::Provision {
                 seed: b32(seed)?,
                 did: b32(did)?,
                 pin,
-                data: data.to_vec(),
+                data: account::provided(data, first),
             })
         }
         /// `Provision` of an EARLIER build's own member (`seed`): its PIN there replaced by `pin`.
@@ -1912,9 +1914,16 @@ mod js {
             set("did", account::did(&did).into())?;
             set("didBytes", js_sys::Uint8Array::from(&did[..]).into())?;
             set("data", js_sys::Uint8Array::from(&data[..]).into())?;
+            set("first", js_sys::Uint8Array::from(&account::first_event(&log)[..]).into())?;
             let lp = account::idlog_put(idlog_code, &did, Some(&log));
             set("log", self.put_obj(&lp)?)?;
             Ok(o)
+        }
+        /// The first event of the account's key log, read before (`account::first_event`) — empty: not read here.
+        pub fn first_event(&self, idlog_code: &[u8], did: &[u8]) -> Result<Vec<u8>, JsValue> {
+            let did = b32(did)?;
+            let id = account::idlog_put(idlog_code, &did, None).id_bytes;
+            Ok(self.0.got(&id).and_then(|st| craftworks_idlog_contract::read(&did, st)).map(|l| account::first_event(&l)).unwrap_or_default())
         }
 
         /// Whether `entropy` is the account `did`'s CURRENT words (its key log read first): what a change of words checks
