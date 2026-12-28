@@ -98,7 +98,9 @@ export async function start(ctx) {
 
   // A space from its row in the account's `spaces`.
   function made(id, v, acc, self = acc.self) {
-    const sp = { kind: v.kind, id, idBytes: bytes(id), name: v.name, with: v.with ?? null, circle: v.circle ?? null, group: v.group ?? null, governance: Object.freeze({ kind: "owner", owner: v.owner, nonce: v.nonce ?? null }), self };
+    // A DIRECT conversation someone else began is with WHO MADE IT, as its id proves — never whom its notice or its row says.
+    const other = v.kind === "direct" && v.owner && acc && v.owner !== acc.id ? v.owner : (v.with ?? null);
+    const sp = { kind: v.kind, id, idBytes: bytes(id), name: v.name, with: other, circle: v.circle ?? null, group: v.group ?? null, governance: Object.freeze({ kind: "owner", owner: v.owner, nonce: v.nonce ?? null }), self };
     sp.tables = Object.freeze({ catalog: tableOf(sp, "tables"), members: tableOf(sp, "members"), channel: tableOf(sp, "log") });
     // A space that is itself a conversation (a direct one): its messages, in its own scope.
     sp.messages = tableOf(sp, "messages");

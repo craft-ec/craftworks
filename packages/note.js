@@ -96,7 +96,7 @@ export async function mount(ctx, el) {
       </dialog>
     </div>`;
   const root = el.querySelector(".keep");
-  const { icon, state, back } = await ctx.require("theme");
+  const { icon, state, back, colourOf } = await ctx.require("theme");
   for (const b of root.querySelectorAll("[data-i]")) b.append(icon(b.dataset.i));
   const said = t => (root.querySelector(".said").textContent = t);
   let items, who, edge, pins, labels, drag, labelUI, sp = null, rs = null, at = null;
@@ -211,7 +211,7 @@ export async function mount(ctx, el) {
     host.append(box);
     setTimeout(() => addEventListener("click", () => box.remove(), { once: true }));
   };
-  const tint = (node, color) => (node.style.background = color || "");
+  const tint = (node, color) => (node.style.background = colourOf(color));
 
   // THE ONE EDITOR (`md-editor`): a note is written as everything is — formatting, media inline, any item inserted,
   // files attached (kept where the note is: its space's, or yours; public when the note is).

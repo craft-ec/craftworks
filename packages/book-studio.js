@@ -149,7 +149,10 @@ export async function start(ctx) {
           const head = doc.querySelector("head") ?? doc.documentElement.insertBefore(doc.createElementNS(doc.documentElement.namespaceURI, "head"), doc.documentElement.firstChild);
           head.prepend(Object.assign(doc.createElementNS(doc.documentElement.namespaceURI, "style"), { textContent: style }));
         }
-        return { html: doc.documentElement.outerHTML };
+        // Before all of it, so nothing in the book comes first: only what the book itself holds is shown, and nothing it
+        // names is asked from elsewhere.
+        const own = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'">`;
+        return { html: own + doc.documentElement.outerHTML };
       },
       first: () => (coverItem ? z.blob(coverItem.href, coverItem.type) : null),
       meta: async () => ({ title: dc("title"), author: dc("creator") }),

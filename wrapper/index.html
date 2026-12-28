@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No script in an element's attribute runs, here or in an app's frame (a srcdoc frame takes this page's policy too). -->
+<meta http-equiv="Content-Security-Policy" content="script-src-attr 'none'">
 <title>App</title>
 <style>
   /* The BOOT page's look, in the lowest layer: once the app's theme loads (layers base < apps < components < templates),

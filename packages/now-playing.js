@@ -178,7 +178,7 @@ class Away extends EventTarget {
 
 export async function start(ctx) {
   const [player, items, kinds, usage, space, edge] = await Promise.all(["video-player", "items", "kinds", "usage", "space", "edge"].map(n => ctx.require(n)));
-  const { h } = await ctx.require("theme");
+  const { h, pictureOf } = await ctx.require("theme");
   const SPOKEN = new Set(["podcast", "audiobook"]);
   const domainOf = f => kinds.mediaOf(f)?.domain;
   const PLAYS = new Set(["audio", "video"]);
@@ -250,7 +250,7 @@ export async function start(ctx) {
     const out = {
       title: (whole && it.title) || t.title || String(file.name ?? "Untitled").replace(/\.[^.]+$/, ""),
       sub: (whole && (it.meta?.artist ?? it.meta?.show ?? it.meta?.author)) || t.artist || (whole ? (kinds.of(it.kind)?.label ?? "") : it?.title ? `In “${it.title}”` : ""),
-      cover: file.preview ?? null, href: it ? await items.pageOf(item, it.kind) : null, kind: whole ? it.kind : null, by: it?.by ?? null,
+      cover: pictureOf(file.preview), href: it ? await items.pageOf(item, it.kind) : null, kind: whole ? it.kind : null, by: it?.by ?? null,
     };
     if (it) names.set(`${item}|${keyOf(file)}`, out);
     return out;
