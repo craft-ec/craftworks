@@ -1258,7 +1258,9 @@ fn plan_rows<H: Host>(h: &mut H, c: &Held, mut r: Round, st: Option<rekey::Salt>
     if rekey_items() && crate::work::is_space(h, &r.member, &r.space) {
         let (_, done) = crate::work::seen(h, &r.space);
         let before = queue.len();
-        queue.retain(|t| !done.contains(&rekey_item(t, r.salt).id()));
+        let ids: Vec<[u8; 32]> = queue.iter().map(|t| rekey_item(t, r.salt).id()).filter(|id| done.contains(id)).collect();
+        let skip = closed_lately(h, &r.member, &r.space, &ids);
+        queue.retain(|t| !skip.contains(&rekey_item(t, r.salt).id()));
         let closed = before - queue.len();
         queue.sort_by_key(|t| crate::work::rank(&r.member, &rekey_item(t, r.salt).id()));
         let items: Vec<crate::work::Entry> = queue.iter().map(|t| crate::work::Entry::Item(rekey_item(t, r.salt))).collect();
@@ -1300,6 +1302,38 @@ fn plan_rows<H: Host>(h: &mut H, c: &Held, mut r: Round, st: Option<rekey::Salt>
     let mut io: Vec<Io> = post.into_iter().collect();
     io.extend(next_due(h, c, r, now_ms));
     io
+}
+
+/// How long a done on the work list stands for a row STILL DUE here: the row it speaks of is on its way.
+pub(crate) const CLOSED_FOR_MS: u64 = 10 * 60_000;
+/// The due items a done closed, `(space, item, first skipped here, ms)`.
+const CLOSED: &[u8] = b"identity_upkeep/rekey/closed";
+/// THE DUE ITEMS (`ids`: each with a done) SKIPPED NOW: for `CLOSED_FOR_MS` from when each was first skipped here, the
+/// space read again as that ends. Then the row decides, not the done: one still due (its write lost to another, or never
+/// made) is re-keyed here — the same pieces whoever makes them. Items no longer due are forgotten.
+fn closed_lately<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], ids: &[[u8; 32]]) -> Vec<[u8; 32]> {
+    let was: Vec<([u8; 32], [u8; 32], u64)> = h.get_secret(CLOSED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let now = identity::upkeep_now_ms(h);
+    let mut all = was.clone();
+    all.retain(|(s, id, _)| s != space || ids.contains(id));
+    for id in ids {
+        if !all.iter().any(|(s, x, _)| s == space && x == id) {
+            all.push((*space, *id, now));
+        }
+    }
+    if all != was {
+        h.set_secret(CLOSED, &bincode::serialize(&all).expect("ids encode"));
+    }
+    let lately: Vec<([u8; 32], u64)> = all.iter().filter(|(s, _, at)| s == space && now < at.saturating_add(CLOSED_FOR_MS)).map(|(_, id, at)| (*id, at.saturating_add(CLOSED_FOR_MS))).collect();
+    if let Some(at) = lately.iter().map(|x| x.1).min() {
+        let mut re: Vec<([u8; 32], [u8; 32], u64)> = h.get_secret(RECHECK).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+        if !re.contains(&(*member, *space, at)) {
+            re.retain(|(m, s, _)| (m, s) != (member, space));
+            re.push((*member, *space, at));
+            h.set_secret(RECHECK, &bincode::serialize(&re).expect("ids encode"));
+        }
+    }
+    lately.into_iter().map(|x| x.0).collect()
 }
 
 /// EVERY MEMBER's NODE RE-KEYS EVERY DUE ROW AT ONCE (owner 12-20: no single-node dependence — FOUNDATION "NOTHING A

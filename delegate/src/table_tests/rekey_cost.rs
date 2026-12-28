@@ -353,6 +353,8 @@ thread_local! {
     static LIST_SEEN: std::cell::RefCell<Option<crate::work::Seen>> = const { std::cell::RefCell::new(None) };
     /// The entries the run posted on the space's work list: `(kind, id)` — "item"/"done".
     static LIST_POSTS: std::cell::RefCell<Vec<(&'static str, [u8; 32])>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// How many wake-ups, a minute apart, `rekey_pieces` runs.
+    static WAKES: std::cell::Cell<u64> = const { std::cell::Cell::new(10) };
 }
 /// What one member's node did in a removal's FILES RE-KEY of a space of `n` files of 60 KB, its list `others` besides this
 /// member — the others' nodes ABSENT (nothing they do reaches the network): `(rows its share, rows re-keyed here before
@@ -400,7 +402,7 @@ fn rekey_pieces(n: u32, others: &[String]) -> (usize, usize, i64, Option<u64>, V
             }
         }
     };
-    for w in 0..10u64 {
+    for w in 0..WAKES.with(|x| x.get()) {
         identity::upkeep_set_clock(&mut h, 1_800_000_000 + 60 * w);
         let Some(mut t) = b.admits(60_000 * w) else {
             b.skipped.push(w);
