@@ -658,7 +658,10 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
 - **B12** SILENT is not "nothing" (12-24, k91 on freenet 0.2.160: v467's queue was held 44 s, the page gave up after 30; its
   accounts were on no list, and the first login there kept it as one that "cannot say"). The login's LIST asks a silent
   build again as the PIN walks do (10 s apart, 7 times), its accounts shown as they come, and says when one never
-  answered; a login that names its account waits no longer than for the newest build naming it. A build is unregistered
+  answered; a login that names its account waits no longer than for the newest build naming it. A login with the WORDS and
+  a registration ask a silent build ONCE, and the list asks none while they run (12-28, freenet 1.0.0 cutting off every run
+  of v493's build: a words login took 299 s, and each ask was another run in which the node answered nobody): they need
+  nothing of it, and the old PIN there is one this build, now holding the account, never sends it. A build is unregistered
   only once its list was READ, and what it kept for others where that was asked (`unread`): "cannot say" is kept only
   for one that answered so. One already kept so is registered again and read by the list, the newest first, no further
   than the first that truly cannot say: every build newer than that one can.
