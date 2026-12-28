@@ -115,7 +115,6 @@ try {
     };
     const guest = await open(17692);
     const level = did => guest.ev(async did => (await app.require("reputation")).of(did), did);
-    check("the token is off here", await guest.ev(async () => (await app.require("beacon")).status().off === true));
     const pairs = { W: ["A", "B", "C"], A: ["D"], B: ["D"], C: ["D"], E: ["F"] };
     for (const [k, to] of Object.entries(pairs)) {
       const u = await as(k);

@@ -304,13 +304,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "craftworks-beacon-contract"
-version = "0.1.0"
-dependencies = [
- "blake3",
-]
-
-[[package]]
 name = "craftworks-data"
 version = "0.1.0"
 dependencies = [
@@ -998,7 +991,6 @@ dependencies = [
  "anyhow",
  "bs58",
  "craftworks-bag-contract",
- "craftworks-beacon-contract",
  "craftworks-data",
  "craftworks-identity",
  "freenet-stdlib",

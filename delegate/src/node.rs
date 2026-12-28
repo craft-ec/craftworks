@@ -50,8 +50,6 @@ pub fn answered<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Vec
     // (A WORK LIST read: its items taken in this run, `work::taken`.)
     let mut io = sec!("work", if state.is_some() && crate::work::is_list(c, &id) { crate::work::arrived(c, &id, state.as_deref()) } else { Vec::new() });
     let reply = Reply::Got { id, state };
-    io.extend(sec!("witness::replied", crate::witness_round::replied(c, &reply)));
-    io.extend(sec!("keeper::replied", crate::keeper_round::replied(c, &reply)));
     io.extend(sec!("account::replied", crate::account_round::replied(c, &reply)));
     io.extend(sec!("upkeep::replied", crate::upkeep::replied(c, reply, now)));
     io.extend(sec!("rekey::run_now", crate::rekey_round::run_now(c)));
@@ -171,12 +169,6 @@ fn wakeup_held<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
         all.extend(crate::history_round::woke(c, now));
         step!("history");
     }
-    // WITNESSING (TOKEN §7a), by the member's mandate, with no page open.
-    all.extend(crate::witness_round::woke(c));
-    step!("witness");
-    // KEEPING (TOKEN §7a): the beacon's challenges answered, by the member's mandate, with no page open.
-    all.extend(crate::keeper_round::woke(c));
-    step!("keeper");
     // THE ACCOUNT's TREE (K8.5): a device added or taken out, with no page of the account open.
     all.extend(crate::account_round::woke(c));
     step!("account");

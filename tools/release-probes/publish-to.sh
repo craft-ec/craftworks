@@ -15,7 +15,7 @@ bash "$here/../previous-site.sh" "http://127.0.0.1:$PORT/v1/contract/web/$SITE" 
   [ -n "${PUBLISH_KEY_SEED:-}" ] || { echo "PUBLISH: the site before could not be read on $PORT"; exit 1; }
   echo "PUBLISH: no site on $PORT yet: provisioning it (PUBLISH_KEY_SEED)"; mkdir -p "$OUT/previous/p"; echo '{}' > "$OUT/previous/manifest.json"
 }
-(cd "$TREE" && PUBLISHED_MANIFEST="$OUT/previous/manifest.json" PREVIOUS_SITE="$OUT/previous" CRAFTWORKS_TOKEN=off locked 600 /tmp/craftworks-realnet.lock \
+(cd "$TREE" && PUBLISHED_MANIFEST="$OUT/previous/manifest.json" PREVIOUS_SITE="$OUT/previous" locked 600 /tmp/craftworks-realnet.lock \
   ./target/debug/publish-craftworks "ws://127.0.0.1:$PORT/v1/contract/command?encodingProtocol=native" . > "$OUT/pub.log" 2>&1)
 rc=$?
 # (PUB_LOG=<file>: the publisher's whole log kept — what it sent, what was up already, what went unanswered.)

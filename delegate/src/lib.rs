@@ -31,9 +31,6 @@ pub mod acts;
 pub mod circles;
 pub mod decide;
 pub mod reads;
-pub mod witness_round;
-pub mod witness_statement;
-pub mod keeper_round;
 pub mod account_round;
 pub mod codes;
 pub mod door;
@@ -54,12 +51,6 @@ mod table_tests;
 mod follow_tests;
 #[cfg(test)]
 mod testhost;
-#[cfg(test)]
-mod witness_tests;
-#[cfg(test)]
-mod statement_tests;
-#[cfg(test)]
-mod keeper_tests;
 #[cfg(test)]
 mod account_tests;
 #[cfg(test)]
@@ -279,7 +270,19 @@ mod entry {
             }
         }
         // (WHAT THIS NODE MADE, IT FOLLOWS: a node serves others what it uses — `door::to_follow`.)
+        // (One it wrote and no longer holds: its subscription would wait on the network, and an open page behind it — taken
+        // as refused, its place given back. No page: said, and asked.)
         for id in crate::door::to_follow(c) {
+            let held = holds(c, &id);
+            if !held {
+                let page = crate::first::here(c);
+                identity::upkeep_trace(c, &[format!("door: {} made here is not on this node: {}", identity::hex(&id[..4]), if page { "not followed, a page is open" } else { "followed over the network" })]);
+                if page {
+                    let io = crate::node::subscribed(c, id, false);
+                    out.extend(send(c, io));
+                    continue;
+                }
+            }
             out.push(subscribe(id));
         }
         out
