@@ -26,6 +26,8 @@ export async function start(ctx) {
   const { Fault } = await ctx.require("fault");
   const TABLE = "river";
   const EVERY = 5 * 60000;
+  // (A message dated later than this is not counted as new, nor read, until its time comes: its writer sets the date.)
+  const soon = () => Date.now() + 60000;
   const GONE_MS = 40000; // not found for this long, asked again: this page puts the copy back
   // RIVER's CODE is read when the first room is (0.7 MB): a person with none never loads it.
   let loaded = null;
@@ -208,7 +210,7 @@ export async function start(ctx) {
         // (New since it was last read here, or since it was added.)
         if (!info.private) {
           const said = JSON.parse(g.read(r.token, state));
-          info.unread = said.messages.filter(m => m.kind === "message" && m.by !== said.me && m.at > (r.read ?? r.at)).length;
+          info.unread = said.messages.filter(m => m.kind === "message" && m.by !== said.me && m.at > (r.read ?? r.at) && m.at <= soon()).length;
         }
       }
     } catch (e) {
@@ -262,7 +264,7 @@ export async function start(ctx) {
 
   // WHO A MEMBER IS IN CRAFTWORKS, where they chose to say so: two halves, each worthless alone — their account's public
   // card names their River key (only that account writes it), and that key signed the account (`sig`). A pointer in one
-  // public bag a room says whose card to read. NOTHING of it is in the room: people in River see the nickname alone.
+  // public bag a room says whose card to read, that signature with it: a card is read only for a key that said so. NOTHING of it is in the room: people in River see the nickname alone.
   const LINKS = owner => `river:${owner}`;
   const linked = new Map(); // owner → Map(member id → { did, handle })
   const watched = new Set();
@@ -273,7 +275,7 @@ export async function start(ctx) {
     if (!state) return;
     const at = new Map(JSON.parse(g.read(r.token, state)).people.map(p => [p.vk, p.id]));
     if (!watched.has(owner)) watched.add(owner), await index.watch(LINKS(owner), () => ctx.background("river: who is who", relink(owner, true)));
-    const claims = (await index.pointers(LINKS(owner), { show: true })).filter(p => at.has(p?.vk) && /^did:craftec:/.test(p.did));
+    const claims = (await index.pointers(LINKS(owner), { show: true })).filter(p => at.has(p?.vk) && /^did:craftec:/.test(p.did) && g.linked(owner, p.vk, p.did, String(p.sig)));
     const said = [...new Map(claims.map(p => [`${p.did} ${p.vk}`, p])).values()];
     const found = new Map();
     for (let i = 0; i < said.length; i += 8)
@@ -283,7 +285,7 @@ export async function start(ctx) {
         if (l?.vk !== vk || !g.linked(owner, vk, did, String(l.sig))) return;
         // (Two accounts with one key: whoever gave the invite holds it too. Neither is shown.)
         const had = found.get(at.get(vk));
-        if (!had || had.did === did) found.set(at.get(vk), { did, handle: card.handle });
+        if (!had || had.did === did) found.set(at.get(vk), { did, vk, handle: card.handle });
         else had.did = null;
       }));
     for (const [id, x] of found) if (!x.did) found.delete(id);
@@ -303,7 +305,7 @@ export async function start(ctx) {
     const l = JSON.parse(g.link(r.token, did));
     await directory.setRiver(owner, on ? l : null);
     // (On or off, a new pointer: the room's readers follow the bag, not every card, and read this one again.)
-    await index.point(LINKS(owner), { did, vk: l.vk, at: Date.now() });
+    await index.point(LINKS(owner), { did, vk: l.vk, sig: l.sig, at: Date.now() });
     await relink(owner);
     changed();
   }
@@ -369,7 +371,8 @@ export async function start(ctx) {
       await write(owner, { do: "join" });
     } catch (e) {
       // (Refused by the room — a ban, a full one: not kept. No answer: kept, and the first message lets them in as well.)
-      if (/^refused/.test(e?.kind)) {
+      // (Sent, and not seen in the room: it may be there yet — the key stays.)
+      if (/^refused/.test(e?.kind) && e.what !== "river: not kept") {
         await (await table()).remove(owner);
         changed();
       }
@@ -442,7 +445,7 @@ export async function start(ctx) {
       kind: m.kind === "joined" ? "system" : "message",
       body: m.body ?? "",
       // (A picture from elsewhere is a link here: showing it would tell its host who reads this room, and when.)
-      shown: m.kind === "joined" ? `${nameOf(m.by)} joined the room` : m.kind === "other" ? "*Craftworks cannot show this message yet.*" : m.body.replace(/!\[/g, "["),
+      shown: m.kind === "joined" ? `${nameOf(m.by)} joined the room` : m.kind === "other" ? "*Craftworks cannot show this message yet.*" : m.body.replace(/!+(?=\[)/g, ""),
       quote: m.quote && { ...m.quote, name: plain(m.quote.name) },
       closed: m.kind === "other",
     });
@@ -464,10 +467,18 @@ export async function start(ctx) {
     // (Its program now, so the first message does not wait for it.)
     ctx.background("river: a room's program", rowOf().then(r => r?.code && program(r.code, [owner])));
     const { shown } = await ctx.require("directory");
-    const who = id => linked.get(owner)?.get(id) ?? null;
+    // (By the key the room has for them NOW: a member's id alone is short.)
+    const who = id => {
+      const l = linked.get(owner)?.get(id);
+      return l && said?.people.find(p => p.id === id)?.vk === l.vk ? l : null;
+    };
     ctx.background("river: who is who", relink(owner));
     // (A nickname that ends as a Craftworks name does, `pat#8r4orC`, would pass for a linked person: without its end.)
-    const plain = n => n.replace(/\s*#[1-9A-HJ-NP-Za-km-z]{6}\s*$/, "") || "Member";
+    const plain = n => {
+      const seen = n.replace(/\p{Cf}/gu, ""); // (as it is seen: nothing in it that shows nowhere)
+      const bare = seen.replace(/(?:\s*[#\uff03\ufe5f][1-9A-HJ-NP-Za-km-z]{6}\s*)+$/, "");
+      return (bare !== seen ? bare : n.replace(/[\u202a-\u202e\u2066-\u2069]/g, "")).trim() || "Member";
+    };
     const nick = id => said?.people.find(p => p.id === id)?.name ?? said?.messages.find(m => m.by === id)?.name ?? "Member";
     // (Linked, but no name on their card: the nickname, with their account's code.)
     const nameOf = id => (who(id) ? shown(who(id).did, who(id).handle || plain(nick(id))) : plain(nick(id)));
@@ -495,7 +506,7 @@ export async function start(ctx) {
         marking ??= setTimeout(async () => {
           marking = null;
           const r = await rowOf();
-          const last = Math.max(0, ...(said?.messages ?? []).map(m => m.at));
+          const last = Math.max(0, ...(said?.messages ?? []).map(m => m.at).filter(t => t <= soon()));
           if (r && last > (r.read ?? 0)) await ctx.optional("river: read", patch(owner, { read: last }), () => null);
           await heard(owner);
         }, 1500);

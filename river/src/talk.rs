@@ -7,7 +7,7 @@ use super::{line, state_of};
 use ed25519_dalek::SigningKey;
 use river_core::ecies::unseal_bytes_with_secrets;
 use river_core::invitation::{invitation_text_from_paste, Invitation};
-use river_core::mention::{contains_mention_of, member_id_to_hex, member_id_to_short, render_plaintext, resolve_typed_mentions};
+use river_core::mention::{contains_mention_of, member_id_to_hex, member_id_to_short, render_plaintext_transformed, resolve_typed_mentions};
 use river_core::pq_kem::published_kem_public_key;
 use river_core::room_state::content::{DecodedContent, EVENT_TYPE_JOIN};
 use river_core::room_state::identity::IdentityExport;
@@ -53,7 +53,8 @@ fn named(names: &HashMap<MemberId, String>, id: MemberId) -> String {
     names.get(&id).cloned().unwrap_or_else(|| "Member".into())
 }
 fn shown(text: &str, names: &HashMap<MemberId, String>) -> String {
-    render_plaintext(text, |r| names.iter().find(|(id, _)| r.matches(**id)).map(|(_, n)| n.clone()))
+    // (A name put into somebody else's words makes no link of them.)
+    render_plaintext_transformed(text, |r| names.iter().find(|(id, _)| r.matches(**id)).map(|(_, n)| n.clone()), |n| n.replace(['[', ']', '(', ')'], ""))
 }
 
 /// THE ROOM READ (`ref`: how a mention names them, `@[name](rv:ref)`): `{ private, max, people: [{ id, ref, name, owner, vk }], messages: [{ id, by, name, at, kind, body, re, quote,

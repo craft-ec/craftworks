@@ -126,3 +126,14 @@ fn a_link_is_one_keys_word_for_one_account_in_one_room() {
     assert!(!ok(&hex_of(&o), &hex_of(&sk(2)), me, sig), "another key");
     assert!(!ok(&hex_of(&o), vk, me, "00"));
 }
+/// A member's name, put where somebody else mentioned them, is words: it makes no link of the other's.
+#[test]
+fn a_name_in_anothers_words_is_no_link() {
+    let o = sk(1);
+    let own = owners(&o);
+    let (_, s) = done(&o, &own, &room(&o), "[Ann](https://x.example)", NOW, json!({ "do": "say", "body": "hello" }));
+    let me = MemberId::from(&o.verifying_key());
+    let body = format!("ask {}", river_core::mention::encode_mention(me, "Ann"));
+    let (_, s) = done(&o, &own, &s, "", NOW + 1, json!({ "do": "say", "body": body }));
+    assert_eq!(read(&own, &s).unwrap()["messages"][1]["body"], "ask @Annhttps://x.example");
+}
