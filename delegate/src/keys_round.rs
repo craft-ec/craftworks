@@ -352,6 +352,15 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     // C's key change built on A's update there waited at D; the four asks of seq 3 went out before A made it, then the
     // let-go (`GONE_FOR`, 8 wake-ups) — D held "1 waiting" one step behind through the first rest. Its own write not
     // read back is no reason to wait less: the picture is short for it until a read holds it — `own_signed_unread`.)
+    // (…WAITED FOR AN HOUR A DAY of one account's, not at all of one off the list: then left aside, the space decided
+    // without it — `held_up`. It is still asked for and offered to every merge.)
+    let mut whose: std::collections::BTreeSet<String> = merged.held.iter().map(|(_, by, _)| crate::held_up::who(list, by)).collect();
+    whose.extend(pic.unread_by.iter().cloned());
+    crate::held_up::count(h, &r.member, &r.space, &whose, now_ms);
+    let left = crate::held_up::aside(list, &merged, &crate::held_up::Over::of(h, &r.member, &r.space));
+    if left > 0 {
+        identity::upkeep_trace(h, &[format!("keys [{}]: {left} waiting operation(s) left aside, decided without", identity::hex(&r.space[..6]))]);
+    }
     if merged.waiting > 0 {
         crate::versioned::next(h, &r.member, &r.space, &r.reading, &c.tail, "an operation waits on what no feed read here holds", !waiting_let_go());
     }
@@ -392,7 +401,7 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     let (refused, waiting) = (merged.refused.len(), merged.waiting);
     let why: Vec<String> = merged.refused.iter().take(2).map(|w| w.chars().take(80).collect()).collect();
     // 3. THE GENERATIONS: the space's epochs on this node (the mark moved only from a SETTLED picture: nothing waiting).
-    let settled = crate::picture::settled(proof, &merged);
+    let settled = crate::picture::settled_but(proof, &merged, left);
     crate::decide::keep_generations(h, &r.member, Some(r.space), &mut g, settled.map(|s| (list, s)));
     // NOT ON ITS LIST, read whole (`decide::not_listed`): said — the page forgets the space on this word, never on its
     // own read — and nothing else decided here (it adds, enters, reconciles nothing).

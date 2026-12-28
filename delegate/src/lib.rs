@@ -30,6 +30,7 @@ pub mod picture;
 pub mod acts;
 pub mod circles;
 pub mod decide;
+pub mod held_up;
 pub mod reads;
 pub mod account_round;
 pub mod codes;

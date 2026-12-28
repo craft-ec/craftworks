@@ -387,6 +387,48 @@ fn operations_built_on_a_refused_root_never_hold_the_writing_mark() {
     }
 }
 
+/// AN OPERATION THAT WAITS FOR WHAT NEVER COMES HOLDS A SPACE FOR AN HOUR, NOT FOR GOOD (`held_up`): a key change built on
+/// one no feed holds. The space is not marked while it is waited for, then marked without it; one whose signer is no
+/// longer on the list is not waited for. What it was built on arriving after all, it is merged. CONTROL
+/// (`ALWAYS_WAITED_FOR`): never marked.
+#[test]
+fn an_operation_that_waits_for_ever_holds_a_space_an_hour_at_most() {
+    let marked = |w: &World| identity::latest_epoch(&w.h, &w.member, SPACE).is_some_and(|n| n >= groups::FIRST_GENERATION);
+    // (B's member, in a tree the owner made, changes its key twice: the second alone is on a feed.)
+    let world = |acts: &[serde_json::Value]| {
+        let b = person(0x55);
+        let mut w = bee_world(acts, &b);
+        let owner = w.owner.bee();
+        let (mut g, root) = groups::Group::create_by(&SPACE, owner, &[0; 32]).unwrap();
+        let act: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(b"a0").into();
+        let bee = b.bee();
+        let add = g.add_member_raw(&bee.id.0.to_bytes(), &bee.leaf_key().to_bytes(), &act).unwrap().unwrap();
+        let mut on = merged(&b, &[root.clone(), add.clone()]);
+        let (first, second) = (on.rotate_seeded([1; 32]).unwrap(), on.rotate_seeded([2; 32]).unwrap());
+        page_writes(&mut w, &[root, add, second]);
+        (w, first)
+    };
+    let (added, removed) = (json!({ "act": "added", "did": person(0x55).id(), "at": 10 }), json!({ "act": "remove", "did": person(0x55).id(), "at": 20 }));
+    let minutes = |w: &mut World, from: u64, n: u64| (0..n).for_each(|i| drop(w.run_at(NOW + (from + i) * 60_000)));
+    let (mut w, first) = world(&[added.clone()]);
+    minutes(&mut w, 0, 50);
+    assert!(!marked(&w), "waited for: {:?}", w.said().last());
+    minutes(&mut w, 50, 20);
+    assert!(marked(&w), "an hour later: decided without it — {:?}", w.said().last());
+    page_writes(&mut w, &[first]);
+    minutes(&mut w, 70, 3);
+    let last = w.said().iter().rfind(|s| s.starts_with("keys-in-step: ")).cloned().expect("in step");
+    assert!(marked(&w) && last.contains(", 0 waiting"), "what it was built on came: merged — {last}");
+    let (mut w, _) = world(&[added.clone(), removed]);
+    minutes(&mut w, 0, 5);
+    assert!(marked(&w), "its signer off the list: not waited for — {:?}", w.said());
+    crate::held_up::ALWAYS_WAITED_FOR.with(|f| f.set(true));
+    let (mut w, _) = world(&[added]);
+    minutes(&mut w, 0, 70);
+    crate::held_up::ALWAYS_WAITED_FOR.with(|f| f.set(false));
+    assert!(!marked(&w), "control: held for good");
+}
+
 /// The key changes among `ops` (updates).
 fn key_changes(ops: &[Vec<u8>]) -> usize {
     ops.iter().filter(|o| groups::op_info(o).is_some_and(|(_, kind, _, _)| kind == "update")).count()

@@ -135,6 +135,10 @@ pub(crate) fn judged() -> Vec<Missing> {
 pub fn settled(_: Proof, merged: &MergedAll) -> Option<Settled> {
     (merged.waiting == 0).then_some(Settled { _whole: () })
 }
+/// …a SPACE's: or left waiting only what is left aside (`held_up::aside`, how many).
+pub fn settled_but(_: Proof, merged: &MergedAll, aside: usize) -> Option<Settled> {
+    (merged.waiting <= aside).then_some(Settled { _whole: () })
+}
 
 // ---- A SPACE's PICTURE ----
 
@@ -263,6 +267,8 @@ pub struct SpacePicture {
     pub now_ms: u64,
     /// The members a binding row read here names and verifies (`bound`).
     pub bound: Vec<[u8; 32]>,
+    /// Whose feeds name the key operations whose files did not read this round.
+    pub unread_by: std::collections::BTreeSet<String>,
     missing: Vec<Missing>,
 }
 #[cfg(test)]
@@ -457,9 +463,15 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
     if !to_read.is_empty() {
         return Err(to_read);
     }
-    if unread > 0 {
-        missing.push(Missing::OpsUnread(unread));
+    // (Each by whose feeds name it: one named only by accounts not waited for any more is left aside — `held_up`.)
+    let over = crate::held_up::Over::of(h, &r.member, &r.space);
+    let of = |w: &[u8; 32]| r.reading.writer_dids().iter().find(|(n, _)| n == w).map_or_else(|| identity::hex(w), |(_, d)| d.clone());
+    let unread_by: Vec<std::collections::BTreeSet<String>> = unread.values().map(|ws| ws.iter().map(of).collect()).collect();
+    let short = unread_by.iter().filter(|ws| !ws.iter().all(|d| over.is(&list, d))).count();
+    if short > 0 {
+        missing.push(Missing::OpsUnread(short));
     }
+    let unread_by = unread_by.into_iter().flatten().collect();
     // (Each account's LATEST act letting it in / putting it out: what an add or a removal names.)
     let acts = |inn: bool| -> BTreeMap<String, [u8; 32]> {
         gov.counted
@@ -486,7 +498,7 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
         }
     }
     let members = named_now(members, &superseded);
-    Ok(SpacePicture { list, members, own, superseded, data_keys, values, ops, ins, outs, removers, removed_at, now_ms, bound: bound_here, missing })
+    Ok(SpacePicture { list, members, own, superseded, data_keys, values, ops, ins, outs, removers, removed_at, now_ms, bound: bound_here, unread_by, missing })
 }
 
 // ---- THE ACCOUNT's PICTURE ----
@@ -869,8 +881,8 @@ struct OpsRead {
     ops: Vec<Vec<u8>>,
     /// Those stored as files and not held here yet: `(key, the row's reference)`.
     to_read: Vec<(String, String)>,
-    /// Those whose file did not read this round.
-    unread: usize,
+    /// Those whose file did not read this round, by key: the writers whose feeds name it.
+    unread: BTreeMap<String, std::collections::BTreeSet<[u8; 32]>>,
 }
 /// THE OPERATIONS of `rows`, EACH WRITER's OWN (`Reading::rows_each`): an operation is judged by itself, whoever's row
 /// holds it, and one several feeds hold is taken once. One in its row, or a large one stored as a FILE
@@ -880,8 +892,7 @@ fn ops_read(rows: Vec<(Vec<u8>, craftworks_feed::Row)>, held: &dyn Fn(&str) -> O
     use craftworks_rules::members::{keyop_row, KeyopRow};
     let mut said: std::collections::BTreeSet<(Vec<u8>, Vec<u8>)> = Default::default();
     let mut taken: std::collections::BTreeSet<Vec<u8>> = Default::default();
-    let mut unread: std::collections::BTreeSet<String> = Default::default();
-    let mut out = OpsRead { ops: Vec::new(), to_read: Vec::new(), unread: 0 };
+    let mut out = OpsRead { ops: Vec::new(), to_read: Vec::new(), unread: BTreeMap::new() };
     for (k, row) in rows {
         if !said.insert((k.clone(), row.value.clone())) {
             continue;
@@ -892,7 +903,7 @@ fn ops_read(rows: Vec<(Vec<u8>, craftworks_feed::Row)>, held: &dyn Fn(&str) -> O
             Some(KeyopRow::File(f)) => match held(k) {
                 Some(o) => o,
                 None if failed.iter().any(|x| x == k) => {
-                    unread.insert(k.to_string());
+                    out.unread.entry(k.to_string()).or_default().insert(row.id.0);
                     continue;
                 }
                 None => {
@@ -906,7 +917,6 @@ fn ops_read(rows: Vec<(Vec<u8>, craftworks_feed::Row)>, held: &dyn Fn(&str) -> O
             out.ops.push(op);
         }
     }
-    out.unread = unread.len();
     out
 }
 
@@ -1122,11 +1132,11 @@ mod tests {
         let none = |_: &str| None;
         let got = ops_read(rows(), &none, &[]);
         assert_eq!(got.ops, vec![vec![0x0a, 0x0b], vec![0x0c]]);
-        assert_eq!((got.to_read.len(), got.unread), (2, 0), "both references asked");
+        assert_eq!((got.to_read.len(), got.unread.len()), (2, 0), "both references asked");
         let got = ops_read(rows(), &none, &["k2".into()]);
-        assert_eq!((got.to_read.len(), got.unread), (0, 1), "neither read: one operation missing");
+        assert_eq!((got.to_read.len(), got.unread.len()), (0, 1), "neither read: one operation missing");
         let got = ops_read(rows(), &|k: &str| (k == "k2").then(|| vec![9]), &["k2".into()]);
-        assert_eq!((got.ops.len(), got.to_read.len(), got.unread), (3, 0, 0), "held from the other's reference: not missing");
+        assert_eq!((got.ops.len(), got.to_read.len(), got.unread.len()), (3, 0, 0), "held from the other's reference: not missing");
     }
 
     /// A NODE ENTERS BY ITSELF ONCE, AND NEVER AS A MEMBER ITS ACCOUNT REPLACED (`decide::enter` — fx 11-29, k90's run: a
@@ -1150,7 +1160,7 @@ mod tests {
             if superseded {
                 list.superseded.insert(bi);
             }
-            SpacePicture { list, members: Vec::new(), own: vec![("did:b".into(), bi, bl)], superseded: Vec::new(), data_keys: Vec::new(), values: Vec::new(), ops, ins: BTreeMap::new(), outs: BTreeMap::new(), removers: BTreeMap::new(), removed_at: BTreeMap::new(), now_ms: 0, bound: Vec::new(), missing: Vec::new() }
+            SpacePicture { list, members: Vec::new(), own: vec![("did:b".into(), bi, bl)], superseded: Vec::new(), data_keys: Vec::new(), values: Vec::new(), ops, ins: BTreeMap::new(), outs: BTreeMap::new(), removers: BTreeMap::new(), removed_at: BTreeMap::new(), now_ms: 0, bound: Vec::new(), unread_by: Default::default(), missing: Vec::new() }
         };
         let tree = |p: &SpacePicture| {
             let mut g = Group::empty(&space, b.clone());

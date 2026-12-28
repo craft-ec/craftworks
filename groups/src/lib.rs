@@ -391,6 +391,8 @@ pub struct MergedAll {
     /// WHY each still waits (`waiting_why`): what it waits on, said — a count alone named nothing (10-28: 3 of 6 waited on
     /// both devices, for good, and nothing said which or on what).
     pub waits: Vec<String>,
+    /// …and each itself: its hash, the member that signed it, the operations it is built on.
+    pub held: Vec<([u8; 32], [u8; 32], Vec<[u8; 32]>)>,
     /// The ACTS named by adds that wait on their member's CARD (not read here): whose card to read NOW — the one who
     /// added them read it (10-29, fz: a node asked a new member's card once before it was written, then waited 10 min
     /// to ask again, and its tree never placed them).
@@ -762,6 +764,7 @@ impl Group {
         for (&i, why) in pending.iter().zip(out.waits.iter()) {
             out.results[i] = format!("waiting: {why}");
         }
+        out.held = pending.iter().filter_map(|&i| op_info(&ops[i])).map(|(op, _, preds, by)| (op, by, preds)).collect();
         let pending: Vec<&Vec<u8>> = pending.iter().map(|&i| &ops[i]).collect();
         out.waiting_cards = pending
             .iter()
