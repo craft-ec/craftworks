@@ -226,7 +226,11 @@ fn wakeup_held<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
 /// answer to what a free run sent, `duty::answer_for` — is free: under the run's limit only, what it sends kept as the
 /// chain's.
 fn unprompted<H: Host>(c: &mut H, out: Vec<Io>) -> Vec<Io> {
-    let out = sec!("metered", crate::door::metered(c, out));
+    let mut out = sec!("metered", crate::door::metered(c, out));
+    // (Work carried and nothing out: no answer would come back for it — `door::again`.)
+    if out.is_empty() && !crate::duty::free() {
+        out.extend(crate::door::again(c));
+    }
     crate::duty::sent(c, &out);
     out
 }
@@ -240,6 +244,12 @@ pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(
 fn got_held<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(usize, Vec<Io>, Vec<Io>)> {
     crate::duty::answer_for(c, &id);
     let end = |c: &mut H, out: Vec<Io>| unprompted(c, out);
+    // (THE CALL a run asked for to go on with what it carried, `door::again`: taken up here — its state is no read.)
+    if crate::door::came_again(c, &id) {
+        let io = arrived(c);
+        let out = pump(c, io.clone());
+        return Some((0, io, end(c, out)));
+    }
     // THE DOOR's ASK ANSWERED: kept (its copy, its entry — FOUNDATION §3 R7: an answer's run writes only itself); the
     // rounds driven once no ask is out — every answer taken together, from the door's copies.
     if sec!("door::got", crate::door::got(c, &id, state.as_deref())) {
