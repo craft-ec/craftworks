@@ -279,6 +279,81 @@ fn a_login_while_the_channel_is_lost_gets_the_earlier_generations_once_it_is_bac
     assert_eq!(go(true), Some([0x5A; 32]), "opened from its escrow");
     assert_eq!(go(false), None, "control: no seed handed");
 }
+/// A LOSS THIS NODE's COPIES HIDE is found and mended (0.2.160, 28 Dec 2026): a round reads its channel whole from the
+/// copies the door keeps, no node holding it any more. Its blocks are PUT again as kept; its tail is asked of the
+/// network and, not there, put back as it was — the same step, rows only another device could write included. At most
+/// every `CHECK_EVERY` wake-ups, begun with no change to begin it. CONTROLS: what the node holds is never PUT again; a
+/// tail the network still has stands; `NO_MEND` (55e8a8a7) — nothing.
+#[test]
+fn a_channel_only_this_device_s_copies_still_hold_is_put_back_as_it_was() {
+    let mut w = placed_world();
+    let ch = channel_id(&w);
+    let seed = identity::upkeep_device_seed(&w.h, &w.member).unwrap();
+    let (mut g, _) = account_round::saved_tree(&w.h, &w.member, &w.did, &seed);
+    (0..36u8).for_each(|i| drop(g.rotate_seeded([i; 32]).unwrap()));
+    account_round::keep_tree(&mut w.h, &w.member, &g);
+    let writes = |sent: &[Io]| sent.iter().any(|x| !matches!(x, Io::Get { .. }));
+    for _ in 0..30 {
+        next_wakeup(&mut w);
+        if !writes(&run(&mut w)) {
+            break;
+        }
+    }
+    put_row(&mut w, "k/9/9".into(), "sealed".into());
+    assert!(!writes(&run(&mut w)), "control: in step");
+    let (rows, state) = (channel_rows(&w), w.net.st[&ch].clone());
+    // The round driven, its copies answered (`w.net`) — the tail, once let go, by the network (`there`).
+    let go = |w: &mut World, there: Option<Vec<u8>>| -> Vec<Io> {
+        let (mut sent, mut asked) = (Vec::new(), 0);
+        for _ in 0..3 {
+            next_wakeup(w);
+            let mut todo = account_round::woke(&mut w.h);
+            while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
+                let reply = match &io {
+                    Io::Get { id, .. } if *id == ch => {
+                        asked += 1;
+                        super::upkeep::Reply::Got { id: ch, state: if asked == 1 { Some(state.clone()) } else { there.clone().or_else(|| sent.iter().any(|x| matches!(x, Io::Put { params, .. } if *params == w.net.params[&ch])).then(|| state.clone())) } }
+                    }
+                    _ => w.net.answer(&io),
+                };
+                sent.push(io);
+                todo.extend(account_round::replied(&mut w.h, &reply));
+            }
+        }
+        sent
+    };
+    let puts = |sent: &[Io]| {
+        let tail = sent.iter().filter(|x| matches!(x, Io::Put { code: crate::upkeep::Code::Tail, state: s, .. } if *s == state)).count();
+        let blocks: std::collections::BTreeSet<[u8; 32]> = sent.iter().filter_map(|x| if let Io::Put { code: crate::upkeep::Code::Sealed, params, .. } = x { Some(id(SEALED, params)) } else { None }).collect();
+        (tail, blocks, sent.iter().filter(|x| matches!(x, Io::Update { .. })).count())
+    };
+    let hold = |st: Option<std::collections::HashMap<[u8; 32], Vec<u8>>>| crate::testhost::NODE.with(|n| *n.borrow_mut() = st);
+    let all: std::collections::HashMap<[u8; 32], Vec<u8>> = w.net.st.iter().map(|(k, v)| (*k, v.clone())).collect();
+    let later = |w: &mut World| while !(identity::upkeep_wakeups(&w.h) + 1).is_multiple_of(account_round::CHECK_EVERY) {
+        next_wakeup(w);
+    };
+
+    // CONTROL: this node holds it all.
+    hold(Some(all.clone()));
+    later(&mut w);
+    assert_eq!(puts(&go(&mut w, Some(state.clone()))), (0, Default::default(), 0), "control: held here, nothing sent");
+    // One look at a time.
+    hold(Some(Default::default()));
+    assert!(go(&mut w, Some(state.clone())).is_empty(), "not looked at again before its time");
+    // CONTROL: nothing held, the check off.
+    later(&mut w);
+    assert_eq!(with_switch(&account_round::NO_MEND, || puts(&go(&mut w, None))), (0, Default::default(), 0), "control (55e8a8a7): never found");
+    // THE LOSS: every block, and the tail nowhere.
+    later(&mut w); // (the control took this look)
+    let (tail, blocks, updates) = puts(&go(&mut w, None));
+    assert!(!blocks.is_empty() && blocks.iter().all(|b| all.contains_key(b)), "its tree's blocks as they were");
+    assert_eq!((tail, updates), (1, 0), "the tail put back once, the same step, nothing else written");
+    assert_eq!(channel_rows(&w), rows);
+    // CONTROL: the network still has the tail.
+    later(&mut w);
+    assert_eq!(puts(&go(&mut w, Some(state.clone()))).0, 0, "control: there, it stands");
+    hold(None);
+}
 /// One row written to the channel as another device's node would: the next step of what the network holds.
 fn put_row(w: &mut World, k: String, v: String) {
     let key = SigningKey::from_bytes(&w.data);
