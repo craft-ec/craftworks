@@ -17,17 +17,18 @@ function node(lists = {}, { silentAfter = Infinity } = {}) {
   const asked = [];
   return { on, asked, keep: (name, l) => (asked.push(name), asked.length > silentAfter ? null : (l.length ? on.set(name, l) : on.delete(name), { kept: l.length > 0 })) };
 }
-async function page(n, { files = [], played = [], records = {}, build = "b1", self = "me" } = {}) {
+async function page(n, { files = [], played = [], records = {}, build = "b1", self = "me", keysGone = false } = {}) {
   const table = rows => ({ settled: Promise.resolve(), rows: () => [...rows].map(([key, value]) => ({ key, value })), put: async (k, v) => void rows.set(k, v), remove: async k => void rows.delete(k), removed: () => [] });
   const strict = f => Object.assign(f, { strict: f });
   const read = [];
   let run = null;
   const keep = new Map(Object.entries(records));
-  const tables = { keep: table(keep), kept: table(new Map(played.map(r => [`w/${r}`, "{}"]))) };
+  const mls = { ...table(new Map()), id: CH, app: "mls", answer: async () => {}, rootNow: () => "r", blocksNow: () => ["b1", "b2"], keep: async () => ({ name: "mls", at: Date.now(), ids: [CH, "b1", "b2"] }) };
+  const tables = { keep: table(keep), mls: null, kept: table(new Map(played.map(r => [`w/${r}`, "{}"]))) };
   const mods = {
-    copies: { build: "c1", hand: async name => (n.copied?.push(name), true), look: async () => null },
-    storage: { table: async t => tables[t], own: async () => [], others: async () => [], namedByOthers: async () => [], siblings: async () => [], describe: async () => {}, describeSpaces: async () => {} },
-    space: { account: strict(async () => ({ idBytes: "me", self })), mine: strict(async () => []) },
+    copies: { build: "c1", hand: async (name, _r, l) => (n.copied?.push(name), n.lists?.set(name, l), true), look: async () => null },
+    storage: { table: async t => (t === "mls" ? (keysGone ? assert.fail("its tree is lost") : (tables.mls = mls)) : tables[t]), own: async () => [tables.mls].filter(Boolean), others: async () => [], namedByOthers: async () => [], siblings: async () => [], describe: async () => {}, describeSpaces: async () => {} },
+    space: { tables: { channel: "mls" }, account: strict(async () => ({ idBytes: "me", self })), mine: strict(async () => []) },
     files: { rows: async () => files, keep: async (_sp, row) => (read.push(row.id), { id: row.id, at: Date.now(), gens: 1, whole: 1, ids: ids(row.id, 26) }) },
     node: { hex: x => x, didBytes: x => x, glue: { CraftworksCore: { id_bytes: a => a } } },
     identity: { build, keepOnNode: async (name, l) => n.keep(name, l), contractsOf: async () => [], contractsPut: () => [] },
@@ -44,8 +45,9 @@ async function page(n, { files = [], played = [], records = {}, build = "b1", se
     optional: (_w, p, d) => p.catch(d), background: (_w, p) => p, total: (_n, _d, f) => f, cache: (m, k, f) => m.get(k) ?? m.set(k, f()).get(k),
     failed: (_w, e, m) => failed.push(m ?? e.message), log: () => {}, sitePieces: async () => ids("app", 1700),
   });
-  return { keep, read, failed, ticks: async t => { for (let i = 0; i < t; i++) await run(); KEEP_JS_GIVEN || assert.deepEqual(failed, []); } };
+  return { keep, read, failed, ticks: async t => { for (let i = 0; i < t; i++) await run(); KEEP_JS_GIVEN || keysGone || assert.deepEqual(failed, []); } };
 }
+const CH = "ab".repeat(32); // (a contract's id: the records are read by them)
 const OPEN = { id: "song", pub: true }, MINE = { id: "letter", pub: false, n: 0 };
 
 test("a file is neither read nor handed, public or private; the app is", async () => {
@@ -78,4 +80,18 @@ test("no answer: the rest at a later turn", async () => {
   const p = await page(n, { files: [OPEN, MINE], played: ["r1"] });
   await p.ticks(1);
   assert.equal(p.keep.has("let/me"), false);
+});
+
+// THE ACCOUNT's KEY CHANNEL (12-28): no page opened it, so it was neither kept nor copied. And a page that finds it gone
+// still names it: a list handed without it lets go of its copy just when it is needed.
+test("the account's key channel is copied, and still named by a page that cannot open it", async () => {
+  const n = Object.assign(node(), { lists: new Map() });
+  const p = await page(n, {});
+  await p.ticks(1);
+  assert.ok(n.lists.get("catalogs").includes(CH), "its head is copied");
+  assert.deepEqual(n.lists.get(`t/${CH}`), ["b1", "b2"], "and its tree");
+  n.lists.clear();
+  const later = await page(n, { records: Object.fromEntries(p.keep), keysGone: true });
+  await later.ticks(1);
+  assert.ok(n.lists.get("catalogs").includes(CH), "gone, and named all the same");
 });
