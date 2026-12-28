@@ -261,20 +261,62 @@ fn let_out<H: Host>(h: &mut H, out: &mut usize, queued: &mut Vec<[u8; 32]>, more
     *out += go.len();
     mark_pieces(h, go)
 }
-fn taken<H: Host>(h: &H, space: &[u8; 32]) -> Vec<(String, [u8; 32])> {
+/// (id, key, root) of each.
+type Taken = Vec<(String, [u8; 32], [u8; 32])>;
+fn taken<H: Host>(h: &H, space: &[u8; 32]) -> Taken {
     h.get_secret(&[TAKEN, &space[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
 /// Row `id` keyed `key`: held here (re-keyed here, or taken), never read back again.
-fn set_taken<H: Host>(h: &mut H, space: &[u8; 32], id: &str, key: [u8; 32]) {
+fn set_taken<H: Host>(h: &mut H, space: &[u8; 32], id: &str, key: [u8; 32], root: [u8; 32]) {
     let mut t = taken(h, space);
-    t.retain(|(i, _)| i != id);
-    t.push((id.to_string(), key));
+    t.retain(|(i, ..)| i != id);
+    t.push((id.to_string(), key, root));
     h.set_secret(&[TAKEN, &space[..]].concat(), &bincode::serialize(&t).expect("ids encode"));
+    // (Another space's row waiting for a copy of it: looked at again.)
+    let (now, wait): (Vec<_>, Vec<_>) = waiting_copy(h).into_iter().partition(|(_, s, i)| s != space && i == id);
+    if !now.is_empty() {
+        h.set_secret(WAITING_COPY, &bincode::serialize(&wait).expect("ids encode"));
+        mark(h, now.into_iter().map(|(m, s, _)| (m, s)).collect());
+    }
+}
+/// A FILE ATTACHED FROM ANOTHER SPACE (`n` -2, the row's id the file's there) whose old copy could not be read — that space
+/// re-keyed it first: copied from THAT SPACE's COPY NOW, where a node of the same person holds it (`taken`). Rows no copy
+/// was found for yet, `(member, space, id)`: looked at again once one is held.
+const WAITING_COPY: &[u8] = b"identity_upkeep/rekey/waiting-copy";
+const WAITING_COPY_MAX: usize = 256;
+fn waiting_copy<H: Host>(h: &H) -> Vec<([u8; 32], [u8; 32], String)> {
+    h.get_secret(WAITING_COPY).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+/// The next copy to try for `due` (key, root), none of `tried`; none held: noted.
+fn copy_elsewhere<H: Host>(h: &mut H, r: &Round, due: &Task, tried: &[[u8; 32]]) -> Option<([u8; 32], [u8; 32])> {
+    let v: serde_json::Value = serde_json::from_str(&due.row).ok()?;
+    if v["n"].as_i64().unwrap_or(-2) != -2 {
+        return None;
+    }
+    let mut spaces: Vec<[u8; 32]> = identity::upkeep_mandate(h, &r.member).map(|(_, s)| s.into_iter().map(|s| s.space).collect()).unwrap_or_default();
+    spaces.extend(own_account(h, &r.member));
+    let found = spaces.iter().filter(|s| **s != r.space).flat_map(|s| taken(h, s)).find(|(id, key, _)| *id == due.id && !tried.contains(key));
+    if found.is_none() {
+        let mut w = waiting_copy(h);
+        let one = (r.member, r.space, due.id.clone());
+        if !w.contains(&one) {
+            w.push(one);
+            let over = w.len().saturating_sub(WAITING_COPY_MAX);
+            w.drain(..over);
+            h.set_secret(WAITING_COPY, &bincode::serialize(&w).expect("ids encode"));
+        }
+    }
+    found.map(|(_, key, root)| (key, root))
+}
+/// (Tests: a file held of a space's.)
+#[cfg(test)]
+pub(crate) fn set_taken_for_tests<H: Host>(h: &mut H, space: &[u8; 32], id: &str, key: [u8; 32], root: [u8; 32]) {
+    set_taken(h, space, id, key, root)
 }
 /// (Tests: what this node holds of a space's re-keyed rows.)
 #[cfg(test)]
 pub(crate) fn taken_for_tests<H: Host>(h: &H, space: &[u8; 32]) -> Vec<(String, [u8; 32])> {
-    taken(h, space)
+    taken(h, space).into_iter().map(|(id, key, _)| (id, key)).collect()
 }
 
 /// A row to take: its id, key and root.
@@ -853,6 +895,12 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
             };
             match res {
                 Err(why) => {
+                    if let Some((key, root)) = copy_elsewhere(h, &r, &due, &rec.tried) {
+                        let io = rec.elsewhere(&c.piece, key, root);
+                        r.step = Step::Recoding { rec, due };
+                        keep(h, Some(&r));
+                        return io;
+                    }
                     crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_NOT_REKEYED, &format!("{}: {}…: not re-keyed — {why}", r.name, due.short()));
                     next_due(h, &c, r, now_ms)
                 }
@@ -861,7 +909,9 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
                 Ok(io) => match rec.end() {
                     Some(End::Done { row, old }) => {
                         // (Its new pieces are on this node: never read back here.)
-                        set_taken(h, &r.space, &due.id, rec.new_key);
+                        if let Some(root) = rec.root {
+                            set_taken(h, &r.space, &due.id, rec.new_key, root);
+                        }
                         let burn = rec.burnable().map(|x| (old_key_of(&due), old, table::hex(&x)));
                         let root_id = rec.root.map(|root| table::hex(&crate::upkeep::id_of(&c.piece, &craftworks_files::hashed_address(&rec.new_key, &root)))).unwrap_or_default();
                         crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_REKEYED, &format!("{}: {}…: re-keyed with no page open (key {}…, root contract {}…)", r.name, due.short(), &table::hex(&rec.new_key)[..8], &root_id[..root_id.len().min(12)]));
@@ -897,7 +947,7 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
                     // the door's backoff paces it.)
                     match end {
                         Ok(_) => {
-                            set_taken(h, &r.space, &take.id, take.key);
+                            set_taken(h, &r.space, &take.id, take.key, take.root);
                             crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_TAKEN, &format!("{}: {short}…: re-keyed by another node, read back here ({} B, key {}…)", r.name, read.size(), &table::hex(&take.key)[..8]))
                         }
                         Err(why) => crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_NOT_TAKEN, &format!("{}: {short}…: re-keyed by another node, not read back — {why}", r.name)),
@@ -1244,7 +1294,7 @@ fn plan_rows<H: Host>(h: &mut H, c: &Held, mut r: Round, st: Option<rekey::Salt>
         .filter_map(|k| {
             let key = k.v.get("key").and_then(|v| v.as_str()).and_then(unhex32)?;
             let root = k.v.get("root").and_then(|v| v.as_str()).and_then(unhex32)?;
-            (!held.contains(&(k.id.clone(), key))).then_some(Take { id: k.id, key, root })
+            (!held.iter().any(|x| x.0 == k.id && x.1 == key)).then_some(Take { id: k.id, key, root })
         })
         .collect();
     let mut io: Vec<Io> = post.into_iter().collect();
@@ -1390,6 +1440,12 @@ fn next_due<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> 
         let due = r.queue.remove(0);
         let target = Target { salt: if due.public { None } else { r.salt } };
         if !due.public && r.salt.is_none() {
+            // (A file attached where nothing was ever uploaded: the space's FIRST SALT asked, as an upload's page asks it —
+            // `keys_round::first_salt`; written, this space is read again.)
+            if r.reading.table_read_whole("files") && !crate::upkeep::keys_round::salt_asked(h, &r.member, &r.space) {
+                crate::upkeep::keys_round::set_salt_asked(h, &r.member, &r.space, true);
+                crate::upkeep::mark(h, vec![(r.member, r.space)]);
+            }
             continue;
         }
         match Recode::start(&c.piece, &due.id, &due.row, &target) {

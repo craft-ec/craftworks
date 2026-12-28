@@ -48,6 +48,12 @@ pub struct Recode {
     read: FileRead,
     write: Option<FileWrite>,
     pub root: Option<[u8; 32]>,
+    /// READ FROM ANOTHER COPY (`elsewhere`): each part's hash so far — the whole must be the row's content.
+    #[serde(default)]
+    parts: Option<Vec<[u8; 32]>>,
+    /// The keys of the copies tried.
+    #[serde(default)]
+    pub tried: Vec<[u8; 32]>,
 }
 
 /// What the re-key ended in.
@@ -82,7 +88,15 @@ impl Recode {
         };
         let burn = secret.map(|s| sha(&s)).unwrap_or([0; 32]);
         let (read, io) = FileRead::start(SLOT, piece_hash, old_key, old_root);
-        Ok((Recode { id: id.to_string(), row: row.to_string(), old_key, new_key, burn, secret, n, h, read, write: None, root: None }, io))
+        Ok((Recode { id: id.to_string(), row: row.to_string(), old_key, new_key, burn, secret, n, h, read, write: None, root: None, parts: None, tried: vec![old_key] }, io))
+    }
+    /// Begun again FROM ANOTHER COPY of the file (its own could not be read): the same new pieces, once the copy is found to
+    /// hold the row's content. The first GET: its root.
+    pub fn elsewhere(&mut self, piece_hash: &[u8; 32], key: [u8; 32], root: [u8; 32]) -> Vec<Io> {
+        let (read, io) = FileRead::start(SLOT, piece_hash, key, root);
+        (self.read, self.write, self.parts) = (read, None, Some(Vec::new()));
+        self.tried.push(key);
+        io
     }
 
     /// The file's size (as its index says; 0 before it is read).
@@ -129,6 +143,10 @@ impl Recode {
         match self.read.got(h, piece_hash, id, state)? {
             Read::Io(io) => Ok(io),
             Read::Part(g, plain) => {
+                let part = self.read.part_hash(g, &plain);
+                if let Some(parts) = self.parts.as_mut() {
+                    parts.push(part);
+                }
                 let size = self.read.size();
                 let w = self.write.get_or_insert_with(|| FileWrite::new(SLOT, self.new_key, self.burn, size));
                 Ok(w.part(h, piece_hash, g, &plain, crate::duty::room(h)))
@@ -150,6 +168,9 @@ impl Recode {
                 Ok(io)
             }
             Wrote::Done(root) => {
+                if self.parts.as_ref().is_some_and(|p| self.read.content_hash(p) != Some(self.h)) {
+                    return Err("the copy read holds other content".into());
+                }
                 self.root = Some(root);
                 Ok(Vec::new())
             }

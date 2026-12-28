@@ -90,6 +90,14 @@ impl FileRead {
     pub fn every(self) -> FileRead {
         FileRead { every: true, ..self }
     }
+    /// Part `g`'s share of the content hash (`files::part_hash`), the size being known.
+    pub fn part_hash(&self, g: u64, plain: &[u8]) -> [u8; 32] {
+        files::part_hash(&self.plan(), g, plain)
+    }
+    /// The content hash its parts' hashes join to.
+    pub fn content_hash(&self, parts: &[[u8; 32]]) -> Option<[u8; 32]> {
+        files::content_hash(&self.plan(), parts)
+    }
     fn spares_too(&self) -> bool {
         #[cfg(test)]
         if ASK_SPARES.with(|f| f.get()) {

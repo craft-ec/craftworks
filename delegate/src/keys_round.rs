@@ -955,6 +955,8 @@ fn first_salt<H: Host>(h: &mut H, r: &Round, m: &Mandate, roster: &std::collecti
     }
     if crate::rekey::salt(&r.reading.rows("files")).is_some() {
         set_salt_asked(h, &r.member, &r.space, false);
+        // (Rows may have waited for it — a file attached there: the space's files round begun.)
+        crate::rekey_round::clean_now(h, &r.member, &r.space, true);
         return (None, Vec::new());
     }
     #[cfg(test)]

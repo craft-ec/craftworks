@@ -560,3 +560,102 @@ fn files_round_strays_move_nothing() {
     let row: serde_json::Value = serde_json::from_slice(&files_rows[b"k/file1".as_slice()].value).unwrap();
     assert_eq!(row["key"].as_str(), Some(table::hex(&files::content_key(&a.hsh, Some(&st.s))).as_str()), "re-keyed all the same: {:?}", a.said);
 }
+
+/// A FILE ATTACHED FROM ANOTHER SPACE whose old copy went before it was copied here (`rekey_round::copy_elsewhere`): copied
+/// from that space's copy now, held here — never from one of other content. None held: the row waits, and its space is
+/// looked at again once one is.
+#[test]
+fn an_attached_files_copy_is_made_from_its_spaces_new_one() {
+    use craftworks_identity::{Host, Mandate};
+    const OTHER: [u8; 32] = [0x77; 32];
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Held {
+        Same,
+        OtherContent,
+        Later,
+    }
+    for held in [Held::Same, Held::OtherContent, Held::Later] {
+        let World { mut h, mut n, content, hsh, me_key, ep, .. } = world_of_shape(true, true, Shape::Upload);
+        let me = me_key.verifying_key().to_bytes();
+        let (me_did, mut spaces) = identity::upkeep_mandate(&h, &me).unwrap();
+        spaces.push(Mandate { space: OTHER, name: "Other".into(), kind: "server".into(), owner: me_did.clone(), nonce: None, channel: "ch2".into(), epoch: 0, state: Vec::new(), group: None });
+        identity::upkeep_set_mandate(&mut h, &me, &me_did, &spaces);
+        let salt0 = [0x72; 32]; // (that space's first salt)
+        let old_key = files::content_key(&hsh, Some(&salt0));
+        let secret = recode::burn_secret(&salt0, &old_key);
+        let root0 = store_file(&mut n.net, &old_key, &content, &sha256(&secret));
+        // Its row here names the key it had there; there it is under another key now, and the old pieces are burned.
+        let mut f = Feed::new(&me_key, &table::table_name(&SPACE, "files"), &blinded("files"), &ep);
+        f.o.absorb(&n.net.0[&f.o.id_bytes()].clone());
+        let row = serde_json::json!({ "key": table::hex(&old_key), "root": table::hex(&root0), "h": table::hex(&hsh), "n": -2, "pub": false, "app": "drive", "at": 5 });
+        f.put(&mut n.net, "k/file1", &row.to_string(), None);
+        n.seed_tail(&f.o);
+        let there: Vec<u8> = if held == Held::OtherContent { content.iter().map(|b| b ^ 1).collect() } else { content.clone() };
+        for st in n.net.0.values_mut().filter(|st| st.first() == Some(&2) && st.len() > 33 && st[1..33] == sha256(&secret)) {
+            *st = recode::burned(&secret);
+        }
+        let key1 = files::content_key(&hsh, Some(&[0x71; 32]));
+        let root1 = store_file(&mut n.net, &key1, &there, &[0; 32]);
+        assert!(read_file(&n.net, &old_key, &root0).is_none(), "control: the old copy is gone");
+        if held != Held::Later {
+            crate::rekey_round::set_taken_for_tests(&mut h, &OTHER, "file1", key1, root1);
+        }
+        let now = |n: &Host2| {
+            let (mut r, first) = Reading::new(&codes(), SPACE, ep.iter().copied().collect(), vec![me], &["files"]);
+            run(&mut r, first, &n.net);
+            let v: serde_json::Value = serde_json::from_slice(&r.rows("files")[b"k/file1".as_slice()].value).unwrap();
+            let un = |k: &str| identity::unhex32(v[k].as_str().unwrap()).unwrap();
+            (un("key") != old_key, v["n"].as_i64().unwrap(), read_file(&n.net, &un("key"), &un("root")).as_deref() == Some(&content[..]))
+        };
+        round_in(&mut h, &mut n, false);
+        assert_eq!(now(&n), if held == Held::Same { (true, 0, true) } else { (false, -2, false) }, "{held:?}: {:?}", crate::testhost::said(&h));
+        assert!(read_file(&n.net, &key1, &root1).is_some(), "{held:?}: the other space's copy is left alone");
+        if held == Held::Later {
+            assert!(!crate::rekey_round::marked_for_tests(&h).contains(&(me, SPACE)), "control: nothing to look at");
+            crate::rekey_round::set_taken_for_tests(&mut h, &OTHER, "file1", key1, root1);
+            assert!(crate::rekey_round::marked_for_tests(&h).contains(&(me, SPACE)), "one is held now: looked at again");
+            h.set_secret(identity::UPKEEP_WAKEUPS, &60u64.to_le_bytes());
+            round_in(&mut h, &mut n, false);
+            assert_eq!(now(&n), (true, 0, true), "{held:?}: {:?}", crate::testhost::said(&h));
+        }
+    }
+}
+
+/// A FILE ATTACHED IN A SPACE WITH NO SALT — nothing was ever uploaded there: its first salt asked of the keys round
+/// (`keys_round::first_salt`), as an upload asks it, and the file copied once there is one. CONTROL: a space with none due
+/// asks for none.
+#[test]
+fn an_attached_file_asks_for_its_spaces_first_salt() {
+    for attached in [true, false] {
+        let World { mut h, mut n, content, hsh, old_key, root0, me_key, ep } = world_of_shape(true, true, Shape::Upload);
+        let me = me_key.verifying_key().to_bytes();
+        let mut f = Feed::new(&me_key, &table::table_name(&SPACE, "files"), &blinded("files"), &ep);
+        f.o.absorb(&n.net.0[&f.o.id_bytes()].clone());
+        f.put(&mut n.net, "salt", "", None);
+        let row = |n: i64| serde_json::json!({ "key": table::hex(&old_key), "root": table::hex(&root0), "h": table::hex(&hsh), "n": n, "pub": false, "app": "drive", "at": 5 }).to_string();
+        f.put(&mut n.net, "k/file1", &row(if attached { -2 } else { 0 }), None);
+        n.seed_tail(&f.o);
+        let asked = |h: &Secrets| crate::upkeep::keys_round::salt_asked(h, &me, &SPACE);
+        round_in(&mut h, &mut n, false);
+        assert_eq!(asked(&h), attached, "{:?}", crate::testhost::said(&h));
+        if !attached {
+            continue;
+        }
+        // The salt written (the keys round's, `a_spaces_first_salt…` in the simulations): the file copied under it.
+        let salt = [0x73; 32];
+        f.put(&mut n.net, "salt", &serde_json::json!({ "s": table::hex(&salt), "n": 0, "removals": 0 }).to_string(), None);
+        n.seed_tail(&f.o);
+        crate::rekey_round::clean_now(&mut h, &me, &SPACE, true);
+        {
+            use craftworks_identity::Host;
+            h.set_secret(identity::UPKEEP_WAKEUPS, &60u64.to_le_bytes());
+        }
+        round_in(&mut h, &mut n, false);
+        let (mut r, first) = Reading::new(&codes(), SPACE, ep.iter().copied().collect(), vec![me], &["files"]);
+        run(&mut r, first, &n.net);
+        let v: serde_json::Value = serde_json::from_slice(&r.rows("files")[b"k/file1".as_slice()].value).unwrap();
+        let key = files::content_key(&hsh, Some(&salt));
+        assert_eq!((v["key"].as_str(), v["n"].as_i64()), (Some(table::hex(&key).as_str()), Some(0)), "{:?}", crate::testhost::said(&h));
+        assert_eq!(read_file(&n.net, &key, &identity::unhex32(v["root"].as_str().unwrap()).unwrap()).as_deref(), Some(&content[..]));
+    }
+}

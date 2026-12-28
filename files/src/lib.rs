@@ -116,6 +116,38 @@ pub fn content_key(content: &[u8; 32], salt: Option<&[u8; 32]>) -> [u8; 32] {
     }
 }
 
+/// PART `g`'s share of a file's content hash, taken as the parts are read (`content_hash` joins them): a file of more
+/// than one part has parts of 4 MiB, each a whole subtree of the BLAKE3 hash; of one part, the hash itself.
+pub fn part_hash(plan: &Plan, g: u64, plain: &[u8]) -> [u8; 32] {
+    use blake3::hazmat::HasherExt;
+    if plan.gens <= 1 {
+        return *blake3::hash(plain).as_bytes();
+    }
+    blake3::Hasher::new().set_input_offset(plan.range(g).0).update(plain).finalize_non_root()
+}
+/// A file's CONTENT HASH (its bytes' BLAKE3) from every part's `part_hash`, in order. None: not every part.
+pub fn content_hash(plan: &Plan, parts: &[[u8; 32]]) -> Option<[u8; 32]> {
+    use blake3::hazmat::{merge_subtrees_non_root, merge_subtrees_root, Mode};
+    fn split(p: &[[u8; 32]]) -> (&[[u8; 32]], &[[u8; 32]]) {
+        p.split_at(p.len().next_power_of_two() / 2)
+    }
+    fn join(p: &[[u8; 32]]) -> [u8; 32] {
+        if let [one] = p {
+            return *one;
+        }
+        let (l, r) = split(p);
+        merge_subtrees_non_root(&join(l), &join(r), Mode::Hash)
+    }
+    if parts.len() as u64 != plan.gens {
+        return None;
+    }
+    if let [one] = parts {
+        return Some(*one);
+    }
+    let (l, r) = split(parts);
+    Some(*merge_subtrees_root(&join(l), &join(r), Mode::Hash).as_bytes())
+}
+
 fn sub(key: &[u8; 32], what: &str) -> [u8; 32] {
     blake3::derive_key(what, key)
 }

@@ -442,3 +442,16 @@ fn a_root_of_another_shape_than_its_size_gives_is_refused() {
     };
     assert_eq!((leaf(1), leaf(0)), (Ok(1), Err(Error::Malformed)));
 }
+
+/// A file's content hash joined from its parts is its bytes' own, whatever its size.
+#[test]
+fn the_parts_hashes_join_to_the_content_hash() {
+    const P: usize = 4 * 1024 * 1024;
+    for size in [1, 70_000, P - 1, P, P + 1, 2 * P, 3 * P + 5, 5 * P, 7 * P + 123] {
+        let b: Vec<u8> = (0..size).map(|i| (i * 31 % 251) as u8).collect();
+        let plan = Plan::of(size as u64);
+        let parts: Vec<[u8; 32]> = (0..plan.gens).map(|g| plan.range(g)).enumerate().map(|(g, (a, z))| part_hash(&plan, g as u64, &b[a as usize..z as usize])).collect();
+        assert_eq!(content_hash(&plan, &parts), Some(*blake3::hash(&b).as_bytes()), "{size} bytes, {} part(s)", plan.gens);
+        assert_eq!(content_hash(&plan, &parts[1..]), None, "a part missing");
+    }
+}
