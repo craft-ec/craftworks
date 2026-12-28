@@ -599,7 +599,7 @@ async fn main() -> Result<()> {
 
     // 2. Packages, immutable.
     let built = app.join("packages/build");
-    let packages: [(&str, &str, PathBuf); 164] = [
+    let packages: [(&str, &str, PathBuf); 168] = [
         // The look: design tokens and base styles, applied by the loader before anything mounts.
         ("theme", "service", app.join("packages/theme.js")),
         ("header", "module", app.join("packages/header.js")),
@@ -656,6 +656,11 @@ async fn main() -> Result<()> {
         // A CO-EDITED DOCUMENT (`doc`, Automerge): loaded only by what co-edits.
         ("doc-glue", "module", built.join("craftworks_doc.js")),
         ("doc-wasm", "bytes", built.join("craftworks_doc_bg.wasm")),
+        // RIVER's ROOMS (Freenet's group chat) kept with the account: River's own code is a package of its own (LGPL-3.0).
+        ("river-glue", "module", built.join("craftworks_river.js")),
+        ("river-wasm", "bytes", built.join("craftworks_river_bg.wasm")),
+        ("river", "service", app.join("packages/river.js")),
+        ("river-page", "service", app.join("packages/river-page.js")),
         // The groups' trees and their operations (BeeKEM, through our check): the one door on a page.
         ("members", "service", app.join("packages/members.js")),
         ("feed-glue", "module", built.join("craftworks_feed.js")),

@@ -11,6 +11,7 @@
 //   await copies.look()                            // { known, copies, bytes, full, missing, back }; it looks now
 //   await copies.back(id)                          // a table's head or blocks not found: its copies put back; true: it is
 //                                                 // there again; false: no copy here; null: not yet, or no answer
+//   await copies.copy(id)                          // the state of the copy here, bytes; null: none
 //   copies.build                                   // which build of it this is
 export async function start(ctx) {
   const node = await ctx.require("node");
@@ -102,9 +103,16 @@ export async function start(ctx) {
       after = a.next;
     }
   }
+  async function copy(id) {
+    await registered();
+    const a = await to(build, core.frames_copies_back(build, bytes(id)), "a copy, to be read");
+    const p = a?.puts.at(-1);
+    return p ? bytes(p.state) : null;
+  }
   return {
     build,
     back,
+    copy,
     hand: (name, rank, ids, { add = false, root } = {}) => inTurn(() => handed(name, rank, ids, add, root ?? undefined)),
     look: () => inTurn(async () => (await registered(), to(build, core.frames_copies_status(build), "what is copied"))),
   };
