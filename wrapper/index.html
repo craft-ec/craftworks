@@ -44,14 +44,14 @@
   #boot .b-body { grid-row: 2; position: relative; background: var(--bg); overflow: hidden; }
   #boot .b-bar { position: absolute; inset: 0 0 auto; height: 2px; }
   #boot .b-bar b { display: block; height: 100%; background: var(--accent); transform-origin: 0 0; transform: scaleX(.03); transition: transform .5s ease-out; }
-  #boot .b-home { display: none; max-width: 1040px; margin: 0 auto; }
-  #boot .b-home > div { display: flex; flex-wrap: wrap; gap: 0 47px; border-bottom: 1px solid var(--line); padding: 20px 0 43px; margin: 0; } #boot .b-home > div:first-child { padding-top: 44px; }
-  #boot .b-home i { width: 52px; height: 52px; border-radius: 14px; } #boot .b-home i:first-child { width: 84px; height: 14px; border-radius: 7px; margin-right: 42px; }
+  #boot .b-home { display: none; box-sizing: border-box; max-width: 1240px; margin: 0 auto; padding: 28px 16px; gap: 12px; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 356px; }
+  #boot .b-home i { border-radius: 12px; } #boot .b-home i:nth-child(3) { grid-column: span 2; }
+  #boot .b-home i:first-child { grid-column: 1 / -1; justify-self: start; align-self: start; width: 210px; height: 30px; margin-bottom: 18px; } #boot .b-home { grid-template-rows: auto; }
   #boot .b-app { display: none; gap: 14px; padding: 28px 24px; max-width: 760px; }
   #boot .b-app i { height: 14px; } #boot .b-app i:nth-child(4n + 1) { height: 20px; width: 38%; margin-top: 16px; } #boot .b-app i:nth-child(4n) { width: 62%; }
   /* (Which shape: the wrapper says, by the address.) */
-  #boot.home .b-home { display: block; } #boot.app .b-app { display: grid; }
-  @media (max-width: 640px) { #boot .b-home > div { gap: 0 32px; } #boot .b-home { margin: 0 16px; } #boot .b-home > div { row-gap: 40px; } #boot .b-home i:first-child { margin: 0 calc(100% - 84px) -26px 0; } }
+  #boot.home .b-home { display: grid; } #boot.app .b-app { display: grid; }
+  @media (max-width: 640px) { #boot .b-home { grid-template-columns: 1fr; grid-auto-rows: 264px; } #boot .b-home i:nth-child(3) { grid-column: auto; } }
   #boot .b-home, #boot .b-app { animation: boot-breathe 1.8s ease-in-out infinite; }
   @keyframes boot-breathe { 50% { opacity: .55; } }
   /* The WORDS: only once it has taken a while — a quick load shows its shape and nothing to read. */
@@ -72,7 +72,7 @@
 <div id="boot">
   <div class="b-head" aria-hidden="true"><i></i><i></i></div>
   <div class="b-body">
-    <div class="b-home" aria-hidden="true"><div><i></i><i></i><i></i><i></i></div><div><i></i><i></i><i></i><i></i><i></i><i></i></div><div><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i><i></i></div></div>
+    <div class="b-home" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <div class="b-app" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <div class="b-bar" aria-hidden="true"><b></b></div>
     <div class="b-say" role="status"><h2></h2><p>Loading…</p><button type="button">Load again</button></div>

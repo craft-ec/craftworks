@@ -24,7 +24,12 @@ async function open(opts, label) {
   };
   u.shot = n => (process.env.SHOTS ? p.screenshot({ path: `${process.env.SHOTS}/${n}.png` }) : null);
   u.at = () => u.ev(() => location.hash);
-  u.app = n => u.f.locator(".cw-desk .tile").filter({ hasText: new RegExp(`^${n}`) }).first();
+  // An app in the app browser (12-28: Home lists none), opened for it; and the browser closed again, off the bar.
+  u.app = async n => {
+    if (!(await u.f.locator(".cw-viewer").count())) await u.f.locator(".cw-dock button.browser").click();
+    return u.f.locator(".cw-viewer .all .tile").filter({ hasText: new RegExp(`^${n}`) }).first();
+  };
+  u.shut = async () => ((await u.f.locator(".cw-viewer").count()) && (await u.f.locator(".cw-viewer .shut").click()), p.waitForTimeout(200));
   u.pins = () => u.f.locator(".cw-dock .pins > a").evaluateAll(xs => xs.map(x => x.getAttribute("aria-label")));
   u.saved = () => u.ev(async () => (await (await app.require("edge")).pins()).refs("app:").sort());
   u.settle = (name, want) => until(name, async () => JSON.stringify(await u.saved()) === JSON.stringify(want), 20000).then(() => check(`saved: ${name}`, true), async () => check(`saved: ${name}`, false, await u.saved()));
@@ -82,27 +87,28 @@ try {
   }
   const me = await register(u, `${fresh}1`, { say });
   await u.go("#/");
-  await u.f.locator(".cw-dock .pins.none").waitFor({ timeout: 60000 });
-  await u.app("Wiki").waitFor();
+  await u.f.locator(".cw-dock .pins.none").waitFor({ state: "attached", timeout: 60000 }); // (an empty place shows only while something is dragged: 40fa1eb6)
+  await (await u.app("Wiki")).waitFor();
   await u.p.waitForTimeout(1500);
-  check("no pin icon, no Pinned section on Home", (await u.f.locator(".cw-pin").count()) === 0 && !/Pinned/.test(await u.f.locator(".cw-desk").innerText()));
-  check("with nothing pinned, Home says how", /Drag an app to the bar below/.test(await u.f.locator(".cw-desk").innerText()));
+  check("no pin icon, no Pinned section on Home", (await u.f.locator(".cw-pin").count()) === 0 && !/Pinned/.test(await u.f.locator(".cw-board").innerText()));
+  check("the browser says how", /Drag an app to the bar/.test(await u.f.locator(".cw-viewer .how").innerText()));
   await u.shot("computer-1-nothing-pinned");
   const m = mouse(u);
   const bar = async () => mid(u.f.locator(".cw-dock-bar"));
-  let d = await drag(u, m, await mid(u.app("Chat")), await bar(), { shot: "computer-2-dragging" });
+  let d = await drag(u, m, await mid(await u.app("Chat")), await bar(), { shot: "computer-2-dragging" });
   check("held over the bar it says Pin", d.held && d.label === "Pin", d);
   check("dropped on the bar: pinned at once, no app opened", same(await u.pins(), ["Chat"]) && ["", "#/"].includes(await u.at()), [await u.pins(), await u.at()]);
   await u.settle("Chat", ["app:/chat"]);
-  await drag(u, m, await mid(u.app("Note")), await bar());
-  await drag(u, m, await mid(u.app("Drive")), await bar());
+  await drag(u, m, await mid(await u.app("Note")), await bar());
+  await drag(u, m, await mid(await u.app("Drive")), await bar());
   await u.settle("Chat, Drive, Note", ["app:/chat", "app:/drive", "app:/note"]);
   await u.p.mouse.move(640, 450);
   await u.shot("computer-3-pinned");
-  d = await drag(u, m, await mid(u.app("Mail")), [900, 200]);
-  check("dropped on Home: nothing", d.label === "" && (await u.pins()).length === 3, [d, await u.pins()]);
-  await drag(u, m, await mid(u.app("Mail")), await bar(), { cancel: true });
+  d = await drag(u, m, await mid(await u.app("Mail")), [900, 200]);
+  check("dropped on Home: placed there, not pinned", d.label === "Place here" && (await u.pins()).length === 3 && (await u.f.locator(".cw-on-home").innerText()).startsWith("Mail"), [d, await u.pins()]);
+  await drag(u, m, await mid(await u.app("Mail")), await bar(), { cancel: true });
   check("Escape: nothing", (await u.pins()).length === 3, await u.pins());
+  await u.shut();
   const pinned = n => u.f.locator(`.cw-dock .pins > a[aria-label="${n}"]`);
   const [nx, ny] = await mid(pinned("Note"));
   await drag(u, m, [nx, ny], [nx + 120, ny]);
@@ -111,11 +117,11 @@ try {
   check("dragged off the bar: unpinned", d.label === "Unpin" && same(await u.pins(), ["Chat", "Note"]), [d, await u.pins()]);
   await u.settle("Chat, Note", ["app:/chat", "app:/note"]);
   // Without dragging.
-  await u.app("Mail").locator("a").focus();
+  await (await u.app("Mail")).locator("a").focus();
   await u.p.keyboard.press("Tab");
   await u.p.waitForTimeout(100);
   const focus = () => u.ev(() => document.activeElement?.getAttribute("aria-label"));
-  check("Tab from an app: its Pin button", (await focus()) === "Pin Mail" && (await u.app("Mail").locator(".cw-pin-key").evaluate(x => getComputedStyle(x).opacity)) === "1", await focus());
+  check("Tab from an app: its Pin button", (await focus()) === "Pin Mail" && (await (await u.app("Mail")).locator(".cw-pin-key").first().evaluate(x => getComputedStyle(x).opacity)) === "1", await focus());
   await u.shot("computer-5-keyboard");
   await u.p.keyboard.press("Enter");
   await u.p.waitForTimeout(300);
@@ -125,16 +131,16 @@ try {
   check("…still kept once saved", (await focus()) === "Unpin Mail", await focus());
   await u.p.keyboard.press("Enter");
   await u.settle("Chat, Note again", ["app:/chat", "app:/note"]);
-  await u.app("Mail").click({ button: "right" });
+  await (await u.app("Mail")).click({ button: "right" });
   await u.p.waitForTimeout(100);
-  await u.app("Mail").locator(".cw-pin-key").click();
+  await (await u.app("Mail")).locator(".cw-pin-key").first().click();
   check("right click, Pin", (await u.pins()).includes("Mail") && ["", "#/"].includes(await u.at()), [await u.pins(), await u.at()]);
-  await u.app("Mail").click({ button: "right" });
+  await (await u.app("Mail")).click({ button: "right" });
   await u.p.waitForTimeout(100);
-  await u.app("Mail").locator(".cw-pin-key").click();
+  await (await u.app("Mail")).locator(".cw-pin-key").first().click();
   await u.settle("Mail out again", ["app:/chat", "app:/note"]);
   // A click still opens; the opened app, not pinned, is nudged along the bar.
-  await u.app("Wiki").locator("a").click();
+  await (await u.app("Wiki")).locator("a").click();
   await until("Wiki open", async () => (await u.at()).includes("/wiki"), 20000);
   const recent = u.f.locator('.cw-dock > a[aria-label="Wiki"]');
   await recent.waitFor();
@@ -180,36 +186,37 @@ try {
   const v = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, "phone");
   await v.go("#/");
   await v.f.locator(".cw-dock .pins > a").first().waitFor({ timeout: 60000 });
-  await v.app("Wiki").waitFor();
+  await (await v.app("Wiki")).waitFor();
   await v.p.waitForTimeout(1200);
   const t = await finger(v);
   const vbar = async () => mid(v.f.locator(".cw-dock-bar"));
-  const top = () => v.ev(() => [...document.querySelectorAll("#app *")].reduce((n, x) => Math.max(n, x.scrollTop), 0));
-  const start = await mid(v.app("Book"));
+  const top = () => v.ev(() => [...document.querySelectorAll("#app *, .cw-viewer")].reduce((n, x) => Math.max(n, x.scrollTop), 0));
+  const start = await mid(await v.app("Book"));
   await drag(v, t, start, [start[0], start[1] - 180]);
   check("a swipe scrolls, and holds nothing", (await top()) > 60 && (await v.pins()).length === 3, [await top(), await v.pins()]);
   await v.p.waitForTimeout(600);
-  await v.ev(() => [...document.querySelectorAll("#app *")].forEach(x => x.scrollTop && (x.scrollTop = 0)));
-  d = await drag(v, t, await mid(v.app("Audio")), await vbar(), { hold: 600, shot: "phone-1-dragging" });
+  await v.ev(() => [...document.querySelectorAll("#app *, .cw-viewer")].forEach(x => x.scrollTop && (x.scrollTop = 0)));
+  d = await drag(v, t, await mid(await v.app("Audio")), await vbar(), { hold: 600, shot: "phone-1-dragging" });
   check("held, then dropped on the bar: pinned, not opened", d.label === "Pin" && (await v.pins()).includes("Audio") && ["", "#/"].includes(await v.at()), [d, await v.pins(), await v.at()]);
   check("…the page stood still meanwhile", (await top()) === 0, await top());
   await v.settle("Audio too", ["app:/audio", "app:/chat", "app:/note", "app:/wiki"]);
   await v.p.waitForTimeout(400);
   await v.shot("phone-2-pinned");
+  await v.shut();
   d = await drag(v, t, await mid(v.f.locator('.cw-dock .pins > a[aria-label="Audio"]')), [200, 420], { hold: 600, shot: "phone-3-off-the-bar" });
   check("held, dragged off the bar: unpinned", d.label === "Unpin" && !(await v.pins()).includes("Audio"), [d, await v.pins()]);
   await v.settle("Audio out", ["app:/chat", "app:/note", "app:/wiki"]);
-  const [mx, my] = await mid(v.app("Mail"));
+  const [mx, my] = await mid(await v.app("Mail"));
   await t.down(mx, my);
   await v.p.waitForTimeout(600);
   await t.up();
   await v.p.waitForTimeout(300);
   await v.shot("phone-4-held-in-place");
   check("held and let go in place: the Pin button, nothing opened", (await v.ev(() => document.activeElement?.getAttribute("aria-label"))) === "Pin Mail" && ["", "#/"].includes(await v.at()), await v.at());
-  await v.app("Mail").locator(".cw-pin-key").tap();
+  await (await v.app("Mail")).locator(".cw-pin-key").first().tap();
   check("…pressed: pinned", (await v.pins()).includes("Mail"), await v.pins());
   await v.settle("Mail too", ["app:/chat", "app:/mail", "app:/note", "app:/wiki"]);
-  await v.app("Book").locator("a").tap();
+  await (await v.app("Book")).locator("a").tap();
   await until("Book open", async () => (await v.at()).includes("/book"), 20000).then(() => check("a tap opens", true), async () => check("a tap opens", false, await v.at()));
   // Note on a phone, scrolled down: Pinned is out of sight, a place to drop comes to where one is.
   await v.go("#/note");
@@ -235,7 +242,7 @@ try {
   await until("its pins", async () => (await v.pins()).length === 4, 30000).then(() => check("…and its pins on the bar", true), async () => check("…and its pins on the bar", false, await v.pins()));
   await v.p.emulateMedia({ colorScheme: "dark" });
   await v.p.waitForTimeout(500);
-  await drag(v, t, await mid(v.app("Audio")), await vbar(), { hold: 600, shot: "phone-6-dark" });
+  await drag(v, t, await mid(await v.app("Audio")), await vbar(), { hold: 600, shot: "phone-6-dark" });
 } catch (e) {
   check(`the run: ${e.message}`, false, e.stack);
   for (const c of b.contexts()) for (const p of c.pages()) if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/error.png` }).catch(() => {});

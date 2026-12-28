@@ -481,7 +481,8 @@ pages of each app". So:
 - WHAT IS PUBLIC OPENS. The manifest's `access: "login"` names only apps with nothing for a visitor, and Chat's and
   Contact's own pages (their Discover is public). There, and where a page answers that it is for members
   (`refused-expected`), `login-page` stands in the page's place: what it is, Log in, Create an account.
-- A VISITOR's HOME is the same desk; `ctx.entryOf(app, { guest })` opens each app's public side. The top bar has the two
+- A VISITOR's HOME is laid out as anyone's: the widgets of what is public (those with nothing yet left out), and "All
+  apps"; `ctx.entryOf(app, { guest })` opens each app's public side. The top bar has the two
   buttons where notifications, mentions and tasks are for someone logged in.
 - NOTHING TYPED IS LOST AT A LOGIN: it starts the page again at the same address, so what would be typed first (a comment, a
   form's answers) is not offered to a visitor; a button there asks.

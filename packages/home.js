@@ -1,26 +1,33 @@
 // HOME: public and private in one page.
-// - PUBLIC (nobody logged in): the same desktop, each app opening its public side, under a welcome with Log in / Create an account.
-// - PRIVATE (logged in): the DESKTOP: the site's apps as icons; the ones this account pinned are in the dock. Pins are the
-//   account's (the `edge` capability's pins, made by dragging: `pin-drag`), so they are the same on every node of the account.
+// - PRIVATE (logged in): a BOARD (`home-board`) of WIDGETS (`home-widgets`: what is going on in the apps) and of the apps someone
+//   put there, arranged by each person. Every app is in the browser (`footer`), never listed here too (owner 12-28).
+// - PUBLIC (nobody logged in): the same, with the public widgets, under a welcome with Log in / Create an account.
 // - A PERSON's HOME (`#/u/<did>`: someone else's personal space, from the spaces panel): their name, what you can do
 //   with them (the one `person` menu), and their apps that show someone's space (the manifest's `person` view).
 // It asks auth quietly (`check`, never a dialog) which view to show, and switches when someone logs in or out.
 export async function mount(ctx, el) {
   const [auth, login] = await Promise.all([ctx.require("auth"), ctx.require("login")]);
 
-  // A VISITOR's Home (nobody logged in): THE SAME DESK as anyone's (owner 12-27: "the home when logout need to be change
+  // THE APP BROWSER, opened from here too (`footer`): on a phone the dock's own button may be scrolled out of sight.
+  const browser = async (name = " All apps") => {
+    const { h, icon } = await ctx.require("theme");
+    return h("button", { type: "button", className: "cw-btn all-apps", onclick: () => dispatchEvent(new CustomEvent("craftworks:browser")) }, icon("apps"), name);
+  };
+
+  // A VISITOR's Home (nobody logged in): THE SAME LAYOUT as anyone's (owner 12-27: "the home when logout need to be change
   // the same as logged in layout with login / register because current logged out home can't navigate to public pages of
-  // each app"), under a few words on what this is. Each app opens its public side; one that has none says so itself
-  // (`login-page`).
+  // each app"), under a few words on what this is: what is public, and every app (its public side) one press away.
   const visitor = async () => {
     el.innerHTML = `
       <style>@layer apps {
-        .welcome { max-width: 1040px; margin-inline: auto; padding: var(--cw-space-5) var(--cw-gutter) 0; display: grid; gap: var(--cw-space-2); }
+        .welcome { max-width: 1240px; box-sizing: border-box; margin-inline: auto; padding: var(--cw-space-5) var(--cw-gutter) 0; display: grid; gap: var(--cw-space-2); }
         .welcome h1 { margin: 0; font-size: clamp(1.7rem, 5vw, 2.4rem); line-height: 1.08; letter-spacing: -.03em; }
         .welcome .lead { margin: 0; color: var(--cw-muted); max-width: 64ch; }
         /* (On a computer both buttons are in the top bar already.) */
         @media (min-width: 641px) { .welcome .login-go { display: none !important; } }
-        .how { max-width: 1040px; margin-inline: auto; padding: 0 var(--cw-gutter) var(--cw-space-5); color: var(--cw-muted); font-size: var(--cw-text-sm); }
+        .welcome .all-apps { justify-self: start; }
+        .desk { max-width: 1240px; box-sizing: border-box; margin-inline: auto; padding: var(--cw-space-5) var(--cw-gutter); }
+        .how { max-width: 1240px; margin-inline: auto; box-sizing: border-box; padding: 0 var(--cw-gutter) var(--cw-space-5); color: var(--cw-muted); font-size: var(--cw-text-sm); }
         .how h3 { margin: 0 0 var(--cw-space-2); font-size: 1rem; color: var(--cw-fg); }
         .how ul { margin: 0; padding-left: 1.2em; display: grid; gap: var(--cw-space-1); }
       }</style>
@@ -38,14 +45,11 @@ export async function mount(ctx, el) {
         </ul>
       </section>`;
     el.querySelector(".welcome").append(login.buttons());
-    const icons = await ctx.require("app-icons");
-    icons.desk(el.querySelector(".desk"), {
-      items: () => ctx.apps.filter(a => (a.views ?? ["personal"]).includes("personal")).map(a => ({ app: a, href: ctx.entryOf(a, { guest: true }) })),
-      pinKey: a => `app:${a.route}`,
-    });
+    el.querySelector(".welcome").append(await browser());
+    await (await ctx.require("home-board")).mount(el.querySelector(".desk"), { guest: true });
   };
 
-  // THE FIRST STEPS, over the apps of someone who is in no space yet (the audit, 12-27: a new account met 24 icons and
+  // THE FIRST STEPS, over the widgets of someone who is in no space yet (the audit, 12-27: a new account met 24 icons and
   // nothing to begin with): a name if none was chosen, a space to join or to make, a first post. Each goes once it is
   // done; all of them once they are in a space, or put away (`edge.prefs` "stepsDone").
   const firstSteps = async host => {
@@ -69,7 +73,7 @@ export async function mount(ctx, el) {
       }, () => []),
       draw: steps => h("section", { className: "steps" },
         h("style", { textContent: `@layer apps {
-          .steps { max-width: 1040px; margin-inline: auto; padding: var(--cw-space-5) var(--cw-gutter) 0; }
+          .steps { max-width: 1240px; box-sizing: border-box; margin-inline: auto; padding: var(--cw-space-4) var(--cw-gutter) 0; }
           .steps header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--cw-space-3); }
           .steps h2 { margin: 0; font-size: var(--cw-text-lg); }
           .steps ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: var(--cw-space-3); }
@@ -90,35 +94,51 @@ export async function mount(ctx, el) {
     addEventListener("craftworks:named", () => view.refresh(), { signal: ctx.signal });
   };
 
+  // THE GREETING, by the hour of this device.
+  const greeting = (hour = new Date().getHours()) => (hour < 5 ? "Good evening" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening");
+
   const desktop = async () => {
+    const [{ h, icon, head }, space, directory] = await Promise.all(["theme", "space", "directory"].map(n => ctx.require(n)));
     el.innerHTML = `
       <style>@layer apps {
-        .cw-lost { max-width: 1040px; margin: var(--cw-space-4) auto 0; padding: 0 var(--cw-gutter); color: var(--cw-muted); }
-        .space-pins { max-width: 1040px; margin-inline: auto; padding: 0 var(--cw-gutter) var(--cw-space-5); }
+        .cw-lost { max-width: 1240px; box-sizing: border-box; margin: var(--cw-space-4) auto 0; padding: 0 var(--cw-gutter); color: var(--cw-muted); }
+        .home-top { max-width: 1240px; box-sizing: border-box; margin-inline: auto; padding: var(--cw-space-5) var(--cw-gutter) 0; }
+        .desk { max-width: 1240px; box-sizing: border-box; margin-inline: auto; padding: var(--cw-space-4) var(--cw-gutter) var(--cw-space-5); }
+        .space-pins { max-width: 1240px; box-sizing: border-box; margin-inline: auto; padding: 0 var(--cw-gutter) var(--cw-space-5); }
         .space-pins h3 { font-size: var(--cw-text-sm); color: var(--cw-muted); }
-      }</style>
-      <div class="first"></div><div class="desk"></div><section class="space-pins" hidden></section>`;
+      }
+      /* (A phone: the greeting has its line, the two buttons theirs, whichever is lit. Over the head's own, so in its layer.) */
+      @layer components { @media (max-width: 640px) { .home-top .cw-head > div { flex-basis: 100%; } .home-top .cw-head::after { display: none; } } }</style>
+      <div class="home-top"></div><div class="first"></div><div class="desk"></div><section class="space-pins" hidden></section>`;
     ctx.background("home: first steps", firstSteps(el.querySelector(".first")));
-    // THE DESK (`app-icons`: the same layout as a space's Home): the PERSONAL space's apps (those with a personal view;
-    // a shared space's are on its own Home), each with its pill (what is new: `activity`) and pinned as `app:<route>`.
-    let activity = null;
-    const icons = await ctx.require("app-icons");
-    // Only the apps INSTALLED (`installed`: the App Store's; every app until it is removed).
+    // Only the widgets of the apps INSTALLED (`installed`: the App Store's; every app until it is removed). Drawn AT ONCE
+    // with all; a removed app's leaves when the list is read (never a blank Home while it is — 10-13).
     const installed = await ctx.require("installed");
-    // Drawn AT ONCE with every app; the removed ones leave when the list is read (never a blank Home while it is —
-    // 10-13: the desk waited for the installed list, up to its table's long read).
-    let have = new Set(ctx.apps.map(a => a.route));
-    ctx.background("home: installed.list", installed.list().then(l => ((have = new Set(l.map(a => a.route))), desk.redraw())));
-    const personal = () => ctx.apps.filter(a => (a.views ?? ["personal"]).includes("personal") && have.has(a.route));
-    const desk = icons.desk(el.querySelector(".desk"), {
-      items: () => personal().map(a => ({ app: a, href: ctx.entryOf(a), count: a.counts && activity ? activity.total(a.counts) : 0 })),
-      pinKey: a => `app:${a.route}`,
-    });
-    addEventListener("craftworks:installed", async () => ((have = new Set((await installed.list()).map(a => a.route))), desk.redraw()), { signal: ctx.signal });
+    let have = null;
+    const board = await (await ctx.require("home-board")).mount(el.querySelector(".desk"), { has: route => !have || have.has(route) });
+    const know = async () => ((have = new Set((await installed.list()).map(a => a.route))), board.redraw());
+    ctx.background("home: installed.list", know());
+    addEventListener("craftworks:installed", () => ctx.background("home: installed.list", know()), { signal: ctx.signal });
+    const arrange = h("button", { type: "button", className: "cw-btn arrange", onclick: () => board.arrange() });
+    const say = on => {
+      arrange.classList.toggle("primary", on);
+      arrange.replaceChildren(icon(on ? "check" : "cog"), on ? " Done" : " Arrange");
+    };
+    say(false);
+    board.onArrange(say);
+    const top = head(greeting(), { acts: [await browser(" Apps and widgets"), arrange] });
+    el.querySelector(".home-top").append(top);
+    const named = () => ctx.background("home: your name", (async () => {
+      const me = await space.account();
+      const name = me && (await directory.handle(me.id));
+      if (name) top.querySelector("h1").textContent = `${greeting()}, ${name.replace(/#[^#]*$/, "")}`;
+    })());
+    named();
+    addEventListener("craftworks:named", named, { signal: ctx.signal }); // (chosen a moment ago: at sign-up, in Settings)
     // PINNED IN A SPACE (the spaces' own Homes, which kept these pins — `app:/s/<space>/<route>` — went with the
     // desktop; audit 10-13): each still opens that app in that space.
     // A VIEW (`ctx.view`): read, drawn, drawn again when the pins or the spaces change.
-    const [edge, space] = await Promise.all([ctx.require("edge"), ctx.require("space")]);
+    const edge = await ctx.require("edge");
     const box = el.querySelector(".space-pins");
     box.hidden = false;
     ctx.view(box, {
@@ -143,12 +163,6 @@ export async function mount(ctx, el) {
       // (None pinned in a space: nothing shown — not a line saying so.)
       looks: { empty: () => document.createTextNode(""), loading: () => document.createTextNode(""), failed: () => document.createTextNode("") },
     });
-    // What is new in each app: its badge, kept current.
-    ctx.background("home: ctx.require", ctx.require("activity").then(a => {
-      activity = a;
-      a.onChange(desk.redraw);
-      desk.redraw();
-    }));
   };
 
   // A PERSON's Home: theirs, seen from outside.
@@ -223,7 +237,21 @@ export async function mount(ctx, el) {
       looks: { empty: () => (has.replaceChildren(), theme.state("Nothing here that you can see yet.")), loading: () => theme.loading("Reading what they posted…"), failed: "Could not read what they posted" },
     });
   };
+  // ONE DRAWN AT A TIME, the last asked for: a login heard while Home was being drawn put two greetings on it.
+  let [asked, showing] = [0, null];
   const show = async s => {
+    const mine = ++asked;
+    const before = showing;
+    let over;
+    showing = new Promise(ok => (over = ok));
+    try {
+      await before;
+      if (mine === asked) await drawn(s);
+    } finally {
+      over();
+    }
+  };
+  const drawn = async s => {
     const who = (await ctx.require("where")).personOf();
     if (who && who !== s?.did) return personHome(who); // (a visitor too: a person's page is public)
     await (s ? desktop() : visitor());

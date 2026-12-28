@@ -6,7 +6,7 @@
 // FIREFOX=<binary> PUPPETEER=<puppeteer-core's folder>: the same in Firefox. SHOTS=<dir>: pictures.
 import { createRequire } from "node:module";
 const { SITE, until } = await import(new URL("./trace.mjs", import.meta.url));
-const port = process.argv[2] ?? "17691";
+const port = /^\d+$/.test(process.argv[2] ?? "") ? process.argv[2] : "17691"; // (run.sh gives every probe the run's id: not a port.)
 const url = hash => `http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${Date.now()}${hash}`;
 const FF = process.env.FIREFOX;
 const size = { width: 1280, height: 860 };
@@ -64,9 +64,7 @@ async function launcher(u, name) {
   for (const [what, sel, text, by] of [["the heading", ".cw-viewer h3", "All apps", [0, 0]], ["a category's name", ".cw-viewer h4", "", [0, 0]], ["between two apps", ".cw-viewer .all a", "Board", [0, 1]]])
     await show(), await press(`a click on ${what} closes it`, await at(sel, text, by));
   await show();
-  await press("a click at the side closes it", [30, 400]);
-  await show();
-  await press("its own card closes it", await at(".cw-viewer .card.here"));
+  await press("a click at the side closes it", [5, 400]);
   const own = await u.f.evaluate(() => app.apps.find(a => a.route === app.route).name);
   await show();
   await press(`its own tile (${own}) closes it`, await at(".cw-viewer .all button", own));

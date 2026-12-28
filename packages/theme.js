@@ -58,6 +58,7 @@ const LINES = {
   menu: "M4 7h16M4 12h16M4 17h16",
   close: "M6 6l12 12M18 6L6 18",
   plus: "M12 5v14M5 12h14",
+  minus: "M5 12h14",
   back: "M15 5l-7 7 7 7",
   down: "M6 9l6 6 6-6",
   up: "M6 15l6-6 6 6",
