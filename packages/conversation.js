@@ -295,7 +295,7 @@ export async function start(ctx) {
           continue;
         }
         try {
-          out.push(await enterSpace(it.desc, "told", { extra: it.desc.kind === "direct" ? { with: it.from } : {} }));
+          out.push(await enterSpace(it.desc, "told", { extra: it.desc.kind === "direct" ? { with: it.desc.owner } : {} }));
           await once.put(k, String(Date.now()));
           await ctx.background("conversation: forgetAsk", forgetAsk(it.desc.id));
           ctx.log("conversation", { what: `told by ${short(it.from)}: in ${it.desc.name ?? "a conversation"}` });

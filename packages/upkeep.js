@@ -207,7 +207,7 @@ export async function start(ctx) {
       looks.set(tk, n + 1);
       inbox ??= await ctx.optional("upkeep: inbox", index.inbox.strict(), () => []);
       const it = inbox.find(x => x.kind === "invited" && x.desc?.id === id);
-      let v = it ? conversation.rowOf(it.desc, it.desc.kind === "direct" ? { with: it.from } : {}) : null;
+      let v = it ? conversation.rowOf(it.desc, it.desc.kind === "direct" ? { with: it.desc.owner } : {}) : null;
       // (Its earlier versions fetched once a page — a lookup; the space's description read each tick: a member's arrives
       // when its page upkeeps the space.)
       if (!v && n === 0) {
