@@ -276,12 +276,15 @@ export async function start(ctx) {
     return ctx.cache(urls, key, async () => URL.createObjectURL(await (await ctx.require("files")).get(ref)));
   };
   const unread = (ref, e) => Object.assign(document.createElement("span"), { className: "cw-md-missing", textContent: `${ref.name}: ${ctx.say(e)}` });
+  const SHOWN_MAX = 32 * 1024 * 1024;
   function media(key, ref, alt, item = null) {
     const kind = kindOf(ref);
     // COUNTED for its ITEM once it is READ — loaded, or taken — (`usage.trackItem`); a player counts
     // its own plays (`media-look`).
     const counted = () => item && !ref.inline && ctx.background("markdown: usage", ctx.require("usage").then(u => u.trackItem(item, [ref])));
     const spec = K.mediaOf(ref);
+    // (A PICTURE LARGER THAN THIS is a link, read when it is taken: a page never downloads that much by being scrolled.)
+    if (spec?.view === "image" && !ref.inline && !(ref.size <= SHOWN_MAX)) return link(key, ref, ref.name, counted);
     if (spec?.view === "image") {
       const img = Object.assign(document.createElement("img"), { className: "cw-md-media", alt: alt || ref.name || "", title: ref.name || "" });
       const small = (/^data:image\//i.test(ref.preview ?? "") ? ref.preview : null) ?? (ref.inline ? `data:${ref.type};base64,${ref.inline}` : null);

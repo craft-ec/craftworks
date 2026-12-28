@@ -328,6 +328,7 @@ export async function start(ctx) {
   };
 
   // A file OPENED for reading: its root, and each generation's listed fragments (leaves read once).
+  const SIZE_MAX = 2 ** 44; // 16 TiB
   const opened = new Map();
   function open(ref) {
     // (`ctx.cache`: a failed open is not kept — asked again, it is opened again.)
@@ -344,6 +345,8 @@ export async function start(ctx) {
             throw unread(`${ref.name}: not found on the network (yet)`, [rootId]);
           }
           const root = JSON.parse(glue.file_root(key, ref.root, state));
+          // (A size no file has: nothing is counted from it.)
+          if (!(root.plan.size <= SIZE_MAX)) throw unread(`${ref.name}: its root gives a size no file has`, []);
           // The hash of index piece `n` at `level` (from its parent, read once): what a hash-addressed one is fetched by.
           const inner = new Map();
           // (The walk — a piece's parent, a generation's leaf — `files::Root`'s, the node's too.)
@@ -431,6 +434,11 @@ export async function start(ctx) {
   }
 
   async function get(ref, { onProgress = () => {} } = {}) {
+    // (Held whole here: one that is not the size its reference says is not read — its reader chose by that size.)
+    if (!ref.inline && Number.isFinite(ref.size)) {
+      const { size } = (await open(await current(ref))).plan;
+      if (size !== ref.size) throw new Fault("refused-expected", "reading a file", { message: "This file is not the size it says, so it was not opened." });
+    }
     const parts = [];
     let done = 0;
     for await (const b of stream(ref)) {
