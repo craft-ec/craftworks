@@ -1,0 +1,25 @@
+[package]
+name = "craftworks-copies"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "THE COPIES DELEGATE (built as copies.wasm): a person's own small records held in its own store, and put back on the network when they are gone from it. No key, no PIN: apart from the identity delegate, so a change here is no new login build."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# The node's entry point, only in the wasm the node runs (build.sh turns it on). The page's core links the questions alone.
+default = []
+freenet-main-delegate = []
+# Named by the stdlib `#[delegate]` macro's cfg; unused here.
+trace = []
+
+[dependencies]
+freenet-stdlib = { version = "0.12.1", features = ["contract"] }
+contract-keys = { workspace = true }
+craftworks-data = { path = "../data" }
+serde = { version = "1", features = ["derive"] }
+bincode = "1"
+blake3 = { version = "1", default-features = false }

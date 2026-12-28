@@ -84,4 +84,14 @@ wasm-tools objdump packages/build/identity.wasm | grep -q 'custom "freenet-manif
 # AND nothing imported but the node's own modules (`freenet_*`): the gate above names only what the node defines and
 # let a wasm-bindgen placeholder import through (a crate's JS bindings linked in) — a delegate that never instantiates.
 python3 tools/wasm-imports.py packages/build/identity.wasm | awk '$1 !~ /^freenet_/ { bad = 1; print "identity.wasm imports " $1 "::" $2 > "/dev/stderr" } END { exit bad }' || { echo "the identity delegate imports what no node provides" >&2; exit 1; }
+# THE COPIES DELEGATE (a person's own records held to be put back): its own small build, gated as the identity's.
+cargo build -q --profile delegate -p craftworks-copies --target wasm32-unknown-unknown --features freenet-main-delegate
+wasm-tools strip -d '^(name|producers|target_features|\.debug.*|linking|reloc\..*|component-type.*)$' "$target/wasm32-unknown-unknown/delegate/craftworks_copies.wasm" -o packages/build/copies.wasm
+wasm-opt -Oz --enable-bulk-memory --enable-bulk-memory-opt --enable-sign-ext --enable-mutable-globals --enable-nontrapping-float-to-int --enable-multivalue --enable-reference-types packages/build/copies.wasm -o packages/build/copies.opt.wasm
+[ -s packages/build/copies.opt.wasm ] || { echo "wasm-opt wrote nothing for the copies delegate" >&2; exit 1; }
+mv packages/build/copies.opt.wasm packages/build/copies.wasm
+wasm-tools objdump packages/build/copies.wasm | grep -q 'custom "freenet-manifest"' || { echo "the copies delegate lost its freenet-manifest (its wake-ups)" >&2; exit 1; }
+"$target/release/import-gate" packages/build/copies.wasm
+python3 tools/wasm-imports.py packages/build/copies.wasm | awk '$1 !~ /^freenet_/ { bad = 1; print "copies.wasm imports " $1 "::" $2 > "/dev/stderr" } END { exit bad }' || { echo "the copies delegate imports what no node has" >&2; exit 1; }
+echo "copies: $(wc -c < packages/build/copies.wasm | tr -d ' ') B"
 echo "identity: $(wc -c < packages/build/identity.wasm | tr -d ' ') B, sha256 $(shasum -a 256 packages/build/identity.wasm | cut -c1-16)…"
