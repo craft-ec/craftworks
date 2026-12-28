@@ -56,7 +56,7 @@ fn shown(text: &str, names: &HashMap<MemberId, String>) -> String {
     render_plaintext(text, |r| names.iter().find(|(id, _)| r.matches(**id)).map(|(_, n)| n.clone()))
 }
 
-/// THE ROOM READ (`ref`: how a mention names them, `@[name](rv:ref)`): `{ private, max, people: [{ id, ref, name, owner }], messages: [{ id, by, name, at, kind, body, re, quote,
+/// THE ROOM READ (`ref`: how a mention names them, `@[name](rv:ref)`): `{ private, max, people: [{ id, ref, name, owner, vk }], messages: [{ id, by, name, at, kind, body, re, quote,
 /// edited, me, reactions: { emoji: [id] } }] }`, the oldest first. `kind`: "message", "joined", or "other" (what a newer
 /// River writes and this one does not know, or what is sealed).
 pub fn read(token: &str, state: &[u8]) -> Result<Value, String> {
@@ -111,9 +111,9 @@ pub fn read(token: &str, state: &[u8]) -> Result<Value, String> {
             })
         })
         .collect();
-    let mut people = vec![json!({ "id": member_id_to_hex(owner), "ref": member_id_to_short(owner), "name": named(&names, owner), "owner": true })];
+    let mut people = vec![json!({ "id": member_id_to_hex(owner), "ref": member_id_to_short(owner), "name": named(&names, owner), "owner": true, "vk": hex::encode(e.room_owner.as_bytes()) })];
     // (One without a name is an invite's own key, there only to let its guest in: River's clients leave it out too.)
-    people.extend(s.members.members.iter().map(|m| m.member.id()).filter(|id| *id == me || names.contains_key(id)).map(|id| json!({ "id": member_id_to_hex(id), "ref": member_id_to_short(id), "name": named(&names, id), "owner": false })));
+    people.extend(s.members.members.iter().map(|m| (m.member.id(), &m.member.member_vk)).filter(|(id, _)| *id == me || names.contains_key(id)).map(|(id, vk)| json!({ "id": member_id_to_hex(id), "ref": member_id_to_short(id), "name": named(&names, id), "owner": false, "vk": hex::encode(vk.as_bytes()) })));
     Ok(json!({ "me": member_id_to_hex(me), "private": private, "max": s.configuration.configuration.max_message_size, "people": people, "messages": messages }))
 }
 

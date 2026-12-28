@@ -10,7 +10,7 @@
 //   const r = await room.show(el, conversation, "# general")   // renders into `el`
 //   r.close()                                                 // stops following it
 // A room that is not of a space (`river`) brings its own messages and people — `show(el, { id, kind: "group" }, title, { source })`,
-// `source` as `river.talk` gives it: no files, no cards of people, nothing of ours in it.
+// `source` as `river.talk` gives it: no files, and a person's card only where they linked their account (`source.did`).
 export async function start(ctx) {
   const [directory, space, attachments, markdown, mdEditor] = await Promise.all(["directory", "space", "attachments", "markdown", "md-editor"].map(n => ctx.require(n)));
   // The emoji offered: the react signal's (`signals`: one list for messages and every kind).
@@ -45,6 +45,7 @@ export async function start(ctx) {
     .cw-room .msg.me-mentioned { background: color-mix(in srgb, var(--cw-accent) 12%, transparent); box-shadow: inset 3px 0 var(--cw-accent); }
     .cw-room .msg .who { font-weight: 600; margin-right: var(--cw-space-2); cursor: pointer; }
     .cw-room .msg .who:hover { text-decoration: underline; }
+    .cw-room .msg .who.unlinked { cursor: default; text-decoration: none; }
     .cw-room .msg time, .cw-room .msg .edited { color: var(--cw-muted); font-size: var(--cw-text-xs); }
     .cw-room .msg .edited { margin-left: var(--cw-space-1); }
     .cw-room .msg .text { overflow-wrap: anywhere; }
@@ -161,7 +162,9 @@ export async function start(ctx) {
     // This person MENTIONED: by their id (`[@…](person:DID)`), or as written before (`@name#abc123`).
     const mentionsMe = text => String(text ?? "").includes(`(person:${me})`) || [...String(text ?? "").matchAll(MENTION)].some(m => m[0].endsWith(`#${me.replace(/^did:craftec:/, "").slice(0, 6)}`));
     // A person's mark, made once their name is known here (one element a message: a node is in one place).
-    const faceOf = did => theme.face(nameOf(did), did, { size: 38 });
+    // (A member of a room that is not of a space: known here by their account, where they said which — `source.did`.)
+    const didOf = id => (source ? source.did(id) : id);
+    const faceOf = id => theme.face(nameOf(id), didOf(id) ?? id, { size: 38 });
     const hourOf = t => (t ? new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "");
     const dayOf = t => {
       const d = new Date(t);
@@ -186,14 +189,15 @@ export async function start(ctx) {
         const q = byId.get(m.re);
         li.append(el("div", { className: "quote" }, theme.icon("reply"), q ? ` ${nameOf(q.by)}: ${markdown.plain(q.body)}` : m.quote ? ` ${m.quote.name}: ${markdown.plain(m.quote.body)}` : " a message not shown"));
       }
-      const card = e => m.by && !source && person.then(p => p.open(e.currentTarget, m.by, { space: conversation }));
+      const did = m.by && didOf(m.by);
+      const card = e => did && person.then(p => p.open(e.currentTarget, did, source ? {} : { space: conversation }));
       if (first && m.by && !(source && m.kind === "system")) {
         const mark = faceOf(m.by);
         mark.classList.add("face");
         mark.onclick = card;
         li.prepend(mark);
       }
-      if (first && !(source && m.kind === "system")) li.append(el("div", {}, el("span", { className: "who", title: m.by ?? "", onclick: card }, ...theme.named(nameOf(m.by))), theme.time(m.at, hourOf)));
+      if (first && !(source && m.kind === "system")) li.append(el("div", {}, el("span", { className: did ? "who" : "who unlinked", title: source ? `${source.nick(m.by)} in River` : (m.by ?? ""), onclick: card }, ...(did ? theme.named(nameOf(m.by)) : [nameOf(m.by)])), theme.time(m.at, hourOf)));
       if (editing === m.id) {
         // EDITING: the same editor, its text and files; Enter saves, Escape leaves it as it was.
         const epick = source ? null : attachments.picker({ space: conversation.scope ?? null, from: { app: "chat" }, media: true });

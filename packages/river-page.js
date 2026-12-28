@@ -6,7 +6,7 @@
 //                                                          // `id`: its owner's key, or the start of it; `people`: where its
 //                                                          // members are listed
 export async function start(ctx) {
-  const [theme, river, roomUI] = await Promise.all(["theme", "river", "room"].map(n => ctx.require(n)));
+  const [theme, river, roomUI, person] = await Promise.all(["theme", "river", "room", "person"].map(n => ctx.require(n)));
   const { h } = theme;
   const STATE = {
     looking: "Looking for the room…",
@@ -20,8 +20,8 @@ export async function start(ctx) {
   }
   function show(box, { back }) {
     const said = h("p", { className: "said", role: "status", hidden: true });
-    const say = t => ((said.textContent = t), (said.hidden = !t));
-    const failed = e => say(ctx.say(e));
+    const say = (t, wrong = false) => ((said.textContent = t), (said.hidden = !t), said.classList.toggle("wrong", wrong));
+    const failed = e => say(ctx.say(e), true);
     // ADD ONE: an invite, or the text River's own app gives for a room one is in ("Export identity").
     const text = h("textarea", { rows: 5, spellcheck: false, autocomplete: "off" });
     const name = h("input", { type: "text", autocomplete: "off", maxLength: 50 });
@@ -84,6 +84,17 @@ export async function start(ctx) {
         if (!(await theme.ask(out, { text: `Remove ${name} from Craftworks? Your key to it is deleted here. Unless you have it in River or saved, you lose your place in the room${r.mine ? ", and as its owner nobody else can run it" : ""}.`, ok: "Remove" }))) return;
         await river.remove(r.owner).then(() => say(`${name} is removed.`), failed);
       };
+      // THEIR NAME HERE, linked: off until chosen, and said for what it is — public.
+      const on = h("input", { type: "checkbox", className: "cw-switch", checked: r.linked, disabled: !r.linked && !r.mine && !r.made });
+      on.onchange = async () => {
+        on.disabled = true;
+        await river.link(r.owner, on.checked).then(() => say(on.checked ? `Craftworks users now see your Craftworks name in ${name}.` : `Your Craftworks name is no longer shown in ${name}.`), e => ((on.checked = !on.checked), failed(e)));
+        on.disabled = false;
+      };
+      const link = r.private !== false ? null : h("label", { className: "link" }, on, h("span", {}, h("b", { textContent: "Show my Craftworks name in this room" }),
+        h("small", { textContent: on.disabled
+          ? "Your key to this room came with an invite, so whoever invited you has it too. It can't be linked to your account."
+          : `This link is public: anyone can see that your account is in this room. Turned off, it is no longer shown, but copies of it may remain. People using River see only ${r.nick ?? "your nickname"}.` })));
       return h("article", { className: "river-room" },
         theme.face(name, r.owner, { size: 40, square: true }),
         h("div", { className: "what" },
@@ -92,7 +103,8 @@ export async function start(ctx) {
           h("p", { textContent: facts(r) }),
           r.out ? h("p", { className: "bad", textContent: "You were removed from this room." }) : null,
           h("p", { textContent: r.copied ? "Your identity is with your account, and this device keeps a copy of the room." : "Your identity is with your account. The room is not copied on this device yet." })),
-        h("div", { className: "acts" }, r.private === false ? h("a", { className: "cw-btn primary", href: `#/chat/river/${r.owner.slice(0, 16)}`, textContent: r.unread ? `Open (${r.unread} new)` : "Open" }) : null, save, out));
+        h("div", { className: "acts" }, r.private === false ? h("a", { className: "cw-btn primary", href: `#/chat/river/${r.owner.slice(0, 16)}`, textContent: r.unread ? `Open (${r.unread} new)` : "Open" }) : null, save, out),
+        link);
     };
     box.replaceChildren(
       h("style", { textContent: `@layer apps {
@@ -105,10 +117,15 @@ export async function start(ctx) {
         .river-room .what { flex: 1 1 220px; min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
         .river-room .what p { color: var(--cw-muted); font-size: var(--cw-text-sm); }
         .river-room .what .bad { color: var(--cw-danger); }
+        .river-room .link { flex: 1 1 100%; display: flex; gap: var(--cw-space-3); align-items: flex-start; margin-top: var(--cw-space-2); cursor: pointer; }
+        .river-room .link span { display: grid; gap: 2px; min-width: 0; }
+        .river-room .link b { font-size: var(--cw-text-sm); }
+        .river-room .link small { color: var(--cw-muted); font-size: var(--cw-text-sm); }
         .river-room .acts { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); }
         .river details { color: var(--cw-muted); font-size: var(--cw-text-sm); }
         .river pre { white-space: pre-wrap; max-height: 40vh; overflow: auto; }
-        .river .said { font-size: var(--cw-text-sm); }
+        .river .said { font-size: var(--cw-text-sm); color: var(--cw-muted); padding: 0; }
+        .river .said.wrong, .river-add .said { color: var(--cw-danger); }
         .river .up { display: none; }
         dialog.river-add { border: 0; border-radius: var(--cw-radius); padding: var(--cw-space-4); width: min(520px, calc(100vw - 32px)); box-shadow: var(--cw-shadow-lg); }
         dialog.river-add textarea { font-family: var(--cw-font-mono); font-size: var(--cw-text-xs); }
@@ -139,7 +156,7 @@ export async function start(ctx) {
     await ctx.optional("river-page: a room", source.settled, () => null);
     if (!source.found()) return source.close(), none("The room was not found on the network just now. Craftworks keeps looking."), null;
     const who = () =>
-      people?.replaceChildren(...source.people().map(p => h("li", {}, theme.face(p.name, p.id, { size: 24 }), h("span", { className: "n", textContent: p.name }), h("span", { className: "r", textContent: [p.owner && "Owner", p.me && "you"].filter(Boolean).join(", ") }))));
+      people?.replaceChildren(...source.people().map(p => h("li", {}, theme.face(p.name, p.did ?? p.id, { size: 24 }), p.did ? h("span", { className: "n", title: `${p.nick} in River`, style: "cursor: pointer", onclick: e => person.open(e.currentTarget, p.did, {}) }, ...theme.named(p.name)) : h("span", { className: "n", textContent: p.name }), h("span", { className: "r", textContent: [p.did && p.nick, p.owner && "Owner", p.me && "you"].filter(Boolean).join(", ") }))));
     who();
     source.onChange(who);
     const title = h("span", {}, r.name ?? "A River room", h("small", { textContent: " · River", title: "A room of River, Freenet's group chat" }));
