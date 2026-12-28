@@ -217,7 +217,8 @@ export async function start(ctx) {
         fed.el.addEventListener("keydown", e => e.key === "Escape" && ((editing = null), draw()));
         li.append(el("div", { className: "editing" }, fed.el, el("div", { className: "hint", textContent: "Enter saves · Escape cancels" })));
         queueMicrotask(() => fed.focus());
-      } else li.append(bodyOf(m.shown ?? m.body, m.files));
+      } else if (source && m.kind === "system") li.append(el("div", { className: "text", textContent: m.shown })); // (a nickname is in it: no markup)
+      else li.append(bodyOf(m.shown ?? m.body, m.files));
       if (m.edited) li.append(el("span", { className: "edited", textContent: "(edited)" }));
       const att = attachments.show((m.files ?? []).filter(f => !markdown.inlined(m.body).has(markdown.keyOf(f))));
       if (att && editing !== m.id) li.append(att);

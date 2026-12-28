@@ -175,11 +175,12 @@ export async function start(ctx) {
     function replay() {
       const rows = t.rows().map(r => [r.key, r.value, r.id ? r.id.slice(0, 64) : null]);
       const next = G.replay(JSON.stringify(rows), JSON.stringify(Object.fromEntries(writers)), first ?? undefined, Date.now());
-      // A removed member's nodes, named by the removal: their rows stay theirs.
-      told(JSON.parse(next.learned()).map(([n, d]) => learnWriter(n, d)).some(Boolean));
       gv?.free();
       gv = next;
       counted = JSON.parse(gv.counted());
+      // A removed member's nodes, named by the removal: their rows stay theirs — by a removal that COUNTED, no other.
+      const named = new Set(counted.filter(a => ["remove", "ban", "leave"].includes(a.act) && Array.isArray(a.nodes)).flatMap(a => a.nodes.map(n => `${n}|${a.did}`)));
+      told(JSON.parse(gv.learned()).filter(([n, d]) => named.has(`${n}|${d}`)).map(([n, d]) => learnWriter(n, d)).some(Boolean));
       owner = gv.owner() ?? null;
       roster = new Set(gv.roster());
       // REMOVED (K8.2): the list's out-acts name this account and it is not listed again — the list decides, the keys

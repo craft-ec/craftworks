@@ -241,7 +241,7 @@ export async function start(ctx) {
       corner ? h("div", { className: "corner" }, corner) : null,
       actions.length ? h("div", { className: "acts" }, ...actions) : null,
     );
-    if (it.meta?.color) c.style.background = it.meta.color;
+    if (it.meta?.color) c.style.background = theme.colourOf(it.meta.color);
     if (open) (c.onclick = e => !e.target.closest("button, .corner, .below, .by") && open()), (c.onkeydown = e => e.key === "Enter" && open());
     return c;
   }

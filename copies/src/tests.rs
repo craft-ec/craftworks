@@ -27,6 +27,7 @@ impl Host for Node {
     }
 }
 const CODE: &[u8] = b"a contract's code";
+const SITE: &str = "craftworks";
 fn made(n: u16) -> (Id, Vec<u8>) {
     let params = n.to_le_bytes().to_vec();
     (contract_keys::instance(&contract_keys::code_hash(CODE), &params), params)
@@ -34,15 +35,15 @@ fn made(n: u16) -> (Id, Vec<u8>) {
 fn hand(h: &mut Node, list: &str, rank: u8, add: bool, ns: &[u16]) {
     let ids = ns.iter().map(|n| made(*n).0).collect();
     loop {
-        let Answer::Wanted { ids: want } = serve(h, Request::Hand { list: list.into(), rank, add, root: None, ids: if add { ns.iter().map(|n| made(*n).0).collect() } else { Vec::clone(&ids) } }) else { panic!("handed") };
+        let Answer::Wanted { ids: want } = serve(h, SITE, Request::Hand { list: list.into(), rank, add, root: None, ids: if add { ns.iter().map(|n| made(*n).0).collect() } else { Vec::clone(&ids) } }) else { panic!("handed") };
         if want.is_empty() {
             return;
         }
         for n in ns {
             let (id, params) = made(*n);
             if want.contains(&id) {
-                if let Answer::Taken { code: true } = serve(h, Request::Made { id, code: contract_keys::code_hash(CODE), params }) {
-                    assert_eq!(serve(h, Request::Code { code: CODE.to_vec() }), Answer::Taken { code: false });
+                if let Answer::Taken { code: true } = serve(h, SITE, Request::Made { id, code: contract_keys::code_hash(CODE), params }) {
+                    assert_eq!(serve(h, SITE, Request::Code { code: CODE.to_vec() }), Answer::Taken { code: false });
                 }
             }
         }
@@ -80,7 +81,7 @@ fn run(h: &mut Node, mins: u64, net: &HashMap<Id, Vec<u8>>) -> Vec<(Id, Vec<u8>)
     out
 }
 fn status(h: &mut Node) -> (u32, u32, u32, u64) {
-    match serve(h, Request::Status) {
+    match serve(h, SITE, Request::Status) {
         Answer::Status { known, copies, missing, back, .. } => (known, copies, missing, back),
         _ => panic!("status"),
     }
@@ -220,8 +221,8 @@ fn only_what_makes_it_is_taken() {
     hand(&mut h, "a/bags", 2, true, &[1]);
     hand(&mut h, "a/bags", 2, true, &[2]);
     assert_eq!(status(&mut h).0, 2);
-    assert_eq!(serve(&mut h, Request::Made { id: made(1).0, code: [0; 32], params: vec![] }), Answer::Refused);
-    assert_eq!(serve(&mut h, Request::Code { code: b"another".to_vec() }), Answer::Refused);
+    assert_eq!(serve(&mut h, SITE, Request::Made { id: made(1).0, code: [0; 32], params: vec![] }), Answer::Refused);
+    assert_eq!(serve(&mut h, SITE, Request::Code { code: b"another".to_vec() }), Answer::Refused);
 }
 /// Followed once each after a start, at most `FOLLOWS`, blocks never; idle, nothing is written.
 #[test]
@@ -262,7 +263,7 @@ fn a_table_a_page_finds_gone_is_handed_to_it_blocks_first() {
     let id = made(1).0;
     let (mut got, mut after) = (Vec::new(), None);
     loop {
-        let Answer::Back { had, puts, next } = serve(&mut h, Request::Back { id, after }) else { panic!("its copies") };
+        let Answer::Back { had, puts, next } = serve(&mut h, SITE, Request::Back { id, after }) else { panic!("its copies") };
         assert!(had && puts.len() <= 32);
         got.extend(puts);
         let Some(n) = next else { break };
@@ -271,7 +272,7 @@ fn a_table_a_page_finds_gone_is_handed_to_it_blocks_first() {
     assert_eq!(got.iter().map(|p| p.id).collect::<std::collections::BTreeSet<_>>().len(), 40);
     assert_eq!((got.len(), got.last().expect("some").id), (40, id), "each once, the head last");
     assert!(got.iter().all(|p| contract_keys::instance(&p.code, &p.params) == p.id && !p.state.is_empty()));
-    assert_eq!(serve(&mut h, Request::Back { id: made(99).0, after: None }), Answer::Back { had: false, puts: Vec::new(), next: None }, "new, not lost");
+    assert_eq!(serve(&mut h, SITE, Request::Back { id: made(99).0, after: None }), Answer::Back { had: false, puts: Vec::new(), next: None }, "new, not lost");
 }
 
 /// A HEAD IS COPIED WITH ITS TREE: a flush seen on the node before its blocks are handed leaves the older head AND the
@@ -300,14 +301,14 @@ fn a_head_is_never_copied_ahead_of_its_tree() {
     let root = |st: &[u8]| craftworks_data::tail_state_root(&params, st);
     let hand_tree = |h: &mut Node, st: &[u8], ns: &[u16]| {
         let r = Request::Hand { list: format!("me{tree}"), rank: 3, add: false, ids: ns.iter().map(|n| made(*n).0).collect(), root: root(st) };
-        serve(h, r);
+        serve(h, SITE, r);
         for n in ns {
-            serve(h, Request::Made { id: made(*n).0, code: contract_keys::code_hash(CODE), params: made(*n).1 });
+            serve(h, SITE, Request::Made { id: made(*n).0, code: contract_keys::code_hash(CODE), params: made(*n).1 });
         }
-        serve(h, Request::Code { code: CODE.to_vec() });
+        serve(h, SITE, Request::Code { code: CODE.to_vec() });
     };
-    serve(&mut h, Request::Hand { list: "me/heads".into(), rank: 1, add: false, ids: vec![head], root: None });
-    serve(&mut h, Request::Made { id: head, code: contract_keys::code_hash(CODE), params: o.params.clone() });
+    serve(&mut h, SITE, Request::Hand { list: "me/heads".into(), rank: 1, add: false, ids: vec![head], root: None });
+    serve(&mut h, SITE, Request::Made { id: head, code: contract_keys::code_hash(CODE), params: o.params.clone() });
     hand_tree(&mut h, &one, &[1, 2]);
     run(&mut h, 8, &HashMap::new());
     let copy = |h: &Node| load(h).all[&head].clone();
@@ -322,4 +323,23 @@ fn a_head_is_never_copied_ahead_of_its_tree() {
     run(&mut h, 4, &HashMap::new());
     assert_eq!(copy(&h).root, root(&two));
     assert_eq!((load(&h).all.len(), status(&mut h).1), (3, 3), "and the older tree let go");
+}
+
+/// Another site's page on the same node: it lets go of nothing here, and is handed nothing it did not name.
+#[test]
+fn a_sites_copies_are_its_own() {
+    let mut h = node(&[1, 2]);
+    hand(&mut h, "me/heads", 1, false, &[1, 2]);
+    run(&mut h, 10, &HashMap::new());
+    let kept = status(&mut h);
+    assert_eq!(kept.1, 2);
+    let id = made(1).0;
+    let theirs = |h: &mut Node, r| serve(h, "other", r);
+    assert_eq!(theirs(&mut h, Request::Back { id, after: None }), Answer::Back { had: false, puts: Vec::new(), next: None });
+    theirs(&mut h, Request::Hand { list: "me/heads".into(), rank: 1, add: false, ids: vec![], root: None });
+    theirs(&mut h, Request::Clear);
+    assert_eq!(status(&mut h), kept);
+    assert!(matches!(serve(&mut h, SITE, Request::Back { id, after: None }), Answer::Back { had: true, .. }));
+    serve(&mut h, SITE, Request::Clear);
+    assert_eq!(status(&mut h).1, 0);
 }

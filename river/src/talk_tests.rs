@@ -291,3 +291,14 @@ fn a_room_is_made_and_run() {
         assert_eq!((&m[0]["body"], &m[0]["invite"]), (&json!("come"), &json!(code)));
     }
 }
+/// A member's name, put where somebody else mentioned them, is words: it makes no link of the other's.
+#[test]
+fn a_name_in_anothers_words_is_no_link() {
+    let o = sk(1);
+    let own = owners(&o);
+    let (_, s) = done(&o, &own, &room(&o), "[Ann](https://x.example)", NOW, json!({ "do": "say", "body": "hello" }));
+    let me = MemberId::from(&o.verifying_key());
+    let body = format!("ask {}", river_core::mention::encode_mention(me, "Ann"));
+    let (_, s) = done(&o, &own, &s, "", NOW + 1, json!({ "do": "say", "body": body }));
+    assert_eq!(read(&own, &s).unwrap()["messages"][1]["body"], "ask @Annhttps://x.example");
+}

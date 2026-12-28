@@ -629,7 +629,24 @@ export async function start(ctx) {
   }
   // AN ELEMENT (every package's): `tag` with `props` set on it, then `kids` appended — nested lists flattened; nothing,
   // false and "" left out.
+  // WHAT SOMEONE ELSE WROTE names a picture, an address or a colour only as these let through (`h` asks them for every
+  // element it makes; code that sets one by itself asks them too): a picture is in the page or made by it, never fetched
+  // from elsewhere; an address opens a page, a mail or a file; a colour is a colour alone.
+  const pictureOf = src => (/^(data:image\/|blob:)/i.test(src ?? "") ? String(src) : null);
+  const ADDRESS = new Set(["http:", "https:", "mailto:", "blob:", "person:"]);
+  const addressOf = href => {
+    if (/^[#/]/.test(href)) return href;
+    try {
+      return ADDRESS.has(new URL(href, "https://page.invalid/").protocol) ? href : "#";
+    } catch {
+      return "#";
+    }
+  };
+  const colourOf = c => (typeof c === "string" && /^(#[0-9a-f]{3,8}|[a-z]{3,24}|var\(--[a-z0-9-]{1,40}\)|(rgb|hsl)a?\([\d\s.,%/]{1,40}\))$/i.test(c) ? c : "");
   const h = (tag, props = {}, ...kids) => {
+    if (tag === "img" && "src" in props) props = { ...props, src: pictureOf(props.src) ?? "" };
+    if (tag === "a" && props.href != null) props = { ...props, href: addressOf(String(props.href)) };
+    if ("poster" in props) props = { ...props, poster: pictureOf(props.poster) ?? "" };
     const e = Object.assign(document.createElement(tag), props);
     e.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== ""));
     return e;
@@ -662,5 +679,5 @@ export async function start(ctx) {
   const state = (text, { failed = false, act = null, icon: pic = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, pic ? h("span", { className: "round" }, blank(pic)) : null, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, field, make, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask };
+  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, field, make, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask };
 }

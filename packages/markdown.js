@@ -51,9 +51,12 @@ export async function start(ctx) {
 }`;
   document.head.append(style);
 
+  // (The renderer's own marks — NUL, ESC, TAG below — are never the text's.)
+  const MARKS = /[\u0000-\u0002]/g;
   const NUL = String.fromCharCode(0);
   const esc = s =>
     String(s ?? "")
+      .replace(MARKS, "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
@@ -73,7 +76,7 @@ export async function start(ctx) {
   const ITEM = /^item:([A-Za-z0-9:_~.\/-]{3,200})$/;
   // A MENTION (`person`): `[@name#abc123](person:DID)` — and, written before, a bare `@name#abc123`.
   const PERSON = /^person:(did:craftec:[1-9A-HJ-NP-Za-km-z]{20,64})$/;
-  const BARE_MENTION = /(^|[\s(])(@[^\s@#<>]*#[1-9A-HJ-NP-Za-km-z]{6})(?![1-9A-HJ-NP-Za-km-z])/g;
+  const BARE_MENTION = /(^|[\s(])(@[^\s@#<>\u0002]*#[1-9A-HJ-NP-Za-km-z]{6})(?![1-9A-HJ-NP-Za-km-z])/g;
 
   // A backslash keeps the next mark as it is (`\*` shows a star).
   const ESC = String.fromCharCode(1);
@@ -84,21 +87,27 @@ export async function start(ctx) {
   const COLOUR = /^(?=.*\d)(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
   const hashed = w => !w.match(NUMBER) && !w.match(COLOUR);
   const tagName = w => w.normalize("NFC").toLowerCase();
+  // A TAG MADE IS SET ASIDE until the text is done (`made`: its place kept by a mark, `TAG`): what the later rules match is
+  // the text alone, never a tag's own attributes.
+  const TAG = String.fromCharCode(2);
   let tagging = () => false; // (while a text is made into its HTML: which words are shown as tags)
-  const linkTags = s =>
-    s.split(/(<a\b[^>]*>.*?<\/a>|<[^>]*>)/).map((x, i) => (i % 2 ? x : x.replace(HASH, (all, pre, w) => (hashed(w) && tagging(tagName(w)) ? `${pre}<a class="cw-tag" href="#/tag/${encodeURIComponent(tagName(w))}">#${w}</a>` : all)))).join("");
+  const linkTags = (s, holdA) =>
+    s.split(new RegExp(`(${TAG}a[0-9]+${TAG}.*?</a>|${TAG}[0-9]+${TAG})`)).map((x, i) => (i % 2 ? x : x.replace(HASH, (all, pre, w) => (hashed(w) && tagging(tagName(w)) ? `${pre}${holdA(`<a class="cw-tag" href="#/tag/${encodeURIComponent(tagName(w))}">#${w}</a>`)}` : all)))).join("");
   const inline = s => {
     const codes = [];
     const kept = [];
+    const made = [];
+    const hold = tag => TAG + (/^<a\b/.test(tag) ? "a" : "") + (made.push(tag), made.length - 1) + TAG;
+    const holdA = a => a.replace(/^<a\b[^>]*>/, hold);
     s = s.replace(/\\([\\`*_{}\[\]()#+\-.!|~^]|&gt;|&lt;)/g, (_, c) => (kept.push(c), ESC + (kept.length - 1) + ESC));
     s = s.replace(/`([^`]+)`/g, (_, c) => (codes.push(c), NUL + (codes.length - 1) + NUL));
-    s = s.replace(IMG_RE, (_, a, u) => (FILE.test(u) ? `<span data-file="${FILE.exec(u)[1]}" data-alt="${a}"></span>` : ITEM.test(u) ? `<span data-item="${ITEM.exec(u)[1]}" data-alt="${a}"></span>` : `<img src="${href(u)}" alt="${a}" class="cw-md-media">`));
+    s = s.replace(IMG_RE, (_, a, u) => hold(FILE.test(u) ? `<span data-file="${FILE.exec(u)[1]}" data-alt="${a}"></span>` : ITEM.test(u) ? `<span data-item="${ITEM.exec(u)[1]}" data-alt="${a}"></span>` : `<img src="${href(u)}" alt="${a}" class="cw-md-media">`));
     s = s.replace(LINK_RE, (_, t, u) =>
-      FILE.test(u) ? `<a data-file-link="${FILE.exec(u)[1]}" href="#">${t}</a>` : PERSON.test(u) ? `<a class="cw-mention" data-did="${PERSON.exec(u)[1]}" href="person:${PERSON.exec(u)[1]}">${t}</a>` : anchor(u, t),
+      holdA(FILE.test(u) ? `<a data-file-link="${FILE.exec(u)[1]}" href="#">${t}</a>` : PERSON.test(u) ? `<a class="cw-mention" data-did="${PERSON.exec(u)[1]}" href="person:${PERSON.exec(u)[1]}">${t}</a>` : anchor(u, t)),
     );
-    s = s.replace(BARE_MENTION, (_, pre, m) => `${pre}<a class="cw-mention" data-typed="${m.slice(1)}" href="#">${m}</a>`);
-    s = s.replace(/(^|[\s(])((?:https?:\/\/)[^\s<)]+)/g, (_, pre, u) => `${pre}${anchor(u, appPage(u) ? "Open in Craftworks" : u)}`);
-    s = linkTags(s);
+    s = s.replace(BARE_MENTION, (_, pre, m) => `${pre}${holdA(`<a class="cw-mention" data-typed="${m.slice(1)}" href="#">${m}</a>`)}`);
+    s = s.replace(/(^|[\s(])((?:https?:\/\/)[^\s<)\u0002]+)/g, (_, pre, u) => `${pre}${holdA(anchor(u, appPage(u) ? "Open in Craftworks" : u))}`);
+    s = linkTags(s, holdA);
     s = s
       .replace(/\*\*\*([^*]+)\*\*\*/g, "<strong><em>$1</em></strong>")
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
@@ -107,9 +116,9 @@ export async function start(ctx) {
       .replace(/(^|[^\w])_([^_\s][^_]*)_(?!\w)/g, "$1<em>$2</em>")
       .replace(/~~([^~]+)~~/g, "<del>$1</del>");
     // HIDDEN (a spoiler): Reddit's >!text!<, and ||text||.
-    s = s.replace(/&gt;!(.+?)!&lt;/g, '<span class="spoiler" title="Reveal">$1</span>').replace(/\|\|([^|]+)\|\|/g, '<span class="spoiler" title="Reveal">$1</span>');
+    s = s.replace(/&gt;!(.+?)!&lt;|\|\|([^|]+)\|\|/g, (_, x, y) => `${hold('<span class="spoiler" title="Reveal">')}${x ?? y}</span>`);
     s = s.replace(/\^\(([^)]+)\)/g, "<sup>$1</sup>").replace(/\^([^\s^]+)/g, "<sup>$1</sup>");
-    return s.replace(new RegExp(NUL + "([0-9]+)" + NUL, "g"), (_, i) => `<code>${codes[+i]}</code>`).replace(new RegExp(ESC + "([0-9]+)" + ESC, "g"), (_, i) => kept[+i]);
+    return s.replace(new RegExp(`${TAG}a?([0-9]+)${TAG}`, "g"), (_, i) => made[+i]).replace(new RegExp(NUL + "([0-9]+)" + NUL, "g"), (_, i) => `<code>${codes[+i]}</code>`).replace(new RegExp(ESC + "([0-9]+)" + ESC, "g"), (_, i) => kept[+i]);
   };
   const cells = r =>
     r
@@ -218,6 +227,29 @@ export async function start(ctx) {
       tagging = () => false;
     }
   };
+  // INTO THE PAGE only through here: the HTML read apart from the page (a template: nothing in it runs or loads), and only the
+  // elements and attributes these rules make kept.
+  const ATTRS = {
+    A: ["class", "href", "target", "rel", "data-file-link", "data-did", "data-typed"],
+    IMG: ["class", "src", "alt"],
+    SPAN: ["class", "title", "data-file", "data-item", "data-alt"],
+    INPUT: ["type", "disabled", "checked", "aria-label"],
+    LI: ["class"],
+  };
+  const PLAIN = new Set("P H1 H2 H3 H4 H5 H6 PRE CODE BLOCKQUOTE HR TABLE THEAD TBODY TR TH TD OL UL BR STRONG EM DEL SUP".split(" "));
+  const TARGET = /^(https?:\/\/|\/|\?|#|mailto:|person:did:)/i;
+  function fragment(src, tags) {
+    const t = document.createElement("template");
+    t.innerHTML = html(src, tags);
+    for (const e of [...t.content.querySelectorAll("*")]) {
+      if (!ATTRS[e.tagName] && !PLAIN.has(e.tagName)) {
+        e.replaceWith(e.textContent);
+        continue;
+      }
+      for (const { name, value } of [...e.attributes]) if (!ATTRS[e.tagName]?.includes(name) || (/^(href|src)$/.test(name) && !TARGET.test(value))) e.removeAttribute(name);
+    }
+    return t.content;
+  }
   // THE TAGS a text says (#word), as they are written, each once.
   const tagsIn = src => {
     const out = new Set();
@@ -252,14 +284,15 @@ export async function start(ctx) {
     const spec = K.mediaOf(ref);
     if (spec?.view === "image") {
       const img = Object.assign(document.createElement("img"), { className: "cw-md-media", alt: alt || ref.name || "", title: ref.name || "" });
-      const small = ref.preview ?? (ref.inline ? `data:${ref.type};base64,${ref.inline}` : null);
+      const small = (/^data:image\//i.test(ref.preview ?? "") ? ref.preview : null) ?? (ref.inline ? `data:${ref.type};base64,${ref.inline}` : null);
       if (small) img.src = small;
       if (!ref.inline) whenSeen(img, () => ctx.background("markdown: urlOf", urlOf(key, ref).then(u => ((img.src = u), counted()), e => {
         // (No small one to show in its place: why it is not there.)
         if (!small) img.replaceWith(unread(ref, e));
         throw e;
       })));
-      img.onclick = () => img.src && window.open(img.src, "_blank", "noopener");
+      // (Alone in a window only a picture of points: a drawing — SVG — is a document there, and could run what it holds.)
+      if (/^image\/(png|jpe?g|gif|webp|avif|bmp)$/i.test(ref.type ?? "")) img.onclick = () => img.src && window.open(img.src, "_blank", "noopener");
       return img;
     }
     if (spec) {
@@ -297,7 +330,7 @@ export async function start(ctx) {
   function render(body, files = [], { item = null, tags = null } = {}) {
     const el = document.createElement("div");
     el.className = "cw-md";
-    el.innerHTML = tags?.length ? html(body, w => tags.includes(w)) : html(body);
+    el.append(fragment(body, tags?.length ? w => tags.includes(w) : undefined));
     const byKey = new Map((files ?? []).map(f => [keyOf(f), f]));
     const missing = key => Object.assign(document.createElement("span"), { className: "cw-md-missing", textContent: `(a file not attached here: ${key})` });
     for (const s of el.querySelectorAll("[data-file]")) {
@@ -336,5 +369,5 @@ export async function start(ctx) {
       .replace(/\s+/g, " ")
       .trim();
 
-  return { render, html: src => html(src), tagsIn, keyOf, inlined, kindOf, plain, fileView: (ref, { item = null, alt = "" } = {}) => media(keyOf(ref), ref, alt, item) };
+  return { render, html: src => html(src), fragment: src => fragment(src), tagsIn, keyOf, inlined, kindOf, plain, fileView: (ref, { item = null, alt = "" } = {}) => media(keyOf(ref), ref, alt, item) };
 }
