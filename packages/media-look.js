@@ -83,7 +83,7 @@ export async function start(ctx) {
     const onLevel = l => ((label = l), c?.level(l));
     const view = mediaView.create({ file: f, item: v.ref, kind: audio ? "audio" : "video", outside, list, itemKind: v.kind, onLevel, onLevels, cover: audio, place: audio, begin: audio ? null : () => start.click() });
     const video = view.media;
-    if (!audio && f?.preview) video.poster = f.preview;
+    if (!audio && f?.preview) video.poster = theme.pictureOf(f.preview) ?? "";
     // The whole poster is the ▶ (a click anywhere on it starts the player).
     const start = h("button", { type: "button", className: "start", title: "Play", "aria-label": "Play" }, h("span", {}, theme.icon("play")));
     const stage = audio ? null : chrome.frame(h("div", { className: "stage" }, video, start), { width: f?.width, height: f?.height });

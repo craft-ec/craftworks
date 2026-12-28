@@ -61,7 +61,7 @@ export async function start(ctx) {
     .cw-said .all p.on time { color: var(--cw-accent); }
 }`;
   document.head.append(style);
-  const { h, icon } = await ctx.require("theme");
+  const { h, icon, pictureOf } = await ctx.require("theme");
   const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
   // A LINE's WORDS as elements: its <i>, <b> and <u> kept, who speaks (<v Name>) named, any other tag left out.
@@ -119,7 +119,7 @@ export async function start(ctx) {
       if (kind === "video" && (cover || !place)) now_.lend(media, { file, item, outside, list });
       else alone(media);
     }
-    if (kind === "video" && file?.preview) media.poster = file.preview;
+    if (kind === "video" && file?.preview) media.poster = pictureOf(file.preview) ?? "";
     const stage = kind === "video" && place ? chrome.frame(h("div", {}, media), { width: file?.width, height: file?.height }) : null;
     // AN AUDIO's: its cover, the controls on it.
     const face = () => h("span", { className: "face" }, ...(file?.preview ? [h("img", { className: "under", src: file.preview, alt: "" }), h("img", { src: file.preview, alt: "" })] : [icon("audio")]));

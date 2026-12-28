@@ -287,14 +287,15 @@ export async function start(ctx) {
     const spec = K.mediaOf(ref);
     if (spec?.view === "image") {
       const img = Object.assign(document.createElement("img"), { className: "cw-md-media", alt: alt || ref.name || "", title: ref.name || "" });
-      const small = ref.preview ?? (ref.inline ? `data:${ref.type};base64,${ref.inline}` : null);
+      const small = (/^data:image\//i.test(ref.preview ?? "") ? ref.preview : null) ?? (ref.inline ? `data:${ref.type};base64,${ref.inline}` : null);
       if (small) img.src = small;
       if (!ref.inline) whenSeen(img, () => ctx.background("markdown: urlOf", urlOf(key, ref).then(u => ((img.src = u), counted()), e => {
         // (No small one to show in its place: why it is not there.)
         if (!small) img.replaceWith(unread(ref, e));
         throw e;
       })));
-      img.onclick = () => img.src && window.open(img.src, "_blank", "noopener");
+      // (Alone in a window only a picture of points: a drawing — SVG — is a document there, and could run what it holds.)
+      if (/^image\/(png|jpe?g|gif|webp|avif|bmp)$/i.test(ref.type ?? "")) img.onclick = () => img.src && window.open(img.src, "_blank", "noopener");
       return img;
     }
     if (spec) {
