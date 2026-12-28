@@ -271,28 +271,56 @@ fn places_gone_stale_are_said_and_given_back() {
     let ns: Vec<u16> = (0..500).collect();
     let mut h = node(&ns);
     let places = |h: &mut Node| { let Answer::Status { waiting, stale, copies, .. } = serve(h, SITE, Request::Status) else { panic!("a status") }; (waiting, stale, copies) };
-    hand(&mut h, "a/heads", 1, false, &ns[..224]);
+    hand(&mut h, "a/heads", 1, false, &ns[..232]);
     follows(&mut h, 60);
-    assert_eq!(places(&mut h), (0, 0, 224), "none waits, none stale");
-    hand(&mut h, "a/heads", 1, false, &ns[200..424]);
+    assert_eq!(places(&mut h), (0, 0, 232), "none waits, none stale");
+    hand(&mut h, "a/heads", 1, false, &ns[200..432]);
     assert!(follows(&mut h, 60).is_empty());
-    assert_eq!(places(&mut h), (200, 200, 224));
+    assert_eq!(places(&mut h), (200, 200, 232));
     assert_eq!(serve(&mut h, SITE, Request::Registered), Answer::Taken { code: false });
-    assert_eq!(follows(&mut h, 60).len(), 224);
-    assert_eq!(places(&mut h), (0, 0, 224));
+    assert_eq!(follows(&mut h, 60).len(), 232);
+    assert_eq!(places(&mut h), (0, 0, 232));
+}
+/// Bags took the places before the heads came: those count as stale, and after a registration the heads go first.
+#[test]
+fn what_matters_more_takes_the_places_of_what_matters_less() {
+    let ns: Vec<u16> = (0..500).collect();
+    let mut h = node(&ns);
+    hand(&mut h, "a/bags", 2, true, &ns[..250]);
+    follows(&mut h, 60);
+    hand(&mut h, "a/heads", 1, false, &ns[250..350]);
+    follows(&mut h, 60);
+    let Answer::Status { waiting, stale, .. } = serve(&mut h, SITE, Request::Status) else { panic!("a status") };
+    assert_eq!((waiting, stale), (118, 216), "84 heads and 34 bags wait; 216 bags matter less than a head");
+    serve(&mut h, SITE, Request::Registered);
+    let now: BTreeSet<Id> = follows(&mut h, 60).into_iter().collect();
+    assert!(ns[250..350].iter().all(|n| now.contains(&made(*n).0)));
+    assert_eq!(now.len(), 216);
+    let Answer::Status { stale, .. } = serve(&mut h, SITE, Request::Status) else { panic!("a status") };
+    assert_eq!(stale, 0, "and it rests");
+}
+/// A CATALOG's BLOCKS, handed at its rank, take no place.
+#[test]
+fn a_catalogs_blocks_are_not_followed() {
+    let ns: Vec<u16> = (0..40).collect();
+    let mut h = node(&ns);
+    let table: String = made(0).0.iter().map(|b| format!("{b:02x}")).collect();
+    hand(&mut h, "a/catalogs", 0, false, &ns[..1]);
+    hand(&mut h, &format!("a/t/{table}"), 1, false, &ns);
+    assert_eq!(follows(&mut h, 30), vec![made(0).0]);
 }
 /// A CATALOG MADE LATER FINDS A PLACE, whatever bags and heads there are before it.
 #[test]
 fn a_later_catalog_is_followed_past_many_bags_and_heads() {
-    let ns: Vec<u16> = (0..810).collect();
+    let ns: Vec<u16> = (0..808).collect(); // (the 8 places heads leave to catalogs)
     let mut h = node(&ns);
     hand(&mut h, "a/bags", 2, true, &ns[..400]);
     assert_eq!(follows(&mut h, 120).len(), FOLLOWS_OF[2]);
     hand(&mut h, "a/heads", 1, false, &ns[400..800]);
     assert_eq!(follows(&mut h, 120).len(), FOLLOWS_OF[1] - FOLLOWS_OF[2]);
-    hand(&mut h, "a/catalogs", 0, false, &ns[800..810]);
+    hand(&mut h, "a/catalogs", 0, false, &ns[800..808]);
     let last: BTreeSet<Id> = follows(&mut h, 120).into_iter().collect();
-    assert_eq!(last, ns[800..810].iter().map(|n| made(*n).0).collect());
+    assert_eq!(last, ns[800..808].iter().map(|n| made(*n).0).collect());
 }
 #[test]
 fn a_table_a_page_finds_gone_is_handed_to_it_blocks_first() {

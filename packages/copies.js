@@ -125,13 +125,15 @@ export async function start(ctx) {
   }
   // PLACES GIVEN BACK. Freenet follows 256 contracts for a delegate and ends none of them (freenet-core #5600) but by
   // unregistering it; the copies stay on the node. So once something waits for a place and STALE of them are held for what
-  // is in no list any more, this build is unregistered and registered again.
+  // is in no list any more (or matters less), this build is unregistered and registered again, once a page at most.
   const STALE = 24;
+  let renewed = false;
   async function look() {
     await registered();
     const s = await to(build, core.frames_copies_status(build), "what is copied");
-    if (!s?.waiting || s.stale < STALE) return s;
-    ctx.log("copies", { what: `${s.waiting} contract(s) wait to be followed, ${s.stale} followed are in no list any more: registered again` });
+    if (renewed || !s?.waiting || s.stale < STALE) return s;
+    renewed = true;
+    ctx.log("copies", { what: `${s.waiting} contract(s) wait to be followed, ${s.stale} followed are in no list any more or matter less: registered again` });
     await ask(core.frames_unregister_prior(build), x => x.kind !== "partial", "the copies delegate unregistered", 30000);
     ready = here = null;
     await registered(true);

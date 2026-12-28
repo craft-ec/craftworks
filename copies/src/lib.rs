@@ -60,7 +60,8 @@ pub enum Answer {
     /// `Made`: taken; `code`: whether its code is wanted (`Code`).
     Taken { code: bool },
     /// `full`: known, no room for a copy. `back`: put back since ever. `missing`: not on this node now. `waiting`: to be
-    /// followed, no place for it; `stale`: places taken by what is in no list any more (`Registered` frees them).
+    /// followed, no place for it; `stale`: places taken by what is in no such list any more, or matters
+    /// less than the first that waits (`Registered` frees them all).
     Status { known: u32, copies: u32, bytes: u64, full: u32, missing: u32, back: u64, waiting: u32, stale: u32 },
     Refused,
     /// `had`: there is a copy of it. `next`: what to ask `after` for the rest.
@@ -134,11 +135,13 @@ const HANDED_BYTES: usize = 256 * 1024;
 /// goes last for disk or memory (1.0.0, `decision.rs`). A delegate follows 256 at most and cannot stop following one; past
 /// it freenet drops the one that CHANGED LONGEST AGO and says nothing: a device list before a busy table.
 const FOLLOWS: usize = 240;
-/// So a place once taken is gone for good, and each rank stops short of the one before it: the account's own contracts and
-/// catalogs (0) take any, the heads (1) up to 224, the bags (2) up to 176. A space made later finds places for its catalog.
-const FOLLOWS_OF: [usize; 3] = [FOLLOWS, 224, 176];
+/// So a place once taken is held until this build is registered again (`Registered`), and each rank stops short of the one
+/// before it: a space made later finds places for its catalog (0) and its heads (1) past many bags (2).
+const FOLLOWS_OF: [usize; 3] = [FOLLOWS, 232, 216];
 const FOLLOWS_A_RUN: usize = 8;
-/// The lists followed: the account's own contracts, its heads, its bags — never a table's blocks.
+/// The lists followed: the account's own contracts, its heads, its bags — never a table's blocks, a CATALOG's either, which
+/// are handed at its rank (12-28, 40 spaces: 400 of them for the 240 places, among 219 heads and bags, and each change of a
+/// catalog makes new ones).
 const RANK_FOLLOWED: u8 = 2;
 
 /// What OTHERS wrote: this rank and past it, and how many contracts of it.
@@ -175,6 +178,8 @@ struct Entry {
     not_before: u64,
     missing: bool,
     followed: bool,
+    /// The lowest rank of the lists it is in that are followed (`RANK_FOLLOWED`, no tree's); none: never followed.
+    follow: Option<u8>,
     /// Not put over an older one of this node's before.
     not_over: u64,
     /// The root its copy names, where it is a table's head.
@@ -325,8 +330,8 @@ pub fn serve<H: Host>(h: &mut H, site: &str, r: Request) -> Answer {
         Request::Status => {
             let n = |f: &dyn Fn(&Entry) -> bool| x.all.values().filter(|e| f(e)).count() as u32;
             Answer::Status { known: x.all.len() as u32, copies: n(&|e| e.n > 0), bytes: x.bytes(), full: n(&|e| e.n == 0 && e.code.is_some() && !e.missing), missing: n(&|e| e.missing), back: x.back,
-                waiting: x.all.values().filter(|e| wants_follow(e) && !room(&x, e.rank)).count() as u32,
-                stale: x.follows.iter().filter(|i| x.all.get(*i).is_none_or(|e| e.rank > RANK_FOLLOWED)).count() as u32 }
+                waiting: waiting(&x).count() as u32,
+                stale: { let first = waiting(&x).min(); x.follows.iter().filter(|i| x.all.get(*i).and_then(|e| e.follow).is_none_or(|r| first.is_some_and(|w| w < r))).count() as u32 } }
         }
     };
     save(h, &x, &was);
@@ -384,8 +389,16 @@ fn settle<H: Host>(h: &mut H, x: &mut Index) {
         drop_copy(h, &id, &mut e);
         h.remove(&made_key(&id));
     }
+    let mut follow: BTreeMap<Id, u8> = BTreeMap::new();
+    for (_, (r, l)) in x.lists.iter().filter(|(n, l)| l.0 <= RANK_FOLLOWED && !n.contains("/t/")) {
+        for id in l {
+            let f = follow.entry(*id).or_insert(*r);
+            *f = (*f).min(*r);
+        }
+    }
     for (id, rank) in want {
-        x.all.entry(id).or_default().rank = rank;
+        let e = x.all.entry(id).or_default();
+        (e.rank, e.follow) = (rank, follow.get(&id).copied());
     }
 }
 
@@ -524,14 +537,18 @@ fn look<H: Host>(h: &mut H, x: &mut Index, now: u64, most: usize, io: &mut Vec<I
     x.at = last.filter(|l| x.all.range((std::ops::Bound::Excluded(*l), std::ops::Bound::Unbounded)).next().is_some());
 }
 fn wants_follow(e: &Entry) -> bool {
-    !e.followed && !e.missing && e.n > 0 && e.rank <= RANK_FOLLOWED
+    !e.followed && !e.missing && e.n > 0 && e.follow.is_some()
+}
+/// The ranks of what is to be followed and has no place.
+fn waiting(x: &Index) -> impl Iterator<Item = u8> + '_ {
+    x.all.values().filter(|e| wants_follow(e)).filter_map(|e| e.follow).filter(|r| !room(x, *r))
 }
 /// Whether there is a place to follow one of `rank`.
 fn room(x: &Index, rank: u8) -> bool {
     x.follows.len() < FOLLOWS_OF[rank as usize]
 }
 fn follow<H: Host>(h: &H, x: &mut Index, io: &mut Vec<Io>) {
-    let mut of: Vec<(u8, Id)> = x.all.iter().filter(|(_, e)| wants_follow(e)).map(|(i, e)| (e.rank, *i)).collect();
+    let mut of: Vec<(u8, Id)> = x.all.iter().filter(|(_, e)| wants_follow(e)).filter_map(|(i, e)| Some((e.follow?, *i))).collect();
     of.sort();
     let mut n = 0;
     for (rank, id) in of {
