@@ -176,7 +176,15 @@ export async function start(ctx) {
 
   // Put one of the account's contracts (its key log, a whoami); read one by its 32-byte id (true: the core holds it).
   async function put(p, what) {
-    const said = await ask(p.frames, s => (s.kind === "put" && s.key === p.id) || s.kind === "refused", what, 60000);
+    // SENT AGAIN, the same state, when the node says no more than "operation_error" (12-28, 1.0.0: a registration ended on
+    // one, 5 s after it was pressed, beside a delegate the node was cutting off — the refusal names nobody, and may be
+    // another request's). Twice, a pause between: one that landed after all is answered as put.
+    const once = async () => {
+      const said = await ask(p.frames, s => (s.kind === "put" && s.key === p.id) || s.kind === "refused", what, 60000);
+      if (said.kind === "refused" && /operation_error/.test(said.said)) throw new fault.Fault("not-yet", what, { message: `the node refused ${what} (${said.said})` });
+      return said;
+    };
+    const said = await fault.attempt("identity", what, once, { policy: { transient: { tries: 1 }, "not-yet": { tries: 3, wait: n => BUSY.again(n + 1) } } });
     if (said.kind !== "put") throw new Error(`the node refused ${what} (${said.said})`);
     // Written here: the door's copy is the old one — read again on the next ask.
     if (p.idBytes) {
