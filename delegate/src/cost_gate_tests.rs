@@ -2186,6 +2186,68 @@ fn a_pending_write_survives_wake_ups_whose_cap_is_taken() {
     assert!(!control.0, "control: every due re-read a try — the write let go behind the cap");
 }
 
+/// A LARGE ENTRY INTO A FULL INBOX NEVER HOLDS A RUN (`door::over_held`, 28 Dec 2026): two answers of 10 KB into two inboxes
+/// full of entries of 14 zeros and more. Each run spends its share finding their work (`GRIND_MAX`) and goes on where the
+/// last stopped; a run with nothing out asks to be called again; both writes go out, each entry with the work it takes to
+/// be kept. NEGATIVE CONTROL (`NO_WORK_PARTS`, 4f467def): all of it in the one run.
+#[test]
+fn a_large_entry_into_a_full_inbox_never_holds_a_run() {
+    use craftworks_bag_contract::{encode, merge, payload, read, work};
+    fn run(control: bool) -> (u64, usize) {
+        crate::door::NO_WORK_PARTS.with(|f| f.set(control));
+        crate::duty::set_free(false);
+        let mut h = Gate::new(1).h.m;
+        h.set_secret(identity::UPKEEP_WAKEUPS, &1u64.to_le_bytes());
+        let mut puts = Vec::new();
+        for who in [0x3Cu8, 0x3D] {
+            let address = identity::inbox_address(&person(who).did);
+            // (Full: written over an emptier one, as nodes do.)
+            let mut full: Vec<Vec<u8>> = Vec::new();
+            for i in 0..32u8 {
+                let p = [&[i, who][..], &vec![i ^ who; 8_100]].concat();
+                let mut t = craftworks_account::bags::Tries::new(&address, &p);
+                full.push(craftworks_account::bags::entry((0..).find(|n| t.work(*n) >= 14).unwrap(), &p));
+            }
+            let full = merge(&address, &full, &[]);
+            crate::door::got(&mut h, &id(BAG, &address), None);
+            let ask = Io::Get { id: id(BAG, &address), subscribe: true };
+            crate::door::pump(&mut h, vec![ask], &mut |_, _, _| Vec::new());
+            assert!(crate::door::got(&mut h, &id(BAG, &address), Some(&encode(&address, &full))));
+            let answer = [&[who][..], &vec![who; 10_333]].concat();
+            puts.push((address, answer.clone(), full));
+        }
+        let first: Vec<Io> = puts.iter().map(|(a, p, _)| Io::Put { code: crate::upkeep::Code::Bag, params: a.to_vec(), state: encode(a, &[craftworks_account::bags::grind(a, p)]) }).collect();
+        let (mut most, mut runs, mut sent) = (0, 0, Vec::new());
+        let mut io = first;
+        while sent.len() < 2 {
+            runs += 1;
+            assert!(runs < 60, "never all found: {} sent", sent.len());
+            let out = crate::door::pump(&mut h, std::mem::take(&mut io), &mut |_, _, _| Vec::new());
+            most = most.max(crate::door::ground_now());
+            let out = crate::door::metered(&mut h, out);
+            if out.is_empty() && !control {
+                let Some(Io::Get { id, .. }) = crate::door::again(&mut h) else { panic!("run {runs}: nothing out, and no call asked for") };
+                assert!(crate::door::came_again(&mut h, &id));
+            }
+            sent.extend(out.into_iter().filter_map(|x| if let Io::Put { params, state, .. } = x { Some((params, state)) } else { None }));
+        }
+        for (address, answer, full) in &puts {
+            let (_, state) = sent.iter().find(|(p, _)| p[..] == address[..]).expect("each sent");
+            let got = read(address, state).unwrap();
+            assert!(payload(&got[0]) == &answer[..] && work(address, &got[0]) >= 16, "the entry, with the work wanted");
+            assert!(merge(address, full, &got).iter().any(|i| payload(i) == &answer[..]), "kept in the full inbox");
+        }
+        assert!(crate::door::held_back_bags(&h).is_empty(), "nothing left waiting");
+        crate::door::NO_WORK_PARTS.with(|f| f.set(false));
+        (most, runs)
+    }
+    let (most, runs) = run(false);
+    let control = run(true);
+    eprintln!("TWO LARGE ENTRIES INTO FULL INBOXES: {runs} run(s), at most {most} blocks in one; NEGATIVE CONTROL: {} run(s), {} blocks in one", control.1, control.0);
+    assert!(most <= crate::door::GRIND_MAX + 21, "a run's share: {most}");
+    assert!(control.0 > crate::door::GRIND_MAX, "control: more than a run's share at once");
+}
+
 /// WHAT A LONG CHAIN ASKS IS NEVER LOST (`door::CALLS_MAX`): a page's request asks 600 reads; freenet's node answers each
 /// run's in one more call, and past the chain's 100th call drops what was asked (`MAX_CONTRACT_REQUEST_ITERATIONS`). The
 /// page asks again, each a new chain, until nothing waits: every read answered. NEGATIVE CONTROL (`NO_CHAIN_END`,

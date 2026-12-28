@@ -2367,7 +2367,7 @@ mod js {
             let items = if payload.is_empty() {
                 Vec::new()
             } else {
-                vec![craftworks_bag_contract::grind(address, payload)]
+                vec![craftworks_account::bags::grind(address, payload)]
             };
             let state = craftworks_bag_contract::encode(address, &items);
             let (_, c, _) = wire::puts::contract(bag_code, address, &[]);

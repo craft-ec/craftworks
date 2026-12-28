@@ -347,7 +347,7 @@ pub fn told(names: &[u8; 32], me: &str, x: &Issue, inbox: &[u8; 32]) -> Option<c
     k.update(x.did.as_bytes()).update(&[0]).update(x.token.as_bytes());
     let sealed = identity::seal_to(inbox, item.as_bytes(), *k.finalize().as_bytes());
     let address = identity::inbox_address(&craftworks_account::did_bytes(&x.did)?);
-    Some(crate::upkeep::Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) })
+    Some(crate::upkeep::Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_account::bags::grind(&address, &sealed)]) })
 }
 
 /// THE INBOX KEYS of the account's circles' people, as their cards were read here (`did` → key): whom a credential or

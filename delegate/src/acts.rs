@@ -258,7 +258,7 @@ pub fn lists(k: u32, state: &[u8], item: &[u8]) -> Lists {
 /// Its PUT into bag `k`: the item in the bag (a host merges it into what it holds).
 pub fn listing_put(k: u32, item: &[u8]) -> crate::upkeep::Io {
     let address = listing_address(k);
-    crate::upkeep::Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, item)]) }
+    crate::upkeep::Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_account::bags::grind(&address, item)]) }
 }
 
 /// A SPACE's GROUPS — spaces kept to ANOTHER space's list (a share of one of its items, `item:<space>/<id>`; an
@@ -419,5 +419,5 @@ pub fn tell(m: &Mandate, did: &str, inbox: &[u8; 32], from: &str) -> Option<crat
     let eph = blake3::derive_key("craftworks 2026-12-20 node tell", &[&m.space[..], did.as_bytes()].concat());
     let sealed = identity::seal_to(inbox, item.as_bytes(), eph);
     let address = identity::inbox_address(&craftworks_account::did_bytes(did)?);
-    Some(crate::upkeep::Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) })
+    Some(crate::upkeep::Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_account::bags::grind(&address, &sealed)]) })
 }

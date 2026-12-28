@@ -339,7 +339,7 @@ fn bag_item(r: &Reading, me: &[u8; 32]) -> Result<Io, String> {
     let value = serde_json::json!({ "w": table::hex(me) });
     let item = table::seal_open_item(&space, &value, craftworks_account::bags::open_nonce(value.to_string().as_bytes()));
     let address = table::sealed_bag_address(&space, "writers");
-    let state = craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]);
+    let state = craftworks_bag_contract::encode(&address, &[craftworks_account::bags::grind(&address, &item)]);
     Ok(Io::Put { code: Code::Bag, params: address.to_vec(), state })
 }
 

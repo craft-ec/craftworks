@@ -590,6 +590,8 @@ struct Queued {
 thread_local! {
     /// This instance's operations sent (freenet's count is the iteration's: a fresh wasm instance each).
     static INSTANCE_OPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// What this instance spent finding entries' work (`over_held`), in BLAKE3's blocks.
+    static GROUND: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// The LOW reads of this run (`low`): versioned copies, standing waits, a page-held copy's subscription.
     static LOW: std::cell::RefCell<std::collections::BTreeSet<[u8; 32]>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
 }
@@ -628,6 +630,8 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     // (Natively — the tests' scheduler — each entry call is its own instance: one message a run.)
     #[cfg(not(target_family = "wasm"))]
     INSTANCE_OPS.with(|s| s.set(0));
+    #[cfg(not(target_family = "wasm"))]
+    GROUND.with(|s| s.set(0));
     let low = LOW.with(|l| std::mem::take(&mut *l.borrow_mut()));
     WORTH.with(|m| m.borrow_mut().clear());
     #[cfg(test)]
@@ -923,6 +927,9 @@ pub fn again<H: Host>(h: &mut H) -> Option<Io> {
         return None;
     }
     let carried: Vec<([u8; 32], bool)> = list(h, CARRY);
+    // (…an entry's work not all found, `over_held`, is work carried too.)
+    let bags: Vec<([u8; 32], bool)> = if list::<H, Tried>(h, WORK).is_empty() { Vec::new() } else { list::<H, PendingPut>(h, PUTS).into_iter().filter(|p| entry(h, &p.id).is_some_and(|e| e.s == S::Held)).map(|p| (p.id, false)).collect() };
+    let carried: Vec<([u8; 32], bool)> = carried.into_iter().chain(bags).collect();
     if carried.is_empty() || chain_ends() || crate::duty::room(h) == 0 || INSTANCE_OPS.with(|s| s.get()) >= MAX_OPS_PER_RUN {
         return None;
     }
@@ -955,6 +962,8 @@ thread_local! {
     pub(crate) static NO_CHAIN_TIME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// (…and a chain of any length, `CALLS_MAX` too.)
     pub(crate) static NO_CHAIN_END: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (4f467def): an entry's work found whole in one run, however long it takes.
+    pub(crate) static NO_WORK_PARTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (5fab99a7): work carried with nothing out waits for a call that may never come.
     pub(crate) static NO_AGAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// A test's `PUMPS`: a small world's rounds past the cap.
@@ -1001,20 +1010,70 @@ pub fn bag_copy<H: Host>(h: &H, params: &[u8]) -> Option<([u8; 32], Option<Vec<u
     let id = bag_id(h, params)?;
     Some((id, entry(h, &id).filter(|e| e.s == S::Held).and_then(|_| h.get_secret(&key(H, &id)))))
 }
-/// A write into the bag held here, which may be FULL (`account::bags::over`).
-fn over_held<H: Host>(h: &H, id: &[u8; 32], params: &[u8], state: Vec<u8>) -> Vec<u8> {
-    match h.get_secret(&key(H, id)) {
-        Some(held) => craftworks_account::bags::over(params, &held, &state),
-        None => state,
+/// A write into the bag held here, which may be FULL (`account::bags::over`): the work it takes to be kept there is found
+/// in PARTS — a run's share (`GRIND_MAX`, `RUN_MS`), how far each entry's came kept (`door/work`) and gone on from by the
+/// next run. `None`: not all found yet, the write waits (`door/puts`). (28 Dec 2026, a node just moved: two answers of
+/// 10 KB into full inboxes took 5.8 s in one run; freenet kills a run at 5 s with all it did, and the next one began at
+/// the first nonce again — every request of its page cut off, 14 minutes and going on.)
+const WORK: &[u8] = b"door/work";
+/// (The entry, by its bag and payload; the work wanted; the first nonce not tried yet, or the one found.)
+type Tried = ([u8; 32], u32, u64);
+/// What a run tries at most, in BLAKE3's blocks (`bags::Tries::cost`): about a quarter of a second in Node, three times
+/// that in freenet's engine.
+pub(crate) const GRIND_MAX: u64 = 1_000_000;
+fn over_held<H: Host>(h: &mut H, id: &[u8; 32], params: &[u8], state: &[u8]) -> Option<Vec<u8>> {
+    use craftworks_account::bags;
+    let Some(held) = h.get_secret(&key(H, id)) else { return Some(state.to_vec()) };
+    #[cfg(test)]
+    let whole = NO_WORK_PARTS.with(|f| f.get());
+    #[cfg(not(test))]
+    let whole = false;
+    let before: Vec<Tried> = list(h, WORK);
+    let (mut tried, mut mine) = (before.clone(), Vec::new());
+    let out = bags::over_by(params, &held, state, &mut |payload, want| {
+        let k = *blake3::Hasher::new().update(params).update(payload).finalize().as_bytes();
+        // (Every nonce before it had less than was wanted then: so less than is wanted now, unless that fell.)
+        let mut n = tried.iter().find(|t| t.0 == k && t.1 <= want).map_or(0, |t| t.2);
+        tried.retain(|t| t.0 != k);
+        mine.push(k);
+        let mut t = bags::Tries::new(params, payload);
+        let cost = t.cost();
+        let found = loop {
+            if !whole && (GROUND.with(|g| g.get()) >= GRIND_MAX || n % 256 == 0 && ran_ms() >= RUN_MS) {
+                break false;
+            }
+            GROUND.with(|g| g.set(g.get() + cost));
+            if t.work(n) >= want {
+                break true;
+            }
+            n += 1;
+        };
+        tried.push((k, want, n));
+        found.then(|| bags::entry(n, payload))
+    });
+    if out.is_some() {
+        tried.retain(|t| !mine.contains(&t.0));
     }
+    if tried != before {
+        put_list(h, WORK, &tried);
+    }
+    out
 }
 /// The write as it may go now: the PUT (the bag held), the bag's READ (not held: the write kept pending), or nothing
 /// (pending already, its read out or not due).
 fn hold_first<H: Host>(h: &mut H, params: Vec<u8>, state: Vec<u8>) -> Option<Io> {
     let Some(id) = bag_id(h, &params) else { return Some(Io::Put { code: crate::upkeep::Code::Bag, params, state }) };
     if entry(h, &id).is_some_and(|e| e.s == S::Held) {
-        let state = over_held(h, &id, &params, state);
-        return Some(Io::Put { code: crate::upkeep::Code::Bag, params, state });
+        if let Some(state) = over_held(h, &id, &params, &state) {
+            return Some(Io::Put { code: crate::upkeep::Code::Bag, params, state });
+        }
+        // (Its work not all found in this run: pending, gone on with by the next — `release_puts`.)
+        let mut p: Vec<PendingPut> = list(h, PUTS);
+        if !p.iter().any(|x| x.id == id && x.state == state) {
+            p.push(PendingPut { id, params, state, tries: 0, next: identity::upkeep_wakeups(h), asked: false });
+            put_list(h, PUTS, &p);
+        }
+        return None;
     }
     let mut p: Vec<PendingPut> = list(h, PUTS);
     if !p.iter().any(|x| x.id == id && x.state == state) {
@@ -1050,9 +1109,13 @@ fn release_puts<H: Host>(h: &mut H) -> Vec<Io> {
         let e = entry(h, &x.id);
         let behind = wanted.iter().any(|(id, _)| *id == x.id) || queued.iter().any(|q| matches!(&q.op, Q::Get(id, _) if *id == x.id));
         if e.is_some_and(|e| e.s == S::Held) && room > 0 {
-            room -= 1;
-            let state = over_held(h, &x.id, &x.params, x.state);
-            out.push(Io::Put { code: crate::upkeep::Code::Bag, params: x.params, state });
+            match over_held(h, &x.id, &x.params, &x.state) {
+                Some(state) => {
+                    room -= 1;
+                    out.push(Io::Put { code: crate::upkeep::Code::Bag, params: x.params, state });
+                }
+                None => keep.push(x),
+            }
         } else if e.is_some_and(|e| e.s == S::Held) {
             // (Past what the wake-up's cap leaves: kept pending — its sealed item, never a piece — for a later period.)
             keep.push(x);
@@ -1082,7 +1145,15 @@ fn release_puts<H: Host>(h: &mut H) -> Vec<Io> {
         }
     }
     put_list(h, PUTS, &keep);
+    if keep.is_empty() && !list::<H, Tried>(h, WORK).is_empty() {
+        put_list::<H, Tried>(h, WORK, &[]);
+    }
     out
+}
+/// What this run spent finding entries' work (a test's).
+#[cfg(test)]
+pub(crate) fn ground_now() -> u64 {
+    GROUND.with(|g| g.get())
 }
 
 /// The door's trace line: what went out, and what it answered from its copies (11-01: the asks alone were traced, a read

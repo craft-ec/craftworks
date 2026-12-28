@@ -681,7 +681,7 @@ mod tests {
         let bag = crate::testnet::id(crate::testnet::BAG, &address);
         let item = |w: &[u8; 32], n: u8| {
             let sealed = crate::table::seal_open_item(&space, &serde_json::json!({ "w": identity::hex(w) }), [n; 12]);
-            craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)])
+            craftworks_bag_contract::encode(&address, &[craftworks_account::bags::grind(&address, &sealed)])
         };
         let (me, other) = ([0xA1u8; 32], [0xB2u8; 32]);
         let mine = item(&me, 1);
@@ -835,7 +835,7 @@ mod tests {
     #[test]
     fn an_inbox_item_a_record_names_is_read_while_the_name_stands() {
         let address = [7u8; 32];
-        let item = craftworks_bag_contract::grind(&address, b"a history ask");
+        let item = craftworks_account::bags::grind(&address, b"a history ask");
         let full = craftworks_bag_contract::encode(&address, &[item]);
         let (el, one) = sets::puts(sets::Kind::Bag, &address, &full).into_iter().next().expect("one element");
         let x = [9u8; 32];
