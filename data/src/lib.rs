@@ -1191,6 +1191,10 @@ pub fn versioned_address(x: &[u8; 32], version: &[u8]) -> [u8; 32] {
 pub fn tail_state_seq(params: &[u8], state: &[u8]) -> Option<u64> {
     Writer::resume(params, state).map(|w| w.seq())
 }
+/// The ROOT of a tail's tree, as its state names it (in the clear, no key); `None`: no tree, or not a state of the tail.
+pub fn tail_state_root(params: &[u8], state: &[u8]) -> Option<Cid> {
+    Writer::resume(params, state)?.body().root
+}
 /// DID THE STEP `mine` LAND (`seq ‖ value hash` — the identity's fork guard record of the last step it signed), by the
 /// tail state `state` the network answered under `params`: `tail::landed`, the page's rule (`Writer::landed`).
 /// `Some(false)`: it did not — built again on what the network has.

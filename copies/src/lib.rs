@@ -32,7 +32,8 @@ pub const MAGIC: &[u8; 4] = b"CWCP";
 pub enum Request {
     /// A list as it is now (`account/name`); `rank`: what gives way last is 0. `add`: beside what the list had (a page
     /// knows only the bags it read), the oldest let go past `LIST_MAX`. In no list any more: its copy dropped.
-    Hand { list: String, rank: u8, add: bool, ids: Vec<Id> },
+    /// `root`: the list is a TREE's blocks (`…/t/<its table's contract, hex>`), and this is the root they are of.
+    Hand { list: String, rank: u8, add: bool, ids: Vec<Id>, root: Option<Id> },
     /// How a contract is made (its parameters, its code's hash): what a PUT of it needs beside its state.
     Made { id: Id, code: Id, params: Vec<u8> },
     /// A contract code (each once).
@@ -40,6 +41,10 @@ pub enum Request {
     Status,
     /// Everything let go (a later build has taken over: this one is unregistered next). (NEW ONES GO LAST: positions.)
     Clear,
+    /// A page found this table's head or blocks NOT THERE and is about to show or write it: its copies handed to the page
+    /// (`after`: those past this one), which PUTs them — so what is written next goes on top of them, never instead. BY
+    /// THE PAGE, not from here: freenet to 0.2.160 does not serve a node's own pages what its delegate put (#6409).
+    Back { id: Id, after: Option<Id> },
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
@@ -50,6 +55,16 @@ pub enum Answer {
     /// `full`: known, no room for a copy. `back`: put back since ever. `missing`: not on this node now.
     Status { known: u32, copies: u32, bytes: u64, full: u32, missing: u32, back: u64 },
     Refused,
+    /// `had`: there is a copy of it. `next`: what to ask `after` for the rest.
+    Back { had: bool, puts: Vec<Put>, next: Option<Id> },
+}
+/// One contract as copied; `code`: its hash (the page has the code).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Put {
+    pub id: Id,
+    pub code: Id,
+    pub params: Vec<u8>,
+    pub state: Vec<u8>,
 }
 fn framed<T: Serialize>(id: u32, x: &T) -> Vec<u8> {
     [&MAGIC[..], &id.to_le_bytes(), &bincode::serialize(x).expect("encodes")].concat()
@@ -58,6 +73,7 @@ fn unframed<T: for<'a> Deserialize<'a>>(b: &[u8]) -> Option<(u32, T)> {
     let b = b.strip_prefix(MAGIC)?;
     Some((u32::from_le_bytes(b.get(..4)?.try_into().ok()?), bincode::deserialize(&b[4..]).ok()?))
 }
+pub use contract_keys::code_hash;
 /// How a contract is made, from its code and parameters (`Made`).
 pub fn made(id: Id, code: &[u8], params: &[u8]) -> Request {
     Request::Made { id, code: contract_keys::code_hash(code), params: params.to_vec() }
@@ -88,8 +104,10 @@ const LOOK_BYTES: usize = 4 * 1024 * 1024;
 /// (A copy is three writes of the store, 6 to 12 ms each of what the node gives an unprompted run; a page's run is free.)
 const COPIES: usize = 6;
 const COPIES_FREE: usize = 64;
+/// (FOUR: the most freenet lets a delegate have under way; the rest it answers "not found".)
 const ASKS: usize = 4;
-const PUTS: usize = 4;
+/// (TEN: of 64 a run handed it, freenet took ten and dropped the rest with no word: 12-28, 0.2.160 and 1.0.0.)
+const PUTS: usize = 10;
 /// Those answered, the next are asked at once, this long from a wake-up (a network that answers slowly: at the next one).
 const GO_ON_MS: u64 = 20_000;
 /// GONE: not found on this many askings, this far apart (and a device's own while more before the last).
@@ -98,6 +116,9 @@ const AGAIN_MS: u64 = 10 * 60_000;
 const JITTER_MS: u64 = 10 * 60_000;
 /// One put back or found again is left alone this long.
 const REST_MS: u64 = 60 * 60_000;
+/// Copies handed to a page in one answer (`Back`).
+const HANDED: usize = 32;
+const HANDED_BYTES: usize = 256 * 1024;
 /// FOLLOWED, the lowest ranks first: a followed contract is out of freenet's count, update-time and bandwidth limits and
 /// goes last for disk or memory (1.0.0, `decision.rs`). A delegate follows 256 at most and cannot stop following one.
 const FOLLOWS: u32 = 240;
@@ -135,11 +156,15 @@ struct Entry {
     not_before: u64,
     missing: bool,
     followed: bool,
+    /// The root its copy names, where it is a table's head.
+    root: Option<Id>,
 }
 #[derive(Default, Serialize, Deserialize)]
 struct Index {
     all: BTreeMap<Id, Entry>,
     lists: BTreeMap<String, (u8, Vec<Id>)>,
+    /// The root each tree's list is of. The list before it is kept beside it (`WAS`) until the head's copy has moved.
+    roots: BTreeMap<String, Id>,
     /// Where the next run looks on, and when this look began.
     at: Option<Id>,
     looked: u64,
@@ -153,6 +178,11 @@ struct Index {
     own: u64,
 }
 const INDEX: &[u8] = b"index";
+const WAS: &str = "/was";
+/// The end of the name of the list of a table's tree.
+fn tree_of(id: &Id) -> String {
+    format!("/t/{}", id.iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
 fn copy_key(id: &Id, n: u32) -> Vec<u8> {
     [&b"c/"[..], id, &n.to_le_bytes()].concat()
 }
@@ -198,7 +228,7 @@ pub fn serve<H: Host>(h: &mut H, r: Request) -> Answer {
         x.own = h.now().max(1);
     }
     let a = match r {
-        Request::Hand { list, rank, add, ids } => {
+        Request::Hand { list, rank, add, ids, root } => {
             if list.len() > 200 || ids.len() > IDS_MAX {
                 return Answer::Refused;
             }
@@ -207,6 +237,19 @@ pub fn serve<H: Host>(h: &mut H, r: Request) -> Answer {
             let mut seen = BTreeSet::new();
             now.extend(ids.into_iter().chain(had).filter(|i| seen.insert(*i)));
             now.truncate(if add { LIST_MAX } else { IDS_MAX });
+            // (A TREE THAT MOVED: the blocks the head's copy still names stay until that copy moves, `whole`.)
+            if x.roots.get(&list) != root.as_ref() {
+                if let (Some(r), Some(l)) = (x.roots.remove(&list), x.lists.get(&list).cloned()) {
+                    let was = format!("{list}{WAS}");
+                    if !x.roots.contains_key(&was) {
+                        x.roots.insert(was.clone(), r);
+                        x.lists.insert(was, l);
+                    }
+                }
+            }
+            if let Some(r) = root {
+                x.roots.insert(list.clone(), r);
+            }
             if now.is_empty() {
                 x.lists.remove(&list);
             } else {
@@ -233,8 +276,10 @@ pub fn serve<H: Host>(h: &mut H, r: Request) -> Answer {
             h.set(&code_key(&hash), &code);
             Answer::Taken { code: false }
         }
+        Request::Back { id, after } => back(h, &mut x, &id, after),
         Request::Clear => {
             x.lists.clear();
+            x.roots.clear();
             settle(h, &mut x);
             Answer::Taken { code: false }
         }
@@ -245,6 +290,27 @@ pub fn serve<H: Host>(h: &mut H, r: Request) -> Answer {
     };
     save(h, &x, &was);
     a
+}
+/// A TABLE's COPIES as they are, `HANDED` at most: its blocks, then its head (nobody reads a head before its blocks).
+fn back<H: Host>(h: &H, x: &mut Index, id: &Id, after: Option<Id>) -> Answer {
+    if x.all.get(id).is_none_or(|e| e.n == 0) {
+        return Answer::Back { had: false, puts: Vec::new(), next: None };
+    }
+    let of = tree_of(id);
+    let blocks = x.lists.iter().filter(|(l, _)| l.trim_end_matches(WAS).ends_with(&of)).flat_map(|(_, l)| l.1.clone());
+    let blocks: BTreeSet<Id> = blocks.filter(|b| b != id && after.is_none_or(|a| *b > a)).collect();
+    let (mut puts, mut bytes, mut next) = (Vec::new(), 0, None);
+    for i in blocks.into_iter().chain([*id]) {
+        let Some(Io::Put { code, params, state }) = x.all.get(&i).and_then(|e| put(h, &i, e)) else { continue };
+        if puts.len() >= HANDED || (bytes > 0 && bytes + state.len() > HANDED_BYTES) {
+            next = puts.last().map(|p: &Put| p.id);
+            break;
+        }
+        bytes += state.len();
+        puts.push(Put { id: i, code: contract_keys::code_hash(&code), params, state });
+    }
+    x.back += puts.len() as u64;
+    Answer::Back { had: true, puts, next }
 }
 /// The entries as the lists say: each at its lowest rank, at most `IDS_MAX` (the lowest ranks first); the rest dropped.
 fn settle<H: Host>(h: &mut H, x: &mut Index) {
@@ -276,6 +342,16 @@ fn behind(params: &[u8], held: &[u8], copy: &[u8]) -> bool {
         (None, Some(_)) => true,
         _ => held.len() < copy.len(),
     }
+}
+
+/// A HEAD IS COPIED WITH ITS TREE, never ahead of it (a head put back without the blocks it names opens nowhere):
+/// whether the blocks of `root` are copied — or there is no room for them, or nobody hands this table's tree.
+fn whole(x: &Index, id: &Id, root: Option<Id>) -> bool {
+    let Some(root) = root else { return true };
+    let of = tree_of(id);
+    let Some((name, (_, blocks))) = x.lists.iter().find(|(l, _)| l.ends_with(&of)) else { return true };
+    let room = BYTES_MAX.saturating_sub(x.bytes()) > STATE_MAX as u64;
+    x.roots.get(name) == Some(&root) && blocks.iter().all(|b| x.all.get(b).map_or(true, |e| e.n > 0 || !room))
 }
 
 /// THE NODE STARTED: what an older freenet followed ended with it — followed again.
@@ -321,7 +397,8 @@ fn network(io: &[Io]) -> u32 {
 fn look<H: Host>(h: &mut H, x: &mut Index, now: u64, most: usize, io: &mut Vec<Io>) {
     let from = x.at.take();
     let ids: Vec<Id> = x.all.keys().filter(|i| from.is_none_or(|f| **i > f)).take(LOOKS).copied().collect();
-    let (mut copied, mut bytes, mut read, mut last) = (0, x.bytes(), 0, from);
+    let (mut copied, mut bytes, mut read, mut last, mut wait) = (0, x.bytes(), 0, from, false);
+    let mut settled = true;
     for id in ids {
         if read >= LOOK_BYTES || copied >= most {
             break;
@@ -340,6 +417,7 @@ fn look<H: Host>(h: &mut H, x: &mut Index, now: u64, most: usize, io: &mut Vec<I
         let hash = *blake3::hash(&st).as_bytes();
         if e.code.is_some() && hash != e.hash && st.len() <= STATE_MAX {
             let params = h.get(&made_key(&id)).unwrap_or_default();
+            let root = craftworks_data::tail_state_root(&params, &st);
             let had = (e.n > 0).then(|| h.get(&copy_key(&id, e.n))).flatten();
             if had.as_ref().is_some_and(|c| behind(&params, &st, c)) {
                 // (THE NODE's IS BEHIND: the copy put, once an hour at most; merged there, the next look takes it.)
@@ -349,6 +427,9 @@ fn look<H: Host>(h: &mut H, x: &mut Index, now: u64, most: usize, io: &mut Vec<I
                         e.not_before = now + REST_MS;
                     }
                 }
+            } else if e.n > 0 && e.root != root && !whole(x, &id, root) {
+                // (Its blocks handed and not copied yet: looked at again at the next run.)
+                wait |= x.roots.iter().any(|(l, r)| Some(*r) == root && l.ends_with(&tree_of(&id)));
             } else {
                 let room = BYTES_MAX.saturating_sub(bytes - if e.n > 0 { charge(e.len as usize) } else { 0 });
                 let need = charge(st.len());
@@ -359,7 +440,13 @@ fn look<H: Host>(h: &mut H, x: &mut Index, now: u64, most: usize, io: &mut Vec<I
                         if e.n > 0 {
                             h.remove(&copy_key(&id, e.n));
                         }
-                        (e.n, e.len, e.hash) = (n, st.len() as u32, hash);
+                        if e.root != root {
+                            let was = format!("{}{WAS}", tree_of(&id));
+                            x.lists.retain(|l, _| !l.ends_with(&was));
+                            x.roots.retain(|l, _| !l.ends_with(&was));
+                            settled = false;
+                        }
+                        (e.n, e.len, e.hash, e.root) = (n, st.len() as u32, hash, root);
                         copied += 1;
                     }
                 }
@@ -367,6 +454,12 @@ fn look<H: Host>(h: &mut H, x: &mut Index, now: u64, most: usize, io: &mut Vec<I
         }
         x.all.insert(id, e);
         bytes = x.bytes();
+    }
+    if !settled {
+        settle(h, x);
+    }
+    if wait {
+        x.looked = 0;
     }
     // (The end reached: the next look is a new one.)
     x.at = last.filter(|l| x.all.range((std::ops::Bound::Excluded(*l), std::ops::Bound::Unbounded)).next().is_some());
@@ -406,32 +499,27 @@ fn make_room<H: Host>(h: &mut H, x: &mut Index, id: &Id, rank: u8, need: u64) ->
 fn put<H: Host>(h: &H, id: &Id, e: &Entry) -> Option<Io> {
     Some(Io::Put { code: h.get(&code_key(&e.code?))?, params: h.get(&made_key(id))?, state: (e.n > 0).then(|| h.get(&copy_key(id, e.n))).flatten()? })
 }
-/// THE MISSING, the lowest ranks first: asked of the network, or — not found on `MISSES` askings — put back.
+/// THE MISSING, the lowest ranks first: put back where not found on `MISSES` askings, then the others asked for.
 fn due<H: Host>(h: &mut H, x: &mut Index, now: u64, io: &mut Vec<Io>) {
-    let mut of: Vec<(u8, Id)> = x.all.iter().filter(|(_, e)| e.missing && e.not_before <= now).map(|(i, e)| (e.rank, *i)).collect();
+    let mut of: Vec<(bool, u8, Id)> = x.all.iter().filter(|(_, e)| e.missing && e.not_before <= now).map(|(i, e)| (e.misses < MISSES, e.rank, *i)).collect();
     of.sort();
-    let (mut asks, mut puts) = (0, io.iter().filter(|i| matches!(i, Io::Put { .. })).count());
-    for (_, id) in of {
+    for (_, _, id) in of {
         let mut e = x.all[&id].clone();
+        if network(io) as usize >= if e.misses < MISSES { ASKS } else { PUTS } {
+            break;
+        }
         if e.misses < MISSES {
-            if asks < ASKS {
-                asks += 1;
-                io.push(Io::Get(id));
-                // (No answer at all: asked again, not counted.)
-                e.not_before = now + AGAIN_MS;
-            }
-        } else if puts < PUTS {
+            io.push(Io::Get(id));
+            // (No answer at all: asked again, not counted.)
+            e.not_before = now + AGAIN_MS;
+        } else {
             if let Some(p) = put(h, &id, &e) {
-                puts += 1;
                 io.push(p);
                 x.back += 1;
             }
             (e.misses, e.not_before) = (0, now + REST_MS);
         }
         x.all.insert(id, e);
-        if asks >= ASKS && puts >= PUTS {
-            break;
-        }
     }
 }
 /// AN ASKING ANSWERED: there (this node holds it again: the next look sees it), or not found; `None`: a PUT answered.
