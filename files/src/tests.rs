@@ -418,3 +418,27 @@ fn a_store_replaces_what_was_not_stored() {
     assert_eq!(store_next(&plan, 0, k - 1, MAX_LISTED, 1), StoreNext::Wait);
     assert_eq!(store_next(&plan, 0, k - 1, MAX_LISTED, 0), StoreNext::Failed);
 }
+
+/// A ROOT's SHAPE is its size's: one that lists another number of pieces, another depth, or a size past the largest is
+/// refused before anything is counted from it; a leaf listing nothing for a part too. CONTROL: the same bytes
+/// with the shape their size gives.
+#[test]
+fn a_root_of_another_shape_than_its_size_gives_is_refused() {
+    let key = [7; 32];
+    let opened = |size: u64, depth: u8, children: usize| {
+        let mut b = [MAGIC.as_slice(), &[CODEC], &size.to_be_bytes(), &(Plan::of(size.min(MAX_SIZE)).chunk as u32).to_be_bytes(), &[depth]].concat();
+        b.resize(b.len() + 32 * children, 1);
+        let p = seal_index_h(&key, b"root", &b);
+        Root::open(&key, &p.hash(), &p.state).map(|r| r.plan.size)
+    };
+    assert_eq!(opened(1 << 20, 0, 1), Ok(1 << 20), "control");
+    for (size, depth, children) in [(1 << 20, 0, 0), (1 << 20, 0, 2), (1 << 20, 1, 1), (MAX_SIZE + 1, 0, 1), (u64::MAX, 0, 1)] {
+        assert_eq!(opened(size, depth, children), Err(Error::Malformed), "{size} {depth} {children}");
+    }
+    let plan = Plan::of(1 << 20);
+    let leaf = |n: usize| {
+        let p = seal_index_h(&key, b"leaf", &[vec![n as u8], vec![0; 33 * n]].concat());
+        open_leaf(&key, &plan, 0, &p.hash(), &p.state).map(|l| l[0].len())
+    };
+    assert_eq!((leaf(1), leaf(0)), (Ok(1), Err(Error::Malformed)));
+}

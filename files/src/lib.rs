@@ -391,6 +391,9 @@ pub fn index_hashed(key: &[u8; 32], plan: &Plan, stored: &[Listed]) -> (Vec<Piec
     (pieces, h)
 }
 
+/// The largest file read or written here: 16 TiB.
+pub const MAX_SIZE: u64 = 1 << 44;
+
 /// A file's ROOT, opened: its plan, and the hashes of the pieces one level down.
 #[derive(Debug, Clone)]
 pub struct Root {
@@ -407,15 +410,26 @@ impl Root {
         }
         let size = u64::from_be_bytes(b[5..13].try_into().unwrap());
         let chunk = u32::from_be_bytes(b[13..17].try_into().unwrap()) as usize;
-        let plan = Plan::of(size);
-        if plan.chunk != chunk {
+        // (A size no file here has: refused before anything is counted from it.)
+        if size > MAX_SIZE {
             return Err(Error::Malformed);
         }
-        Ok(Root {
-            plan,
-            depth: b[17],
-            children: b[18..].chunks(32).map(|c| c.try_into().unwrap()).collect(),
-        })
+        let plan = Plan::of(size);
+        let children: Vec<[u8; 32]> = b[18..].chunks(32).map(|c| c.try_into().unwrap()).collect();
+        // (ITS SHAPE is its size's alone: `index_hashed` makes no other.)
+        if plan.chunk != chunk || Root::shape(&plan) != (b[17], children.len() as u64) {
+            return Err(Error::Malformed);
+        }
+        Ok(Root { plan, depth: b[17], children })
+    }
+    /// The SHAPE a file's index has: `(depth, how many pieces the root lists)`.
+    fn shape(plan: &Plan) -> (u8, u64) {
+        let (mut depth, mut count) = (0u8, plan.gens.div_ceil(GENS_PER_LEAF as u64));
+        while count > FANOUT as u64 {
+            depth += 1;
+            count = count.div_ceil(FANOUT as u64);
+        }
+        (depth, count)
     }
     /// The leaf that lists generation `g`: its number.
     pub fn leaf_of(g: u64) -> u64 {
@@ -469,12 +483,16 @@ pub fn open_leaf(
 ) -> Result<Vec<Listed>, Error> {
     let b = open_index(key, hash, state)?;
     let first = n * GENS_PER_LEAF as u64;
-    let count = (plan.gens - first).min(GENS_PER_LEAF as u64) as usize;
+    let count = plan.gens.saturating_sub(first).min(GENS_PER_LEAF as u64) as usize;
     let mut out = Vec::with_capacity(count);
     let mut at = 0;
     for _ in 0..count {
         let m = *b.get(at).ok_or(Error::Malformed)? as usize;
         at += 1;
+        // (A part with nothing stored: no writer lists one — `index_hashed` — and a reader would wait on nothing.)
+        if m == 0 {
+            return Err(Error::Malformed);
+        }
         let mut listed = Vec::with_capacity(m);
         for _ in 0..m {
             let e = b.get(at..at + 33).ok_or(Error::Malformed)?;

@@ -1094,6 +1094,8 @@ fn part_key(g: u64) -> Vec<u8> {
 }
 /// Where `file_io` keeps a key operation's read and write between calls.
 const READ_SLOT: &[u8] = b"keyop-read/";
+/// The largest key operation read from a file.
+const KEYOP_FILE_MAX: u64 = 16 << 20;
 const WRITE_SLOT: &[u8] = b"keyop-write/";
 
 /// The first of `files` READ (`file_io::FileRead`, from the reference its row names).
@@ -1139,6 +1141,10 @@ pub(super) fn file_got<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, 
             }
         }
     };
+    // (No key operation is this large: a row that names such a file names none, and it is read no further.)
+    if read.size() > KEYOP_FILE_MAX {
+        return failed(h, r, "larger than any key operation".into());
+    }
     if read.done() {
         let op: Vec<u8> = (0..parts).flat_map(|g| h.get_secret(&part_key(g)).unwrap_or_default()).collect();
         for g in 0..parts {
