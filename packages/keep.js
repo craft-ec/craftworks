@@ -24,10 +24,11 @@
 //
 // COPIED TOO (`copies`, 12-28): the same lists of THIS PERSON's OWN — never what others wrote, never a file — are handed to
 // the copies delegate, which puts back what is found nowhere any more: the catalogs and what the account is found by, the
-// heads, the bags, then the tables' blocks (daily with the table's keeping, and once a page has moved its tree).
+// heads, the bags, then the tables' blocks (daily with the table's keeping, and once a page has moved its tree). And last,
+// what this account's OTHER DEVICES wrote, as open here (`copySiblings`).
 export async function start(ctx) {
   const copies = await ctx.require("copies");
-  const RANK = { catalogs: 0, heads: 1, bags: 2, blocks: 3 };
+  const RANK = { catalogs: 0, heads: 1, bags: 2, blocks: 3, siblings: 3, siblingBlocks: 4 };
   // (A list not taken is handed again at a later turn: `keepHeads` and the rest hold what they said only once it is.)
   const copied = (name, rank, ids, how) => ctx.optional("keep: copied", copies.hand(name, rank, ids, how), () => false);
   const [storage, space, files] = await Promise.all(["storage", "space", "files"].map(n => ctx.require(n)));
@@ -130,16 +131,36 @@ export async function start(ctx) {
     const fresh = ids.filter(id => !bagsCopied.has(id));
     if (fresh.length && (await copied("bags", RANK.bags, fresh, { add: true }))) for (const id of fresh) bagsCopied.add(id);
   }
-  // A TREE THIS PAGE MOVED since it was last copied: its blocks as they are now (one table a turn).
-  const moved = new Map(); // a table's id → the flushes copied
+  // A TREE COPIED as it is now, with its root (the copy of its head moves with it): where it moved since it last was.
+  const rootAt = new Map(); // a table's id → the root copied
+  async function copyTree(t, rank, again = false) {
+    const [id, root, ids] = [idOf(t), t.rootNow(), t.blocksNow()];
+    if (!ids) return false;
+    if (!again && rootAt.get(id) === root) return true;
+    if (!(await copied(`t/${id}`, rank, ids, { root }))) return false;
+    rootAt.set(id, root);
+    return true;
+  }
+  const rankOf = t => (isCatalog(t.app) ? RANK.heads : RANK.blocks);
   async function copyMoved() {
-    for (const t of await storage.own()) {
-      const n = t.flushes ?? 0;
-      if (n === (moved.get(idOf(t)) ?? 0)) continue;
-      const ids = t.blocksNow();
-      if (ids && (await copied(`t/${idOf(t)}`, isCatalog(t.app) ? RANK.heads : RANK.blocks, ids))) moved.set(idOf(t), n);
-      return;
-    }
+    for (const t of await storage.own()) await copyTree(t, rankOf(t));
+  }
+  // (AT ONCE after a page's flush, not at the next turn: the page may close, and its head is copied without it.)
+  let soon = null;
+  addEventListener("craftworks:flushed", () => {
+    soon ??= setTimeout(() => {
+      soon = null;
+      ctx.background("keep: a moved tree copied", copyMoved().then(() => copies.look()));
+    }, 1000);
+  });
+  // THIS ACCOUNT's OTHER DEVICES' tables open here: their heads, and their trees.
+  let siblingHeads = "";
+  async function copySiblings() {
+    const ts = await storage.siblings();
+    if (!ts.length) return;
+    const heads = ts.map(idOf).sort().slice(0, HEADS);
+    if (heads.join() !== siblingHeads && (await copied("siblings", RANK.siblings, heads))) siblingHeads = heads.join();
+    for (const t of ts) await copyTree(t, RANK.siblingBlocks);
   }
   // THE APP ITSELF, once a version a page: every node that uses it keeps it.
   let appKept = false;
@@ -166,9 +187,8 @@ export async function start(ctx) {
       })
       .finally(() => clearTimeout(timer));
     if (!out) return out;
-    const { now, ...rest } = out;
-    const rec = await onNode(`t/${idOf(t)}`, rest);
-    if (now) rec.copied = (await copied(`t/${idOf(t)}`, isCatalog(t.app) ? RANK.heads : RANK.blocks, now)) ? copies.build : undefined;
+    const rec = await onNode(`t/${idOf(t)}`, out);
+    rec.copied = (await copyTree(t, rankOf(t), true)) ? copies.build : undefined;
     await (await records()).put(idOf(t), JSON.stringify(rec));
     return rec;
   }
@@ -224,6 +244,7 @@ export async function start(ctx) {
       await keepHeads().catch(e => ctx.failed("keep", e, `the tables' heads not kept on this node: ${e?.message ?? e}`));
       await keepBags().catch(e => ctx.failed("keep", e, `the bags not kept on this node: ${e?.message ?? e}`));
       await copyMoved().catch(e => ctx.failed("keep", e, `a table's blocks not copied: ${e?.message ?? e}`));
+      await copySiblings().catch(e => ctx.failed("keep", e, `another device's tables not copied: ${e?.message ?? e}`));
       const c = await ctx.optional("keep: the copies", copies.look(), () => null);
       if (c && JSON.stringify(c) !== lastCopies) ctx.log("copies", { what: `${c.copies} of ${c.known} copied, ${Math.round(c.bytes / 1024)} KB; ${c.missing} not on this node now; ${c.back} put back so far${c.full ? `; no room or not yet for ${c.full}` : ""}` });
       lastCopies = JSON.stringify(c);

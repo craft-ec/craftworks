@@ -6,13 +6,15 @@
 // node once each (`node.whole`), told to the delegate.
 //
 //   const copies = await ctx.require("copies");
-//   await copies.hand("heads", 1, ids, { add })   // a list as it is now (`add`: beside what it had); whether all is told
+//   await copies.hand("heads", 1, ids, { add, root }) // a list as it is now (`add`: beside what it had; `root`: a tree's
+//                                                 // blocks, its root); whether all is told
 //   await copies.look()                            // { known, copies, bytes, full, missing, back }; it looks now
+//   await copies.back(id)                          // a table's head or blocks not found: its copies put back; true: it is
+//                                                 // there again; false: no copy here; null: not yet, or no answer
 //   copies.build                                   // which build of it this is
 export async function start(ctx) {
   const node = await ctx.require("node");
   const { core, ask, bytes } = node;
-  const space = await ctx.require("space");
   // `<key>:<code hash>` a line: this release's build, then the earlier ones.
   const [build, ...earlier] = new TextDecoder().decode(await ctx.require("copies-build")).split("\n").filter(Boolean);
   const keyOf = b => b.split(":")[0];
@@ -48,23 +50,62 @@ export async function start(ctx) {
     else core.copies_told(bytes(id));
     return !!a?.taken;
   }
-  async function handed(name, rank, ids, add) {
+  async function handed(name, rank, ids, add, root) {
     await registered();
-    const { self } = await space.account.strict();
+    const { self } = await (await ctx.require("space")).account.strict();
     const list = `${self}/${name}`;
     const all = new Uint8Array(ids.flatMap(i => [...bytes(i)]));
     const missed = new Set();
     for (;;) {
-      const a = await to(build, core.frames_copies_hand(build, list, rank, add, all), "what is to be copied");
+      const a = await to(build, core.frames_copies_hand(build, list, rank, add, all, root), "what is to be copied");
       const want = (a?.wanted ?? []).filter(id => !missed.has(id));
       if (!a?.wanted) return false;
-      if (!want.length) return missed.size === 0;
+      if (!want.length) {
+        if (!missed.size || !root) return missed.size === 0;
+        // (A tree with some of its blocks here nowhere: copied without them — its groups rebuild those.)
+        const rest = ids.filter(id => !missed.has(id));
+        await to(build, core.frames_copies_hand(build, list, rank, add, new Uint8Array(rest.flatMap(i => [...bytes(i)])), root), "what is to be copied");
+        return true;
+      }
       for (const id of want) if (!(await tell(id))) missed.add(id);
+    }
+  }
+  // PUT BACK NOW (`storage`: a table's head or blocks were not found, before it is shown as empty or written). BY THIS
+  // PAGE, as a carried write is (`identity.carryForNode`; freenet to 0.2.160 serves a page what a CLIENT put here, not what
+  // a delegate did): the copies in answers of a few, blocks first, each answer's put together. true: all are; false: no
+  // copy of it; null: some are not, or no answer. Not in turn: a long list being handed is not waited for.
+  async function back(id) {
+    try {
+      return await putBack(id);
+    } catch (e) {
+      ctx.log("copies", { what: `a lost table is not back yet: ${e?.message ?? e}` });
+      return null;
+    }
+  }
+  async function putBack(id) {
+    core.set_tail_code(await ctx.require("tail-wasm"));
+    core.set_sealed_code(await ctx.require("sealed-wasm"));
+    core.set_block_code(await ctx.require("block-wasm"));
+    for (let after, n = 0; ; ) {
+      const a = await to(build, core.frames_copies_back(build, bytes(id), after), "a table's copies, to put back");
+      if (!a?.had) return false;
+      const put = await Promise.all(a.puts.map(async p => {
+        const [key, frames] = core.frames_copy(p.code, p.params, p.state) ?? [];
+        return key && (await ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", "a copy put back", 60000)).kind === "put";
+      }));
+      n += put.length;
+      if (!put.every(Boolean)) {
+        ctx.log("copies", { what: `a lost table is not all back: ${put.filter(x => !x).length} of ${put.length} contract(s) not taken` });
+        return null;
+      }
+      if (!a.next) return ctx.log("copies", { what: `a lost table put back: ${n} contract(s)` }), true;
+      after = a.next;
     }
   }
   return {
     build,
-    hand: (name, rank, ids, { add = false } = {}) => inTurn(() => handed(name, rank, ids, add)),
+    back,
+    hand: (name, rank, ids, { add = false, root } = {}) => inTurn(() => handed(name, rank, ids, add, root ?? undefined)),
     look: () => inTurn(async () => (await registered(), to(build, core.frames_copies_status(build), "what is copied"))),
   };
 }
