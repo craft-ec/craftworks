@@ -91,16 +91,20 @@ export async function mount(ctx, el) {
   // the open space its channels.
   const where = await ctx.require("where");
   let talks = [];
-  // (RIVER's rooms that can be read here: each a line of its own, with what is new in it.)
+  // (RIVER's rooms: each a line of its own, with what is new in it, and under it whom this person has direct messages with.)
   let rivers = [];
   const riverHref = r => `#/chat/river/${r.owner.slice(0, 16)}`;
-  const readRivers = async river => ((rivers = (await river.rooms()).filter(r => r.private === false)), menu());
+  const readRivers = async river => ((rivers = await river.rooms()), menu());
+  const riverLine = (label, face, href, count) => ({ label, face, href, count, on: !ctx.space && `#/chat/${ctx.sub}` === href });
   const menu = () =>
     where.menu([
       { label: "Messages", icon: "comment", href: "#/chat", role: "home", on: !ctx.space && !ctx.sub },
       { label: "Find spaces", href: "#/discover/chat", role: "find" },
       { label: "River rooms", icon: "people", href: "#/chat/river", on: !ctx.space && ctx.sub === "river" },
-      ...rivers.map(r => ({ label: r.name ?? "A River room", face: r.owner, href: riverHref(r), on: !ctx.space && `#/chat/${ctx.sub}` === riverHref(r), count: r.unread })),
+      ...rivers.flatMap(r => [
+        riverLine(r.name ?? "A River room", r.owner, riverHref(r), r.unread),
+        ...(r.directs ?? []).map(d => riverLine(`${d.name}, ${r.name ?? "River"}`, d.id, `${riverHref(r)}/${d.id}`, d.unread)),
+      ]),
       ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}`, on: !ctx.space && ctx.sub === c.id, count: c.unread })),
       { label: "New conversation", run: start, role: "add" },
       ...(server && ctx.space ? list().map(c => ({ label: c.name, icon: c.item?.meta?.group ? "lock" : "hash", href: `#/s/${server.id}/chat/${c.id.split("/").pop()}`, on: channel?.id === c.id, count: activity.unread(c.id), role: "here" })) : []),
@@ -369,7 +373,7 @@ export async function mount(ctx, el) {
         shown = shownConv = null;
         people.replaceChildren();
         const page = await ctx.require("river-page");
-        const r = sub === "river" ? page.show(roomEl, { back }) : await page.room(roomEl, sub.slice(6), { back: () => (location.hash = "#/chat/river"), people });
+        const r = sub === "river" || sub.startsWith("river/join/") ? page.show(roomEl, { back, invite: sub.slice(11) }) : await page.room(roomEl, sub.slice(6), { back: () => (location.hash = "#/chat/river"), people });
         // (Left before it was there: what is open now stays.)
         if (riverOpen === sub) shown = r;
         else r?.close();
@@ -394,7 +398,7 @@ export async function mount(ctx, el) {
     ctx.background("chat: River rooms", watchRivers());
     await openAt();
   }
-  let riverOpen = null; // which of River's pages is shown (`river`, `river/<room>`)
+  let riverOpen = null; // which of River's pages is shown (`river`, `river/<room>`, `river/<room>/<member>`)
   let watching = null;
   const watchRivers = () =>
     (watching ??= ctx.require("river").then(river => {

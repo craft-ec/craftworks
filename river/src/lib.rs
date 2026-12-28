@@ -9,10 +9,11 @@ use ed25519_dalek::VerifyingKey;
 use freenet_migrate::pointer::{pointer_contract_id, pointer_params, PointerRecord};
 use river_core::ecies::unseal_bytes_with_secrets;
 use river_core::migration::{contract_key_for_code_hash, LEGACY_ROOM_CONTRACT_CODE_HASHES};
-use river_core::room_state::{identity::IdentityExport, member::MemberId, ChatRoomParametersV1, ChatRoomStateV1};
+use river_core::room_state::{identity::IdentityExport, member::MemberId, member_info::PLACEHOLDER_NICKNAME, ChatRoomParametersV1, ChatRoomStateV1};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+pub mod direct;
 pub mod link;
 pub mod talk;
 
@@ -117,11 +118,9 @@ pub fn code_hash(code: &[u8]) -> String {
     blake3::hash(code).to_hex().to_string()
 }
 
-/// The keys of a private room this member holds: those their invite brought, and those the room holds for them.
+/// The keys of a private room this member holds: those the room holds for them, and those their invite brought.
 fn secrets(e: &IdentityExport, s: &ChatRoomStateV1) -> HashMap<u32, [u8; 32]> {
-    let mut all = e.invitation_secrets.clone();
-    all.extend(river_core::pq_secrets::secrets_for_member(&e.signing_key, &e.room_owner, &s.secrets));
-    all
+    river_core::pq_secrets::held_secrets(&e.signing_key, &e.room_owner, &s.secrets, &e.invitation_secrets)
 }
 
 /// A ROOM AS ITS MEMBER SEES IT: its name (opened, where it is private), how many people and messages, whether this
@@ -134,7 +133,9 @@ pub fn look(token: &str, state: &[u8]) -> Result<Value, String> {
     let secrets = secrets(&e, &s);
     let c = &s.configuration.configuration;
     let open = |b| unseal_bytes_with_secrets(b, &secrets).ok().map(|b| line(&String::from_utf8_lossy(&b))).filter(|s| !s.is_empty());
-    let nick = s.member_info.member_info.iter().find(|i| i.member_info.member_id == me).and_then(|i| open(&i.member_info.preferred_nickname));
+    let nick = s.member_info.member_info.iter().find(|i| i.member_info.member_id == me).and_then(|i| open(&i.member_info.preferred_nickname))
+        // (What stands for a name until the room's newest key is held: `talk::record`.)
+        .filter(|n| n != PLACEHOLDER_NICKNAME);
     Ok(json!({
         "name": open(&c.display.name),
         "nick": nick,
@@ -205,6 +206,16 @@ mod page {
     pub fn write(token: &str, state: &[u8], nick: &str, now_ms: u64, what: &str) -> Result<js_sys::Array, JsError> {
         let (id, delta) = plain(crate::talk::write(token, state, nick, now_ms, what))?;
         Ok([JsValue::from(id), js_sys::Uint8Array::from(&delta[..]).into()].into_iter().collect())
+    }
+    /// What this member's own record in the room lacks: `[its id, the delta]`, or nothing.
+    #[wasm_bindgen]
+    pub fn mend(token: &str, state: &[u8], nick: &str) -> Result<Option<js_sys::Array>, JsError> {
+        Ok(plain(crate::talk::mend(token, state, nick))?.map(|(id, delta)| [JsValue::from(id), js_sys::Uint8Array::from(&delta[..]).into()].into_iter().collect()))
+    }
+    /// `opened`: the ids whose words the page has already.
+    #[wasm_bindgen]
+    pub fn direct(token: &str, state: &[u8], opened: Vec<String>) -> Result<String, JsError> {
+        json(crate::direct::read(token, state, &opened))
     }
     #[wasm_bindgen]
     pub fn took(before: &[u8], after: &[u8], id: &str) -> Result<(), JsError> {
