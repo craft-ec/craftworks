@@ -782,7 +782,9 @@ correlated request/response (an answer moves only the step that asked for it).
   (`door::RUN_WRITES`, 120 keys): past it the door carries what it would answer from its copies to the next call
   (measured: a node of 20 accounts settling — one GET answer's run stepped every account's round, 473 keys, 2.8–5.7 s
   of writes at 6–12 ms — the kill's own range; bounded, the heaviest run 145 keys, gate
-  `cost_gate_the_heaviest_runs_stay_far_under_freenets_five_seconds`). A RUN IS ONE ANSWER: measured 11-03 (fx, a run counter in the trace) — a batch
+  `cost_gate_the_heaviest_runs_stay_far_under_freenets_five_seconds`). AND BY ITS TIME (`door::RUN_MS`, 1.5 s): a run can
+  compute that long and write hardly anything — 12-28, freenet 1.0.0, a newcomer's node with three accounts in a space of
+  19: 23 runs in a row killed at 5 s, each losing all it did and the next beginning the same work. A RUN IS ONE ANSWER: measured 11-03 (fx, a run counter in the trace) — a batch
   of GETs is answered on one fresh instance of the module (runs 1–4, then its SUBSCRIBEs 5–8), and a GET sent from
   within one of those runs is answered on ANOTHER fresh instance; nothing says an instance's last answer has come, so a
   write held past its run would be lost. A round waiting on N answers therefore still keeps its state N times — once
