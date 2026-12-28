@@ -620,12 +620,15 @@ async fn main() -> Result<()> {
         std::fs::write(&off_config, b"{}").context("writing the token-off config")?;
         println!("token: OFF (no beacon, no tokens; Nodes, Wallet and Network left out)");
     }
-    let packages: [(&str, &str, PathBuf); 190] = [
+    let packages: [(&str, &str, PathBuf); 193] = [
         // The look: design tokens and base styles, applied by the loader before anything mounts.
         ("theme", "service", app.join("packages/theme.js")),
         ("header", "module", app.join("packages/header.js")),
         ("footer", "module", app.join("packages/footer.js")),
         ("home", "module", app.join("packages/home.js")),
+        ("home-widgets", "service", app.join("packages/home-widgets.js")),
+        ("home-board", "service", app.join("packages/home-board.js")),
+        ("app-browser", "service", app.join("packages/app-browser.js")),
         ("account", "module", app.join("packages/account.js")),
         ("settings", "module", app.join("packages/settings.js")),
         // FAULTS: what a failure is, once (FOUNDATION.md §4); the loader reports through it.

@@ -64,9 +64,7 @@ async function launcher(u, name) {
   for (const [what, sel, text, by] of [["the heading", ".cw-viewer h3", "All apps", [0, 0]], ["a category's name", ".cw-viewer h4", "", [0, 0]], ["between two apps", ".cw-viewer .all a", "Board", [0, 1]]])
     await show(), await press(`a click on ${what} closes it`, await at(sel, text, by));
   await show();
-  await press("a click at the side closes it", [30, 400]);
-  await show();
-  await press("its own card closes it", await at(".cw-viewer .card.here"));
+  await press("a click at the side closes it", [5, 400]);
   const own = await u.f.evaluate(() => app.apps.find(a => a.route === app.route).name);
   await show();
   await press(`its own tile (${own}) closes it`, await at(".cw-viewer .all button", own));

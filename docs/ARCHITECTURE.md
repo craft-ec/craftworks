@@ -19,8 +19,14 @@ Every package is exactly one of two kinds.
 app is installed in it (FOUNDATION.md §3, "Apps are installed"): you open an app, as on iOS, iPadOS or macOS. There is
 no space dropdown and no app dropdown.
 
-- **Home screen**: the installed apps as a grid and a dock, an app switcher, notifications (`activity`), and a status
-  bar (account, node). Opening an app fills the screen; Home is always one step away.
+- **Home screen**: widgets, what is going on in the apps, and any app put beside them (owner 12-28: "make home as widget
+  instead of repeated the same app browser"); a dock; notifications (`activity`), and a status bar (account, node).
+  Opening an app fills the screen; Home is always one step away. `home-widgets` says what each widget reads and shows,
+  `home-board` where each thing lies and how large: an ordered list on a grid of 12, 8 or 4 columns, kept for the account
+  (`edge.prefs`: `home`, and `home-phone`, the same things in a phone's own order and sizes).
+- **App browser** (`app-browser`, opened by the dock): the whole page, every app installed and, in a second tab, every widget. An app or a widget
+  picked up in it shows Home and the dock: dropped on the dock an app is pinned, dropped on Home either is placed. Each
+  has a button for it too. The apps open are in the dock only.
 - **App Store** (an app): the catalog of apps, ours and anyone's; install, uninstall, update; each app's `uses` shown
   before it is installed.
 - **Spaces** (an app): make, join and find spaces; a space's members, roles, invites and bans; and the space's
@@ -172,7 +178,7 @@ a domain: Board shows posts, Videos the video kinds, Subtitles the subtitles.
 | Kind | Items |
 |---|---|
 | App shell | `wrapper`, `loader`, `trace` |
-| Components | `theme`, `header`, `footer`, `login`, `pin-drag`, `label-menu` |
+| Components | `theme`, `header`, `footer`, `app-browser`, `login`, `pin-drag`, `label-menu` |
 | Pages | `home`, `account`, `notes`, `chat` |
 
 **`theme`** is the one place the look is decided: design tokens as CSS variables (colours, surfaces, lines, accent,
