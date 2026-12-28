@@ -49,11 +49,38 @@ export async function start(ctx) {
   const inboxId = async () => Core.bag_id(bagCode, Core.inbox_address((await space.account.strict()).idBytes));
 
   // SEND: `item` (JSON) sealed to the recipient's inbox key (from their card), dropped in their inbox.
+  // A NOTICE between two people (a friend request, its yes, its end, a follow) goes SIGNED by this device: `node`, `sig`.
   async function send(did, item) {
     const card = await (await ctx.require("directory")).card(did);
     if (!card?.inbox) throw new Error("that person has no card with an inbox yet");
+    if (NOTICES.has(item.kind)) item = { ...item, ...(await signed(did, item)) };
     const sealed = Core.seal_to(bytes(card.inbox), enc.encode(JSON.stringify(item)), crypto.getRandomValues(new Uint8Array(32)));
     await drop(Core.inbox_address(didBytes(did)), sealed, "sending to an inbox");
+  }
+
+  const NOTICES = new Set(["friend", "friend-yes", "unfriend", "follow", "unfollow"]);
+  // (Unsigned ones count while they say they are from before pages signed them: nothing agreed since rests on one.)
+  const SIGNED_SINCE = Date.UTC(2027, 0, 5);
+  const messageOf = (from, to, it) => Core.notice_message(from, to, it.kind, Number(it.at) || 0, String(it.cred ?? ""));
+  async function signed(did, item) {
+    const me = await auth.check.strict();
+    if (!me || glue.did_of(me.didBytes) !== item.from) throw new Error("a notice is sent in one's own name");
+    const a = await auth.identity.vouchSign(messageOf(me.didBytes, didBytes(did), item));
+    if (!a?.signed) throw new Error(`this node did not sign (${a?.refused ?? "no answer"})`);
+    return { node: hexOf(bytes(me.member)), sig: hexOf(bytes(a.signed)) };
+  }
+  // WHETHER A NOTICE in this account's inbox is its sender's own: signed to this account by a device the sender's account
+  // has now. (Their devices not read here: not yet — looked at again the next time.)
+  async function isFrom(it) {
+    if (!it?.from) return false;
+    if (!it.sig) return Number(it.at) < SIGNED_SINCE;
+    try {
+      const me = await space.account.strict();
+      if (!Core.notice_ok(bytes(it.node), bytes(it.sig), messageOf(didBytes(it.from), me.idBytes, it))) return false;
+    } catch {
+      return false; // (not a device, a signature or an account: nobody's)
+    }
+    return (await (await ctx.require("directory")).devices(it.from)).includes(it.node);
   }
 
   // ANY INBOX: an item sealed to a key given (a space's mail key, from its owner's record); and one read, opened with a
@@ -393,5 +420,5 @@ export async function start(ctx) {
   const reports = await ctx.require("health");
   reports.whose(() => space.account());
   const health = reports.report;
-  return { bag, addressOf: refAddress, inboxId, spaceBags, pointersId: async ref => Core.bag_id(bagCode, await refAddress(ref)), onChange, send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, about: ctx.total("index.about", () => ({ from: [], tally: [], more: false }), about), pointAbout, tallied, markOn, tallyAbout: item => Core.tally_about(item), pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
+  return { bag, addressOf: refAddress, inboxId, spaceBags, pointersId: async ref => Core.bag_id(bagCode, await refAddress(ref)), onChange, send, isFrom, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, about: ctx.total("index.about", () => ({ from: [], tally: [], more: false }), about), pointAbout, tallied, markOn, tallyAbout: item => Core.tally_about(item), pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
 }

@@ -1637,3 +1637,26 @@ fn the_key_logs_first_event_proves_an_account_s_seeds() {
     assert!(matches!(ask(&mut m, 5, "555555", [&names[..], &names, &log(&e)].concat(), APP), Answer::Unlocked { .. }));
     assert_eq!(member(&m, &public([5; 32])).map(|a| (a.data, a.names)), Some((Some(names), None)));
 }
+
+/// A NOTICE is signed as a vouch is (the member's key, its home site), and is that person's word to that person: another
+/// sender, recipient, kind, time or credential is not what was signed.
+#[test]
+fn a_notice_is_its_senders_word_to_one_person() {
+    let mut m = provisioned(APP);
+    let node = public(ALICE);
+    let msg = notice_message(&ALICE_DID, &BOB_DID, "friend", 7, "");
+    let Answer::Signed { sig } = serve(&mut m, Request::VouchSign { message: msg.clone() }, APP) else { panic!("signed") };
+    assert!(notice_ok(&node, &sig, &msg));
+    assert!(!notice_ok(&public(BOB), &sig, &msg), "another device");
+    for other in [
+        notice_message(&BOB_DID, &BOB_DID, "friend", 7, ""),
+        notice_message(&ALICE_DID, &ALICE_DID, "friend", 7, ""),
+        notice_message(&ALICE_DID, &BOB_DID, "unfriend", 7, ""),
+        notice_message(&ALICE_DID, &BOB_DID, "friend", 8, ""),
+        notice_message(&ALICE_DID, &BOB_DID, "frien", 7, "d"),
+    ] {
+        assert!(!notice_ok(&node, &sig, &other));
+    }
+    assert_eq!(unlock(&mut m, ALICE_PIN, OTHER), alice());
+    assert_eq!(serve(&mut m, Request::VouchSign { message: msg }, OTHER), Answer::Refused(Why::NotHome));
+}

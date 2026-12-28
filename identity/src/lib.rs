@@ -60,6 +60,18 @@ use serde::{Deserialize, Serialize};
 /// What every VOUCH's signed message begins with (docs/REPUTATION.md: a vouch is signed by the voucher's device, so
 /// anyone can relay it into the epoch's vouch registry).
 pub const VOUCH_DOMAIN: &[u8] = b"craftworks vouch 2026-10-10\0";
+/// What every signed NOTICE's message begins with (a friend request, its yes, its end, a follow: `notice_message`).
+pub const NOTICE_DOMAIN: &[u8] = b"craftworks notice 2026-12-28\0";
+/// What a device signs of a notice it sends: from whom, to whom, its kind, its time and the credential it cites — so it
+/// is that person's word, to that person alone.
+pub fn notice_message(from: &[u8; 32], to: &[u8; 32], kind: &str, at: u64, cred: &str) -> Vec<u8> {
+    [NOTICE_DOMAIN, from, to, &at.to_le_bytes(), &(kind.len() as u32).to_le_bytes(), kind.as_bytes(), cred.as_bytes()].concat()
+}
+/// Whether `sig` is that notice's, by the device `node` (whose account has it is the reader's to know).
+pub fn notice_ok(node: &[u8; 32], sig: &[u8], message: &[u8]) -> bool {
+    let (Ok(vk), Ok(sig)) = (ed25519_dalek::VerifyingKey::from_bytes(node), ed25519_dalek::Signature::from_slice(sig)) else { return false };
+    message.starts_with(NOTICE_DOMAIN) && vk.verify_strict(message, &sig).is_ok()
+}
 
 /// Every identity message starts with this, so a page tells an identity answer from any other delegate's.
 pub const MAGIC: &[u8; 4] = b"ID01";
@@ -150,7 +162,7 @@ pub enum Request {
     /// welcome, or their ask), so they read the space's whole history without walking its logs. The home site only.
     EpochSecrets { space: [u8; 32], below: u64 },
     /// Sign a VOUCH (docs/REPUTATION.md: this node is the account's device) with the session's member key: only a message
-    /// under [`VOUCH_DOMAIN`] (a member's key signs its tables too), and only for the home site (another site never
+    /// under [`VOUCH_DOMAIN`] — or a notice's, [`NOTICE_DOMAIN`] — (a member's key signs its tables too), and only for the home site (another site never
     /// vouches in the person's name).
     VouchSign { message: Vec<u8> },
     /// RETIRED (12-28, owner: the token and proof of storage taken out; in git at 03c8a850): five requests' places kept,
@@ -2471,7 +2483,7 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             if a.home != app {
                 return Refused(Why::NotHome);
             }
-            if !message.starts_with(VOUCH_DOMAIN) {
+            if !message.starts_with(VOUCH_DOMAIN) && !message.starts_with(NOTICE_DOMAIN) {
                 return Refused(Why::NotAVouch);
             }
             Signed { sig: a.key().sign(&message).to_bytes().to_vec() }

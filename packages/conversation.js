@@ -142,6 +142,8 @@ export async function start(ctx) {
     const asking = new Set();
     // In the order they were made (an inbox is a set: what arrived first is not what was said first).
     for (const it of [...items].sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0))) {
+      // (Their own word, or nothing: `index.isFrom`.)
+      if (!["friend", "friend-yes", "unfriend"].includes(it.kind) || !(await index.isFrom(it))) continue;
       // Their unfriending, newer than the friendship here: no longer friends on this side either.
       if (it.kind === "unfriend" && it.from && p.is("friend", it.from) && Number(it.at) > p.at("friend", it.from)) {
         await p.set("friend", it.from, false);
