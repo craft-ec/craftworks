@@ -203,9 +203,9 @@ export async function start(ctx) {
     const id = ref.id ?? ref.root;
     const had = await ctx.optional("files: rowOf", rowOf(sp, id), () => null);
     if (!had) await setRow(sp, { id, key: now.key, root: now.root, ...(now.b !== undefined ? { b: now.b } : {}), ...(h ? { h } : {}), pub: !!pub, app, n: -2 });
-    // (Into this person's OWN files: their nodes copy it under their own salt — asked here, as an upload asks it: G2c 4a
-    // unit d, `rekey_round::plan_own`; not waited on.)
-    if (!had && !shared(sp)) ctx.background("files: the account's own salt", salt(null));
+    // (The nodes copy it under this place's salt, its first asked here as an upload asks it — a space where files were only
+    // ever attached had none, and the copy waited for good; not waited on. A public copy has no salt.)
+    if (!had && !(pub && shared(sp))) ctx.background("files: the salt its copy waits for", salt(sp));
     return { ...now, ...(h ? { h } : {}), id, in: inOf(sp) };
   }
 

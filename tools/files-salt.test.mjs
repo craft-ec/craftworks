@@ -23,7 +23,7 @@ async function filesWith(state, { shared = true, node = () => {}, rows = [] } = 
   const asked = [];
   const changed = [];
   const t = { rows: () => rows, settled: Promise.resolve(), decided: async () => state, put: async (k, v) => puts.push([k, v]), onChange: f => changed.push(f) };
-  const glue = { file_constants: () => JSON.stringify({ inlineMax: 1, gen: 1, extra: 1 }), file_salt_parse: v => v };
+  const glue = { file_constants: () => JSON.stringify({ inlineMax: 1, gen: 1, extra: 1 }), file_salt_parse: v => v, file_key_row: (k, v) => JSON.stringify({ ...JSON.parse(v), id: k.slice(2) }), file_key_row_write: (id, v) => [`k/${id}`, v] };
   class Fault extends Error {
     constructor(kind, what, o = {}) {
       super(o.message ?? what);
@@ -101,4 +101,23 @@ test("own files read with a salt there are said to the node, once a page", async
   await none.files.rowOf(null, "x1");
   await new Promise(r => setTimeout(r, 10));
   assert.deepEqual(none.asked, [], "no own files: nothing said");
+});
+
+// A FILE ATTACHED FROM ANOTHER SPACE is copied under this one's salt: asked with it, or a space where nothing was ever
+// uploaded has none and the copy is never made. A public copy has no salt: none asked.
+test("a file attached in a shared space asks its node for the space's first salt, a public copy for none", async () => {
+  const sp = { id: "ab".repeat(32), idBytes: new Uint8Array(32) };
+  const ref = { key: "aa", root: "bb", name: "a", size: 9 };
+  for (const pub of [false, true]) {
+    const f = await filesWith({ s: "absent" });
+    const got = await f.files.adopt(ref, sp, { app: "drive", pub });
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(got.in, sp.id);
+    assert.deepEqual([f.puts[0][0], JSON.parse(f.puts[0][1]).n], ["k/bb", -2], "listed, its copy due");
+    assert.deepEqual(f.asked, pub ? [] : [{ salt: true }], `public ${pub}`);
+  }
+  const has = await filesWith({ s: "present" }, { rows: [{ key: "salt", value: SALT }] });
+  await has.files.adopt(ref, sp);
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(has.asked, [], "control: a salt there already");
 });
