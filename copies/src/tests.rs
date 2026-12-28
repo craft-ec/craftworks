@@ -62,7 +62,7 @@ fn run(h: &mut Node, mins: u64, net: &HashMap<Id, Vec<u8>>) -> Vec<(Id, Vec<u8>)
                     if let Some(s) = net.get(&id) {
                         h.here.insert(id, s.clone());
                     }
-                    todo.extend(answered(h, &id, Some(net.contains_key(&id))));
+                    todo.extend(answered(h, &id, if net.contains_key(&id) { Said::There } else { Said::Nowhere }));
                 }
                 Io::Put { code, params, state } => {
                     let id = contract_keys::instance(&contract_keys::code_hash(&code), &params);
@@ -71,7 +71,7 @@ fn run(h: &mut Node, mins: u64, net: &HashMap<Id, Vec<u8>>) -> Vec<(Id, Vec<u8>)
                         h.here.insert(id, state.clone());
                     }
                     out.push((id, state));
-                    todo.extend(answered(h, &id, None));
+                    todo.extend(answered(h, &id, Said::Put(true)));
                 }
                 Io::Follow(_) => {}
             }
@@ -156,6 +156,34 @@ fn a_put_refused_is_put_again() {
     let again = run(&mut h, 20, &HashMap::new());
     assert_eq!(again, vec![(made(1).0, vec![1; 100])], "and once taken, not again");
 }
+/// A CONTRACT THAT SHRINKS (a River room: someone removed, a message deleted): the copy put once; shorter still after that
+/// merge, it is what stands, and the copy follows it. Refused: the copy stays.
+#[test]
+fn one_that_shrinks_is_followed_once_merged() {
+    let mut h = node(&[1]);
+    hand(&mut h, "a/river", 2, false, &[1]);
+    run(&mut h, 6, &HashMap::new());
+    let id = made(1).0;
+    h.here.insert(id, vec![7; 60]);
+    let puts = |h: &mut Node, mins: u64, taken: bool| {
+        let mut n = 0;
+        for _ in 0..mins {
+            h.now += 60_000;
+            for io in woke(h, false) {
+                if let Io::Put { .. } = io {
+                    n += 1;
+                    answered(h, &id, Said::Put(taken));
+                }
+            }
+        }
+        n
+    };
+    assert_eq!(puts(&mut h, 30, false), 1);
+    assert_eq!(load(&h).all[&id].len, 100, "refused: the copy stays");
+    assert_eq!(puts(&mut h, 60, true), 1);
+    assert_eq!(load(&h).all[&id].len, 60, "merged and shorter: followed");
+    assert_eq!(puts(&mut h, 180, true), 0, "and not put again");
+}
 /// In no list any more (its table deleted, or moved to a new key): its copy goes, and it is never put back.
 #[test]
 fn what_its_owner_let_go_is_not_put_back() {
@@ -178,12 +206,12 @@ fn full_the_least_needed_give_way() {
     }
     hand(&mut h, "a/t/x", 3, false, &ns[..50]);
     run(&mut h, 60, &HashMap::new());
-    assert_eq!(status(&mut h).1, 40, "forty of one MiB");
+    assert_eq!(status(&mut h).1, 20, "twenty of two MiB");
     hand(&mut h, "a/catalogs", 0, false, &ns[50..]);
     run(&mut h, 60, &HashMap::new());
     let x = load(&h);
     assert!(ns[50..].iter().all(|n| x.all[&made(*n).0].n > 0), "every one of rank 0 copied");
-    assert_eq!(status(&mut h).1, 40);
+    assert_eq!(status(&mut h).1, 20);
 }
 /// Nothing but the contract itself is taken for it; an added list keeps what it had; the rest of the bounds.
 #[test]

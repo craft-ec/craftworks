@@ -95,7 +95,10 @@ pub fn decode_answer(b: &[u8]) -> Option<(u32, Answer)> {
 pub const BYTES_MAX: u64 = 40 * 1024 * 1024;
 pub const IDS_MAX: usize = 4096;
 pub const LIST_MAX: usize = 1024;
-const STATE_MAX: usize = 1024 * 1024;
+/// (TWO MiB: a full private River room is about 1.4 MB, by River's own size test.)
+const STATE_MAX: usize = 2 * 1024 * 1024;
+/// (River's room program is 1.2 MB.)
+const CODE_MAX: usize = 4 * 1024 * 1024;
 const WANT: usize = 64;
 /// A look at everything known, and what one run looks at, copies, asks and puts at most.
 const LOOK_EVERY: u64 = 5 * 60_000;
@@ -160,6 +163,8 @@ struct Entry {
     not_over: u64,
     /// The root its copy names, where it is a table's head.
     root: Option<Id>,
+    /// Its copy was PUT and taken: what the node holds since is the merge of both (`look`).
+    merged: bool,
 }
 #[derive(Default, Serialize, Deserialize)]
 struct Index {
@@ -272,7 +277,7 @@ pub fn serve<H: Host>(h: &mut H, r: Request) -> Answer {
         }
         Request::Code { code } => {
             let hash = contract_keys::code_hash(&code);
-            if code.len() > STATE_MAX || !x.all.values().any(|e| e.code == Some(hash)) {
+            if code.len() > CODE_MAX || !x.all.values().any(|e| e.code == Some(hash)) {
                 return Answer::Refused;
             }
             h.set(&code_key(&hash), &code);
@@ -337,12 +342,14 @@ fn settle<H: Host>(h: &mut H, x: &mut Index) {
     }
 }
 
-/// Whether `held` is behind the copy: a tail at a lower step; anything else (a set, a log: they only grow) shorter.
-fn behind(params: &[u8], held: &[u8], copy: &[u8]) -> bool {
+/// Whether `held` is behind the copy: a tail at a lower step; anything else (a set, a log: they only grow) shorter —
+/// unless the copy was just put and taken (`merged`): shorter still, it is a contract that SHRINKS (a River room: someone
+/// removed, a message deleted), and the merge is what stands.
+fn behind(params: &[u8], held: &[u8], copy: &[u8], merged: bool) -> bool {
     match (craftworks_data::tail_state_seq(params, held), craftworks_data::tail_state_seq(params, copy)) {
         (Some(a), Some(b)) => a < b,
         (None, Some(_)) => true,
-        _ => held.len() < copy.len(),
+        _ => !merged && held.len() < copy.len(),
     }
 }
 
@@ -408,6 +415,7 @@ fn look<H: Host>(h: &mut H, x: &mut Index, now: u64, most: usize, io: &mut Vec<I
         last = Some(id);
         let mut e = x.all[&id].clone();
         let Some(st) = h.held(&id).filter(|s| !s.is_empty()) else {
+            e.merged = false;
             if !e.missing {
                 (e.missing, e.misses, e.not_before) = (true, 0, e.not_before.max(now));
             }
@@ -416,12 +424,13 @@ fn look<H: Host>(h: &mut H, x: &mut Index, now: u64, most: usize, io: &mut Vec<I
         };
         read += st.len();
         (e.missing, e.misses) = (false, 0);
+        let merged = std::mem::take(&mut e.merged);
         let hash = *blake3::hash(&st).as_bytes();
         if e.code.is_some() && hash != e.hash && st.len() <= STATE_MAX {
             let params = h.get(&made_key(&id)).unwrap_or_default();
             let root = craftworks_data::tail_state_root(&params, &st);
             let had = (e.n > 0).then(|| h.get(&copy_key(&id, e.n))).flatten();
-            if had.as_ref().is_some_and(|c| behind(&params, &st, c)) {
+            if had.as_ref().is_some_and(|c| behind(&params, &st, c, merged)) {
                 // (THE NODE's IS BEHIND: the copy put, once an hour at most; merged there, the next look takes it.)
                 if e.not_over <= now && io.len() < PUTS {
                     if let Some(p) = put(h, &id, &e) {
@@ -526,15 +535,25 @@ fn due<H: Host>(h: &mut H, x: &mut Index, now: u64, io: &mut Vec<Io>) {
         x.all.insert(id, e);
     }
 }
-/// AN ASKING ANSWERED: there (this node holds it again: the next look sees it), or not found; `None`: a PUT answered.
-/// The last of them: the next ones.
-pub fn answered<H: Host>(h: &mut H, id: &Id, there: Option<bool>) -> Vec<Io> {
+/// What the node answered: an asking — there (this node holds it again: the next look sees it), or nowhere — or a PUT,
+/// taken or refused.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Said {
+    There,
+    Nowhere,
+    Put(bool),
+}
+/// ANSWERED. The last of them: the next ones.
+pub fn answered<H: Host>(h: &mut H, id: &Id, said: Said) -> Vec<Io> {
     let was = h.get(INDEX).unwrap_or_default();
     let mut x = load(h);
     let now = h.now();
     let jitter = x.jitter(id);
-    if let (Some(there), Some(e)) = (there, x.all.get_mut(id).filter(|e| e.missing)) {
-        if there {
+    if let (Said::Put(taken), Some(e)) = (said, x.all.get_mut(id)) {
+        // (Only one put over what the node held: put where nothing was, what is found there next may be another's older one.)
+        e.merged = taken && !e.missing;
+    } else if let Some(e) = x.all.get_mut(id).filter(|e| e.missing) {
+        if said == Said::There {
             (e.missing, e.misses, e.not_before) = (false, 0, now + REST_MS);
         } else {
             e.misses += 1;
@@ -611,11 +630,11 @@ mod entry {
                     Vec::new()
                 }
                 InboundDelegateMsg::GetContractResponse(r) => {
-                    let io = answered(&mut c, &r.contract_id, Some(r.state.is_some()));
+                    let io = answered(&mut c, &r.contract_id, if r.state.is_some() { Said::There } else { Said::Nowhere });
                     send(io)
                 }
                 InboundDelegateMsg::PutContractResponse(r) => {
-                    let io = answered(&mut c, &r.contract_id, None);
+                    let io = answered(&mut c, &r.contract_id, Said::Put(r.result.is_ok()));
                     send(io)
                 }
                 _ => Vec::new(),
