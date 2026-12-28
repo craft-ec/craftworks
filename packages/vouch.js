@@ -21,7 +21,15 @@ export async function start(ctx) {
   const bytes = (await ctx.require("node")).bytes;
   const hexOf = (await ctx.require("node")).hex;
   let mineOpen = null;
-  const mine = () => (mineOpen ??= space.account.strict().then(me => directory.publicOf.strict(me.id, TABLE)));
+  // (One that failed is asked again, never kept: a page opened before its login would not read them until a reload.)
+  const mine = () =>
+    (mineOpen ??= space.account.strict().then(me => {
+      if (!me) throw new Error("nobody is logged in");
+      return directory.publicOf.strict(me.id, TABLE);
+    }).catch(e => {
+      mineOpen = null;
+      throw e;
+    }));
   // A table's rows as signed items (rows from before signing — not items — are left out).
   const items = t =>
     (t?.rows() ?? []).flatMap(r => {
@@ -81,7 +89,9 @@ export async function start(ctx) {
   }
   const claims = async did => (await index.about(listOf(did), { bags: 2 })).from;
   let held = [];
-  ctx.background("vouch: mine", mine().then(t => {
+  ctx.background("vouch: mine", space.account.strict().then(async me => {
+    if (!me) return; // (a visitor vouches for nobody)
+    const t = await mine();
     held = items(t);
     t.onChange?.(() => (held = items(t)));
   }));
