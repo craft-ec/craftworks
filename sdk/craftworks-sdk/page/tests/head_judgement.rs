@@ -98,9 +98,8 @@ fn a_mid_commit_recovery_read_never_adopts_a_head_this_pages_record_beats() {
 }
 
 mod common;
-use common::{items_after_the_cut, production_of};
+use common::{items_after_the_cut, production_of, PAGE as LIB};
 
-const LIB: &str = include_str!("../src/lib.rs");
 const JUDGE: &str = include_str!("../src/judge.rs");
 const OTHERS: [(&str, &str); 3] = [("fates.rs", include_str!("../src/fates.rs")), ("rto.rs", include_str!("../src/rto.rs")), ("server.rs", include_str!("../src/server.rs"))];
 
@@ -143,7 +142,7 @@ fn every_register_answer_is_judged_in_one_place_and_adopted_through_one_door() {
         let stray = items_after_the_cut(src);
         assert!(stray.is_empty(), "page/src/{name}: production items after the production cut (the first top-level test module), where the one-door control does not look: {stray:?}");
     }
-    assert!(LIB.lines().skip(production_of(LIB).lines().count()).filter(|l| l.starts_with("mod ")).count() >= 3, "THE CONTROL: the scan after the cut found no test modules in lib.rs (it read nothing)");
+    assert!(LIB.lines().skip(production_of(LIB).lines().count()).filter(|l| l.starts_with("mod ")).count() == 1, "THE CONTROL: the scan after the cut did not find lib.rs's one test module (it read nothing)");
     let adopt = body_of(lib, "adopt").expect("THE CONTROL: the reader found no `fn adopt` in page/src/lib.rs");
     for v in ["HeadRead", "HeadConflict"] {
         assert_eq!(builds(adopt, v), 1, "THE CONTROL: `fn adopt` does not build Event::{v} exactly once (the reader read no real body)");

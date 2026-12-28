@@ -6,9 +6,8 @@
 //! `#[cfg(test)]` anywhere, and #401's test-only field cut it early -- every count below read 0 over nothing.
 
 mod common;
-use common::{items_after_the_cut, production_of};
+use common::{items_after_the_cut, production_of, PAGE as LIB};
 
-const LIB: &str = include_str!("../src/lib.rs");
 
 /// The counts a scan of production code makes, one owner for the three patterns.
 fn counts(production: &str) -> [usize; 3] {
