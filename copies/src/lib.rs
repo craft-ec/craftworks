@@ -3,7 +3,9 @@
 //! contracts again, which brings one back only while some other node has it; gone from all, nothing made it again.
 //!
 //! WHAT: the lists the page hands (`Request::Hand`, by `keep.js`) — the account's catalog, key log, devices, inbox; its
-//! tables' heads; its bags; its tables' blocks. Never a file. Each is a PUBLIC state as the network holds it (signed or
+//! tables' heads; its bags; its tables' blocks. And last, giving way to all of these, a share of what OTHERS wrote in its
+//! spaces (12-28: freenet follows 256 contracts a delegate and a table is hundreds; a member's nodes gone, its table was
+//! put back by nobody). Never a file. Each is a PUBLIC state as the network holds it (signed or
 //! sealed): nothing secret is here, so no PIN, and nothing here can write what its owner did not sign.
 //!
 //! A COPY FOLLOWS THE NODE's (`look`): every few minutes each contract is looked at on this node (a host call, no read of
@@ -45,6 +47,8 @@ pub enum Request {
     /// (`after`: those past this one), which PUTs them — so what is written next goes on top of them, never instead. BY
     /// THE PAGE, not from here: freenet to 0.2.160 does not serve a node's own pages what its delegate put (#6409).
     Back { id: Id, after: Option<Id> },
+    /// Every list whose name begins so, let go: a space left (what others wrote in it is under its name).
+    LetGo { under: Vec<String> },
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
@@ -123,11 +127,19 @@ const REST_MS: u64 = 60 * 60_000;
 const HANDED: usize = 32;
 const HANDED_BYTES: usize = 256 * 1024;
 /// FOLLOWED, the lowest ranks first: a followed contract is out of freenet's count, update-time and bandwidth limits and
-/// goes last for disk or memory (1.0.0, `decision.rs`). A delegate follows 256 at most and cannot stop following one.
-const FOLLOWS: u32 = 240;
+/// goes last for disk or memory (1.0.0, `decision.rs`). A delegate follows 256 at most and cannot stop following one; past
+/// it freenet drops the one that CHANGED LONGEST AGO and says nothing: a device list before a busy table.
+const FOLLOWS: usize = 240;
+/// So a place once taken is gone for good, and each rank stops short of the one before it: the account's own contracts and
+/// catalogs (0) take any, the heads (1) up to 224, the bags (2) up to 176. A space made later finds places for its catalog.
+const FOLLOWS_OF: [usize; 3] = [FOLLOWS, 224, 176];
 const FOLLOWS_A_RUN: usize = 8;
 /// The lists followed: the account's own contracts, its heads, its bags — never a table's blocks.
 const RANK_FOLLOWED: u8 = 2;
+
+/// What OTHERS wrote: this rank and past it, and how many contracts of it.
+const RANK_OTHERS: u8 = 5;
+const OTHERS_MAX: usize = 1024;
 
 /// The node, to this delegate.
 pub trait Host {
@@ -179,8 +191,9 @@ struct Index {
     /// Asked and put, not answered yet, and when this wake-up was.
     out: u32,
     woken: u64,
-    /// Followed since the node started.
-    follows: u32,
+    /// EVERY contract this build ever followed, in no list any more too: freenet keeps a delegate's follows over a restart
+    /// (0.2.137 on) and ends none of them, so each holds its place for good.
+    follows: BTreeSet<Id>,
     /// This device's own number (its first run's time and what it was asked): how long it waits more than others.
     own: u64,
 }
@@ -293,6 +306,13 @@ pub fn serve<H: Host>(h: &mut H, site: &str, r: Request) -> Answer {
             settle(h, &mut x);
             Answer::Taken { code: false }
         }
+        Request::LetGo { under } => {
+            let of = |l: &String| under.iter().any(|u| !u.is_empty() && l.strip_prefix(&own).is_some_and(|l| l.starts_with(u.as_str())));
+            x.lists.retain(|l, _| !of(l));
+            x.roots.retain(|l, _| !of(l));
+            settle(h, &mut x);
+            Answer::Taken { code: false }
+        }
         Request::Status => {
             let n = |f: &dyn Fn(&Entry) -> bool| x.all.values().filter(|e| f(e)).count() as u32;
             Answer::Status { known: x.all.len() as u32, copies: n(&|e| e.n > 0), bytes: x.bytes(), full: n(&|e| e.n == 0 && e.code.is_some() && !e.missing), missing: n(&|e| e.missing), back: x.back }
@@ -322,8 +342,21 @@ fn back<H: Host>(h: &H, x: &mut Index, own: &str, id: &Id, after: Option<Id>) ->
     x.back += puts.len() as u64;
     Answer::Back { had: true, puts, next }
 }
-/// The entries as the lists say: each at its lowest rank, at most `IDS_MAX` (the lowest ranks first); the rest dropped.
+/// The entries as the lists say: each at its lowest rank, at most `IDS_MAX` (the lowest ranks first); the rest dropped. Of
+/// WHAT OTHERS WROTE (`RANK_OTHERS`) a share: whole tables, `OTHERS_MAX` contracts in all, in an order of this device's
+/// own — another member's holds others — and a list that does not fit is let go.
 fn settle<H: Host>(h: &mut H, x: &mut Index) {
+    let mut others: Vec<(Id, String, usize)> = x.lists.iter().filter(|(_, l)| l.0 >= RANK_OTHERS).map(|(n, l)| (*blake3::hash(&[&x.own.to_le_bytes()[..], n.trim_end_matches(WAS).as_bytes()].concat()).as_bytes(), n.clone(), l.1.len())).collect();
+    others.sort();
+    let mut n = 0;
+    for (_, name, len) in others {
+        if n + len > OTHERS_MAX {
+            x.lists.remove(&name);
+            x.roots.remove(&name);
+        } else {
+            n += len;
+        }
+    }
     let mut by: Vec<(u8, &Vec<Id>)> = x.lists.values().map(|(r, l)| (*r, l)).collect();
     by.sort_by_key(|l| l.0);
     let mut want: BTreeMap<Id, u8> = BTreeMap::new();
@@ -367,11 +400,11 @@ fn whole(x: &Index, id: &Id, root: Option<Id>) -> bool {
     of.peek().is_none() || of.any(|(name, (_, blocks))| x.roots.get(name) == Some(&root) && blocks.iter().all(|b| x.all.get(b).map_or(true, |e| e.n > 0 || !room)))
 }
 
-/// THE NODE STARTED: what an older freenet followed ended with it — followed again.
+/// THE NODE STARTED: what is followed is asked for again, in case the node lost it (one it still has costs nothing). The
+/// PLACES stay taken (`Index::follows`).
 pub fn started<H: Host>(h: &mut H) {
     let was = h.get(INDEX).unwrap_or_default();
     let mut x = load(h);
-    x.follows = 0;
     x.looked = 0;
     x.all.values_mut().for_each(|e| e.followed = false);
     save(h, &x, &was);
@@ -482,13 +515,19 @@ fn look<H: Host>(h: &mut H, x: &mut Index, now: u64, most: usize, io: &mut Vec<I
 fn follow<H: Host>(h: &H, x: &mut Index, io: &mut Vec<Io>) {
     let mut of: Vec<(u8, Id)> = x.all.iter().filter(|(_, e)| !e.followed && !e.missing && e.n > 0 && e.rank <= RANK_FOLLOWED).map(|(i, e)| (e.rank, *i)).collect();
     of.sort();
-    for (_, id) in of.into_iter().take(FOLLOWS_A_RUN.min(FOLLOWS.saturating_sub(x.follows) as usize)) {
-        // (Gone since it was looked at: a follow of it is an asking of the network, counted with those.)
-        if h.held(&id).is_none() {
+    let mut n = 0;
+    for (rank, id) in of {
+        if n >= FOLLOWS_A_RUN {
+            break;
+        }
+        // (No place for one of its rank; gone since it was looked at: a follow of it is an asking of the network, counted
+        // with those.)
+        if !x.follows.contains(&id) && x.follows.len() >= FOLLOWS_OF[rank as usize] || h.held(&id).is_none() {
             continue;
         }
         x.all.get_mut(&id).expect("there").followed = true;
-        x.follows += 1;
+        x.follows.insert(id);
+        n += 1;
         io.push(Io::Follow(id));
     }
 }

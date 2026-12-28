@@ -224,32 +224,60 @@ fn only_what_makes_it_is_taken() {
     assert_eq!(serve(&mut h, SITE, Request::Made { id: made(1).0, code: [0; 32], params: vec![] }), Answer::Refused);
     assert_eq!(serve(&mut h, SITE, Request::Code { code: b"another".to_vec() }), Answer::Refused);
 }
-/// Followed once each after a start, at most `FOLLOWS`, blocks never; idle, nothing is written.
+/// What is followed in `mins` wake-ups.
+fn follows(h: &mut Node, mins: u64) -> Vec<Id> {
+    let mut n = Vec::new();
+    for _ in 0..mins {
+        h.now += 60_000;
+        n.extend(woke(h, false).into_iter().filter_map(|i| if let Io::Follow(id) = i { Some(id) } else { None }));
+    }
+    n
+}
+/// Followed once each after a start, blocks never; idle, nothing is written.
 #[test]
 fn followed_once_and_idle_writes_nothing() {
     let ns: Vec<u16> = (0..300).collect();
     let mut h = node(&ns);
     hand(&mut h, "a/heads", 1, false, &ns[..290]);
     hand(&mut h, "a/t/x", 3, false, &ns[290..]);
-    let follows = |h: &mut Node| {
-        let mut n = Vec::new();
-        for _ in 0..120 {
-            h.now += 60_000;
-            n.extend(woke(h, false).into_iter().filter_map(|i| if let Io::Follow(id) = i { Some(id) } else { None }));
-        }
-        n
-    };
-    let first = follows(&mut h);
-    assert_eq!(first.len(), 240);
+    let first = follows(&mut h, 120);
+    assert_eq!(first.len(), FOLLOWS_OF[1]);
     assert!(ns[290..].iter().all(|n| !first.contains(&made(*n).0)));
     let index = |h: &Node| { let mut x = load(h); x.looked = 0; x.at = None; bincode::serialize(&x).unwrap() };
     let was = index(&h);
-    assert!(follows(&mut h).is_empty());
+    assert!(follows(&mut h, 120).is_empty());
     assert_eq!(index(&h), was);
     started(&mut h);
-    assert_eq!(follows(&mut h).len(), 240, "followed again after a start");
+    let again: BTreeSet<Id> = follows(&mut h, 120).into_iter().collect();
+    assert_eq!(again, first.into_iter().collect(), "the same ones asked for again after a start");
 }
-
+/// NEVER PAST FREENET's 256, which it keeps over a restart: lists that change between starts take no place given out before
+/// (it counted from nothing at each start, and the 257th made freenet drop the quietest without a word).
+#[test]
+fn places_given_out_stay_taken_over_a_restart() {
+    let ns: Vec<u16> = (0..900).collect();
+    let mut h = node(&ns);
+    let mut freenet = BTreeSet::new(); // what the node follows for this delegate: kept over restarts, ended never
+    for s in 0..3 {
+        hand(&mut h, "a/heads", 1, false, &ns[s * 290..(s + 1) * 290]);
+        started(&mut h);
+        freenet.extend(follows(&mut h, 120));
+        assert!(freenet.len() <= 256, "{} followed after start {s}", freenet.len());
+    }
+}
+/// A CATALOG MADE LATER FINDS A PLACE, whatever bags and heads there are before it.
+#[test]
+fn a_later_catalog_is_followed_past_many_bags_and_heads() {
+    let ns: Vec<u16> = (0..810).collect();
+    let mut h = node(&ns);
+    hand(&mut h, "a/bags", 2, true, &ns[..400]);
+    assert_eq!(follows(&mut h, 120).len(), FOLLOWS_OF[2]);
+    hand(&mut h, "a/heads", 1, false, &ns[400..800]);
+    assert_eq!(follows(&mut h, 120).len(), FOLLOWS_OF[1] - FOLLOWS_OF[2]);
+    hand(&mut h, "a/catalogs", 0, false, &ns[800..810]);
+    let last: BTreeSet<Id> = follows(&mut h, 120).into_iter().collect();
+    assert_eq!(last, ns[800..810].iter().map(|n| made(*n).0).collect());
+}
 #[test]
 fn a_table_a_page_finds_gone_is_handed_to_it_blocks_first() {
     let ns: Vec<u16> = (1..=40).collect();
@@ -342,4 +370,34 @@ fn a_sites_copies_are_its_own() {
     assert!(matches!(serve(&mut h, SITE, Request::Back { id, after: None }), Answer::Back { had: true, .. }));
     serve(&mut h, SITE, Request::Clear);
     assert_eq!(status(&mut h).1, 0);
+}
+/// WHAT OTHERS WROTE: a share, whole tables, not the same on two devices; it gives way to this person's own, is never
+/// followed, and goes when its space is left.
+#[test]
+fn of_others_a_share_that_differs_by_device_and_goes_with_its_space() {
+    let ns: Vec<u16> = (0..2100).collect();
+    let tables: Vec<Vec<u16>> = ns[..2000].chunks(100).map(<[u16]>::to_vec).collect();
+    let held = |at: u64| {
+        let mut h = node(&ns);
+        h.now += at;
+        for (i, t) in tables.iter().enumerate() {
+            hand(&mut h, &format!("me/o/s{}/t/{i}", i % 2), 5, false, t);
+        }
+        h
+    };
+    let whole = |h: &Node| -> BTreeSet<usize> {
+        let x = load(h);
+        assert!(x.all.len() <= OTHERS_MAX);
+        (0..tables.len()).filter(|i| { let n = tables[*i].iter().filter(|n| x.all.contains_key(&made(**n).0)).count(); assert!(n == 0 || n == 100, "part of a table"); n > 0 }).collect()
+    };
+    let (mut a, b) = (held(1), held(2));
+    assert_eq!((whole(&a).len(), whole(&b).len()), (10, 10));
+    assert_ne!(whole(&a), whole(&b), "two devices, two shares");
+    assert!(follows(&mut a, 30).is_empty(), "never followed");
+    hand(&mut a, "me/heads", 1, false, &ns[2000..]);
+    assert!(ns[2000..].iter().all(|n| load(&a).all.contains_key(&made(*n).0)), "one's own fits beside it");
+    assert_eq!(serve(&mut a, SITE, Request::LetGo { under: vec!["me/o/s0/".into()] }), Answer::Taken { code: false });
+    assert!(whole(&a).iter().all(|i| i % 2 == 1) && load(&a).all.contains_key(&made(2000).0), "the space's alone gone");
+    assert_eq!(serve(&mut a, "another site", Request::LetGo { under: vec!["me/".into()] }), Answer::Taken { code: false });
+    assert!(load(&a).all.contains_key(&made(2000).0), "another site's word lets nothing go");
 }

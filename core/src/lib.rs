@@ -2344,6 +2344,10 @@ mod js {
             let ids = ids.chunks_exact(32).map(|b| b.try_into().expect("32")).collect();
             self.copies(build, craftworks_copies::Request::Hand { list: list.into(), rank, add, ids, root: root.map(|r| bytes32("root", &r)).transpose().map_err(err)? })
         }
+        /// Every list whose name begins as one of `under` (one a line) let go.
+        pub fn frames_copies_let_go(&mut self, build: &str, under: &str) -> Result<js_sys::Array, JsValue> {
+            self.copies(build, craftworks_copies::Request::LetGo { under: under.lines().map(String::from).collect() })
+        }
         pub fn frames_copies_made(&mut self, build: &str, id: &[u8]) -> Result<Option<js_sys::Array>, JsValue> {
             let r = self.0.copies_made(&b32(id)?);
             r.map(|r| self.copies(build, r)).transpose()

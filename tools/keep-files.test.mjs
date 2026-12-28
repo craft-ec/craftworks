@@ -17,7 +17,7 @@ function node(lists = {}, { silentAfter = Infinity } = {}) {
   const asked = [];
   return { on, asked, keep: (name, l) => (asked.push(name), asked.length > silentAfter ? null : (l.length ? on.set(name, l) : on.delete(name), { kept: l.length > 0 })) };
 }
-async function page(n, { files = [], played = [], records = {}, build = "b1", self = "me", keysGone = false } = {}) {
+async function page(n, { files = [], played = [], records = {}, build = "b1", self = "me", keysGone = false, others = [], siblings = [], mine = [], left = [] } = {}) {
   const table = rows => ({ settled: Promise.resolve(), rows: () => [...rows].map(([key, value]) => ({ key, value })), put: async (k, v) => void rows.set(k, v), remove: async k => void rows.delete(k), removed: () => [] });
   const strict = f => Object.assign(f, { strict: f });
   const read = [];
@@ -26,9 +26,9 @@ async function page(n, { files = [], played = [], records = {}, build = "b1", se
   const mls = { ...table(new Map()), id: CH, app: "mls", answer: async () => {}, rootNow: () => "r", blocksNow: () => ["b1", "b2"], keep: async () => ({ name: "mls", at: Date.now(), ids: [CH, "b1", "b2"] }) };
   const tables = { keep: table(keep), mls: null, kept: table(new Map(played.map(r => [`w/${r}`, "{}"]))) };
   const mods = {
-    copies: { build: "c1", hand: async (name, _r, l) => (n.copied?.push(name), n.lists?.set(name, l), true), look: async () => null },
-    storage: { table: async t => (t === "mls" ? (keysGone ? assert.fail("its tree is lost") : (tables.mls = mls)) : tables[t]), own: async () => [tables.mls].filter(Boolean), others: async () => [], namedByOthers: async () => [], siblings: async () => [], describe: async () => {}, describeSpaces: async () => {} },
-    space: { tables: { channel: "mls" }, account: strict(async () => ({ idBytes: "me", self })), mine: strict(async () => []) },
+    copies: { build: "c1", hand: async (name, _r, l) => (n.copied?.push(name), n.lists?.set(name, l), true), look: async () => null, letGo: async u => (n.gone?.push(...u), true) },
+    storage: { table: async t => (t === "mls" ? (keysGone ? assert.fail("its tree is lost") : (tables.mls = mls)) : tables[t]), own: async () => [tables.mls].filter(Boolean), others: async () => others, namedByOthers: async () => [], siblings: async () => siblings, describe: async () => {}, describeSpaces: async () => {} },
+    space: { tables: { channel: "mls" }, account: strict(async () => ({ idBytes: "me", self })), mine: strict(async () => mine), left: async () => new Set(left) },
     files: { rows: async () => files, keep: async (_sp, row) => (read.push(row.id), { id: row.id, at: Date.now(), gens: 1, whole: 1, ids: ids(row.id, 26) }) },
     node: { hex: x => x, didBytes: x => x, glue: { CraftworksCore: { id_bytes: a => a } } },
     identity: { build, keepOnNode: async (name, l) => n.keep(name, l), contractsOf: async () => [], contractsPut: () => [] },
@@ -95,4 +95,21 @@ test("the account's key channel is copied, and still named by a page that cannot
   await later.ticks(1);
   assert.ok(n.lists.get("catalogs").includes(CH), "gone, and named all the same");
   await later.now(); // ("keep now" goes on without it)
+});
+
+// A SHARE OF WHAT OTHERS WROTE (12-28): in one's own spaces alone, a table a turn, under its space's name; let go when left.
+test("others' tables in one's spaces are handed last, under their space, and let go with it", async () => {
+  const t = (id, spaceId, root = "r1", blocks = [`${id}-b`]) => ({ id, app: "x", spaceId, rootNow: () => root, blocksNow: () => blocks });
+  const n = Object.assign(node(), { lists: new Map(), copied: [], gone: [] });
+  const phone = t("phone", "sp1");
+  const others = [phone, t("ann", "sp1"), t("bob", "sp1"), t("half", "sp1", "r1", null), t("stranger", "sp9"), t("friend", null)];
+  const p = await page(n, { others, siblings: [phone], mine: [{ id: "sp1", idBytes: "sp1", kind: "server" }], left: ["sp2"] });
+  const handed = () => n.copied.filter(k => k.startsWith("o/"));
+  await p.ticks(1);
+  assert.deepEqual(handed(), ["o/sp1/t/ann"], "one a turn");
+  assert.deepEqual(n.lists.get("o/sp1/t/ann"), ["ann", "ann-b"]);
+  assert.ok(n.copied.indexOf("o/sp1/t/ann") > n.copied.indexOf(`t/${CH}`), "one's own first");
+  await p.ticks(3);
+  assert.deepEqual(handed(), ["o/sp1/t/ann", "o/sp1/t/bob"], "each once while it stands; no other space's, none half here");
+  assert.deepEqual(n.gone, ["o/sp2/"], "the space left, once");
 });
