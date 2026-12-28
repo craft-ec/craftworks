@@ -13,6 +13,7 @@ use river_core::room_state::{identity::IdentityExport, member::MemberId, ChatRoo
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+pub mod link;
 pub mod talk;
 
 /// River's author key and the name of its room pointer, as its `FREENET.md` publishes them.
@@ -138,7 +139,8 @@ pub fn look(token: &str, state: &[u8]) -> Result<Value, String> {
         "name": open(&c.display.name),
         "nick": nick,
         "private": c.privacy_mode == river_core::room_state::privacy::PrivacyMode::Private,
-        "members": s.members.members.len() + 1,
+        // (An invite's own key, there only to let its guest in, has no name and is nobody: as `talk::read` lists them.)
+        "members": 1 + s.members.members.iter().map(|m| m.member.id()).filter(|id| *id == me || s.member_info.member_info.iter().any(|i| i.member_info.member_id == *id)).count(),
         "messages": s.recent_messages.messages.len(),
         "out": me != owner && s.bans.0.iter().any(|b| b.ban.banned_user == me),
         "bytes": state.len(),
@@ -215,6 +217,14 @@ mod page {
     #[wasm_bindgen]
     pub fn accept(text: &str, seed: &[u8], nick: &str, state: &[u8]) -> Result<String, JsError> {
         plain(crate::talk::accept(text, seed, nick, state))
+    }
+    #[wasm_bindgen]
+    pub fn link(token: &str, did: &str) -> Result<String, JsError> {
+        json(crate::link::link(token, did))
+    }
+    #[wasm_bindgen]
+    pub fn linked(owner: &str, vk: &str, did: &str, sig: &str) -> bool {
+        crate::link::linked(owner, vk, did, sig)
     }
 }
 

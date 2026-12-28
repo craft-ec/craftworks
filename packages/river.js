@@ -18,6 +18,7 @@
 //   river.onChange(fn)
 //   river.isInvite(text)     // (a promise) an invite, rather than an identity
 //   await river.join(text, name)   // by an invite, under a new key only this account holds: the room's owner
+//   await river.link(owner, on)    // say on this person's PUBLIC card which member of the room they are (off: until chosen)
 //   await river.talk(owner)  // the room to talk in, as `room` shows one: { me, name, settled, list, post, edit, react, … }
 export async function start(ctx) {
   const [node, storage, space, copies] = await Promise.all(["node", "storage", "space", "copies"].map(n => ctx.require(n)));
@@ -254,12 +255,67 @@ export async function start(ctx) {
         changed();
       }
     }
+    for (const o of watched) await ctx.optional("river: who is who", relink(o), () => null);
     await copy().catch(e => ctx.failed("river", e, `not copied yet: ${e?.message ?? e}`));
     changed();
   }
 
+  // WHO A MEMBER IS IN CRAFTWORKS, where they chose to say so: two halves, each worthless alone — their account's public
+  // card names their River key (only that account writes it), and that key signed the account (`sig`). A pointer in one
+  // public bag a room says whose card to read. NOTHING of it is in the room: people in River see the nickname alone.
+  const LINKS = owner => `river:${owner}`;
+  const linked = new Map(); // owner → Map(member id → { did, handle })
+  const watched = new Set();
+  async function relink(owner, fresh = false) {
+    const [g, index, directory] = await Promise.all([river(), ctx.require("index"), ctx.require("directory")]);
+    const r = (await all()).find(x => x.owner === owner);
+    const state = r?.code && core.held_state(g.room(owner, r.code));
+    if (!state) return;
+    const at = new Map(JSON.parse(g.read(r.token, state)).people.map(p => [p.vk, p.id]));
+    if (!watched.has(owner)) watched.add(owner), await index.watch(LINKS(owner), () => ctx.background("river: who is who", relink(owner, true)));
+    const claims = (await index.pointers(LINKS(owner), { show: true })).filter(p => at.has(p?.vk) && /^did:craftec:/.test(p.did));
+    const said = [...new Map(claims.map(p => [`${p.did} ${p.vk}`, p])).values()];
+    const found = new Map();
+    for (let i = 0; i < said.length; i += 8)
+      await Promise.all(said.slice(i, i + 8).map(async ({ did, vk }) => {
+        const card = await ctx.optional("river: a member's card", directory.card(did, { fresh }), () => null);
+        const l = card?.river?.[owner];
+        if (l?.vk !== vk || !g.linked(owner, vk, did, String(l.sig))) return;
+        // (Two accounts with one key: whoever gave the invite holds it too. Neither is shown.)
+        const had = found.get(at.get(vk));
+        if (!had || had.did === did) found.set(at.get(vk), { did, handle: card.handle });
+        else had.did = null;
+      }));
+    for (const [id, x] of found) if (!x.did) found.delete(id);
+    const as = m => JSON.stringify([...(m ?? [])].sort());
+    const was = as(linked.get(owner));
+    if (as(found) === was) return;
+    linked.set(owner, found);
+    changed();
+  }
+  // THIS PERSON's OWN. Only a key nobody else holds: one made here, or the room's owner's.
+  async function link(owner, on) {
+    const [g, index, directory] = await Promise.all([river(), ctx.require("index"), ctx.require("directory")]);
+    const r = (await all()).find(x => x.owner === owner);
+    if (!r) return;
+    if (on && !r.mine && !r.made) throw new Fault("refused-expected", "river: a link", { message: "Your key to this room came with an invite, so whoever invited you has it too. It can't be linked to your account." });
+    const { id: did } = await space.account.strict();
+    const l = JSON.parse(g.link(r.token, did));
+    await directory.setRiver(owner, on ? l : null);
+    // (On or off, a new pointer: the room's readers follow the bag, not every card, and read this one again.)
+    await index.point(LINKS(owner), { did, vk: l.vk, at: Date.now() });
+    await relink(owner);
+    changed();
+  }
+  const mine = async () => {
+    const me = await space.account();
+    return me ? ((await (await ctx.require("directory")).card(me.id))?.river ?? {}) : {};
+  };
+
   async function rooms() {
-    return (await all()).map(({ token, code, v, was, read: _, ...r }) => ({ ...r, state: "looking", ...seen.get(r.owner), copied: !!code && seen.get(r.owner)?.copied === code, name: seen.get(r.owner)?.name ?? r.name, nick: seen.get(r.owner)?.nick ?? r.nick }));
+    const list = await all();
+    const links = list.length ? await mine() : {};
+    return list.map(({ token, code, v, was, read: _, ...r }) => ({ linked: !!links[r.owner], ...r, state: "looking", ...seen.get(r.owner), copied: !!code && seen.get(r.owner)?.copied === code, name: seen.get(r.owner)?.name ?? r.name, nick: seen.get(r.owner)?.nick ?? r.nick }));
   }
   async function add(text) {
     const g = await river();
@@ -376,7 +432,7 @@ export async function start(ctx) {
     const rowOf = async () => (await all()).find(r => r.owner === owner);
     if (!(await rowOf())) return null;
     let said = null;
-    let last = null, wasOut = false;
+    let last = null, wasOut = false, wasWho = null;
     let gone = false;
     const own = new Set();
     // (The people a mention names: `person:river:REF`, as the composer writes one; River's own way of writing it.)
@@ -397,8 +453,9 @@ export async function start(ctx) {
       const now = state ? g.read(r.token, state) : null;
       // (Told only when something in it changed: a message's open tools close as the room is drawn again.)
       const out = !!seen.get(owner)?.out;
-      if (!now || (now === last && out === wasOut)) return;
-      [said, last, wasOut] = [JSON.parse(now), now, out];
+      const whom = linked.get(owner);
+      if (!now || (now === last && out === wasOut && whom === wasWho)) return;
+      [said, last, wasOut, wasWho] = [JSON.parse(now), now, out, whom];
       own.forEach(f => f());
     }
     const off = onChange(() => ctx.background("river: a room shown", load()));
@@ -406,16 +463,25 @@ export async function start(ctx) {
     const settled = (said ? Promise.resolve() : again().then(load)).then(() => void 0);
     // (Its program now, so the first message does not wait for it.)
     ctx.background("river: a room's program", rowOf().then(r => r?.code && program(r.code, [owner])));
-    const nameOf = id => said?.people.find(p => p.id === id)?.name ?? said?.messages.find(m => m.by === id)?.name ?? "Member";
+    const { shown } = await ctx.require("directory");
+    const who = id => linked.get(owner)?.get(id) ?? null;
+    ctx.background("river: who is who", relink(owner));
+    // (A nickname that ends as a Craftworks name does, `pat#8r4orC`, would pass for a linked person: without its end.)
+    const plain = n => n.replace(/\s*#[1-9A-HJ-NP-Za-km-z]{6}\s*$/, "") || "Member";
+    const nick = id => said?.people.find(p => p.id === id)?.name ?? said?.messages.find(m => m.by === id)?.name ?? "Member";
+    // (Linked, but no name on their card: the nickname, with their account's code.)
+    const nameOf = id => (who(id) ? shown(who(id).did, who(id).handle || plain(nick(id))) : plain(nick(id)));
     let marking = null;
     return {
       get me() { return said?.me; },
       settled,
       name: nameOf,
-      people: () => (said?.people ?? []).map(p => ({ ...p, me: p.id === said.me })),
+      nick,
+      did: id => who(id)?.did ?? null,
+      people: () => (said?.people ?? []).map(p => ({ ...p, name: nameOf(p.id), nick: p.name, did: who(p.id)?.did ?? null, me: p.id === said.me })),
       found: () => !!said,
       list: () => (said?.messages ?? []).map(one),
-      suggest: q => (said?.people ?? []).filter(p => p.id !== said.me && p.name.toLowerCase().startsWith(q.toLowerCase())).map(p => ({ did: `river:${p.ref}`, shown: p.name.replace(/[[\]()]/g, "") })),
+      suggest: q => (said?.people ?? []).filter(p => p.id !== said.me && [p.name, who(p.id)?.handle ?? ""].some(n => n && n.toLowerCase().startsWith(q.toLowerCase()))).map(p => ({ did: `river:${p.ref}`, shown: p.name.replace(/[[\]()]/g, "") })),
       post: (_, body, { re = null } = {}) => write(owner, { do: "say", body: out(body), ...(re ? { re } : {}) }),
       edit: (id, body) => write(owner, { do: "edit", id, body: out(body) }),
       react: (id, emoji, on) => write(owner, { do: "react", id, emoji, on }),
@@ -447,6 +513,8 @@ export async function start(ctx) {
     return (await all()).find(r => r.owner === owner)?.token ?? null;
   }
   async function remove(owner) {
+    // (Taken off their card first: nothing here could say it later.)
+    if ((await mine())[owner]) await link(owner, false);
     await (await table()).remove(owner);
     seen.delete(owner);
     changed();
@@ -455,5 +523,5 @@ export async function start(ctx) {
   addEventListener("craftworks:data", () => fns.size && changed());
   (await ctx.require("lifecycle")).job("river", { every: EVERY, delay: 20000, needs: async () => !!(await space.account()) || "nobody is logged in", run: () => tick() });
   const onChange = f => (fns.add(f), () => fns.delete(f));
-  return { rooms, add, isInvite, join, talk, token, remove, look: again, licence: async () => (await river()).licence(), onChange };
+  return { rooms, add, isInvite, join, link, talk, token, remove, look: again, licence: async () => (await river()).licence(), onChange };
 }

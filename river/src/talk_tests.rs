@@ -111,3 +111,18 @@ fn what_the_room_did_not_take_is_seen() {
     assert!(took(&bytes(&newer), &s, &id).unwrap_err().contains("update"));
     took(&s, &bytes(&newer), &id).unwrap();
 }
+/// A link stands for the key, the account and the room it was made for, and for no other of them.
+#[test]
+fn a_link_is_one_keys_word_for_one_account_in_one_room() {
+    let (o, me) = (sk(1), "did:craftec:ann");
+    let l = crate::link::link(&owners(&o), me).unwrap();
+    let hex_of = |k: &SigningKey| hex::encode(k.verifying_key().as_bytes());
+    let (vk, sig) = (l["vk"].as_str().unwrap(), l["sig"].as_str().unwrap());
+    let ok = crate::link::linked;
+    assert_eq!(vk, hex_of(&o));
+    assert!(ok(&hex_of(&o), vk, me, sig));
+    assert!(!ok(&hex_of(&o), vk, "did:craftec:eve", sig), "another account");
+    assert!(!ok(&hex_of(&sk(2)), vk, me, sig), "another room");
+    assert!(!ok(&hex_of(&o), &hex_of(&sk(2)), me, sig), "another key");
+    assert!(!ok(&hex_of(&o), vk, me, "00"));
+}
