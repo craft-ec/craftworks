@@ -227,8 +227,10 @@ fn drop_copy<H: Host>(h: &mut H, id: &Id, e: &mut Entry) {
     (e.n, e.len, e.hash) = (0, 0, [0; 32]);
 }
 
-/// A QUESTION of a page's.
-pub fn serve<H: Host>(h: &mut H, r: Request) -> Answer {
+/// A QUESTION of a page's; `site`: whose page, as the node names it. A site's lists are its own: it adds to, lets go and is
+/// handed back those alone.
+pub fn serve<H: Host>(h: &mut H, site: &str, r: Request) -> Answer {
+    let own = format!("{site} ");
     let was = h.get(INDEX).unwrap_or_default();
     let mut x = load(h);
     if x.own == 0 {
@@ -239,6 +241,7 @@ pub fn serve<H: Host>(h: &mut H, r: Request) -> Answer {
             if list.len() > 200 || ids.len() > IDS_MAX {
                 return Answer::Refused;
             }
+            let list = own + &list;
             let mut now: Vec<Id> = Vec::new();
             let had = if add { x.lists.get(&list).map(|l| l.1.clone()).unwrap_or_default() } else { Vec::new() };
             let mut seen = BTreeSet::new();
@@ -283,10 +286,10 @@ pub fn serve<H: Host>(h: &mut H, r: Request) -> Answer {
             h.set(&code_key(&hash), &code);
             Answer::Taken { code: false }
         }
-        Request::Back { id, after } => back(h, &mut x, &id, after),
+        Request::Back { id, after } => back(h, &mut x, &own, &id, after),
         Request::Clear => {
-            x.lists.clear();
-            x.roots.clear();
+            x.lists.retain(|l, _| !l.starts_with(&own));
+            x.roots.retain(|l, _| !l.starts_with(&own));
             settle(h, &mut x);
             Answer::Taken { code: false }
         }
@@ -299,12 +302,12 @@ pub fn serve<H: Host>(h: &mut H, r: Request) -> Answer {
     a
 }
 /// A TABLE's COPIES as they are, `HANDED` at most: its blocks, then its head (nobody reads a head before its blocks).
-fn back<H: Host>(h: &H, x: &mut Index, id: &Id, after: Option<Id>) -> Answer {
-    if x.all.get(id).is_none_or(|e| e.n == 0) {
+fn back<H: Host>(h: &H, x: &mut Index, own: &str, id: &Id, after: Option<Id>) -> Answer {
+    if x.all.get(id).is_none_or(|e| e.n == 0) || !x.lists.iter().any(|(l, (_, ids))| l.starts_with(own) && ids.contains(id)) {
         return Answer::Back { had: false, puts: Vec::new(), next: None };
     }
     let of = tree_of(id);
-    let blocks = x.lists.iter().filter(|(l, _)| l.trim_end_matches(WAS).ends_with(&of)).flat_map(|(_, l)| l.1.clone());
+    let blocks = x.lists.iter().filter(|(l, _)| l.starts_with(own) && l.trim_end_matches(WAS).ends_with(&of)).flat_map(|(_, l)| l.1.clone());
     let blocks: BTreeSet<Id> = blocks.filter(|b| b != id && after.is_none_or(|a| *b > a)).collect();
     let (mut puts, mut bytes, mut next) = (Vec::new(), 0, None);
     for i in blocks.into_iter().chain([*id]) {
@@ -358,9 +361,10 @@ fn behind(params: &[u8], held: &[u8], copy: &[u8], merged: bool) -> bool {
 fn whole(x: &Index, id: &Id, root: Option<Id>) -> bool {
     let Some(root) = root else { return true };
     let of = tree_of(id);
-    let Some((name, (_, blocks))) = x.lists.iter().find(|(l, _)| l.ends_with(&of)) else { return true };
     let room = BYTES_MAX.saturating_sub(x.bytes()) > STATE_MAX as u64;
-    x.roots.get(name) == Some(&root) && blocks.iter().all(|b| x.all.get(b).map_or(true, |e| e.n > 0 || !room))
+    let mut of = x.lists.iter().filter(|(l, _)| l.ends_with(&of)).peekable();
+    // (Handed by any site: one of them whole is enough.)
+    of.peek().is_none() || of.any(|(name, (_, blocks))| x.roots.get(name) == Some(&root) && blocks.iter().all(|b| x.all.get(b).map_or(true, |e| e.n > 0 || !room)))
 }
 
 /// THE NODE STARTED: what an older freenet followed ended with it — followed again.
@@ -615,9 +619,10 @@ mod entry {
             Ok(match inbound {
                 InboundDelegateMsg::ApplicationMessage(m) => {
                     // (A web app the node names, or nobody: another delegate is refused.)
-                    let Some((id, r)) = decode_request(&m.payload).filter(|_| matches!(origin, Some(MessageOrigin::WebApp(_)))) else { return Ok(Vec::new()) };
+                    let Some((id, r)) = decode_request(&m.payload)else { return Ok(Vec::new()) };
+                    let Some(MessageOrigin::WebApp(site)) = &origin else { return Ok(Vec::new()) };
                     let look = r == Request::Status;
-                    let a = serve(&mut c, r);
+                    let a = serve(&mut c, &site.to_string(), r);
                     let mut out = vec![OutboundDelegateMsg::ApplicationMessage(ApplicationMessage::new(encode_answer(id, &a)).processed(true))];
                     if look {
                         out.extend(send(woke(&mut c, true)));
