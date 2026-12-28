@@ -56,6 +56,10 @@ pub fn heard<H: Host>(h: &mut H) {
         h.set_secret(ASKED, &[]);
     }
 }
+/// Whether a page spoke within `ms` (this request not counted yet: `heard` comes after).
+pub(crate) fn spoke_within<H: Host>(h: &H, ms: u64) -> bool {
+    since(h, PAGE).is_some_and(|x| x <= ms)
+}
 pub(crate) fn here<H: Host>(h: &H) -> bool {
     since(h, PAGE).is_some() && since(h, ASKED).is_none_or(|ms| ms < ANSWER)
 }

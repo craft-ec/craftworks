@@ -1074,6 +1074,12 @@ correlated request/response (an answer moves only the step that asked for it).
   round deeper than `PUMPS` levels never ended — each newcomer's ask began it again (full 1.0.0 nodes: two members' nodes,
   120 generations, no wake-up for 665 s, the newcomer without a key after 10 minutes). It asks for one contract it holds
   already; the answer is the next call, never a read. One out at a time, under the cap.
+  A PAGE WAITS FOR NO LONG CHAIN (`door::CHAIN_MS` 2 s, `door/turn`, 12-28): freenet runs a delegate's chains one after
+  another and hands a request's answer when its chain has ended, so a page's own work held its next requests (a newcomer's
+  page: nothing heard for 14, 16 and 13 s in a row). A page's chain asks nothing more past 2 s, its operations queued; a
+  request that waited behind one that left work begins THE PAGE's TURN, 2 s in which requests are answered and take up none
+  of that work. The page's next word (every 3 s) goes on with it. Not for a hidden tab (it speaks once a minute), nor for
+  unprompted chains (`duty`'s cap).
   A ROUND WAITING ON THE NETWORK GIVES WAY (`upkeep::woke`): one not moved since the last wake-up sends its space to
   the END of the pass and the next space begins in the same wake-up — its asks stay out at the door, so the pass,
   coming back to it, finds them answered from the copies; ONCE a pass (`identity_upkeep/gave-way`) — waiting again it
