@@ -396,7 +396,6 @@ async fn relay(from: &str, to: &str, sites: &[String]) -> Result<()> {
     use freenet_stdlib::client_api::{ClientRequest, ContractRequest, ContractResponse, HostResponse};
     use futures::{SinkExt, StreamExt};
     let (mut ftx, mut frx) = tokio_tungstenite::connect_async(from).await.context("connecting to the source")?.0.split();
-    let (mut ttx, mut trx) = tokio_tungstenite::connect_async(to).await.context("connecting to the target")?.0.split();
     for (i, site) in sites.iter().enumerate() {
         let key = ContractInstanceId::from_base58(site).map_err(|e| anyhow::anyhow!("{site}: not a site id: {e}"))?;
         let req = ClientRequest::ContractOp(ContractRequest::Get { key, return_contract_code: true, subscribe: false, blocking_subscribe: false });
@@ -419,6 +418,8 @@ async fn relay(from: &str, to: &str, sites: &[String]) -> Result<()> {
             }
         };
         let bytes = state.as_ref().len();
+        // (Opened for this PUT: never left unread while the source is.)
+        let (mut ttx, mut trx) = tokio_tungstenite::connect_async(to).await.context("connecting to the target")?.0.split();
         for f in wire::frame_put(contract, state, i as u32 + 2).map_err(|e| anyhow::anyhow!(e))? {
             ttx.send(Message::Binary(f.into())).await?;
         }
@@ -448,6 +449,23 @@ struct Driver {
 }
 
 impl Driver {
+    /// THE NODE's SIGNER, on a connection of its own, answering as the identity it holds. Opened again for each site it
+    /// signs, never kept through the work between: a connection nobody reads answers no pings, and freenet 1.0.0 closes it
+    /// after 5 minutes (12-28: the pieces' check took longer on a slow link, and the signing after it failed).
+    async fn signer(ws: &str, io: PageIo, t0: Instant) -> Result<Driver> {
+        // Within SIGNER_WAIT_S (60 s by default; a loaded node answers slower).
+        let wait = std::env::var("SIGNER_WAIT_S").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
+        let (sock, _) = tokio_tungstenite::connect_async(ws).await.context("connecting")?;
+        let mut d = Driver { sock, io, t0 };
+        // (A signer that HOLDS NO KEY answers at once — `begin`'s NeedsKey — and nothing more comes: said as such, never
+        // waited out as "not within 60s". 12-12, fz: its signer was never provisioned; two publishes timed out on it.)
+        d.drive("the signer", Duration::from_secs(wait), |io| io.needs_key() || (io.provisioned() && io.register_params_known())).await?;
+        if d.io.needs_key() {
+            bail!("the node's signer holds no publishing key (never provisioned on this node): a private test node is provisioned once with PUBLISH_KEY_SEED, the seed its other nodes' site was made from");
+        }
+        Ok(d)
+    }
+
     async fn drive(&mut self, what: &str, budget: Duration, mut done: impl FnMut(&PageIo) -> bool) -> Result<()> {
         let start = Instant::now();
         loop {
@@ -559,34 +577,26 @@ async fn main() -> Result<()> {
     let (webapp_code, site_code) = (read(&contracts.join("webapp.wasm"))?, read(&contracts.join("site.wasm"))?);
     let (block_code, register_code) = (read(&contracts.join("block.wasm"))?, read(&contracts.join("register.wasm"))?);
 
-    // 1. The identity: the node's signer's, or (rehearsal) a key from a seed.
+    // 1. The identity: the node's signer's, or (rehearsal) a key from a seed. SIGNER_ONLY=1 stops once the signer has
+    // answered (how long it took said): the signer checked without publishing anything.
     let t0 = Instant::now();
-    let (sock, _) = tokio_tungstenite::connect_async(ws.as_str()).await.context("connecting")?;
-    let io = match std::env::var("PUBLISH_KEY_SEED") {
+    let as_held = || {
+        let (container, signer) = wire::delegate_from_code(&signer_wasm);
+        let mut io = PageIo::new(
+            Server::new(Page::unstarted(engine::Params::default(), PutPath::Page, Ms(0)), SignerFacts::default()),
+            Artefacts { block_code: block_code.clone(), register_code: register_code.clone(), register_params: Vec::new(), signer },
+        );
+        io.begin(container);
+        io
+    };
+    let first = match std::env::var("PUBLISH_KEY_SEED") {
         Ok(seed) => {
             let sk = ed25519_dalek::SigningKey::from_bytes(blake3::hash(seed.as_bytes()).as_bytes());
-            probe::page::for_key(&sk, &signer_wasm, block_code, register_code)
+            probe::page::for_key(&sk, &signer_wasm, block_code.clone(), register_code.clone())
         }
-        Err(_) => {
-            let (container, signer) = wire::delegate_from_code(&signer_wasm);
-            let mut io = PageIo::new(
-                Server::new(Page::unstarted(engine::Params::default(), PutPath::Page, Ms(0)), SignerFacts::default()),
-                Artefacts { block_code, register_code, register_params: Vec::new(), signer },
-            );
-            io.begin(container);
-            io
-        }
+        Err(_) => as_held(),
     };
-    let mut d = Driver { sock, io, t0 };
-    // The node's signer within SIGNER_WAIT_S (60 s by default; a loaded node answers slower); SIGNER_ONLY=1 stops once it
-    // has (how long it took said): the signer checked without publishing anything.
-    let signer_wait = std::env::var("SIGNER_WAIT_S").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
-    // (A signer that HOLDS NO KEY answers at once — `begin`'s NeedsKey — and nothing more comes: said as such, never
-    // waited out as "not within 60s". 12-12, fz: its signer was never provisioned; two publishes timed out on it.)
-    d.drive("the signer", Duration::from_secs(signer_wait), |io| io.needs_key() || (io.provisioned() && io.register_params_known())).await?;
-    if d.io.needs_key() {
-        bail!("the node's signer holds no publishing key (never provisioned on this node): a private test node is provisioned once with PUBLISH_KEY_SEED, the seed its other nodes' site was made from");
-    }
+    let d = Driver::signer(&ws, first, t0).await?;
     println!("signer: answered in {} ms", t0.elapsed().as_millis());
     if std::env::var("SIGNER_ONLY").as_deref() == Ok("1") {
         return Ok(());
@@ -597,6 +607,7 @@ async fn main() -> Result<()> {
     let site_name = std::env::var("SITE_NAME").unwrap_or_else(|_| "craftworks".into());
     let app_site = d.io.site_link(&site_code, &site_name).context("no site of that name for this identity")?;
     println!("identity: the signer's; loader site {loader_site}, craftworks site {app_site}");
+    drop(d);
 
     // 2. Packages, immutable.
     let built = app.join("packages/build");
@@ -1199,7 +1210,7 @@ async fn main() -> Result<()> {
     loader_files.extend(racing.iter().map(|(p, b)| (*p, b.as_slice())));
     loader_files.extend(runtimes.iter().map(|(p, b)| (p.as_str(), b.as_slice())));
     let loader_web = wire::webapp::app_web(&loader_files).map_err(|e| anyhow::anyhow!(e))?;
-    d.publish("loader", &site_code, loader_web.clone()).await?;
+    Driver::signer(&ws, as_held(), t0).await?.publish("loader", &site_code, loader_web.clone()).await?;
     // THE APP IS SWITCHED ONLY ONCE THE LOADER's SITE IS THERE: on the node published through, and on every node named in
     // CHECK_NODES (their WebSocket addresses, comma-separated; only read). (12-25, v470: the loader's site never reached
     // the owner's node, the app's did, and nothing opened there.)
@@ -1219,7 +1230,7 @@ async fn main() -> Result<()> {
     files.extend(entry_files.iter().map(|(p, b)| (p.as_str(), b.as_slice())));
     let app_web = wire::webapp::app_web(&files).map_err(|e| anyhow::anyhow!(e))?;
     println!("manifest: {} B ({} package entries in their own files)", manifest.len(), entry_files.len());
-    d.publish(&site_name, &site_code, app_web).await?;
+    Driver::signer(&ws, as_held(), t0).await?.publish(&site_name, &site_code, app_web).await?;
     println!("OPEN: /v1/contract/web/{app_site}/");
     println!("SITE {app_site}");
     Ok(())
