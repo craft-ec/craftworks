@@ -1066,6 +1066,9 @@ correlated request/response (an answer moves only the step that asked for it).
   answered first in the next call — the pass goes on where it stopped. Measured 11-03 (row 39, fx DEBUG): past the cap
   the rest was traced and returned unsent ("left for the next event", which never sent it); a round then waited on a
   devices lookup nobody asked ("ask GET 322b86a3", no "door: out GET [322b86a3]") until it stalled 3 wake-ups later.
+  A CHAIN's READS END BEFORE FREENET ENDS THE CHAIN (`door::CALLS_MAX` 90, 12-28): a request and the answers to all it
+  led to are one chain, stopped by freenet at 100 calls — what the last one asked dropped, the node never told. Past 90
+  the rest waits in the door's queue for the next chain's first run (which call it is: kept in the delegate's context).
   WORK CARRIED AND NOTHING OUT ASKS FOR ITS NEXT CALL ITSELF (`door::again`, 12-28): an unprompted run that carries work
   and sends nothing gets no answer; with no page open and freenet skipping the wake-ups nothing called the node, and a
   round deeper than `PUMPS` levels never ended — each newcomer's ask began it again (full 1.0.0 nodes: two members' nodes,

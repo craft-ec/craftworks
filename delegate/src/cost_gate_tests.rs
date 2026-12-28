@@ -2185,3 +2185,40 @@ fn a_pending_write_survives_wake_ups_whose_cap_is_taken() {
     assert!(kept && read, "the write survives the capped wake-ups and its read goes out with room");
     assert!(!control.0, "control: every due re-read a try — the write let go behind the cap");
 }
+
+/// WHAT A LONG CHAIN ASKS IS NEVER LOST (`door::CALLS_MAX`): a page's request asks 600 reads; freenet's node answers each
+/// run's in one more call, and past the chain's 100th call drops what was asked (`MAX_CONTRACT_REQUEST_ITERATIONS`). The
+/// page asks again, each a new chain, until nothing waits: every read answered. NEGATIVE CONTROL (`NO_CHAIN_END`,
+/// a0a162a2): the reads of the 100th call never are.
+#[test]
+fn what_a_long_chain_asks_is_never_lost() {
+    fn run(control: bool) -> (usize, usize) {
+        crate::door::NO_CHAIN_END.with(|f| f.set(control));
+        crate::duty::set_free(true);
+        let mut h = Secrets::default();
+        let mut ask: Vec<Io> = (0..600u32).map(|i| { let mut id = [0u8; 32]; id[..4].copy_from_slice(&i.to_le_bytes()); id[31] = 0x5C; Io::Get { id, subscribe: false } }).collect();
+        let (mut answered, mut chains) = (0, 0);
+        while chains < 20 {
+            chains += 1;
+            for call in 1..=100u32 {
+                crate::door::set_call(call);
+                let out = crate::door::metered(&mut h, std::mem::take(&mut ask));
+                if out.is_empty() {
+                    break;
+                }
+                // (Its answers are the next call: there is none past the 100th.)
+                answered += if call < 100 { out.len() } else { 0 };
+            }
+            if crate::door::queued(&h) == 0 {
+                break;
+            }
+        }
+        crate::door::set_call(0);
+        crate::door::NO_CHAIN_END.with(|f| f.set(false));
+        (answered, chains)
+    }
+    let (ours, control) = (run(false), run(true));
+    eprintln!("A LONG CHAIN: {} of 600 reads answered in {} chain(s); NEGATIVE CONTROL: {} in {}", ours.0, ours.1, control.0, control.1);
+    assert_eq!(ours.0, 600, "every read answered");
+    assert_eq!(control.0, 596, "control: the last call's reads are lost");
+}
