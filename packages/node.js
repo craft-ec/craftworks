@@ -382,6 +382,13 @@ export async function start(ctx) {
     return oneGets.get(idHex);
   }
 
+  // HOW A CONTRACT IS MADE, asked with its state (`copies`: for whoever PUTs it with no page open): whether it came; the
+  // core keeps it until it is told (`frames_copies_made`).
+  const whole = (idHex, what) =>
+    ctx
+      .optional("node: whole", slot(() => ask(core.frames_get_whole(bytes(idHex)), x => x.kind !== "changed" && (x.id === idHex || x.block === idHex), what, WAIT.ask)), () => ({ kind: "get-failed" }))
+      .then(a => (letGo(idHex), a.kind !== "get-failed"));
+
   // A GET MADE FOR THE NODE ALONE (its delegate's, `identity`): its state let go here, unless this page reads the
   // contract too — a little later, whoever joined the same GET having taken it.
   const letGo = idHex => void setTimeout(() => !reads.has(idHex) && core.take_got(idHex), 5000);
@@ -550,5 +557,5 @@ export async function start(ctx) {
   // `drop()`: close the connection as a sleep or a network change does (to see the recovery work).
   // WHAT IS IN FLIGHT now — each request's label and how long it has waited (ms): to see what a page waits on.
   const inFlight = () => waiters.map(w => ({ what: w.what, ms: Math.round(performance.now() - w.at) })).sort((a, b) => b.ms - a.ms);
-  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, letGo, read, versioned, versionedElement, setCopies, contract, onContract, changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits, answers };
+  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, whole, letGo, read, versioned, versionedElement, setCopies, contract, onContract, changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits, answers };
 }

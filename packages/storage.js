@@ -603,6 +603,9 @@ export async function start(ctx) {
       },
       // KEEP it (phase 4, Lifecycle): see `keep` below.
       keep: () => (queue = ctx.background("storage: queue", queue).then(keep)),
+      // ITS TREE's BLOCKS as it stands (their contracts), and how often this page moved it: null where it is not all here.
+      flushes: 0,
+      blocksNow: () => core.tail_asset(id).groups?.flatMap(g => g.slots.map(([, c]) => c)) ?? null,
       // WRITTEN OUT NOW (what is waiting in the tail, into the tree): before an EDIT, so the version it replaces is
       // in a tree — and its root logged — and every edit leaves the one before in its history.
       flushNow: () => (queue = ctx.background("storage: queue", queue).then(() => core.tail_pending(id) > 0 && flush())),
@@ -1238,6 +1241,7 @@ export async function start(ctx) {
       if (old.lost || old.unkeyed) ctx.failed("history", new Error(`${app}: ${old.lost} old block(s) not there, ${old.unkeyed} version(s) under a key not held here; the rest of its history kept`));
       const out = { name: app, at: Date.now(), groups: current.length + older.length, history: older.length, lost: old.lost, unkeyed: old.unkeyed, expired: old.expired, blocks: 0, whole: 0, degraded: 0, damaged: 0, missing: 0, put: 0, unmade: 0 };
       // (What the node keeps of it with no page open, `keep.js`: every block, and the tail itself.)
+      out.now = current.flatMap(g => g.slots.map(([, c]) => c)); // (its tree as it is: what is copied, `copies`)
       out.ids = [idHex, ...[...current, ...older].flatMap(g => g.slots.map(([, c]) => c))];
       for (const g of [...current, ...older]) {
         const there = await Promise.all(g.slots.map(([, c]) => blocks.probe(c, `keeping ${app}`)));
@@ -1297,6 +1301,7 @@ export async function start(ctx) {
       // ITS HISTORY: the root this flush replaces, and the log as it is BEFORE it (a flush drops the log).
       let was, prior;
       const f = await treeStep(() => ((was = core.tail_root(id)), (prior = core.tail_root_log(id)), core.tail_flush(id)), "flushing");
+      t.flushes += 1;
       ctx.log("flushed", { what: `${app}: ${f.puts.length} tree block(s) put, the tail emptied (seq ${f.seq})`, ms: Math.round(performance.now() - t0) });
       // …then the replaced root LOGGED (its history: kept for the retention — every row as it was then reads back).
       if (was) {

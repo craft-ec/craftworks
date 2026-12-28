@@ -14,6 +14,7 @@ wire = { workspace = true }
 craftec-register-contract = { workspace = true }
 serde_json = "1"
 craftworks-identity = { path = "../identity" }
+craftworks-copies = { path = "../copies" }
 # A member's tail: the SDK's one client of the Tail contract.
 tail = { workspace = true }
 freenet-prolly = { workspace = true }
