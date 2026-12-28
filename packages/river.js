@@ -21,6 +21,10 @@
 //   await river.link(owner, on)    // say on this person's PUBLIC card which member of the room they are (off: until chosen)
 //   await river.talk(owner)  // the room to talk in, as `room` shows one: { me, name, settled, list, post, edit, react, … }
 //   await river.direct(owner, member)  // the same, of the DIRECT MESSAGES with one member of it (rooms()[].directs lists them)
+//   await river.create({ name, nick, private })   // a new room of this person's own: its owner's key
+//   await river.invite(owner)        // a new invite to it: { code, link } (whoever has it can join)
+//   await river.guests(owner)        // whom one can be sent to, in a direct message: [{ room, member, name, where }]
+//   await river.sendInvite(owner, { room, member, name }, note)
 //   await river.inviteIn(owner, id)    // the invite a direct message brought: text for `join`
 export async function start(ctx) {
   const [node, storage, space, copies] = await Promise.all(["node", "storage", "space", "copies"].map(n => ctx.require(n)));
@@ -29,6 +33,8 @@ export async function start(ctx) {
   const TABLE = "river";
   const SENT = "river-sent"; // direct messages this person sent, in their words: River lets only the receiver open one
   const EVERY = 5 * 60000;
+  // (River's own app, as its links name it: what follows `#` never leaves the browser.)
+  const LINK = "https://freenet.org/open#raAqMhMG7KUpXBU2SxgCQ3Vh4PYjttxdSWd9ftV7RLv/?invitation=";
   const GONE_MS = 40000; // not found for this long, asked again: this page puts the copy back
   // RIVER's CODE is read when the first room is (0.7 MB): a person with none never loads it.
   let loaded = null;
@@ -206,13 +212,14 @@ export async function start(ctx) {
     changed();
   }
   // THIS PERSON's OWN RECORD in a room, put right where it lacks what River now needs of each member (`mend`): the public
-  // half of the key a private room's next key and direct messages come by; their name, once they hold the newest key.
+  // half of the key a private room's next key and direct messages come by; their name, once they hold the newest key. And in
+  // a private room of their own, the keys its other members lack.
   const tried = new Map(); // owner → when it was last not taken
   function mend(owner, g, state) {
     if (Date.now() - (tried.get(owner) ?? 0) < EVERY) return;
     ctx.background("river: a member's record", (async () => {
       const r = (await all()).find(x => x.owner === owner);
-      if (!r || !g.mend(r.token, state, r.nick ?? "")) return;
+      if (!r || !g.mend(r.token, state, r.nick ?? "", BigInt(Date.now()))) return;
       tried.set(owner, Date.now());
       await write(owner, null);
       tried.delete(owner);
@@ -262,8 +269,8 @@ export async function start(ctx) {
     const at = new Map(there.map(m => [m.id, m]));
     for (const s of (sentTable?.rows() ?? []).map(sentRow)) {
       if (s?.owner !== r.owner) continue;
-      if (at.has(s.id)) at.get(s.id).body = s.body;
-      else there.push({ id: s.id, with: s.to, name: s.name, mine: true, at: s.at, body: s.body });
+      if (at.has(s.id)) Object.assign(at.get(s.id), { body: s.body, to_room: s.to_room });
+      else there.push({ id: s.id, to_room: s.to_room, with: s.to, name: s.name, mine: true, at: s.at, body: s.body });
     }
     return there.sort((a, b) => a.at - b.at);
   }
@@ -444,6 +451,59 @@ export async function start(ctx) {
     return owner;
   }
 
+  // A ROOM OF THEIR OWN. Its key is kept first; River's program takes the room, as it takes one moved.
+  async function create({ name, nick, private: closed }) {
+    const g = await river();
+    const list = await all();
+    const now = await version(list);
+    const p = await program(now.code, list.map(x => x.owner));
+    if (!p) throw refused("no program", new Error("River's room program was not found on the network just now. Try again in a few minutes."));
+    let token, state;
+    try {
+      [token, state] = g.create(crypto.getRandomValues(new Uint8Array(32)), String(name ?? ""), String(nick ?? ""), !!closed, BigInt(Date.now()));
+    } catch (e) {
+      throw refused("a new room", e);
+    }
+    const it = JSON.parse(g.identity(token));
+    const params = g.params(it.owner);
+    const first = await moved(p, params, state);
+    await save({ ...it, at: Date.now(), made: true, v: now.version, code: now.code });
+    try {
+      await put(p, params, first, g.room(it.owner, now.code));
+    } catch (e) {
+      // (Refused: there is no such room. No answer: kept, it may be there.)
+      if (/^refused/.test(e?.kind)) await (await table()).remove(it.owner);
+      throw e;
+    }
+    await again();
+    return it.owner;
+  }
+  // AN INVITE to a room, new each time.
+  async function invite(owner) {
+    const g = await river();
+    const r = (await all()).find(x => x.owner === owner);
+    const state = r?.code && (await stateOf(g.room(owner, r.code), true));
+    if (!state) throw refused("not found", new Error("The room was not found on the network just now. Try again in a few minutes."));
+    try {
+      const code = g.invite_new(r.token, state, crypto.getRandomValues(new Uint8Array(32)));
+      return { code, link: LINK + code };
+    } catch (e) {
+      throw refused("an invite", e);
+    }
+  }
+  async function guests(owner) {
+    const g = await river();
+    const list = (await all()).flatMap(r => {
+      const state = r.code && core.held_state(g.room(r.owner, r.code));
+      return state && !seen.get(r.owner)?.out ? [{ r, said: JSON.parse(g.read(r.token, state)) }] : [];
+    });
+    return list.filter(x => x.r.owner !== owner).flatMap(({ r, said }) => said.people.filter(p => p.kem && p.id !== said.me).map(p => ({ room: r.owner, member: p.id, name: plain(p.name), where: said.about.name ?? r.name ?? "A River room" })));
+  }
+  async function sendInvite(owner, { room, member, name }, note = "") {
+    const { code } = await invite(owner);
+    await write(room, { do: "direct", to: member, name, body: String(note).trim(), invite: code, to_room: seen.get(owner)?.name ?? "a River room" });
+  }
+
   // WHAT THIS PERSON WRITES, one at a time in each room: made of the room as it is now, TRIED on this page's copy by the
   // room's own program (`took`: it is in it, and nobody lost anything), then sent. Never a second time by itself.
   const lines = new Map();
@@ -466,7 +526,7 @@ export async function start(ctx) {
     let said, delta, after;
     try {
       // (Nothing written: their record alone, where it still lacks something.)
-      const m = what ? g.write(r.token, state, r.nick ?? "", BigInt(Date.now()), JSON.stringify(what)) : g.mend(r.token, state, r.nick ?? "");
+      const m = what ? g.write(r.token, state, r.nick ?? "", BigInt(Date.now()), JSON.stringify(what)) : g.mend(r.token, state, r.nick ?? "", BigInt(Date.now()));
       if (!m) return null;
       [said, delta] = m;
       after = await made(p, g.params(owner), state, 1, delta, "a message");
@@ -476,7 +536,7 @@ export async function start(ctx) {
     }
     // (Its words are kept BEFORE it goes: afterwards nobody but the receiver can read them.)
     const kept = what?.do === "direct" ? await sent() : null;
-    if (kept) await kept.put(said, JSON.stringify({ owner, to: what.to, name: what.name, body: what.body, at: Date.now() }));
+    if (kept) await kept.put(said, JSON.stringify({ owner, to: what.to, name: what.name, body: what.body, to_room: what.to_room, at: Date.now() }));
     const [key, frames] = core.frames_update_as(bytes(id), bytes(r.code), delta);
     const a = await ask(frames, x => (x.kind === "updated" && x.key === key) || x.kind === "refused", "a River message", 60000);
     if (a.kind !== "updated") await kept?.remove(said);
@@ -561,6 +621,11 @@ export async function start(ctx) {
       mayPost: () => !!said && said.keyed && !gone && !seen.get(owner)?.out,
       postingRule: () => (gone ? "gone" : seen.get(owner)?.out ? "out" : said && !said.keyed ? "key" : "looking"),
       // (Let go for silence, and the key changed since: only being back in the room brings them the new one.)
+      about: () => said?.about ?? {},
+      isPrivate: () => !!said?.private,
+      mine: () => !!said?.people.find(p => p.id === said.me)?.owner,
+      out: id => write(owner, { do: "out", id }),
+      set: some => write(owner, { do: "set", ...some }),
       away: () => !!said && !said.keyed && !said.here && !seen.get(owner)?.out,
       back: () => write(owner, { do: "join" }),
       onChange: f => own.add(f),
@@ -609,7 +674,7 @@ export async function start(ctx) {
     const who = id => linked.get(owner)?.get(id) ?? null;
     const nick = id => said?.people.find(p => p.id === id)?.name ?? list.find(m => m.with === id && m.name)?.name ?? "Member";
     const nameOf = id => (who(id) ? shown(who(id).did, who(id).handle || plain(nick(id))) : plain(nick(id)));
-    const words = m => (m.invite ? `${noPictures(m.body)}\n\n*An invite to a River room.*`.trim() : m.body != null ? noPictures(m.body) : m.mine ? "*You sent this from River, and only there you can read it again.*" : "*This message could not be opened.*");
+    const words = m => (m.to_room ? `${noPictures(m.body)}\n\n*You sent an invite to ${m.to_room.replace(/[*_[\]<>`]/g, " ")}.*`.trim() : m.invite ? `${noPictures(m.body)}\n\n*An invite to a River room.*`.trim() : m.body != null ? noPictures(m.body) : m.mine ? "*You sent this from River, and only there you can read it again.*" : "*This message could not be opened.*");
     let marking = null;
     return {
       get me() { return said?.me; },
@@ -670,5 +735,5 @@ export async function start(ctx) {
   addEventListener("craftworks:data", () => fns.size && changed());
   (await ctx.require("lifecycle")).job("river", { every: EVERY, delay: 20000, needs: async () => !!(await space.account()) || "nobody is logged in", run: () => tick() });
   const onChange = f => (fns.add(f), () => fns.delete(f));
-  return { rooms, add, isInvite, join, link, talk, direct, inviteIn, token, remove, look: again, licence: async () => (await river()).licence(), onChange };
+  return { rooms, add, isInvite, join, link, talk, direct, create, invite, guests, sendInvite, inviteIn, token, remove, look: again, licence: async () => (await river()).licence(), onChange };
 }

@@ -155,7 +155,9 @@ fn invited(o: &SigningKey, guest: &SigningKey, room_secrets: Vec<(u32, [u8; 32])
     Invitation { room: o.verifying_key(), invitee_signing_key: guest.clone(), invitee: let_in(o, o, guest), room_secrets }.to_encoded_string().unwrap()
 }
 fn has(state: &[u8], words: &str) -> bool {
-    state.windows(words.len()).any(|w| w == words.as_bytes())
+    // (River writes bytes as a list of numbers, each with its mark before it.)
+    let list: Vec<u8> = words.bytes().flat_map(|b| [0x18, b]).collect();
+    [words.as_bytes(), &list].iter().any(|w| state.windows(w.len()).any(|x| x == *w))
 }
 
 /// Joined, talked in, its key changed without somebody: nothing of it in the open, and each reads what was for them.
@@ -173,6 +175,7 @@ fn a_private_room_is_talked_in_and_outlives_its_key() {
     let (_, s) = done(&o, &own, &s, "Olga", NOW + 4, json!({ "do": "react", "id": said, "emoji": "👍", "on": true }));
     let bob = accept(&invited(&o, &sk(3), vec![(0, [7; 32])]), &[8; 32], "Bob", &s).unwrap();
     let (_, s) = done(&o, &bob, &s, "Bob", NOW + 5, json!({ "do": "say", "body": "bob was here" }));
+    assert!(has(&done(&o, &own, &room(&o), "Olga", NOW, json!({ "do": "say", "body": "secret hello" })).1, "secret hello"), "seen where it is in the open");
     for w in ["secret hello", "hidden answer", "hidden change", "Annabel", "Olga", "👍"] {
         assert!(!has(&s, w), "{w} in the open");
     }
@@ -194,13 +197,13 @@ fn a_private_room_is_talked_in_and_outlives_its_key() {
     let cy = accept(&invited(&o, &sk(4), vec![(0, [7; 32])]), &[6; 32], "Cyril", &s).unwrap();
     let (_, s) = done(&o, &cy, &s, "Cyril", NOW + 8, json!({ "do": "join" }));
     assert_eq!((look(&cy, &s).unwrap()["nick"].clone(), read(&cy, &s).unwrap()["keyed"].clone()), (json!(null), json!(false)));
-    assert!(mend(&cy, &s, "Cyril").unwrap().is_none());
+    assert!(mend(&cy, &s, "Cyril", NOW + 9).unwrap().is_none());
     let s = rotated(&o, &s, 1, [5; 32], &[&SigningKey::from_bytes(&[8; 32])]);
-    let (id, d) = mend(&cy, &s, "Cyril").unwrap().unwrap();
+    let (id, d) = mend(&cy, &s, "Cyril", NOW + 9).unwrap().unwrap();
     let after = apply(&o, &s, &d);
     took(&s, &after, &id).unwrap();
     assert_eq!((look(&cy, &after).unwrap()["nick"].clone(), read(&cy, &after).unwrap()["keyed"].clone()), (json!("Cyril"), json!(true)));
-    assert!(mend(&cy, &after, "Cyril").unwrap().is_none(), "once");
+    assert!(mend(&cy, &after, "Cyril", NOW + 9).unwrap().is_none(), "once");
 }
 /// One member to another: opened by the receiver alone, taken out by them alone; an invite in one is found.
 #[test]
@@ -224,4 +227,67 @@ fn a_direct_message_is_for_one() {
     assert!(write(&own, &s, "Olga", NOW + 4, &json!({ "do": "forget", "id": one }).to_string()).is_err(), "only its receiver takes it out");
     let (gone, s) = done(&o, &ann, &s, "Ann", NOW + 5, json!({ "do": "forget", "id": one }));
     assert_eq!((gone.starts_with("forgotten:"), crate::direct::read(&own, &s, &[]).unwrap().as_array().unwrap().len()), (true, 1));
+}
+
+/// A room made here, public and private: joined by its invite, somebody removed with whoever they let in, the key changed at
+/// once, and given to who comes later.
+#[test]
+fn a_room_is_made_and_run() {
+    use crate::run::{create, invite as guest};
+    for private in [false, true] {
+        let (own, s) = create(&[1; 32], "Den", "Olga", private, NOW).unwrap();
+        let o = sk(1);
+        let s = apply(&o, &s, &bytes(&ChatRoomStateV1Delta::default()));
+        assert_eq!((look(&own, &s).unwrap()["name"].clone(), look(&own, &s).unwrap()["private"].clone(), has(&s, "Olga")), (json!("Den"), json!(private), !private));
+        assert!(mend(&own, &s, "Olga", NOW).unwrap().is_none());
+        let joined = |s: &[u8], by: &str, seed: u8, name: &str, at: u64| {
+            let t = accept(&guest(by, s, &[seed + 100; 32]).unwrap(), &[seed; 32], name, s).unwrap();
+            let (_, s) = done(&o, &t, s, name, at, json!({ "do": "join" }));
+            (t, s)
+        };
+        let (ann, s) = joined(&s, &own, 11, "Ann", NOW + 1);
+        let (bob, s) = joined(&s, &ann, 12, "Bob", NOW + 2);
+        let (cy, s) = joined(&s, &own, 13, "Cy", NOW + 3);
+        let id = |t: &str| IdentityExport::from_armored_string(t).map(|e| river_core::mention::member_id_to_hex((&e.signing_key.verifying_key()).into())).unwrap();
+        let may = |t: &str, who: &str| read(t, &s).unwrap()["people"].as_array().unwrap().iter().find(|p| p["id"] == id(who)).unwrap()["mayRemove"] == json!(true);
+        assert_eq!((may(&own, &cy), may(&ann, &bob), may(&ann, &cy), may(&cy, &own), may(&own, &own)), (true, true, false, false, false));
+        assert!(write(&cy, &s, "Cy", NOW + 4, &json!({ "do": "out", "id": id(&ann) }).to_string()).is_err());
+
+        // Ann out, and Bob, whom she let in.
+        let (said, s) = done(&o, &own, &s, "Olga", NOW + 5, json!({ "do": "out", "id": id(&ann) }));
+        assert!(said.ends_with(if private { ":1" } else { ":0" }));
+        assert_eq!((look(&ann, &s).unwrap()["out"].clone(), read(&own, &s).unwrap()["people"].as_array().unwrap().len()), (json!(true), 2));
+        let (_, s) = done(&o, &cy, &s, "Cy", NOW + 6, json!({ "do": "say", "body": "without them" }));
+        let last = |t: &str| read(t, &s).unwrap()["messages"].as_array().unwrap().last().unwrap()["body"].clone();
+        assert_eq!((last(&own), last(&ann) == json!(null), last(&bob) == json!(null)), (json!("without them"), private, private));
+        assert!(write(&ann, &s, "Ann", NOW + 7, r#"{"do":"say","body":"x"}"#).map(|(id, d)| took(&s, &apply(&o, &s, &d), &id)).is_err() || !private);
+        assert!(mend(&own, &s, "Olga", NOW + 7).unwrap().is_none(), "the key is changed once");
+
+        // Who removes somebody they let in cannot make the key: the owner does, when they look.
+        let (dan, s) = joined(&s, &cy, 14, "Dan", NOW + 8);
+        let (_, s) = done(&o, &cy, &s, "Cy", NOW + 9, json!({ "do": "out", "id": id(&dan) }));
+        let s = if private {
+            let (id, d) = mend(&own, &s, "Olga", NOW + 10).unwrap().unwrap();
+            let after = apply(&o, &s, &d);
+            took(&s, &after, &id).unwrap();
+            assert_eq!(state_of(&after).unwrap().secrets.current_version, 2);
+            assert!(read(&dan, &after).unwrap()["keyed"] == json!(false) && read(&cy, &after).unwrap()["keyed"] == json!(true));
+            after
+        } else {
+            s
+        };
+        assert!(mend(&own, &s, "Olga", NOW + 11).unwrap().is_none());
+
+        // Its settings: the owner's.
+        assert!(write(&cy, &s, "Cy", NOW, r#"{"do":"set","name":"Mine"}"#).is_err());
+        assert!(write(&own, &s, "Olga", NOW, r#"{"do":"set","members":0}"#).is_err());
+        let (_, s) = done(&o, &own, &s, "Olga", NOW + 12, json!({ "do": "set", "name": "Lair", "description": "for us", "members": 20 }));
+        let a = &read(&cy, &s).unwrap()["about"];
+        assert_eq!((&a["name"], &a["description"], &a["members"], &a["messages"], has(&s, "Lair")), (&json!("Lair"), &json!("for us"), &json!(20), &json!(100), !private));
+        // An invite sent in a direct message.
+        let code = guest(&own, &s, &[77; 32]).unwrap();
+        let (_, s) = done(&o, &own, &s, "Olga", NOW + 13, json!({ "do": "direct", "to": id(&cy), "body": "come", "invite": code }));
+        let m = crate::direct::read(&cy, &s, &[]).unwrap();
+        assert_eq!((&m[0]["body"], &m[0]["invite"]), (&json!("come"), &json!(code)));
+    }
 }

@@ -11,7 +11,8 @@
 //   r.close()                                                 // stops following it
 // A room that is not of a space (`river`) brings its own messages and people — `show(el, { id, kind: "group" }, title, { source })`,
 // `source` as `river.talk` gives it: no files, and a person's card only where they linked their account (`source.did`); `plain`:
-// words alone, with no answer, reaction or change to a message. A message's `act`: a button under it ({ label, run }).
+// words alone, with no answer, reaction or change to a message. A message's `act`: a button under it ({ label, run }); `more(m)`:
+// tools of its own on one, beside those here ([{ label, run(button), danger }]).
 export async function start(ctx) {
   const [directory, space, attachments, markdown, mdEditor] = await Promise.all(["directory", "space", "attachments", "markdown", "md-editor"].map(n => ctx.require(n)));
   // The emoji offered: the react signal's (`signals`: one list for messages and every kind).
@@ -86,8 +87,10 @@ export async function start(ctx) {
     .cw-room .suggest li { padding: 4px 8px; border-radius: var(--cw-radius-sm); cursor: pointer; }
     .cw-room .suggest li:hover, .cw-room .suggest li.on { background: var(--cw-hover); }
     .cw-room h2 .back { display: none; }
+    .cw-room h2 .acts { float: right; margin: -4px 0; display: flex; gap: var(--cw-space-1); }
     @media (max-width: 640px) {
       .cw-room h2:has(.back) { padding: 2px var(--cw-space-3) 2px 2px; display: flex; align-items: center; gap: 2px; }
+      .cw-room h2 .acts { order: 1; margin: 0 0 0 auto; }
       .cw-room h2 .back { display: grid; place-items: center; width: 44px; height: 44px; }
       .cw-room .msgs { padding: var(--cw-space-2); }
       .cw-room .compose { padding: var(--cw-space-2); }
@@ -247,7 +250,7 @@ export async function start(ctx) {
         el("button", { type: "button", textContent: "React", onclick: () => ((pick.hidden = !pick.hidden), tools.classList.toggle("open", !pick.hidden)) }),
         pick,
       );
-      if (m.by !== me && source?.alone) tools.append(el("button", { type: "button", textContent: "Message privately", onclick: () => source.alone(m.by) }));
+      for (const x of source?.more?.(m) ?? []) tools.append(el("button", { type: "button", className: x.danger ? "danger" : "", textContent: x.label, onclick: e => x.run(e.currentTarget) }));
       if (m.by === me && !source?.plain) tools.append(el("button", { type: "button", textContent: "Edit", onclick: () => ((editing = m.id), draw()) }));
       // Hidden for you only (`moderation`: the one check); its author removes it; a moderator hides it for everyone.
       if (m.by !== me && !source) tools.append(el("button", { type: "button", textContent: "Hide", onclick: async () => await (await ctx.require("moderation")).lists().then(l => l.hide({ by: m.by, id: m.id })).catch(fail("Not hidden")) }));
