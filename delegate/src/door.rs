@@ -468,19 +468,106 @@ const QUEUED: &[u8] = b"door/queued";
 /// UPDATEs wait in the queue, sent by the next chain's first run: a page's next request, a notification, a wake-up.
 /// (An unprompted chain is held far under it by `duty::SAVED_MAX`; a page's is free.)
 pub const CALLS_MAX: u32 = 90;
-thread_local! {
-    /// Which call of its chain this is (1: the chain's first; 0: not known, the tests' scheduler), set at each (`lib.rs`).
-    static CALL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+/// …AND A PAGE's CHAIN IS SHORT (`CHAIN_MS`), THE PAGE's TURN AFTER IT (`TURN_MS`). Freenet runs a delegate's chains one
+/// after another and hands a request's answer only when its whole chain has ended. (12-28, a space of 142 key changes, a
+/// newcomer's node: chains of up to 162 answers; the page heard nothing for 14 s, 16 s and 13 s in a row, its longest
+/// request 42 s, and it had not joined in 180.) So a page's chain asks nothing more once it has run `CHAIN_MS`: its
+/// operations wait in the queue. And a chain of `TURN_AFTER_MS` or more that leaves work behind — queued, or carried —
+/// gives the page a turn when one of its requests waited behind it (begun within `WAITED_MS` of its end): for `TURN_MS`
+/// its requests are answered and take up none of it (else each of forty waiting would run as long again). None waited:
+/// the next goes on with the work at once. (`CHAIN_MS` under the 3 s the page speaks at: its next word finds the chain ended.) The page speaks every 3 s (`upkeep.js` "first reads"): the
+/// request after the turn goes on with the work. Not for a page that spoke last over `LIVELY_MS` ago — a hidden tab, once
+/// a minute: its chain goes on, nothing would take the work up for that long. Unprompted chains neither: `duty`'s.
+pub const CHAIN_MS: u64 = 2_000;
+const TURN_AFTER_MS: u64 = 1_000;
+const TURN_MS: u64 = 2_000;
+const WAITED_MS: u64 = 300;
+const LIVELY_MS: u64 = 30_000;
+/// The page's turn, `(begun, ms)`: due since a chain's end, or begun then; empty: none.
+const TURN: &[u8] = b"door/turn";
+/// Where this run stands in its chain.
+#[derive(Clone, Copy, Default)]
+struct Chain {
+    /// Which call of it this is (1: its first; 0: not known, the tests' scheduler).
+    call: u32,
+    /// When it began, ms; 0: not known, or its page not lively — no limit by time.
+    began: u64,
+    /// It began within the page's turn.
+    turn: bool,
 }
-pub fn set_call(n: u32) {
-    CALL.with(|c| c.set(n));
+thread_local! {
+    static CHAIN: std::cell::Cell<Chain> = const { std::cell::Cell::new(Chain { call: 0, began: 0, turn: false }) };
+}
+/// A CALL BEGINS (`lib.rs`, an instance's first run, its clock set): `kept` — what the chain's call before left in the
+/// context, `None` when this one begins a chain. What the context is to keep.
+pub fn call_begins<H: Host>(h: &mut H, kept: Option<Vec<u8>>, page: bool) -> [u8; 13] {
+    let c = match kept.and_then(|b| <[u8; 13]>::try_from(b).ok()) {
+        Some(b) => Chain { call: u32::from_le_bytes(b[..4].try_into().expect("4")).saturating_add(1), began: u64::from_le_bytes(b[4..12].try_into().expect("8")), turn: b[12] == 1 },
+        None if page && crate::first::spoke_within(h, LIVELY_MS) => Chain { call: 1, began: now_ms(), turn: turn(h) },
+        None => Chain { call: 1, ..Chain::default() },
+    };
+    CHAIN.with(|x| x.set(c));
+    let mut b = [0; 13];
+    b[..4].copy_from_slice(&c.call.to_le_bytes());
+    b[4..12].copy_from_slice(&c.began.to_le_bytes());
+    b[12] = u8::from(c.turn);
+    b
+}
+/// Whether a page's request beginning now is within the page's turn — begun by it when due.
+fn turn<H: Host>(h: &mut H) -> bool {
+    let now = now_ms();
+    let Some((begun, at)) = h.get_secret(TURN).and_then(|b| bincode::deserialize::<(bool, u64)>(&b).ok()) else { return false };
+    let on = now.saturating_sub(at) < if begun { TURN_MS } else { WAITED_MS };
+    if !on {
+        h.set_secret(TURN, &[]);
+    } else if !begun {
+        h.set_secret(TURN, &bincode::serialize(&(true, now)).expect("a turn encodes"));
+    }
+    on
+}
+fn chain_ran_ms(c: &Chain) -> u64 {
+    now_ms().saturating_sub(c.began) + ran_ms()
+}
+/// Whether this run is a page's, its chain limited by time.
+fn timed(c: &Chain) -> bool {
+    #[cfg(test)]
+    if NO_CHAIN_TIME.with(|f| f.get()) {
+        return false;
+    }
+    c.began > 0 && crate::duty::free()
 }
 fn chain_ends() -> bool {
     #[cfg(test)]
     if NO_CHAIN_END.with(|f| f.get()) {
         return false;
     }
-    CALL.with(|c| c.get()) >= CALLS_MAX
+    let c = CHAIN.with(|c| c.get());
+    c.call >= CALLS_MAX || timed(&c) && (c.turn || chain_ran_ms(&c) >= CHAIN_MS)
+}
+/// Whether what was carried stays carried in this run: the page's turn.
+fn turn_now() -> bool {
+    let c = CHAIN.with(|c| c.get());
+    timed(&c) && c.turn
+}
+fn chain_said() -> String {
+    let c = CHAIN.with(|c| c.get());
+    if turn_now() {
+        "the page's turn".into()
+    } else if c.call >= CALLS_MAX {
+        format!("its chain's call {}: freenet drops what is asked past 100", c.call)
+    } else {
+        format!("its chain ends at call {}, {} ms on", c.call, chain_ran_ms(&c))
+    }
+}
+/// THE RUN's END: a long chain of the page's that goes no further with work left behind — the page's turn is due.
+fn chain_leaves<H: Host>(h: &mut H, sent: &[Io], held: bool) {
+    let c = CHAIN.with(|c| c.get());
+    if !timed(&c) || c.turn || chain_ran_ms(&c) < TURN_AFTER_MS {
+        return;
+    }
+    if held && chain_ends() || sent.is_empty() && !list::<H, ([u8; 32], bool)>(h, CARRY).is_empty() {
+        h.set_secret(TURN, &bincode::serialize(&(false, now_ms() + ran_ms())).expect("a turn encodes"));
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 enum Q {
@@ -551,6 +638,7 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
         }
         INSTANCE_OPS.with(|s| s.set(s.get() + out.iter().map(ops_of).sum::<usize>()));
         crate::duty::took(h, out.iter().map(crate::duty::cap_of).sum());
+        chain_leaves(h, &out, false);
         return out;
     }
     let now = now_ms();
@@ -676,14 +764,15 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     // (Said only when this run's own operations wait — a trace line is a store write.)
     let waits = keep.len().saturating_sub(n_queued.min(keep.len()));
     if fresh > 0 && waits > 0 && is_loud() {
-        let why = if ends { format!("its chain's call {}: freenet drops what is asked past 100", CALL.with(|c| c.get())) } else if room == usize::MAX { format!("freenet answers past {MAX_OPS_PER_RUN} a run as not there") } else { format!("this wake-up's cap {} reached, or freenet's {MAX_OPS_PER_RUN} a run", crate::duty::CAP) };
+        let why = if ends { chain_said() } else if room == usize::MAX { format!("freenet answers past {MAX_OPS_PER_RUN} a run as not there") } else { format!("this wake-up's cap {} reached, or freenet's {MAX_OPS_PER_RUN} a run", crate::duty::CAP) };
         identity::upkeep_trace(h, &[format!("door: {} network operation(s) this run, {} queued to the next runs ({why})", spent, keep.len())]);
     }
+    chain_leaves(h, &sent, !keep.is_empty());
     sent
 }
 
 fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, [u8; 32], Option<Vec<u8>>) -> Vec<Io>) -> Vec<Io> {
-    let carried: Vec<([u8; 32], bool)> = list(h, CARRY);
+    let carried: Vec<([u8; 32], bool)> = if turn_now() { Vec::new() } else { list(h, CARRY) };
     if !carried.is_empty() {
         put_list::<H, ([u8; 32], bool)>(h, CARRY, &[]);
     }
@@ -839,7 +928,9 @@ pub fn came_again<H: Host>(h: &mut H, id: &[u8; 32]) -> bool {
 }
 #[cfg(test)]
 thread_local! {
-    /// THE NEGATIVE CONTROL (a0a162a2): a chain's last call asks like any other.
+    /// THE NEGATIVE CONTROL (100f53fc): a page's chain goes on however long it has run, and gives no turn.
+    pub(crate) static NO_CHAIN_TIME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// (…and a chain of any length, `CALLS_MAX` too.)
     pub(crate) static NO_CHAIN_END: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (5fab99a7): work carried with nothing out waits for a call that may never come.
     pub(crate) static NO_AGAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

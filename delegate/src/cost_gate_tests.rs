@@ -2197,11 +2197,11 @@ fn what_a_long_chain_asks_is_never_lost() {
         crate::duty::set_free(true);
         let mut h = Secrets::default();
         let mut ask: Vec<Io> = (0..600u32).map(|i| { let mut id = [0u8; 32]; id[..4].copy_from_slice(&i.to_le_bytes()); id[31] = 0x5C; Io::Get { id, subscribe: false } }).collect();
-        let (mut answered, mut chains) = (0, 0);
+        let (mut answered, mut chains, mut kept) = (0, 0, None);
         while chains < 20 {
             chains += 1;
             for call in 1..=100u32 {
-                crate::door::set_call(call);
+                kept = Some(crate::door::call_begins(&mut h, if call == 1 { None } else { kept }, true).to_vec());
                 let out = crate::door::metered(&mut h, std::mem::take(&mut ask));
                 if out.is_empty() {
                     break;
@@ -2213,7 +2213,6 @@ fn what_a_long_chain_asks_is_never_lost() {
                 break;
             }
         }
-        crate::door::set_call(0);
         crate::door::NO_CHAIN_END.with(|f| f.set(false));
         (answered, chains)
     }
@@ -2221,4 +2220,61 @@ fn what_a_long_chain_asks_is_never_lost() {
     eprintln!("A LONG CHAIN: {} of 600 reads answered in {} chain(s); NEGATIVE CONTROL: {} in {}", ours.0, ours.1, control.0, control.1);
     assert_eq!(ours.0, 600, "every read answered");
     assert_eq!(control.0, 596, "control: the last call's reads are lost");
+}
+
+/// A PAGE's CHAIN IS SHORT AND THE PAGE HAS ITS TURN (`door::CHAIN_MS`, `door/turn`): the same 600 reads, a call 300 ms,
+/// thirty of the page's requests waiting behind the first, then one every 3 s (`upkeep.js`). Freenet runs the chains one
+/// after another: the longest wait of a request is a few seconds, and every read is answered. NEGATIVE CONTROL
+/// (`NO_CHAIN_TIME`, 100f53fc): behind a chain of 90 calls. And a page heard once a minute (a hidden tab): its chain is
+/// not cut, the reads done within its first two requests.
+#[test]
+fn a_page_waits_for_no_long_chain() {
+    fn run(control: bool, every: u64, burst: u64) -> (usize, u64, usize, u64) {
+        const T0: u64 = 1_000_000;
+        crate::door::NO_CHAIN_TIME.with(|f| f.set(control));
+        crate::duty::set_free(true);
+        crate::door::set_ran_ms(0);
+        let mut h = Secrets::default();
+        let mut now = T0;
+        crate::door::set_now_ms(now);
+        crate::first::heard(&mut h);
+        let mut ask: Vec<Io> = (0..600u32).map(|i| { let mut id = [0u8; 32]; id[..4].copy_from_slice(&i.to_le_bytes()); id[31] = 0x5D; Io::Get { id, subscribe: false } }).collect();
+        // (The first after a page's gap of `every`.)
+        now += every;
+        let mut due: std::collections::VecDeque<u64> = (0..=burst).map(|i| now + i).collect();
+        let (mut answered, mut longest, mut requests, mut done) = (0, 0, 0, 0);
+        while let Some(asked) = due.pop_front() {
+            requests += 1;
+            if due.is_empty() && requests < 400 {
+                due.push_back(asked + every);
+            }
+            now = now.max(asked);
+            let mut kept = None;
+            for call in 1..=100u32 {
+                crate::door::set_now_ms(now);
+                kept = Some(crate::door::call_begins(&mut h, if call == 1 { None } else { kept }, true).to_vec());
+                crate::first::heard(&mut h);
+                let out = crate::door::metered(&mut h, std::mem::take(&mut ask));
+                now += if out.is_empty() { 20 } else { 300 };
+                if out.is_empty() {
+                    break;
+                }
+                answered += if call < 100 { out.len() } else { 0 };
+            }
+            longest = longest.max(now - asked);
+            if crate::door::queued(&h) == 0 {
+                done = now - T0;
+                break;
+            }
+        }
+        crate::door::set_now_ms(0);
+        crate::door::NO_CHAIN_TIME.with(|f| f.set(false));
+        (answered, longest, requests, done)
+    }
+    let (ours, control, hidden) = (run(false, 3_000, 30), run(true, 3_000, 30), run(false, 60_000, 0));
+    eprintln!("A PAGE BEHIND A LONG CHAIN (reads answered, longest wait ms, requests, done ms): ours {ours:?}; NEGATIVE CONTROL {control:?}; a hidden page {hidden:?}");
+    assert_eq!((ours.0, control.0, hidden.0), (600, 600, 600), "every read answered");
+    assert!(ours.1 <= 6_000, "no request waits long: {} ms", ours.1);
+    assert!(control.1 >= 25_000, "control: behind the whole chain: {} ms", control.1);
+    assert!(hidden.2 <= 2, "a hidden page's chain goes on: {} requests", hidden.2);
 }
