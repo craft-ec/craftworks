@@ -722,6 +722,43 @@ fn an_operation_signed_by_another_than_it_names_is_refused() {
     assert_eq!(g.merge(&add, &chk), Merged::Applied, "held: taken again without a second judgement");
 }
 
+/// A KEY CHANGE IS ITS SIGNER's OWN: one that names another member, or whose path begins at another's leaf, is refused —
+/// for good, whoever signed it. CONTROL: the same change as its member made it merges.
+#[test]
+fn a_key_change_is_taken_only_from_the_member_it_changes() {
+    let mut rng = StdRng::seed_from_u64(22);
+    let (o, a, b) = (account(0x64), account(0x65), account(0x66));
+    let l = list(&[(&o, "o"), (&a, "a"), (&b, "b")]);
+    let (mut g, root) = Group::create(&SPACE, o.clone()).unwrap();
+    let mut ops = vec![root];
+    for m in [&a, &b] {
+        ops.push(g.add_member(&id(m), &m.leaf_key(), &act_in(m)).unwrap().expect("an add"));
+    }
+    let mut ga = Group::empty(&SPACE, a.clone());
+    merge_all(&mut ga, &ops, &l);
+    let (own, _) = ga.rotate(&mut rng).unwrap();
+    // The same change with one of its names another's, signed by `a` like the genuine one.
+    let renamed = |id_of_b: bool, leaf_of_b: bool| {
+        let mut p = bincode::deserialize::<Signed<CgkaOperation>>(&own).unwrap().payload;
+        let CgkaOperation::Update { id, new_path, .. } = &mut p else { panic!("a key change") };
+        if id_of_b {
+            *id = b.id;
+        }
+        if leaf_of_b {
+            new_path.leaf_id = b.id;
+        }
+        bincode::serialize(&a.signer.try_sign_sync(p).unwrap()).unwrap()
+    };
+    for op in [renamed(true, false), renamed(false, true), renamed(true, true)] {
+        let mut h = Group::empty(&SPACE, o.clone());
+        merge_all(&mut h, &ops, &l);
+        assert!(matches!(h.merge(&op, &l), Merged::Refused(w) if w.contains("did not sign")), "another's: refused");
+        assert!(refused_for_good(&op, &l, true), "…for good");
+    }
+    assert!(!refused_for_good(&own, &l, true));
+    assert_eq!(g.merge(&own, &l), Merged::Applied, "control: its own is taken");
+}
+
 /// BEEKEM's OWN RULE, measured (K8.7): a member REMOVED while it made a key change CONCURRENTLY (the same predecessors)
 /// reads nothing sealed after both are merged — on the remover's tree and on the removed one's. CONTROL: without the
 /// removal, the same key change leaves it reading.

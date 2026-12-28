@@ -1171,17 +1171,28 @@ fn waiting_why(op: &[u8], check: &impl Check, refused: &std::collections::BTreeS
 }
 
 /// WHETHER A REFUSED OPERATION IS REFUSED FOR GOOD — nothing read later changes it: its signature does not verify, or it is
+/// a key change that is not its signer's own (`own_key_change`), or
 /// a tree's root not the space's owner's (`Check::root_maker`): by another account, or by a member no card names where the
 /// tree has its root (`rooted`) — a tree has one. Every other refusal rests on what
 /// was READ (an author no card names, an act or a device no read here holds): a push lost makes it, and the next read
 /// mends it — what is built on it WAITS, its feeds' next steps asked (`a_device_credentialed_while_the_page_writes…`).
 fn refused_for_good(op: &[u8], check: &impl Check, rooted: bool) -> bool {
     let Ok(op) = bincode::deserialize::<Signed<CgkaOperation>>(op) else { return false };
-    if op.try_verify().is_err() {
+    if op.try_verify().is_err() || !own_key_change(&op) {
         return true;
     }
     let Some(owner) = check.root_maker().filter(|_| op.payload.predecessors().is_empty()) else { return false };
     check.account_of(&op.issuer().to_bytes()).map_or(rooted, |did| did != owner)
+}
+
+/// A KEY CHANGE IS ITS SIGNER's OWN: the member it names, and the leaf its path begins at, are the one that signed it
+/// (every honest one is: a member changes the key at its own leaf). An add or a removal is judged by its act instead.
+fn own_key_change(op: &Signed<CgkaOperation>) -> bool {
+    let signer = op.issuer().to_bytes();
+    match &op.payload {
+        CgkaOperation::Update { id, new_path, .. } => id.0.to_bytes() == signer && new_path.leaf_id.0.to_bytes() == signer,
+        CgkaOperation::Add { .. } | CgkaOperation::Remove { .. } => true,
+    }
 }
 
 /// `Err(None)`: not judged yet — WAITS (its added member's card not read: its account or its published leaf unknown).
@@ -1230,7 +1241,8 @@ fn admitted(op: &Signed<CgkaOperation>, check: &impl Check) -> Result<(), Option
             CgkaAuthorization::Revocation(act) if check.act_unread(act) => Err(None),
             _ => Err(Some("a removal no act allows".into())),
         },
-        _ => Ok(()),
+        CgkaOperation::Update { .. } if own_key_change(op) => Ok(()),
+        CgkaOperation::Update { .. } => Err(Some("a key change its member did not sign".into())),
     }
 }
 
