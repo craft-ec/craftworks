@@ -142,7 +142,7 @@ pub fn settled(_: Proof, merged: &MergedAll) -> Option<Settled> {
 /// member's devices unread, no acts feed silent, no act named and not held, and no account the writers bag names that
 /// this round did not read.
 pub(crate) fn list_missing<H: Host>(h: &H, r: &Round, gov: &craftworks_gov::Gov) -> Vec<Missing> {
-    let have: std::collections::BTreeSet<String> = r.reading.rows("acts").keys().chain(r.reading.rows("pub-acts").keys()).map(|k| String::from_utf8_lossy(k).into_owned()).collect();
+    let have: std::collections::BTreeSet<String> = r.reading.rows_each("acts").iter().chain(&r.reading.rows_each("pub-acts")).map(|(k, _)| String::from_utf8_lossy(k).into_owned()).collect();
     let mut out = Vec::new();
     if let Err(why) = craftworks_rules::guards::list_whole(&r.reading.devices_unread, &r.reading.feeds_unread, gov.missing(&have).len()) {
         out.push(Missing::ListShort(why));

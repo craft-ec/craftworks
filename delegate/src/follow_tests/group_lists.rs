@@ -154,8 +154,8 @@ fn g2c4a_an_audiences_maker_and_admin_keep_it_with_one_act_each() {
     let gw: BTreeMap<String, String> = [("w0".to_string(), o.clone())].into();
     let g = Gov::replay(&grows, &gw, Some(&o), NOW as f64);
     let group = crate::acts::Group::Audience { parent: [0; 32], who: "role:editor".into() };
-    let none = BTreeMap::new();
-    let decide = |me: &str| crate::acts::kept(&crate::acts::Inputs { gov: &g, me, sealed: &none, public: &none, contrib: &[], now_ms: NOW }, &group, &v, &[]);
+    let none = Vec::new();
+    let decide = |me: &str| crate::acts::kept(&crate::acts::Inputs { gov: &g, me, sealed: &none, public: &none, writers: &[], contrib: &[], now_ms: NOW }, &group, &v, &[]);
     let (by_o, by_a) = (decide(&o), decide(&a));
     let keys = |k: &crate::acts::Kept| k.public.iter().map(|r| String::from_utf8(r.0.clone()).unwrap()).collect::<Vec<_>>();
     assert_eq!(keys(&by_o).len(), 2, "B added, D removed (C, an admin of the space, passes every role): {by_o:?}");
@@ -224,8 +224,8 @@ fn g2c4a_a_circle_is_kept_to_its_owners_people() {
     v.passes.insert("friends".into(), vec![f.clone()]);
     v.passes.insert("followers".into(), vec![d.clone()]);
     v.inbox.insert(f.clone(), hex(&[0x42; 32]));
-    let none = BTreeMap::new();
-    let decide = |me: &str| crate::acts::kept(&crate::acts::Inputs { gov: &g, me, sealed: &none, public: &none, contrib: &[], now_ms: NOW }, &group, &v, &[]);
+    let none = Vec::new();
+    let decide = |me: &str| crate::acts::kept(&crate::acts::Inputs { gov: &g, me, sealed: &none, public: &none, writers: &[], contrib: &[], now_ms: NOW }, &group, &v, &[]);
     let k = decide(&o);
     let keys: Vec<String> = k.public.iter().map(|r| String::from_utf8(r.0.clone()).unwrap()).collect();
     assert_eq!(keys, vec![crate::acts::key("added", &f, ""), crate::acts::key("remove", &d, "g1")], "F on, D off: {k:?}");

@@ -287,8 +287,8 @@ fn g2c4a_two_members_nodes_lapsing_one_member_write_one_act() {
     let gov = Gov::replay(&rows, &writers, Some(&o), NOW as f64);
     let rich = Some(json!([{ "at": NOW, "amount": 1000, "days": 30 }]).to_string().into_bytes());
     let contrib = vec![(b.clone(), None), (c.clone(), rich)];
-    let none = BTreeMap::new();
-    let decide = |me: &str| crate::acts::lapsed(&crate::acts::Inputs { gov: &gov, me, sealed: &none, public: &none, contrib: &contrib, now_ms: NOW });
+    let none = Vec::new();
+    let decide = |me: &str| crate::acts::lapsed(&crate::acts::Inputs { gov: &gov, me, sealed: &none, public: &none, writers: &[], contrib: &contrib, now_ms: NOW });
     let (by_owner, by_c) = (decide(&o), decide(&c));
     assert_eq!(by_owner.len(), 1, "B lapsed (C reaches the level)");
     assert_eq!(by_owner.iter().map(|x| &x.0).collect::<Vec<_>>(), by_c.iter().map(|x| &x.0).collect::<Vec<_>>(), "one key from either node");
@@ -334,10 +334,10 @@ fn g2c4a_a_level_running_out_by_time_alone_is_judged_again() {
     let today = NOW / DAY * DAY;
     // (1000 over 30 days from 29 days ago: its last day is today.)
     let ending = |days_ago: u64| vec![(b.clone(), Some(json!([{ "at": today - days_ago * DAY, "amount": 1000, "days": 30 }]).to_string().into_bytes()))];
-    let none = BTreeMap::new();
+    let none = Vec::new();
     let at = |who: &str, contrib: &[(String, Option<Vec<u8>>)], now: u64| {
         let gov = Gov::replay(&rows(who), &writers, Some(&o), now as f64);
-        let i = crate::acts::Inputs { gov: &gov, me: &o, sealed: &none, public: &none, contrib, now_ms: now };
+        let i = crate::acts::Inputs { gov: &gov, me: &o, sealed: &none, public: &none, writers: &[], contrib, now_ms: now };
         (crate::acts::lapse_ends_today(&i), crate::acts::lapsed(&i).len())
     };
     assert_eq!(at("level:pro", &ending(29), NOW), (true, 0), "ends today: judged again, not lapsed yet");

@@ -1171,9 +1171,19 @@ impl Reading {
 
     /// A table's ROWS: its feeds merged (a departed writer's up to its cap). `name`: its short name.
     pub fn rows(&self, name: &str) -> BTreeMap<Vec<u8>, craftworks_feed::Row> {
+        let (feeds, caps) = self.feeds_capped(name);
+        merge(&feeds, &caps)
+    }
+    /// A table's rows, EACH WRITER's OWN: every feed by itself (a departed writer's up to its cap), nobody's row standing
+    /// in for another's under its key — an act is its writer's word (`gov::Row`).
+    pub fn rows_each(&self, name: &str) -> Vec<(Vec<u8>, craftworks_feed::Row)> {
+        let (feeds, caps) = self.feeds_capped(name);
+        feeds.into_iter().flat_map(|f| merge(&[f], &caps)).collect()
+    }
+    fn feeds_capped(&self, name: &str) -> (Vec<Feed>, BTreeMap<[u8; 32], u64>) {
         let t = self.tname(name);
         let mut caps = BTreeMap::new();
-        let feeds: Vec<([u8; 32], BTreeMap<Vec<u8>, Vec<u8>>)> = self
+        let feeds: Vec<Feed> = self
             .jobs
             .iter()
             .filter(|j| j.table == t)
@@ -1190,7 +1200,7 @@ impl Reading {
                 caps.entry(*node).or_insert(*cap);
             }
         }
-        merge(&feeds, &caps)
+        (feeds, caps)
     }
 
     /// Whether every feed of a table this read asked was read to its end — opened, or not there (`false`: one is there
@@ -1413,7 +1423,9 @@ thread_local! {
 }
 
 /// FEEDS MERGED, each up to its cap (a version's sequence is in its envelope).
-fn merge(feeds: &[([u8; 32], BTreeMap<Vec<u8>, Vec<u8>>)], caps: &BTreeMap<[u8; 32], u64>) -> BTreeMap<Vec<u8>, craftworks_feed::Row> {
+/// One writer's feed of a table: `(its key, its rows as stored)`.
+type Feed = ([u8; 32], BTreeMap<Vec<u8>, Vec<u8>>);
+fn merge(feeds: &[Feed], caps: &BTreeMap<[u8; 32], u64>) -> BTreeMap<Vec<u8>, craftworks_feed::Row> {
     let capped: Vec<([u8; 32], BTreeMap<Vec<u8>, Vec<u8>>)> = feeds
         .iter()
         .map(|(w, rows)| match caps.get(w) {

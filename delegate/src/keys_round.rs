@@ -112,7 +112,7 @@ fn acts_name(r: &Round, did: &str) -> bool {
         return false;
     }
     let by: std::collections::BTreeMap<String, &String> = r.reading.writer_dids.iter().map(|(n, d)| (crate::table::hex(n), d)).collect();
-    r.reading.rows("acts").into_iter().chain(r.reading.rows("pub-acts")).any(|(_, row)| {
+    r.reading.rows_each("acts").into_iter().chain(r.reading.rows_each("pub-acts")).any(|(_, row)| {
         let Ok(mut a) = serde_json::from_slice::<serde_json::Value>(&row.value) else { return false };
         if a.get("by").is_none() {
             if let (Some(o), Some(d)) = (a.as_object_mut(), by.get(&crate::table::hex(&row.id.0))) {
@@ -1258,8 +1258,8 @@ pub(super) fn write<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, tab
 const LISTED: &[u8] = b"identity_upkeep/listed/";
 fn owe_acts<H: Host>(h: &mut H, r: &mut Round, m: &Mandate, gov: &craftworks_gov::Gov, me: &str) -> Vec<Io> {
     let now_ms = identity::upkeep_now_ms(h);
-    let (sealed, public) = (r.reading.rows("acts"), r.reading.rows("pub-acts"));
-    let i = crate::acts::Inputs { gov, me, sealed: &sealed, public: &public, contrib: &r.reading.card_contrib, now_ms };
+    let (sealed, public) = (crate::rekey::acts(&r.reading, "acts"), crate::rekey::acts(&r.reading, "pub-acts"));
+    let i = crate::acts::Inputs { gov, me, sealed: &sealed, public: &public, writers: &r.reading.writer_dids, contrib: &r.reading.card_contrib, now_ms };
     let mut rows = crate::acts::published(&i);
     let lapsed = crate::acts::lapsed(&i);
     // (…a level running out tonight by time alone: judged again soon — `acts::lapse_ends_today`.)

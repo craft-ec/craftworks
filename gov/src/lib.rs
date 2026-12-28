@@ -200,6 +200,8 @@ pub fn passes(who: &str, role: Option<&str>) -> bool {
 
 #[derive(Clone)]
 /// An act's row: its key (the act's id), its value (the act, JSON), its writer (a node key, hex).
+/// EACH WRITER's OWN ROW of a key, never the key's merged one: an act is its writer's word, so another's row under its key
+/// is another act, judged as theirs, and stands in for nobody's. The sealed acts first, then the public ones.
 pub struct Row {
     pub id: String,
     pub value: String,
@@ -247,8 +249,10 @@ pub struct Gov {
     pub held: BTreeMap<String, BTreeSet<String>>,
     /// Lists of named people (id → (who made it, its people)): `list:<id>` passes them and its maker.
     pub lists: BTreeMap<String, (String, BTreeSet<String>)>,
-    /// The acts that counted, in order: each with `id` and `by` set.
+    /// The acts that counted, in order: each with `id` and `by` set. The same act twice (a public copy) counts once.
     pub counted: Vec<Value>,
+    /// Each of them as it is written (its row's value), in the same order.
+    pub written: Vec<String>,
     /// Node → DID learned from `remove` acts (their nodes' rows stay theirs).
     pub learned: Vec<(String, String)>,
     /// EVER on the list (the owner, every `added` / `admitted` / `member` / `join` that counted) and EVER put out (every
@@ -564,18 +568,20 @@ impl Gov {
                 }
             }
         }
-        let mut acts: Vec<Value> = parsed
+        let mut acts: Vec<(Value, &str)> = parsed
             .into_iter()
             .map(|(r, mut v)| {
                 let by = r.writer.as_ref().and_then(|w| writers.get(w.get(..64).unwrap_or(w))).cloned();
                 v["id"] = Value::String(r.id.clone());
                 v["by"] = by.map(Value::String).unwrap_or(Value::Null);
-                v
+                (v, r.value.as_str())
             })
             .collect();
-        // The `join` acts by id, for the vouches that name them.
-        let joins: BTreeMap<String, Value> = acts.iter().filter(|a| s(a, "act") == Some("join")).filter_map(|a| Some((s(a, "id")?.to_string(), a.clone()))).collect();
-        acts.sort_by(|a, b| num(a.get("at")).total_cmp(&num(b.get("at"))).then_with(|| s(a, "id").cmp(&s(b, "id"))));
+        // The `join` acts by id and whose they are, for the vouches that name them.
+        let joins: BTreeMap<(String, String), Value> =
+            acts.iter().filter(|(a, _)| s(a, "act") == Some("join")).filter_map(|(a, _)| Some(((s(a, "id")?.to_string(), s(a, "by")?.to_string()), a.clone()))).collect();
+        // (Stable: of one act written twice, the first given is judged first.)
+        acts.sort_by(|(a, x), (b, y)| num(a.get("at")).total_cmp(&num(b.get("at"))).then_with(|| s(a, "id").cmp(&s(b, "id"))).then_with(|| x.cmp(y)));
 
         if let Some(o) = first {
             g.roles.insert(o.to_string(), Some("owner".into()));
@@ -584,7 +590,11 @@ impl Gov {
             g.role_history.push((0.0, o.to_string(), Some("owner".into())));
         }
         let mut removed: BTreeSet<String> = BTreeSet::new();
-        for a in acts {
+        for (a, text) in acts {
+            // THE SAME ACT AGAIN (its public copy, or another device's row of it): counted already.
+            if g.counted.iter().rev().zip(g.written.iter().rev()).take_while(|(c, _)| num(c.get("at")) == num(a.get("at"))).any(|(c, w)| w == text && s(c, "id") == s(&a, "id")) {
+                continue;
+            }
             let Some(by) = s(&a, "by").map(str::to_string) else { continue };
             if removed.contains(&by) {
                 continue;
@@ -635,7 +645,7 @@ impl Gov {
                     (g.owner.as_deref() == Some(by.as_str()) || (!owned && later.contains(&by)))
                         && join.is_some()
                         && !banned_did
-                        && did.is_some_and(|d| !removed.contains(d) && !join.and_then(|j| joins.get(j)).is_some_and(|j| g.judges_join(d, j, now)))
+                        && did.is_some_and(|d| !removed.contains(d) && !join.and_then(|j| joins.get(&(j.to_string(), d.to_string()))).is_some_and(|j| g.judges_join(d, j, now)))
                 }
                 "hide" => g.may(&by, r, need),
                 "transfer" => g.may(&by, r, need) && did.is_some_and(|d| d != by && !removed.contains(d)),
@@ -825,6 +835,7 @@ impl Gov {
                 g.role_history.push((at0, by.clone(), None));
             }
             g.counted.push(a);
+            g.written.push(text.to_string());
         }
         for d in &removed {
             g.roles.insert(d.clone(), None);

@@ -648,3 +648,25 @@ fn one_put_out_is_judged_by_the_roles_they_left_with() {
         assert!(!g.passes_did_stood("members", A), "never listed");
     }
 }
+
+/// AN ACT IS ITS WRITER'S WORD: another's row under its key is another act, judged as theirs, and takes nothing from it.
+/// The same act written twice — its public copy — counts once.
+#[test]
+fn another_writers_row_of_a_key_is_another_act() {
+    let grant = act("g", "no", 1, json!({"act":"grant","did":A,"role":"admin"}));
+    let over = act("g", "nm", 2, json!({"act":"list","list":"l","people":["did:x"]}));
+    for rows in [vec![grant.clone(), over.clone()], vec![over.clone(), grant.clone()]] {
+        let g = gov(&rows);
+        assert_eq!(g.role(A, true).as_deref(), Some("admin"), "the owner's stands");
+        assert_eq!((g.counted.len(), g.written.len()), (2, 2), "the member's own list counts beside it");
+        assert_eq!(g.written[0], grant.value);
+    }
+    // Its copy, by the owner's device: once.
+    let ban = act("b", "na", 3, json!({"act":"ban","did":M}));
+    let g = gov(&[grant.clone(), ban.clone(), Row { writer: Some("no".into()), ..ban.clone() }]);
+    assert_eq!(g.counted.len(), 2);
+    assert_eq!(g.counted[1]["by"], json!(A), "its author's");
+    // The same words by one who may not: never the act.
+    let g = gov(&[Row { writer: Some("nm".into()), ..grant.clone() }, grant.clone()]);
+    assert_eq!((g.counted.len(), g.counted[0]["by"].clone()), (1, json!(O)));
+}

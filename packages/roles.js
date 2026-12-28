@@ -102,8 +102,9 @@ export async function start(ctx) {
   }
 
   async function open(sp, { outside: out = false } = {}) {
-    // THE ACTS: the sealed ones and the PUBLIC ones (the same act in both — a copy — counts once: by its key). From
-    // outside, only the public ones, read from the writers found so far.
+    // THE ACTS: the sealed ones, then the PUBLIC ones, EACH WRITER's OWN rows (`each`): an act is its writer's word, and
+    // another's row under its key is another act (the same act in both — a copy — counts once: the replay's rule, the
+    // node's too). From outside, only the public ones, read from the writers found so far.
     const pubName = space.tableOf(sp, "pub-acts");
     const index = await ctx.require("index");
     const [first, me, sealedActs, pubActs] = await Promise.all([
@@ -113,11 +114,7 @@ export async function start(ctx) {
       out ? storage.readOnly(pubName, []) : storage.table(pubName, sp),
     ]);
     const t = {
-      rows: () => {
-        const byKey = new Map();
-        for (const r of [...(sealedActs?.rows() ?? []), ...pubActs.rows()]) if (!byKey.has(r.key)) byKey.set(r.key, r);
-        return [...byKey.values()];
-      },
+      rows: () => [...(sealedActs?.each() ?? []), ...pubActs.each()],
       onChange: f => (sealedActs?.onChange(f), pubActs.onChange(f)),
       settled: Promise.all([sealedActs?.settled, pubActs.settled]),
       // Read or not (R5): the narrowest of its tables' states — "unknown" while any is, never "none" for unread.
