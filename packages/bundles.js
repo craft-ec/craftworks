@@ -1,12 +1,13 @@
 // BUNDLES, a capability (`kinds`: the BUNDLE kind): a set that is an ITEM of its own — an album, a course, a
 // collection — naming its members in order (`meta.members`: item refs, of ANY kind, across capabilities). Its own page,
 // comments, votes and audience are every item's; this is only what is particular to it: which bundles a group holds,
-// making one, and its members. No UI (the Bundle app, and "Add to a bundle" on any item's page).
+// making one, and its members. No UI (the Bundle app, "Add to a bundle" on an item's page, `save-panel` beside Save).
 //
 //   const bundles = await ctx.require("bundles");
 //   await bundles.of(sp /* null: yours */)        // [{ ref, title, members, item }]
-//   await bundles.make("Course", sp, { audience, playlist, members })   // its ref; playlist: made to be played, and
-//                                                 // called so (`meta.playlist`): the same bundle otherwise
+//   await bundles.make("Course", sp, { audience, playlist, folder, members })   // its ref; playlist: made to be played, and
+//                                                 // called so (`meta.playlist`); folder: made in Bookmarks to keep
+//                                                 // things in (`meta.folder`): the same bundle otherwise
 //   await bundles.rename(bref, "New name")
 //   await bundles.add(bref, ref); await bundles.drop(bref, ref); await bundles.move(bref, ref, -1)
 //   await bundles.mineFor(ref)                    // the bundles this person may add `ref` to: theirs, and their own in its space
@@ -20,8 +21,8 @@ export async function start(ctx) {
     return (await items.list.strict(where, "new", [KIND], { window: "all" })).map(shape);
   }
   // (Who sees it, unless chosen: the one default — `audience.initialFor`.)
-  const make = async (title, sp = null, { audience = null, playlist = false, members: first = [] } = {}) =>
-    items.submit({ kind: KIND, title: String(title ?? "").trim(), body: "", meta: { members: [...new Set(first)].slice(0, MAX), ...(playlist ? { playlist: true } : {}) }, board: sp?.id ?? null, audience: audience ?? (await (await ctx.require("audience")).initialFor(KIND, sp)) });
+  const make = async (title, sp = null, { audience = null, playlist = false, folder = false, later = false, members: first = [] } = {}) =>
+    items.submit({ kind: KIND, title: String(title ?? "").trim(), body: "", meta: { members: [...new Set(first)].slice(0, MAX), ...(playlist ? { playlist: true } : {}), ...(folder ? { folder: true } : {}), ...(later ? { later: true } : {}) }, board: sp?.id ?? null, audience: audience ?? (await (await ctx.require("audience")).initialFor(KIND, sp)) });
   async function members(bref, change) {
     const b = await items.get.strict(bref);
     if (!b || b.kind !== KIND) throw new Error("not a bundle");
@@ -57,7 +58,7 @@ export async function start(ctx) {
     if (!meId) return [];
     const sid = items.spaceIdOf(ref);
     const sp = sid ? await space.find(sid, { wait: 3000 }) : null;
-    return [...(await of(null)), ...(sp ? await of(sp) : [])].filter(b => b.item?.by === meId).map(b => ({ ref: b.ref, title: b.title, n: b.members.length, playlist: b.item?.meta?.playlist === true, has: b.members.includes(ref) }));
+    return [...(await of(null)), ...(sp ? await of(sp) : [])].filter(b => b.item?.by === meId).map(b => ({ ref: b.ref, title: b.title, n: b.members.length, playlist: b.item?.meta?.playlist === true, folder: b.item?.meta?.folder === true, later: b.item?.meta?.later === true, has: b.members.includes(ref) }));
   }
   return { KIND, of: ctx.total("bundles.of", () => [], of), mineFor: ctx.total("bundles.mineFor", () => [], mineFor), make, rename, add, drop, move };
 }

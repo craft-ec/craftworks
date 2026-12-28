@@ -516,7 +516,31 @@ export async function start(ctx) {
       },
       // A SYSTEM PAGE the host draws in the app's place: its SETTINGS in a space (`where.settings`, the same page an
       // app in the page shows) — the frame hidden while the address stays there.
-      system: async (page, { kind, yours, ref, outside = null, q = "", playlist = false } = {}) => {
+      system: async (page, { kind, yours, ref, outside = null, q = "", saved = true, item = "", by = null, url = "", text = "" } = {}) => {
+        // A LINK OUT of this app, pressed in the frame: the page asks, showing the whole address (`links.sheet`) — the frame
+        // opens nothing itself (a new window is a request that carries data out). One's own, in Bookmarks: opened at once.
+        if (page === "link") {
+          gesture("opening a link");
+          const links = await ctx.require("links");
+          const it = app === "bookmarks" && ref ? await ctx.optional("apphost: a kept link", items.get(String(ref)), () => null) : null;
+          const me = it && (await (await ctx.require("space")).me());
+          const l = links.parse(url);
+          await links.sheet(String(url).slice(0, 4096), { text: String(text).slice(0, 300), own: !!l && it?.kind === "link" && it.by === me && links.parse(it.meta?.url)?.url === l.url });
+          return true;
+        }
+        // "ADD TO…" after Save (`save-panel`): the page's own panel, over the button in the frame — its ticks are the person's.
+        if (page === "save-panel") {
+          gesture("adding to a folder");
+          const f = frame.getBoundingClientRect();
+          const n = k => Number(by?.[k]) || 0;
+          const rect = by && { left: f.left + n("left"), top: f.top + n("top"), bottom: f.top + n("bottom") };
+          return (await ctx.require("save-panel")).open({ ref: String(ref), kind: String(item) }, null, { saved: !!saved, at: rect });
+        }
+        // A FREENET SITE's NAME (`links.nameOf`), asked of the node where an address was typed.
+        if (page === "link-name") {
+          gesture("asking a site's name");
+          return (await ctx.require("links")).nameOf(String(url));
+        }
         // ONE OF YOURS, PICKED (the editor's Insert): a sheet of the host's — the search the page's editor uses
         // (`md-editor.findYours`); the app is given the one chosen, never the list.
         if (page === "pick-item") {
@@ -524,15 +548,13 @@ export async function start(ctx) {
           const finder = await ctx.require("md-editor");
           return pickSheet(`Insert one of yours into ${app}`, async text => (await finder.findYours(text, 12)).map(it => ({ label: `${K.of(it.kind)?.label ?? it.kind}: ${it.title || String(it.body ?? "").slice(0, 40) || "untitled"}`, value: { ref: it.ref, title: it.title ?? "" } })), String(q ?? ""));
         }
-        // A BUNDLE of yours to add an item to (an item page's "Add to a bundle", "… to a playlist"), or a new one with it:
-        // added here, by the person's choice in the sheet; the app is given its name (null: cancelled).
+        // A BUNDLE of yours to add an item to (an item page's "Add to a bundle"), or a new one with it: added here, by the
+        // person's choice in the sheet; the app is given its name (null: cancelled).
         if (page === "pick-bundle") {
           const bundles = await ctx.require("bundles");
-          // (What plays goes in any; the playlists first. What doesn't, in no playlist.)
-          const list = (await bundles.mineFor(String(ref))).filter(b => playlist || !b.playlist).sort((a, b) => b.playlist - a.playlist);
-          const word = playlist ? "playlist" : "bundle";
-          const run = async title => (await bundles.make(title, null, { playlist: !!playlist, members: [String(ref)] }), { title });
-          const got = await pickSheet(`Add to a ${word}`, async () => list.map(b => ({ label: `${b.title} · ${b.n} item${b.n === 1 ? "" : "s"}${b.has ? " ✓" : ""}`, value: b })), null, { label: `New ${word}'s name`, run });
+          const list = (await bundles.mineFor(String(ref))).filter(b => !b.playlist && !b.folder);
+          const run = async title => (await bundles.make(title, null, { members: [String(ref)] }), { title });
+          const got = await pickSheet("Add to a bundle", async () => list.map(b => ({ label: `${b.title} · ${b.n} item${b.n === 1 ? "" : "s"}${b.has ? " ✓" : ""}`, value: b })), null, { label: "New bundle's name", run });
           if (got?.ref && !got.has) await bundles.add(got.ref, String(ref));
           return got?.title ?? null;
         }

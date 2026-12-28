@@ -35,13 +35,13 @@ say("A", A.did.slice(12, 20), "B", B.did.slice(12, 20));
 const text = async u => (await Promise.all(u.p.frames().map(f => f.evaluate(() => document.body?.innerText ?? "").catch(() => "")))).join("\n");
 const go = (u, hash) => u.ev(h => { location.hash = h; }, hash);
 // (One kind an app, each made twice: `old-<kind>`, `new-<kind>`.)
-const KINDS = { video: "movie", audio: "music", image: "photo", book: "book", board: "post", bundle: "bundle", note: "note", paste: "paste", drive: "file", form: "form", vote: "poll", wiki: "wiki", docs: "doc", sheets: "sheet", slides: "deck" };
+const KINDS = { video: "movie", audio: "music", image: "photo", book: "book", board: "post", bundle: "bundle", note: "note", paste: "paste", drive: "file", form: "form", vote: "poll", wiki: "wiki", bookmarks: "link", docs: "doc", sheets: "sheet", slides: "deck" };
 const make = (u, kind, age, audience) => until(`${age}-${kind} made`, () => u.ev(async ([kind, age, audience]) => {
   const [items, files] = await Promise.all(["items", "files"].map(n => app.require(n)));
   const withFile = { movie: "video/mp4", music: "audio/wav", photo: "image/png", book: "application/epub+zip", file: "application/zip" }[kind];
   const title = `${age}-${kind}`;
   const f = withFile ? [await files.put(new File([title], `${title}.bin`, { type: withFile }), { public: audience === "public", app: "drive", inline: false })] : [];
-  const meta = { form: { fields: [], open: true }, poll: { options: ["a", "b"], results: "live" }, bundle: { members: [] }, wiki: { key: title } }[kind] ?? {};
+  const meta = { form: { fields: [], open: true }, poll: { options: ["a", "b"], results: "live" }, bundle: { members: [] }, wiki: { key: title }, link: { url: "https://example.com/" } }[kind] ?? {};
   return items.submit({ kind, title, body: title, files: f, audience, meta, at: Date.now() - (age === "old" ? 45 * 86400e3 : 0) });
 }, [kind, age, audience]).catch(e => (say(kind, e.message.split("\n")[0].slice(0, 200)), null)), 120000, { every: 3000 });
 const all = Object.values(KINDS).flatMap(k => [[k, "old"], [k, "new"]]);
@@ -80,9 +80,10 @@ const pageShows = async (app, want, ms = 20000) => {
   return got;
 };
 const looked = async (app, how = "") => {
-  const want = [`old-${KINDS[app]}`, `new-${KINDS[app]}`];
-  const got = await pageShows(app, want, 8000);
-  check(`${app}: its Saved${how} shows both, and nothing else`, want.every(x => got.includes(x)) && got.length === 2, got);
+  // (Bookmarks: what is saved in any app.)
+  const want = app === "bookmarks" ? titles : [`old-${KINDS[app]}`, `new-${KINDS[app]}`];
+  const got = await pageShows(app, want, app === "bookmarks" ? 20000 : 8000);
+  check(`${app}: its Saved${how} shows ${app === "bookmarks" ? "every app's" : "both, and nothing else"}`, want.every(x => got.includes(x)) && got.length === want.length, got);
   if (process.env.SHOTS) await A.p.screenshot({ path: `${process.env.SHOTS}/saved-${app}${how ? "-hot" : ""}.png` });
 };
 for (const app of Object.keys(KINDS)) await looked(app);
@@ -113,6 +114,8 @@ got = await pageShows("audio", ["old-podcast", "old-music"], 60000);
 check("... and still after the page is loaded again", got.includes("old-podcast") && got.includes("old-music"), got);
 await go(A, `#/audio/u/${B.did}/p/${theirs}`);
 await press();
+// (Pressed again: its panel, where it is taken off.)
+await until("Remove from saved", async () => (await A.ev(() => { const x = [...document.querySelectorAll(".cw-saving button")].find(b => b.textContent === "Remove from saved"); x?.click(); return !!x; })) || null, 30000);
 await until("the save undone", () => A.ev(async r => !(await (await app.require("actions")).isSaved(r)), theirs), 30000);
 got = await pageShows("audio", ["old-music"]);
 check("taken off, it is gone, and the others stay", !got.includes("old-podcast") && got.includes("old-music"), got);

@@ -28,10 +28,12 @@ function pinsOver(t) {
       return 0;
     }
   };
-  // (`newest`: in the order they were pinned, the latest first.)
-  const refs = (prefix, { newest = false } = {}) => {
+  // (`newest`: in the order they were pinned, the latest first; `when`: each as `[ref, at]`, with when that was.)
+  const refs = (prefix, { newest = false, when = false } = {}) => {
     const rows = t.rows().filter(r => !r.key.startsWith("pref:") && (!prefix || r.key.startsWith(prefix)));
-    return (newest ? rows.map(r => [r.key, madeAt(r.value)]).sort((a, b) => b[1] - a[1]).map(([k]) => k) : rows.map(r => r.key));
+    const made = rows.map(r => [r.key, madeAt(r.value)]);
+    if (newest) made.sort((a, b) => b[1] - a[1]);
+    return when ? made : made.map(([k]) => k);
   };
   const set = (ref, on) => (on ? t.put(ref, JSON.stringify({ at: Date.now() })) : t.remove(ref));
   return { has, refs, set, onChange: t.onChange, guest: !!t.guest };

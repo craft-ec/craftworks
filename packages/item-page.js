@@ -51,6 +51,8 @@ export async function start(ctx) {
   // EDIT one's own in place: its text and its files (kept where it is — its space's, public as it is; or the profile's),
   // saved as a new version (shown "(edited)").
   async function editIn(host, it, done) {
+    // (A link: its address, its name and what is said about it, in the form it was made with.)
+    if (it.kind === "link") return host.replaceChildren((await ctx.require("links")).form({ item: it, cancel: () => done(), done: () => done() }));
     // (Where it is and whether it is public: `items.placeOf`, the one answer.)
     const at = await items.placeOf(it);
     const sp = at.place;
@@ -263,8 +265,9 @@ export async function start(ctx) {
   }
 
   // ADD TO A BUNDLE, on every item's page (one place, every app): your bundles, and those of the space the item is in
-  // (when you are in it) — a bundle holds items of any kind. A song, a podcast or a video: to a PLAYLIST, wherever it is
-  // from. Not on a bundle's own page, nor (what doesn't play) from outside.
+  // (when you are in it) — a bundle holds items of any kind. A song, a podcast or a video: wherever
+  // it is from. Not on a bundle's own page, nor (what doesn't play) from outside. (Folders and playlists: the panel Save
+  // opens, `save-panel`.)
   const playable = it => ["audio", "video"].includes(kinds.domain(it.kind));
   async function withBundles(ref, o = {}) {
     const page = await show(ref, o);
@@ -281,21 +284,20 @@ export async function start(ctx) {
       const it = o.item ?? (await items.get(ref, { outside: o.outside ?? null }));
       if (!it || kinds.isBundle?.(it.kind) || ((o.outside || o.discover) && !playable(it))) return;
       const { ask } = await ctx.require("theme");
-      const word = playable(it) ? "playlist" : "bundle";
       const put = (b, run) => run().then(title => title && (b.textContent = `In ${title} ✓`), e => ask(b, { text: ctx.say(e) }));
       const say = (textContent, run) => h("button", { type: "button", textContent, onclick: e => (e.stopPropagation(), e.preventDefault(), run(e.currentTarget)) });
       // In an APP's FRAME: the host's picker lists your bundles, makes a new one and adds to the one chosen — the app is
       // told its name, never the list.
-      if (ctx.system) return page.bundleAt.replaceChildren(say(`Add to a ${word}…`, b => put(b, () => ctx.system("pick-bundle", { ref: it.ref, playlist: playable(it) }))));
+      if (ctx.system) return page.bundleAt.replaceChildren(say("Add to a bundle…", b => put(b, () => ctx.system("pick-bundle", { ref: it.ref }))));
       const bundles = await ctx.require("bundles");
       const all = await bundles.mineFor(it.ref);
-      const make = say(`New ${word}…`, b => put(b, async () => {
-        const name = await ask(b, { text: `The ${word}'s name`, value: "", ok: "Make it" });
-        if (name?.trim()) await bundles.make(name, null, { playlist: playable(it), members: [it.ref] });
+      const make = say("New bundle…", b => put(b, async () => {
+        const name = await ask(b, { text: "The bundle's name", value: "", ok: "Make it" });
+        if (name?.trim()) await bundles.make(name, null, { members: [it.ref] });
         return name?.trim();
       }));
       // (Chosen in the menu itself: its bundles in the entry's place.)
-      page.bundleAt.replaceChildren(say(`Add to a ${word}…`, () => page.bundleAt.replaceChildren(make, ...all.filter(x => playable(it) || !x.playlist).map(x => say(x.has ? `In ${x.title} ✓` : `Add to ${x.title}`, b => x.has || put(b, () => bundles.add(x.ref, it.ref).then(() => x.title)))))));
+      page.bundleAt.replaceChildren(say("Add to a bundle…", () => page.bundleAt.replaceChildren(make, ...all.filter(x => !x.playlist && !x.folder).map(x => say(x.has ? `In ${x.title} ✓` : `Add to ${x.title}`, b => x.has || put(b, () => bundles.add(x.ref, it.ref).then(() => x.title)))))));
     } catch (e) {
       ctx.failed("item page", e, "add to a bundle not offered");
     }

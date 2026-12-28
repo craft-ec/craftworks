@@ -163,7 +163,7 @@ export async function mount(ctx, el) {
     listView = ctx.view(host, {
       read: async () => (await bundles.of.strict(sp)).map(b => b.item).filter(look.isPlaylist),
       draw: ls => look.tiles(ls, { href, by: !!sp }),
-      looks: { empty: () => theme.state(`No playlists yet. Make one here, or choose “Add to a playlist” from the ⋯ menu of a song, a podcast or a video.`), loading: () => theme.loading("Reading the playlists…") },
+      looks: { empty: () => theme.state(`No playlists yet. Make one here, or press Save on a song, a podcast or a video.`), loading: () => theme.loading("Reading the playlists…") },
     });
     return h("div", { className: "up" }, head("Playlists", { sub: sp ? space.shown(sp) : null, acts: look.maker(sp, { playlist: true, made: ref => (location.hash = href(ref)), fail: e => ((said.textContent = ctx.say(e)), (said.hidden = false)) }) }), said, host);
   }

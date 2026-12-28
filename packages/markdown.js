@@ -61,12 +61,9 @@ export async function start(ctx) {
       .replace(/'/g, "&#39;");
   const href = u => ((u = (u || "").trim()), /^(https?:\/\/|\/|\?|#|mailto:)/i.test(u) ? u : "#");
   // A LINK TO AN ITEM of this app (a shared one: `items.linkOf`) — from ANY address (a node's, a server's own domain):
-  // opened HERE, at its page. What names it is its page (`#/…/p/<ref>`), never the host.
-  const appPage = u => {
-    const m = /^https?:\/\/[^\s"<#]*(#\/[^\s"<#]*\/p\/(?:space:[0-9a-f]{64}|did:craftec:[1-9A-HJ-NP-Za-km-z]{20,64})\/[A-Za-z0-9_-]{4,80})$/.exec(String(u ?? "").trim());
-    return m ? m[1] : null;
-  };
-  const anchor = (u, t) => (appPage(u) ? `<a href="${esc(appPage(u)).replace(/&amp;/g, "&")}">${t}</a>` : `<a href="${href(u)}" target="_blank" rel="noopener">${t}</a>`);
+  // opened HERE, at its page (`links.appPage`). Any other: asked about before it is opened (`links.sheet`: `cw-link`).
+  const { appPage } = await ctx.require("links");
+  const anchor = (u, t) => (appPage(u) ? `<a href="${esc(appPage(u)).replace(/&amp;/g, "&")}">${t}</a>` : `<a class="cw-link" href="${href(u)}" target="_blank" rel="noopener">${t}</a>`);
   // A URL may hold one level of balanced parens (https://en.wikipedia.org/wiki/Freenet_(software)).
   const URL_RE = "((?:[^()\\s]|\\([^()\\s]*\\))*)";
   const IMG_RE = new RegExp("!\\[([^\\]]*)\\]\\(" + URL_RE + "\\)", "g");

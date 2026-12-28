@@ -32,7 +32,7 @@ const LEVELS_OPEN = false;
 // NO FILE IS KEPT for anyone (owner 12-28, `keep.js`): said wherever files are put or listed, in these words.
 const FADES = "A file nobody opens for a long time can disappear, so keep your own copy.";
 // The domains kept private at first in their maker's own space (`yoursStartsAs`).
-const KEPT_PRIVATE = new Set(["file", "note", "doc", "sheet", "slides", "wiki", "bundle", "chat"]);
+const KEPT_PRIVATE = new Set(["file", "note", "doc", "sheet", "slides", "wiki", "bundle", "chat", "link"]);
 // THE CATALOGS: what items are browsed by — an artist, a writer, a genre, a year … Each kind's schema below says, beside
 // its fields, which it goes in (its last column); kinds SHARE one (a book and an audiobook of one writer are under one
 // name). `media-catalog` sorts by them, `catalog` keeps the public ones as bags: a new kind, or a new field, is in both by
@@ -128,6 +128,8 @@ export async function start() {
     ["request", "request", "Request", [], ["wanted"]],
     // Bundle (a set of items of any kind, an item of its own — its members in `meta.members`, kept by the Bundle app)
     ["bundle", "bundle", "Bundle", []],
+    // Link (Bookmarks: an address outside this app — a Freenet site, a page of the web — its name the title: `links`)
+    ["link", "link", "Link", ["url"], ["tag"]],
     // Note (Notes: a card of text, its own domain — its own policy)
     ["note", "note", "Note", []],
     // Doc (Docs: a document written together, live — its text the merge of its editors' changes, `codoc`)
@@ -207,7 +209,7 @@ export async function start() {
   };
   const ONE_EACH = new Set(["track", "disc", "episode", "chapter"]);
   const NUMBERS = new Set(["year", "season", "episode", "chapter", "issue", "track", "disc"]);
-  const LABELS = { track: "Track number", disc: "Disc number", albumArtist: "Album artist", book: "Book", category: "Category", lang: "Language", label: "Label",  year: "Year", director: "Director", cast: "Cast", genre: "Genre", show: "Show", season: "Season", episode: "Episode", artist: "Artist", album: "Album", host: "Host", author: "Author", narrator: "Narrator", chapter: "Chapter", location: "Location", taken: "Taken", camera: "Camera", medium: "Medium", publisher: "Publisher", isbn: "ISBN", writer: "Writer", issue: "Issue", format: "Format", software: "Software", platform: "Platform", version: "Version", license: "License", schema: "Schema" };
+  const LABELS = { track: "Track number", disc: "Disc number", albumArtist: "Album artist", book: "Book", category: "Category", lang: "Language", url: "Address", label: "Label",  year: "Year", director: "Director", cast: "Cast", genre: "Genre", show: "Show", season: "Season", episode: "Episode", artist: "Artist", album: "Album", host: "Host", author: "Author", narrator: "Narrator", chapter: "Chapter", location: "Location", taken: "Taken", camera: "Camera", medium: "Medium", publisher: "Publisher", isbn: "ISBN", writer: "Writer", issue: "Issue", format: "Format", software: "Software", platform: "Platform", version: "Version", license: "License", schema: "Schema" };
   // A PAGE's PARTS by domain (`item-page`): its look whole — the PLAYER (video, audio), the PICTURE (an image), the
   // READER (a book) or its card's look — and what
   // shows around it. Composed here, never an app's own page.
@@ -220,6 +222,7 @@ export async function start() {
     // EVERY KIND THE SAME CAPABILITIES (owner 10-06): votes and comments on all — how an app composes or views them
     // is its theme's.
     note: { look: "card", votes: true, comments: true, about: false },
+    link: { look: "card", votes: true, comments: true, about: false },
     file: { look: "card", votes: true, comments: true, about: true },
     document: { look: "card", votes: true, comments: true, about: true },
     wiki: { look: "card", votes: true, comments: true, about: false },

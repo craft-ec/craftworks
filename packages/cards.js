@@ -15,7 +15,7 @@
 //                             // read with its own access; a video or an audio plays where it is, the rest is its card
 //   cards.ago(at)   cards.clock(seconds)   cards.counted(item)   // "3 hours ago", "1:02:03", " · 3 views · 1 save" — one wording everywhere
 export async function start(ctx) {
-  const [kinds, items, directory, signals, labelUI] = await Promise.all(["kinds", "items", "directory", "signals", "label-menu"].map(n => ctx.require(n)));
+  const [kinds, items, directory, signals, labelUI, links] = await Promise.all(["kinds", "items", "directory", "signals", "label-menu", "links"].map(n => ctx.require(n)));
   const MANIFEST = "application/vnd.craftworks.video+json";
   const style = document.createElement("style");
   style.textContent = `@layer components {
@@ -431,7 +431,15 @@ export async function start(ctx) {
     if (open) c.onclick = e => !e.target.closest("button, .by") && open();
     return c;
   }
-  const LOOKS = { video: media, audio: media, book, note, file, image: file, document: file, text, caption, paste, wiki: text, vote: text, bundle: text };
+  // A LINK (Bookmarks): as anything written, with where it goes under its name (`links`).
+  function link(it, o) {
+    const c = text(it, o);
+    const to = links.goes(it);
+    const t = c.querySelector(".in > h3, .in > h1");
+    t ? t.after(to) : c.querySelector(".in > .meta").after(to);
+    return c;
+  }
+  const LOOKS = { video: media, audio: media, book, note, file, image: file, document: file, text, caption, paste, wiki: text, vote: text, bundle: text, link };
   function card(it, { href = items.pageOf(it.ref, it.kind), actions = [], by = true, corner = null, below = null, open = null, lead = null, body = null, tile = false, where = true } = {}) {
     // (A kind without a look of its own — a form, a document, a kind a later app brings — is its title and its words: one
     // such item threw here, and the whole list it was in, a person's Latest, stayed empty; 12-27.)
