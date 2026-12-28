@@ -230,7 +230,7 @@ export async function start(ctx) {
   // by `media-view` — the one player, streamed, as in its app); anything else saved.
   async function openFull(ref, note, item = null) {
     const m = kinds.mediaOf(ref);
-    // Counted for its ITEM, and kept for others (`usage.trackItem`).
+    // Counted for its ITEM (`usage.trackItem`).
     if (item) ctx.background("attachments: ctx.require", ctx.require("usage").then(u => u.trackItem(item, [ref])));
     const show = (media, url = null) => {
       const d = h("dialog", { className: "cw-att-full" }, media, h("p", { textContent: `${ref.name} · ${sizeOf(ref.size)}` }));

@@ -375,9 +375,8 @@ export async function start(ctx) {
     if (!t.item) return;
     const info = { kind: t.kind ?? domainOf(t.file), title: t.title };
     usage.watch(a, t.item, info);
-    const mine = t.by === (await space.me());
     const m = t.file.type === player.MANIFEST ? await ctx.optional("now-playing: manifest", player.manifest(t.file), () => null) : null;
-    usage.track(t.item, { ...info, mine }, [t.file, ...(m?.renditions ?? []).map(r => r.ref)]);
+    usage.track(t.item, info, [t.file, ...(m?.renditions ?? []).map(r => r.ref)]);
   }
 
   // A WHOLE LIST (a playlist's): from its first one this person may open, or from any, mixed. What was put in the queue by

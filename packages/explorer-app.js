@@ -22,7 +22,7 @@ export async function mount(ctx, el) {
   const body = el.querySelector('[data-x="body"]');
   const tokens = await ctx.require("tokens");
   if (!tokens.on) return (said.textContent = "This site does not follow the token network yet.");
-  const [node, index, beaconSvc, statement, keeper, auth] = await Promise.all(["node", "index", "beacon", "statement", "keeper", "auth"].map(n => ctx.require(n)));
+  const [node, index, beaconSvc, statement, auth] = await Promise.all(["node", "index", "beacon", "statement", "auth"].map(n => ctx.require(n)));
   const { core } = node;
   const Core = node.glue.CraftworksCore;
   const { run, lot, bytes, hexOf } = tokens;
@@ -57,10 +57,6 @@ export async function mount(ctx, el) {
 
     // CLOCK
     parts.push(section("Clock", "One clock for the whole network: every stamp, epoch and lot is read from it.", stats([["Height", String(height)], ["Standing epoch", String(e)], ["Claims epoch", String(c)], ["Next claims epoch at", String((c + 1) * clk.claims)], ["Its entrants close at", String((c + 1) * clk.claims - clk.lead)]])));
-
-    // REGISTRIES
-    const net = await ctx.optional("explorer-app: keeper.network", keeper.network?.(e), () => null);
-    if (net) parts.push(section("Kept by the network", "What is kept, and by how many (this epoch and the last).", stats([["Files", String(net.files)], ["Size", theme.size(net.bytes)], ["Keepers", String(net.keepers)]])));
 
     // STATEMENTS
     const st = [];

@@ -5,8 +5,7 @@
 // Settings → Usage.
 //
 //   const usage = await ctx.require("usage");
-//   usage.track(itemRef, { kind, title }, [fileRef | fileRoot, …])   // whose files are these (their bytes count for the
-//                                                         // item); a file ref that brings bytes is also KEPT (`keep.watched`)
+//   usage.track(itemRef, { kind, title }, [fileRef | fileRoot, …])   // whose files are these (their bytes count for the item)
 //   usage.watch(mediaElement, itemRef, { kind, title })      // its playing time counted
 //   usage.opened(itemRef, { kind, title })                   // an item's page opened
 //   usage.reading(pageElement, itemRef, { kind, title })     // its time on the page counted (an item that does not play)
@@ -62,7 +61,7 @@ export async function start(ctx) {
   const PAGED = /#[0-9a-f]{8}$/;
   const mine = new Map(); // key → this page's running total
   const dirty = new Set(); // …the ones grown since they were written
-  const owners = new Map(); // a file's root → { ref, kind, title, file }
+  const owners = new Map(); // a file's root → { ref, kind, title }
   const dayOf = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
   const count = (key, first, d) => {
     const a = mine.get(key) ?? { ...first, s: 0, b: 0, n: 0 };
@@ -80,27 +79,18 @@ export async function start(ctx) {
     o ? add(o.ref, o, { b: bytes }) : add(`file:${root}`, { kind: "file" }, { b: bytes });
     // PER FILE and DAY too (`r:<day>:<root>`): the data each file brought, as its day's statement splits the carriers' share (none are paid: owner 12-25; to creators).
     count(`r:${dayOf()}:${root}${PAGE}`, { item: o?.ref ?? null }, { b: bytes });
-    // WHAT IT PLAYED, kept for others (rewards step 2): a file of an item that brought bytes here, never one's own.
-    if (o?.file && !o.mine) ctx.background("usage: ctx.require", ctx.require("keep").then(k => k.watched(o.file, o.ref, { title: o.title, kind: o.kind })));
   });
   // AN ITEM's FILES, from wherever they are opened (a post's attachment, an inline image, Drive's Open, a picture, a
-  // book): counted for the item, and KEPT for others once they bring bytes here (owner 10-07: books, Drive and Board
-  // too) — not one's own (its author read from the ref, else the item read once).
+  // book): counted for the item (its kind and title read once, where they are not said).
   const byItem = new Map();
   async function trackItem(itemRef, fileRefs, info = {}) {
     if (!itemRef || !fileRefs?.length) return;
     const ref = String(itemRef);
-    let by = info.by ?? (ref.startsWith("did:") ? ref.slice(0, ref.lastIndexOf("/")) : null);
-    let it = null;
-    if (!by || !info.kind || !info.title) {
-      it = await ctx.cache(byItem, ref, () => ctx.require("items").then(i => i.get(ref)), null);
-      by = by ?? it?.by ?? null;
-    }
-    const me = (await (await ctx.require("space")).account())?.id;
-    track(ref, { kind: info.kind ?? it?.kind ?? null, title: info.title ?? it?.title ?? null, mine: !!by && by === me }, fileRefs.filter(f => f && !f.inline && f.root));
+    const it = info.kind && info.title ? null : await ctx.cache(byItem, ref, () => ctx.require("items").then(i => i.get(ref)), null);
+    track(ref, { kind: info.kind ?? it?.kind ?? null, title: info.title ?? it?.title ?? null }, fileRefs.filter(f => f && !f.inline && f.root));
   }
   const track = (ref, info, roots) =>
-    roots.filter(Boolean).forEach(r => (typeof r === "string" ? owners.set(r, { ref, ...info }) : r.root && owners.set(r.root, { ref, ...info, file: r })));
+    roots.map(r => r?.root ?? r).filter(r => typeof r === "string").forEach(r => owners.set(r, { ref, ...info }));
   const watch = watcher((ref, info, s) => add(ref, info, { s }));
   // WATCH TIME from an app's FRAME (its player is there: `frame`'s watcher): counted as it is here, never more than the
   // time that passed since that item's last report — an app cannot add time that was not.

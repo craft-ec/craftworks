@@ -65,7 +65,7 @@ export async function start(ctx) {
     const o = v ? glue.file_salt_parse(v) : null;
     return o ? (x => ({ ...x, s: bytes(x.s) }))(JSON.parse(o)) : null;
   };
-  const { Fault } = await ctx.require("fault");
+  const { Fault, say: words } = await ctx.require("fault");
   // One salt asked or made at a time per space here (the first upload and `file-keys` asking at once made two).
   const making = new Map();
   async function salt(sp) {
@@ -311,11 +311,21 @@ export async function start(ctx) {
     // Through the node's one door for an immutable read (`node.get`: one request per piece, its one cap on gets).
     const said = await nodeGet(idHex, what, { urgent });
     const st = said.kind === "got" ? core.take_got(idHex) : null;
+    said.waited ? silent.add(idHex) : silent.delete(idHex);
     fetched(root, st);
     return !st || raw ? st : livePiece(st);
   }
   // A piece's state `LIVE ‖ burn hash ‖ piece`: the piece (burned, or another shape: none).
   const livePiece = st => (st[0] === 2 && st.length > 33 ? st.subarray(33) : null);
+
+  // WHAT A READ THAT CANNOT GO ON IS (12-28: public media is the network's to hold, so one nobody opened fades): GONE — its
+  // piece looked for and not there — or, where a piece had no answer at all, not known yet.
+  const silent = new Set(); // the pieces whose last ask had no answer
+  const unread = (message, ids) => {
+    ctx.log("files", { what: message });
+    const kind = ids.some(i => silent.has(i)) ? "transient" : "gone";
+    return new Fault(kind, "reading a file", { message: words({ kind }) }); // (its words: an app's frame says the message)
+  };
 
   // A file OPENED for reading: its root, and each generation's listed fragments (leaves read once).
   const opened = new Map();
@@ -331,7 +341,7 @@ export async function start(ctx) {
           if (!state) {
             const how = raw ? `there but not live (first byte ${raw[0]}, ${raw.length} B)` : "not on the node";
             ctx.log("files", { what: `${ref.name}: its root ${rootId.slice(0, 12)}… ${how} (key ${ref.key.slice(0, 8)}…, root ${ref.root.slice(0, 8)}…)` });
-            throw new Error(`${ref.name}: not found on the network (yet)`);
+            throw unread(`${ref.name}: not found on the network (yet)`, [rootId]);
           }
           const root = JSON.parse(glue.file_root(key, ref.root, state));
           // The hash of index piece `n` at `level` (from its parent, read once): what a hash-addressed one is fetched by.
@@ -343,8 +353,9 @@ export async function start(ctx) {
             const k = `${pl}/${pn}`;
             const got = await ctx.cache(inner, k, async () => {
               const h = await indexHash(pl, pn);
-              const st = await fetchState(core.file_index_id(key, h), `${ref.name}: its index`);
-              if (!st) throw new Error(`${ref.name}: part of its index is missing`);
+              const id = core.file_index_id(key, h);
+              const st = await fetchState(id, `${ref.name}: its index`);
+              if (!st) throw unread(`${ref.name}: part of its index is missing`, [id]);
               return glue.file_inner(key, h, st);
             });
             return got[slot];
@@ -356,13 +367,14 @@ export async function start(ctx) {
             // (A leaf that failed to read is not kept: read again next time — it was before, review 10-17.)
             const got = await ctx.cache(leaves, n, async () => {
               const h = await indexHash(0, n);
-              const st = await fetchState(core.file_index_id(key, h), `${ref.name}: its index`);
-              if (!st) throw new Error(`${ref.name}: part of its index is missing`);
+              const id = core.file_index_id(key, h);
+              const st = await fetchState(id, `${ref.name}: its index`);
+              if (!st) throw unread(`${ref.name}: part of its index is missing`, [id]);
               return JSON.parse(glue.file_leaf(key, root.plan.size, n, h, st));
             });
             return got[slot];
           };
-          // Every index piece below the root, `[level, n]` (what keep, burn and a keeper's listing walk).
+          // Every index piece below the root, `[level, n]` (what keep and burn walk).
           const indexPieces = JSON.parse(glue.file_index_pieces(root.plan.size, root.depth));
           return { key, depth: root.depth, plan: root.plan, listed: leafOf, rootHash: ref.root, indexHash, indexPieces };
     });
@@ -398,7 +410,7 @@ export async function start(ctx) {
       });
       if (!d.done() && round < ROUNDS - 1) ctx.log("files", { what: `${ref.name}: part ${g + 1}: ${d.rank()} of ${kOf} after round ${round + 1}; asking ${d.missing().length} again` });
     }
-    if (!d.done()) throw new Error(`${ref.name}: part ${g + 1} could not be rebuilt (${d.rank()} of ${kOf} pieces found after ${ROUNDS} rounds)`);
+    if (!d.done()) throw unread(`${ref.name}: part ${g + 1} could not be rebuilt (${d.rank()} of ${kOf} pieces found after ${ROUNDS} rounds)`, Array.from(d.missing(), j => core.file_fragment_id(f.key, g, j)));
     const absent = Array.from(d.not_there()); // listed fragments not there however often asked
     const plain = d.plain();
     // READERS REPAIR: what a read had to rebuild around is made again and put back (in the background; a fragment is
@@ -470,9 +482,7 @@ export async function start(ctx) {
   // and put again as it is stored (a burned piece never: it stays burned). HEALTH per generation: WHOLE (every listed
   // fragment there), DEGRADED (at least the k it decodes from), DAMAGED (fewer). `{ id, at, pieces, missing, gens,
   // whole, degraded, damaged, put }`.
-  // `repair: false` — READ ONLY (a keeper's pass, `keep.js` WATCHED: keeping is reading; healing is every reader's,
-  // during its read): every piece asked, health counted, nothing made again or put.
-  async function keep(sp, row, { repair = true } = {}) {
+  async function keep(sp, row) {
     const t0 = performance.now();
     const ref = { key: row.key, root: row.root, name: `${row.id.slice(0, 8)}…`, ...(row.b ? { b: row.b } : {}) };
     const f = await open(ref);
@@ -505,7 +515,7 @@ export async function start(ctx) {
       const there = got.filter(Boolean).length;
       const k = Math.min(GEN, f.plan.chunks - g * GEN);
       out[there === listed.length ? "whole" : there >= k ? "degraded" : "damaged"] += 1;
-      if (there === listed.length || !repair) return;
+      if (there === listed.length) return;
       // Fewer than 16 answered HERE is not "lost": this read ran among keep's own puts (measured 2026-10-06: a pass
       // counted generations damaged whose pieces a plain read then found). The rebuild races every fragment itself and
       // fails cleanly when it truly cannot; a fragment made again that was there is the same bytes.
@@ -520,47 +530,6 @@ export async function start(ctx) {
     out.ms = Math.round(performance.now() - t0);
     ctx.log("kept", { what: `file ${ref.name}: ${out.pieces} piece(s) — ${out.whole}/${out.gens} generation(s) whole${out.degraded ? `, ${out.degraded} degraded` : ""}${out.damaged ? `, ${out.damaged} DAMAGED` : ""}; ${out.missing} unanswered, ${out.repaired} made again`, ms: out.ms });
     return out;
-  }
-
-  // A file's PIECES as a keeper holds them — its root, its index, every generation's listed fragments — `[id hex,
-  // size]` (a fragment's size its plan's chunk; the root's and index's not counted). Reads only its index, as a read does.
-  async function pieces(sp, row) {
-    const f = await open({ key: row.key, root: row.root, name: `${row.id.slice(0, 8)}…`, ...(row.b ? { b: row.b } : {}) });
-    const out = [[core.file_root_id(f.key, f.rootHash), 0]];
-    for (const [level, n] of f.indexPieces) out.push([core.file_index_id(f.key, await f.indexHash(level, n)), 0]);
-    for (let g = 0; g < f.plan.gens; g++) for (const [j] of await f.listed(g)) out.push([core.file_fragment_id(f.key, g, j), f.plan.chunk]);
-    return out;
-  }
-
-  // A file's FILES-REGISTRY item (`wallet::registry`): its address key and size — what lets a keeper find its pieces
-  // without reading it.
-  async function listing(sp, row) {
-    const f = await open({ key: row.key, root: row.root, name: `${row.id.slice(0, 8)}…`, ...(row.b ? { b: row.b } : {}) });
-    return glue.CraftworksCore.registry_item(glue.CraftworksCore.file_address_key(f.key), f.plan.size);
-  }
-
-  // KEEP an ASSIGNED file (a keeper's, from the registry: its address key and size — it cannot read it): every piece
-  // read (a read is keeping), none made again (healing is every reader's). `{ pieces, missing: [index], found }` —
-  // indexes into `core.registry_pieces`; `found` (`registry_found`): there at its listed size. The read STOPS once it
-  // cannot be (a listing nothing serves, or claiming more than was stored, costs a generation's reads, not the file's).
-  async function keepAt(addressKey, size) {
-    const all = core.registry_pieces(addressKey, size);
-    const missing = [];
-    let next = 0;
-    let found = true;
-    await Promise.all(
-      Array.from({ length: Math.min(16, all.length) }, async () => {
-        while (found && next < all.length) {
-          const i = next++;
-          const st = await ctx.optional("files: fetchState", fetchState(all[i][0], "keeping an assigned file", { raw: true }), () => null);
-          if (!st || st[0] !== 2) {
-            missing.push(i);
-            if (!glue.CraftworksCore.registry_found(size, missing)) found = false;
-          }
-        }
-      }),
-    );
-    return { pieces: all.length, missing: missing.sort((a, b) => a - b), found };
   }
 
   // A BYTE RANGE of a file (a video played by range): the chunks it covers, each read alone (a seek reads only what it
@@ -638,5 +607,5 @@ export async function start(ctx) {
   }
   // Told when the uploads change (a page's or another device's): what shows them redraws then, never on a timer.
   const onUploads = async fn => (await storage.table("uploads")).onChange(fn);
-  return { keep, keepAt, pieces, listing, put, uploads, onUploads, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), salt, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
+  return { keep, put, uploads, onUploads, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), salt, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
 }

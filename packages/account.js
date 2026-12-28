@@ -231,7 +231,7 @@ export async function mount(ctx, el) {
     async storage() {
       // STORAGE: each of the account's tables, and how this page read them.
       const sto = document.createElement("section");
-      sto.innerHTML = `<p>Your data lives on the network. This node puts it back there about once a week while a page is open, and makes missing pieces again.</p>
+      sto.innerHTML = `<p>Your data lives on the network. This node puts it back there about once a week while a page is open, and makes missing pieces again. Pictures, videos and other files that anyone may open are not put back: they stay on the network while people open them, so keep your own copy.</p>
         <p><button type="button" class="keep-now cw-btn primary">Keep everything now</button> <span class="note kept-said"></span></p>
         <p class="files-kept"></p>
         <details><summary>Details, table by table</summary><p class="note">Health: whole (all its pieces are there), degraded (enough to rebuild it) or damaged.</p>
@@ -263,8 +263,8 @@ export async function mount(ctx, el) {
           const sum = (f, k) => fk.reduce((n, x) => n + (x[k] ?? 0), 0);
           const bad = fk.filter(x => x.error || x.damaged);
           sto.querySelector(".files-kept").textContent = fk.length
-            ? `Files: ${fk.length} kept — ${sum(fk, "whole")}/${sum(fk, "gens")} generation(s) whole, ${sum(fk, "degraded")} degraded, ${sum(fk, "damaged")} damaged; ${sum(fk, "pieces") - sum(fk, "missing")}/${sum(fk, "pieces")} pieces there.${fk.some(x => x.lost) ? ` LOST (no copy anywhere, not asked again): ${fk.filter(x => x.lost).map(x => `${x.file.slice(0, 8)}…`).join(", ")}.` : ""}${bad.some(x => !x.lost) ? ` Being tried again: ${bad.filter(x => !x.lost).map(x => `${x.file.slice(0, 8)}… (${x.error ?? "damaged"})`).join(", ")}.` : ""}`
-            : "Files: none kept yet.";
+            ? `Private files: ${fk.length} kept — ${sum(fk, "whole")}/${sum(fk, "gens")} generation(s) whole, ${sum(fk, "degraded")} degraded, ${sum(fk, "damaged")} damaged; ${sum(fk, "pieces") - sum(fk, "missing")}/${sum(fk, "pieces")} pieces there.${fk.some(x => x.lost) ? ` LOST (no copy anywhere, not asked again): ${fk.filter(x => x.lost).map(x => `${x.file.slice(0, 8)}…`).join(", ")}.` : ""}${bad.some(x => !x.lost) ? ` Being tried again: ${bad.filter(x => !x.lost).map(x => `${x.file.slice(0, 8)}… (${x.error ?? "damaged"})`).join(", ")}.` : ""}`
+            : "Private files: none kept yet.";
           sto.querySelector("tbody").replaceChildren(
             ...list.map(t => {
               const tr = document.createElement("tr");

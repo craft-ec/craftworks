@@ -609,7 +609,7 @@ async fn main() -> Result<()> {
         std::fs::write(&off_config, b"{}").context("writing the token-off config")?;
         println!("token: OFF (no beacon, no tokens; Nodes, Wallet and Network left out)");
     }
-    let packages: [(&str, &str, PathBuf); 179] = [
+    let packages: [(&str, &str, PathBuf); 178] = [
         // The look: design tokens and base styles, applied by the loader before anything mounts.
         ("theme", "service", app.join("packages/theme.js")),
         ("header", "module", app.join("packages/header.js")),
@@ -827,8 +827,6 @@ async fn main() -> Result<()> {
         ("explorer-app", "module", app.join("packages/explorer-app.js")),
         // THE WREN ALLOWANCE's program code (TOKEN §7d; `tokens-config` names its token: `allowance`).
         ("allowance-wasm", "bytes", contracts.join("allowance.wasm")),
-        // THE KEEPER LOOP (TOKEN §7a): the service, and the standing contract's code (a node's record).
-        ("keeper", "service", app.join("packages/keeper.js")),
         // THE PAGE'S WITNESS (TOKEN §7a): what its account's stake is drawn for, signed through its identity delegate.
         ("witness", "service", app.join("packages/witness.js")),
         ("standing-wasm", "bytes", contracts.join("standing.wasm")),
