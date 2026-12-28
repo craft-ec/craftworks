@@ -55,6 +55,8 @@ export async function start(ctx) {
     .cw-room .msg .tools { position: absolute; top: -14px; right: 4px; z-index: 2; display: none; gap: 2px; background: var(--cw-surface);
       border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); padding: 2px; box-shadow: var(--cw-shadow); }
     .cw-room .msg .tools.open { display: flex; }
+    /* (In a conversation theirs are at the left, as short as their words: opened to the right, never under the side panel.) */
+    .cw-room.direct .msg:not(.mine) .tools { right: auto; left: 4px; }
     .cw-room .msg .tools button { border: 0; background: none; cursor: pointer; font-size: var(--cw-text-sm); padding: 4px 8px; border-radius: var(--cw-radius-sm); color: var(--cw-fg); }
     .cw-room .msg .tools button:hover { background: var(--cw-hover); }
     .cw-room .msg .tools button.danger { color: var(--cw-danger); }
