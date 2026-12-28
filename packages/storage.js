@@ -603,6 +603,9 @@ export async function start(ctx) {
       },
       // KEEP it (phase 4, Lifecycle): see `keep` below.
       keep: () => (queue = ctx.background("storage: queue", queue).then(keep)),
+      // ITS TREE's BLOCKS as it stands (their contracts; null where it is not all here), and its root.
+      rootNow: () => core.tail_root(id),
+      blocksNow: () => core.tail_asset(id).groups?.flatMap(g => g.slots.map(([, c]) => c)) ?? null,
       // WRITTEN OUT NOW (what is waiting in the tail, into the tree): before an EDIT, so the version it replaces is
       // in a tree — and its root logged — and every edit leaves the one before in its history.
       flushNow: () => (queue = ctx.background("storage: queue", queue).then(() => core.tail_pending(id) > 0 && flush())),
@@ -811,7 +814,8 @@ export async function start(ctx) {
     // Through the DOOR (FOUNDATION §2 R6): read once and followed; a HELD tail answers from the core's copy (its view,
     // with whatever keys are held now) — no GET. `again`: this page knows its copy is wrong (a write refused, its tail
     // reset): read from the node.
-    async function read(ms = wait, { again = false, afresh = false } = {}) {
+    const fromCopy = () => ctx.optional("storage: a lost table's copy", ctx.require("copies").then(c => c.back(idHex)), () => false);
+    async function read(ms = wait, { again = false, afresh = false, putBack = false } = {}) {
       if (again) wrote(idHex);
       let said;
       try {
@@ -820,14 +824,16 @@ export async function start(ctx) {
         answered = true;
       } catch (e) {
         // SILENT: shown empty, but UNKNOWN — never "not there" (R1: nothing is made over a table not answered for).
-        ctx.log("table not found yet", { what: `${app}: ${e.message}; shown empty, not decided` }); // (counted in the visit's waits)
+        return undecided(e.message);
+      }
+      function undecided(why) {
+        ctx.log("table not found yet", { what: `${app}: ${why}; shown empty, not decided` }); // (counted in the visit's waits)
         answered = false;
         if (st.s === "unknown") t.absent = true;
         // FOLLOWED AND UNANSWERED: the door asks it again on its backoff (`node.contract`, R6) — read when it answers, as
         // an absent one is (G2c 3c/3d.5: a writer's card or catalog unanswered once was never read again — its devices
         // and feeds never opened, nothing said).
         if (follows && !stopAbsent) stopAbsent = onContract(idHex, () => ctx.background("storage: an unanswered read answered", read().then(() => answered && !t.absent && (stopAbsent?.(), (stopAbsent = null)))));
-        return;
       }
       // The tail is there: its tree must load too. A tree that does not is an error, never an empty table (that
       // would write over rows it could not see).
@@ -844,6 +850,20 @@ export async function start(ctx) {
         }
         return;
       }
+      // NOT THERE, and this device holds a copy of it (`copies`): LOST, not new. Put back first and read again — so a write
+      // goes on top of what was there, and an older version never comes back over it (12-28). Not back yet: UNKNOWN, which
+      // nothing is written over.
+      if (said.kind === "get-failed" && !putBack) {
+        const back = await fromCopy();
+        if (back === null) {
+          st = { s: "unknown", copy: true };
+          return undecided("its copy still being put back");
+        }
+        if (back) {
+          ctx.log("storage", { what: `${app}: gone from the network, put back from this device's copy` });
+          return read(ms, { again: true, afresh: true, putBack: true });
+        }
+      }
       // Asked and not there: a network search spent (seconds, on a real network) — named, so what is asked for no
       // reason shows.
       if (said.kind === "get-failed" && answered) ctx.log("asked, not there", { what: `${app} (${label === app ? "by name" : "blinded"}, ${owner.slice(0, 8)}…)` });
@@ -858,12 +878,16 @@ export async function start(ctx) {
         return;
       }
       if (said.kind !== "get-failed")
-        said = await settle(said, app, { afresh }).catch(e => {
+        try {
+          said = await settle(said, app, { afresh });
+        } catch (e) {
+          // (Blocks of its tree LOST, and copied here: put back, as a lost head is.)
+          if (e?.kind !== "sealed" && !putBack && (await fromCopy()) === true) return read(ms, { again: true, afresh: true, putBack: true });
           // There, but its tree did not open here (a key not held: unreadable; blocks not arriving: still unknown).
           if (e?.kind === "sealed") (st = { s: "unreadable", why: e.message }), waiting.add(idHex);
           else openAgain(e);
           throw e;
-        });
+        }
       t.absent = said.kind !== "tail";
       st = said.kind === "tail" ? { s: "present" } : { s: "absent" };
       waiting.delete(idHex);
@@ -919,16 +943,20 @@ export async function start(ctx) {
           // writing one table lost 41 of 97 rows, silently).
           telling?.("Another page or device of yours saved there first: starting again from the newest");
           const t0 = Date.now();
+          // (OR ITS COPY HERE IS NEWER than what is there — everything lost, and an older copy of another device's put back
+          // first, 12-28: not here in the first seconds, this device's copy is put once, and the contract keeps the newer.)
+          let copy = false;
           for (let wait = 250; core.tail_next(id) <= e.forkedAt && Date.now() - t0 < FORK_WAIT; wait = Math.min(wait * 2, 4000)) {
             await new Promise(r => setTimeout(r, wait));
-            await read(undefined, { again: true });
+            if (!copy && wait >= 2000) copy = await fromCopy();
+            await read(undefined, { again: true, afresh: copy === true });
           }
           if (core.tail_next(id) > e.forkedAt) {
             await new Promise(r => setTimeout(r, 50 + Math.random() * 250 * Math.min(attempt + 1, 4)));
             continue;
           }
           if (past != null) throw e;
-          if (!answered) throw new Error(`${app}: your node has written this further than it can read back right now — try again in a minute`);
+          if (!answered || copy === null) throw new Error(`${app}: your node has written this further than it can read back right now — try again in a minute`);
           ctx.log("write", { what: `${app}: the identity signed through step ${e.forkedAt}, the network holds step ${core.tail_next(id) - 1} and nothing past it arrived in ${FORK_WAIT / 1000} s: written past it` });
           past = e.forkedAt;
         }
@@ -1297,6 +1325,7 @@ export async function start(ctx) {
       // ITS HISTORY: the root this flush replaces, and the log as it is BEFORE it (a flush drops the log).
       let was, prior;
       const f = await treeStep(() => ((was = core.tail_root(id)), (prior = core.tail_root_log(id)), core.tail_flush(id)), "flushing");
+      dispatchEvent(new CustomEvent("craftworks:flushed")); // (`keep`: its tree copied with its head)
       ctx.log("flushed", { what: `${app}: ${f.puts.length} tree block(s) put, the tail emptied (seq ${f.seq})`, ms: Math.round(performance.now() - t0) });
       // …then the replaced root LOGGED (its history: kept for the retention — every row as it was then reads back).
       if (was) {
@@ -1943,6 +1972,7 @@ export async function start(ctx) {
           // UNANSWERED (the node silent past the read's wait): followed, and asked again by the door on its one backoff
           // (`node.contract`: an unanswered read is UNKNOWN, never "not there") — said; its listed feeds open as it lands.
           ctx.log("writer catalog", { what: `${who} not answered: asked again by the door until it answers` });
+          silent.set(o, c);
           absentCatalog(c);
           return;
         }
@@ -1976,6 +2006,7 @@ export async function start(ctx) {
       };
       // (Its catalog followed once per writer.)
       const onChangeOf = new Set();
+      const silent = new Map(); // writer → its catalog, unanswered as it was gathered: what a write waits for (`othersRead`)
       const sealedCatalogs = new Set(); // writers whose catalog read unreadable: gathered again when keys arrive (R3)
       const found = new Set();
       // DEPARTED writers' feeds, capped where they stood when they left (a space's).
@@ -2097,12 +2128,37 @@ export async function start(ctx) {
         const more = merged_.length > limit || ok.some(({ p }) => p.next);
         return { rows: out, next: more && out.length ? out.at(-1).key : null, gone };
       };
-      // A row's current version (to write the next one over it): held, or — a lazy table — read by its one key.
-      const currentId = async key => {
-        const held = rows.find(r => r.key === key);
-        if (held || !t.lazy) return held?.id;
-        return (await page({ lo: key, hi: `${key}\u0000`, limit: 1 })).rows.find(r => r.key === key)?.id;
+      // WHAT A WRITE of each of `keys` NAMES as the version it replaces (`feed::names`): the row's current one — the one
+      // shown, or the DELETION that stands (12-28: what was written after another device's deletion named nothing, and the
+      // deletion won) — held, or, a lazy table, read by its one key from every writer's feed.
+      const namedBy = async keys => {
+        const out = new Map();
+        const from = feeds => {
+          const gone = [];
+          for (const r of [...mergedRows(feeds, admitRule, gone), ...gone]) {
+            const stored = feeds.find(([w]) => hexOf(w) === me.owner)?.[1].find(([k]) => dec.decode(k) === r.key)?.[1];
+            out.set(r.key, feed.names(bytes(me.owner), r.id, stored));
+          }
+        };
+        const want = new Set(keys);
+        from(all.map(f => [bytes(f.owner), f.raw().filter(([k]) => want.has(dec.decode(k)))]));
+        if (t.lazy)
+          for (const key of keys.filter(k => !out.has(k))) {
+            const pages = all.filter(f => !f.absent && f.page).map(async f => [bytes(f.owner), (await f.page({ lo: key, hi: `${key}\u0000`, after: "", reverse: true, limit: 1 })).rows]);
+            from((await Promise.all(pages.map(p => within(ctx.optional("storage: a row to write over", p, () => null), WAIT.ask)))).filter(Boolean));
+          }
+        return out;
       };
+      // THIS ACCOUNT's OTHER DEVICES READ (its own tables), before a write: the version it goes over may be theirs, still
+      // being read or put back (`copies`) — written without it, it starts a shorter chain, and the older one wins when it
+      // comes (12-28). WAIT.ask at most: one nobody answers for, as it is; one whose COPY here is not back yet, nothing is
+      // written over (its read says so).
+      const othersRead = async () => {
+        await gathering;
+        for (const [o, c] of silent) if ((await c.decided()).s !== "unknown") (silent.delete(o), await gather(o));
+        await Promise.all(all.map(f => f.decided?.()));
+      };
+      const copyNotBack = () => [...silent.values(), ...all].some(f => f.state?.copy);
       // `rows`: `[[key, value]]` (a null value deletes) — many rows in as few steps as the tail takes (`putRows`).
       const writeRows = async (rows, user = !!navigator.userActivation?.isActive) => {
         // (K8.3: no fresh MLS group read before a write — the table's newest key is checked below, its own only.)
@@ -2114,8 +2170,13 @@ export async function start(ctx) {
         said?.tell?.("Asking your node for the key to lock it with");
         const versions = [];
         try {
+          if (sp.kind === "account") {
+            await within(ctx.optional("storage: this account's other devices read", othersRead(), () => null), WAIT.ask);
+            if (copyNotBack()) throw new Fault("not-yet", `${name}: not saved, another device's part of it still being put back`, { message: `${name}: not saved — part of it was lost from the network and is still being put back; try again in a minute`, d: { app: name } });
+          }
           await ctx.background("storage: sealNewest", sealOwn(hexOf(me.id), me));
-          for (const [key, value] of rows) versions.push([key, value, await currentId(key)]);
+          const names = await namedBy(rows.map(([key]) => key));
+          for (const [key, value] of rows) versions.push([key, value, names.get(key)]);
         } catch (e) {
           said?.refused(e);
           throw e;
@@ -2537,6 +2598,13 @@ export async function start(ctx) {
     const mine = new Set(await ownTables());
     return [...live.values()].filter(t => !mine.has(t) && (t.spaceId || t.sealed) && t.state?.s === "present");
   }
+  // …of them, this ACCOUNT's OTHER DEVICES' (`copies`: this person's own too, whichever device wrote it — a version made
+  // there that is lost, and comes back after a newer one was written here, would win over it).
+  async function siblingTables() {
+    const sp = await space.account.strict();
+    const devices = new Set(await ctx.optional("storage: this account's devices", async () => (await ctx.require("directory")).devices.strict(sp.id), () => []));
+    return (await othersTables()).filter(t => devices.has(t.owner));
+  }
   // …and what the CATALOGS of a space's other writers, open here, NAME: contract ids (hex), nothing opened or asked for
   // (12-26, four full nodes: a gone member's `about`, which no page opens on a visit, was on none of them after 45 min).
   async function namedByOthers(sp) {
@@ -2589,5 +2657,5 @@ export async function start(ctx) {
     const { d, v } = await directoryMark();
     if (v.upkeep?.[key] !== value) await d.put(CATALOG, JSON.stringify({ ...v, upkeep: { ...(v.upkeep ?? {}), [key]: value } }));
   };
-  return { decided, has, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, others: othersTables, namedByOthers, table, setRetention, log, publicTail, listPublicTables, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
+  return { decided, has, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, others: othersTables, siblings: siblingTables, namedByOthers, table, setRetention, log, publicTail, listPublicTables, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
 }

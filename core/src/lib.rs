@@ -112,6 +112,20 @@ pub fn answer_json(a: &Answer) -> Value {
     }
 }
 
+/// The copies delegate's answer.
+fn copies_json(m: &[u8]) -> Value {
+    use craftworks_copies::Answer as A;
+    let Some((id, a)) = craftworks_copies::decode_answer(m) else { return json!({ "id": null, "answer": "unreadable", "bytes": m.len() }) };
+    let a = match a {
+        A::Wanted { ids } => json!({ "wanted": ids.iter().map(|i| hex(i)).collect::<Vec<_>>() }),
+        A::Taken { code } => json!({ "taken": true, "code": code }),
+        A::Status { known, copies, bytes, full, missing, back } => json!({ "known": known, "copies": copies, "bytes": bytes, "full": full, "missing": missing, "back": back }),
+        A::Refused => json!({ "refused": "Refused" }),
+        A::Back { had, puts, next } => json!({ "had": had, "next": next.map(|n| hex(&n)), "puts": puts.iter().map(|p| json!({ "code": hex(&p.code), "params": hex(&p.params), "state": hex(&p.state) })).collect::<Vec<_>>() }),
+    };
+    json!({ "id": id, "answer": a })
+}
+
 /// What one frame from the node says, for the page. `Partial` frames say nothing yet.
 pub fn describe(incoming: Incoming) -> Value {
     match incoming {
@@ -126,6 +140,7 @@ pub fn describe(incoming: Incoming) -> Value {
                 .iter()
                 .map(|m| match decode_answer(m) {
                     Some((id, a)) => json!({ "id": id, "answer": answer_json(&a) }),
+                    None if m.starts_with(craftworks_copies::MAGIC) => copies_json(m),
                     // An answer in ANOTHER build's layout (an earlier build asked to retire: its fields differ): its id
                     // still read — answered, though not readable here.
                     None => {
@@ -162,6 +177,8 @@ pub struct Core {
     identity_named: freenet_stdlib::prelude::DelegateKey,
     next_id: u32,
     next_stream: u32,
+    /// How a contract is made (its code, its parameters), of those asked whole and not yet told (`frames_copies_made`).
+    made: std::collections::HashMap<[u8; 32], (Vec<u8>, Vec<u8>)>,
     /// Contract states the node sent (a GET's answer), by contract id: read by the account readers, never handed to
     /// the page as bytes.
     got: std::collections::HashMap<[u8; 32], Vec<u8>>,
@@ -222,6 +239,7 @@ impl Core {
             identity_named: identity,
             next_id: 1,
             next_stream: 1,
+            made: Default::default(),
             got: Default::default(),
             tails: Default::default(),
             block_code: Vec::new(),
@@ -368,6 +386,30 @@ impl Core {
         wire::frame_get(wire::contract_id(id), true, s)
     }
 
+    /// Frames of a GET of `id` with its contract (`wire::frame_get_whole`): what `frames_copies_made` tells.
+    pub fn frames_get_whole(&mut self, id: [u8; 32]) -> Result<Vec<Vec<u8>>, String> {
+        let s = self.stream();
+        wire::frame_get_whole(wire::contract_id(id), s)
+    }
+
+    /// ASK THE COPIES DELEGATE (`copies`: a person's own records, held to be put back), named `<key>:<code hash>`.
+    pub fn frames_copies(&mut self, build: &str, req: &craftworks_copies::Request) -> Result<(u32, Vec<Vec<u8>>), String> {
+        let key = build_named(build)?;
+        let id = self.next_id;
+        self.next_id += 1;
+        let s = self.stream();
+        let params = freenet_stdlib::prelude::Parameters::from(Vec::new());
+        Ok((id, wire::frame_delegate_op(&key, &params, craftworks_copies::encode_request(id, req), s)?))
+    }
+    /// How `id` is made, as its GET brought it (`frames_get_whole`): told; and its code, kept for `code_of` until told.
+    pub fn copies_made(&self, id: &[u8; 32]) -> Option<craftworks_copies::Request> {
+        let (code, params) = self.made.get(id)?;
+        Some(craftworks_copies::made(*id, code, params))
+    }
+    pub fn copies_code(&mut self, id: &[u8; 32]) -> Option<craftworks_copies::Request> {
+        self.made.remove(id).map(|(code, _)| craftworks_copies::Request::Code { code })
+    }
+
     /// The state the node last sent for `id`.
     pub fn got(&self, id: &[u8; 32]) -> Option<&[u8]> {
         self.got.get(id).map(Vec::as_slice)
@@ -401,6 +443,15 @@ impl Core {
         let (name, c, st) = wire::puts::contract(code, params, state);
         let s = self.stream();
         Ok((name, wire::frame_put(c, st, s)?))
+    }
+
+    /// A COPY this page puts back (`craftworks_copies::Put`): as a carried write, under the page's own code of that hash —
+    /// none here: `None`.
+    pub fn frames_copy(&mut self, code: &[u8; 32], params: &[u8], state: &[u8]) -> Result<Option<(String, Vec<Vec<u8>>)>, String> {
+        use craftworks_identity::{CARRY_BLOCK, CARRY_SEALED, CARRY_TAIL};
+        let of = [(CARRY_TAIL, &self.tail_code), (CARRY_SEALED, &self.sealed_code), (CARRY_BLOCK, &self.block_code)];
+        let Some(kind) = of.iter().find(|(_, c)| !c.is_empty() && craftworks_copies::code_hash(c) == *code).map(|c| c.0) else { return Ok(None) };
+        self.frames_carry(kind, params, state).map(Some)
     }
 
     /// The codes a carried feed or bag is PUT under (`frames_carry`): the page's `tail-wasm` and `bag-wasm`.
@@ -1013,7 +1064,15 @@ impl Core {
     }
 
     pub fn take(&mut self, bytes: &[u8]) -> Value {
-        match wire::unframe(&mut self.r, bytes) {
+        // (A GET with its contract — `frames_get_whole` — is the same answer to whoever else waits on it.)
+        let incoming = match wire::unframe(&mut self.r, bytes) {
+            Incoming::GotWhole { id, state, code, params } => {
+                self.made.insert(id, (code, params));
+                Incoming::Got { id, state }
+            }
+            x => x,
+        };
+        match incoming {
             Incoming::Got { id, state } => {
                 if let Some(v) = self.tail_state(id, &state) {
                     return v;
@@ -2177,6 +2236,49 @@ mod js {
             Ok([JsValue::from(hex(&id)), JsValue::from(frames(f))]
                 .into_iter()
                 .collect())
+        }
+
+        /// Frames of a GET of contract `id` with its contract (how it is made).
+        pub fn frames_get_whole(&mut self, id: &[u8]) -> Result<js_sys::Array, JsValue> {
+            Ok(frames(self.0.frames_get_whole(b32(id)?).map_err(err)?))
+        }
+        fn copies(&mut self, build: &str, r: craftworks_copies::Request) -> Result<js_sys::Array, JsValue> {
+            let (id, f) = self.0.frames_copies(build, &r).map_err(err)?;
+            Ok([JsValue::from(id), JsValue::from(frames(f))].into_iter().collect())
+        }
+        /// THE COPIES DELEGATE (`packages/copies.js`), each `[id, frames]`: a list handed (`ids`: 32 bytes each, one after
+        /// the other; `root`: of a tree's blocks, its root), how a contract is made (none: `frames_get_whole` not answered), its code, what it holds.
+        pub fn frames_copies_hand(&mut self, build: &str, list: &str, rank: u8, add: bool, ids: &[u8], root: Option<String>) -> Result<js_sys::Array, JsValue> {
+            let ids = ids.chunks_exact(32).map(|b| b.try_into().expect("32")).collect();
+            self.copies(build, craftworks_copies::Request::Hand { list: list.into(), rank, add, ids, root: root.map(|r| bytes32("root", &r)).transpose().map_err(err)? })
+        }
+        pub fn frames_copies_made(&mut self, build: &str, id: &[u8]) -> Result<Option<js_sys::Array>, JsValue> {
+            let r = self.0.copies_made(&b32(id)?);
+            r.map(|r| self.copies(build, r)).transpose()
+        }
+        pub fn frames_copies_code(&mut self, build: &str, id: &[u8]) -> Result<Option<js_sys::Array>, JsValue> {
+            let r = self.0.copies_code(&b32(id)?);
+            r.map(|r| self.copies(build, r)).transpose()
+        }
+        pub fn copies_told(&mut self, id: &[u8]) -> Result<(), JsValue> {
+            self.0.made.remove(&b32(id)?);
+            Ok(())
+        }
+        pub fn frames_copies_clear(&mut self, build: &str) -> Result<js_sys::Array, JsValue> {
+            self.copies(build, craftworks_copies::Request::Clear)
+        }
+        /// A table's head or blocks not found: its copies, if there are any (`after`, hex: past that one), and the PUT of
+        /// one of them, `[id, frames]` (nothing: its code is not this page's).
+        pub fn frames_copies_back(&mut self, build: &str, id: &[u8], after: Option<String>) -> Result<js_sys::Array, JsValue> {
+            self.copies(build, craftworks_copies::Request::Back { id: b32(id)?, after: after.map(|a| bytes32("after", &a)).transpose().map_err(err)? })
+        }
+        pub fn frames_copy(&mut self, code: &str, params: &str, state: &str) -> Result<Option<js_sys::Array>, JsValue> {
+            let (p, st) = (unhex(params).ok_or_else(|| err("params hex".into()))?, unhex(state).ok_or_else(|| err("state hex".into()))?);
+            let x = self.0.frames_copy(&bytes32("code", code).map_err(err)?, &p, &st).map_err(err)?;
+            Ok(x.map(|(id, f)| [JsValue::from(id), JsValue::from(frames(f))].into_iter().collect()))
+        }
+        pub fn frames_copies_status(&mut self, build: &str) -> Result<js_sys::Array, JsValue> {
+            self.copies(build, craftworks_copies::Request::Status)
         }
 
         /// `[id hex, frames]` of a GET of contract `id` that subscribes this node to it (its newest, and what follows).

@@ -613,6 +613,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "craftworks-copies"
+version = "0.1.0"
+dependencies = [
+ "bincode",
+ "blake3",
+ "contract-keys",
+ "craftec-register-contract",
+ "craftworks-data",
+ "ed25519-dalek",
+ "freenet-stdlib 0.12.1",
+ "serde",
+]
+
+[[package]]
 name = "craftworks-core"
 version = "0.1.0"
 dependencies = [
@@ -625,6 +639,7 @@ dependencies = [
  "craftec-tail-contract",
  "craftworks-account",
  "craftworks-bag-contract",
+ "craftworks-copies",
  "craftworks-data",
  "craftworks-devices-contract",
  "craftworks-files",
