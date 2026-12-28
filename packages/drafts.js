@@ -74,13 +74,15 @@ export async function start(ctx) {
     if (t === undefined) return false; // not known yet: kept, and the update waits
     if (!t) return (owed.clear(), true);
     let ok = true;
+    const mine = whose; // (the account may change while a write is on its way: what fails then is no one's to write)
     for (const [k, v] of [...owed]) {
+      if (whose !== mine) break;
       owed.delete(k);
       if ((written.get(k) ?? null) === v) continue;
       const put = v === null ? t.remove(k) : t.put(k, JSON.stringify({ v, at: Date.now() }));
       await put.then(
-        () => written.set(k, v),
-        e => ((ok = false), owed.has(k) || owed.set(k, v), ctx.failed("drafts", e, `not saved: ${e?.message ?? e}`)),
+        () => whose === mine && written.set(k, v),
+        e => ((ok = false), whose !== mine || owed.has(k) || owed.set(k, v), ctx.failed("drafts", e, `not saved: ${e?.message ?? e}`)),
       );
     }
     return ok;
