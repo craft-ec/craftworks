@@ -21,6 +21,10 @@ pub const AHEAD_MS: f64 = 3_600_000.0;
 /// How many acts a new one names (`deps`).
 pub const DEPS: usize = 8;
 
+/// How many acts of one person an act that takes a role from them names (`Gov::stood`): past it, none — 26 bytes each, in
+/// a row of at most 64 KB.
+pub const STOOD_MAX: usize = 1200;
+
 /// The acts that change WHO MAY HOLD A GROUP's KEYS (who is listed, who is put out): PUBLIC, as Matrix's membership
 /// state is (docs/proposals/members-and-keys-beekem.md) — every member, joined whenever, and one being added, checks an
 /// add or a removal against them (`craftworks_groups`' check). `Some(true)`: it lets its target in; `Some(false)`: puts it
@@ -50,6 +54,40 @@ pub fn moves_entries(act: &str) -> Option<bool> {
         "remove" | "ban" | "lapsed" | "leave" => Some(false),
         _ => None,
     }
+}
+
+/// AN ACT's MARK (24 hex): of its key and its value as written — it names that act and no other, nor the same key
+/// written again.
+fn mark(id: &str, written: &str) -> String {
+    let mut h = blake3::Hasher::new_derive_key("craftworks 2026-12-28 act mark");
+    h.update(id.as_bytes());
+    h.update(&[0]);
+    h.update(written.as_bytes());
+    h.finalize().to_hex()[..24].to_string()
+}
+/// Whether an act rests on what its writer may do (so on when it was written): every one that needs a permission, and a
+/// lapse. A person's own join, leave or list does not.
+fn rests_on_role(a: &Value) -> bool {
+    act_need(a).is_some() || s(a, "act") == Some("lapsed")
+}
+/// WHERE A PERSON'S ACTS STOOD when a role was taken from them, as the act that took it says (`stood`): the acts of theirs
+/// that counted then, by their marks.
+struct Stood {
+    /// The act that says so: its key, its writer, its time.
+    id: String,
+    by: String,
+    at: f64,
+    did: String,
+    marks: BTreeSet<String>,
+}
+fn stood_of(a: &Value) -> Vec<Stood> {
+    let (Some(id), Some(by), Some(o)) = (s(a, "id"), s(a, "by"), a.get("stood").and_then(Value::as_object)) else { return Vec::new() };
+    o.iter()
+        .filter_map(|(did, marks)| {
+            let marks = marks.as_array()?.iter().filter_map(Value::as_str).map(str::to_string).collect();
+            Some(Stood { id: id.into(), by: by.into(), at: num(a.get("at")), did: did.clone(), marks })
+        })
+        .collect()
 }
 
 fn deps_of(e: &Value) -> impl Iterator<Item = &str> {
@@ -253,6 +291,12 @@ pub struct Gov {
     pub counted: Vec<Value>,
     /// Each of them as it is written (its row's value), in the same order.
     pub written: Vec<String>,
+    /// Whether an act named by another (`deps`) is not among the rows given: what counted here may not be all there is.
+    short: bool,
+    /// Which of the acts' `stood` hold: said by a counted act that took a role from the person it is about. And whether
+    /// that is all of them.
+    stood: BTreeSet<usize>,
+    stood_all: bool,
     /// Node → DID learned from `remove` acts (their nodes' rows stay theirs).
     pub learned: Vec<(String, String)>,
     /// EVER on the list (the owner, every `added` / `admitted` / `member` / `join` that counted) and EVER put out (every
@@ -520,7 +564,41 @@ impl Gov {
             }
             o.insert("deps".into(), Value::Array(deps));
         }
+        if let Some(stood) = self.stood(&act).filter(|_| !self.short) {
+            act["stood"] = stood;
+        }
         act
+    }
+
+    /// WHOM an act takes a role from, as things stand here: a remove or ban its person; a grant back to member, an admin;
+    /// a role taken back, its holder; a role deleted or changed, all who hold it; a transfer, the owner handing on.
+    fn loses(&self, a: &Value, by: Option<&str>) -> Vec<String> {
+        let did = some_s(a, "did").map(str::to_string);
+        let off = a.get("on").is_some() && !truthy(a.get("on"));
+        let holds = |d: &String| some_s(a, "role").is_some_and(|r| self.held.get(d).is_some_and(|hs| hs.contains(r)));
+        match s(a, "act") {
+            Some("remove" | "ban") => did.into_iter().collect(),
+            Some("grant") if s(a, "role") != Some("admin") => did.filter(|d| self.roles.get(d).is_some_and(|r| r.as_deref() == Some("admin"))).into_iter().collect(),
+            Some("assign") if off => did.filter(|d| holds(d)).into_iter().collect(),
+            Some("role") => self.held.keys().filter(|d| Some(d.as_str()) != by && holds(d)).cloned().collect(),
+            Some("transfer") => by.map(str::to_string).into_iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+    /// `stood` for an act about to be written: per person it takes a role from, the marks of their acts that count now. An
+    /// act of theirs not among them was not there yet, whatever time it gives (`replay`). (A transfer is written by the
+    /// owner. More than `STOOD_MAX`: not said of that person — their acts are judged by the times they give.)
+    fn stood(&self, act: &Value) -> Option<Value> {
+        let out: serde_json::Map<String, Value> = self
+            .loses(act, self.owner.as_deref())
+            .into_iter()
+            .filter_map(|did| {
+                let theirs = self.counted.iter().zip(&self.written).filter(|(a, _)| s(a, "by") == Some(did.as_str()) && rests_on_role(a));
+                let marks: Vec<Value> = theirs.filter_map(|(a, w)| Some(Value::String(mark(s(a, "id")?, w)))).collect();
+                (marks.len() <= STOOD_MAX).then_some((did, Value::Array(marks)))
+            })
+            .collect();
+        (!out.is_empty()).then_some(Value::Object(out))
     }
 
     /// The ids counted acts name that are not among `have` (every id written, counted or not): this reader's view is
@@ -543,7 +621,22 @@ impl Gov {
         Gov::replay_by(rows, writers, first, now, &later)
     }
     /// The replay, `later` the accounts known to own the space further on (`replay`).
+    /// WHERE ACTS STOOD (`stood`): every one said is taken to hold, then only those that turn out to (said by an act that
+    /// counts, of one it took a role from), until the same do — most often at once.
     fn replay_by(rows: &[Row], writers: &BTreeMap<String, String>, first: Option<&str>, now: f64, later: &BTreeSet<String>) -> Gov {
+        let mut g = Gov::replay_held(rows, writers, first, now, later, None);
+        let mut held: Option<BTreeSet<usize>> = None;
+        for _ in 0..4 {
+            if held.as_ref().is_some_and(|h| *h == g.stood) || (held.is_none() && g.stood_all) {
+                break;
+            }
+            held = Some(g.stood.clone());
+            g = Gov::replay_held(rows, writers, first, now, later, held.as_ref());
+        }
+        g
+    }
+    /// …`held`: which of the `stood` hold (`None`: all said).
+    fn replay_held(rows: &[Row], writers: &BTreeMap<String, String>, first: Option<&str>, now: f64, later: &BTreeSet<String>, held: Option<&BTreeSet<usize>>) -> Gov {
         let mut g = Gov { owner: first.map(str::to_string), ..Gov::default() };
         let parsed: Vec<(&Row, Value)> = rows.iter().filter_map(|r| Some((r, serde_json::from_str::<Value>(&r.value).ok().filter(Value::is_object)?))).collect();
         // Removed, banned and leaving members' nodes, as their act names them: theirs (what they wrote still counts as
@@ -568,7 +661,7 @@ impl Gov {
                 }
             }
         }
-        let mut acts: Vec<(Value, &str)> = parsed
+        let acts: Vec<(Value, &str)> = parsed
             .into_iter()
             .map(|(r, mut v)| {
                 let by = r.writer.as_ref().and_then(|w| writers.get(w.get(..64).unwrap_or(w))).cloned();
@@ -580,8 +673,30 @@ impl Gov {
         // The `join` acts by id and whose they are, for the vouches that name them.
         let joins: BTreeMap<(String, String), Value> =
             acts.iter().filter(|(a, _)| s(a, "act") == Some("join")).filter_map(|(a, _)| Some(((s(a, "id")?.to_string(), s(a, "by")?.to_string()), a.clone()))).collect();
+        // AN ACT NOT THERE YET when a role was taken from its writer (`Stood`) comes after that, whatever time it gives: it
+        // is judged by what its writer may do since.
+        let mut stood: Vec<(usize, Stood)> = acts.iter().flat_map(|(a, _)| stood_of(a)).enumerate().collect();
+        let said = stood.len();
+        stood.sort_by(|(_, a), (_, b)| a.at.total_cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
+        let mut acts: Vec<(Value, &str, bool)> = acts
+            .into_iter()
+            .map(|(mut a, text)| {
+                let mut after = false;
+                if rests_on_role(&a) && !stood.is_empty() {
+                    let m = mark(s(&a, "id").unwrap_or_default(), text);
+                    for (n, st) in &stood {
+                        let its = s(&a, "by") == Some(st.did.as_str()) && !(s(&a, "id") == Some(st.id.as_str()) && s(&a, "by") == Some(st.by.as_str()));
+                        if its && held.is_none_or(|h| h.contains(n)) && num(a.get("at")) <= st.at && !st.marks.contains(&m) {
+                            a["at"] = serde_json::json!(st.at);
+                            after = true;
+                        }
+                    }
+                }
+                (a, text, after)
+            })
+            .collect();
         // (Stable: of one act written twice, the first given is judged first.)
-        acts.sort_by(|(a, x), (b, y)| num(a.get("at")).total_cmp(&num(b.get("at"))).then_with(|| s(a, "id").cmp(&s(b, "id"))).then_with(|| x.cmp(y)));
+        acts.sort_by(|(a, x, p), (b, y, q)| num(a.get("at")).total_cmp(&num(b.get("at"))).then(p.cmp(q)).then_with(|| s(a, "id").cmp(&s(b, "id"))).then_with(|| x.cmp(y)));
 
         if let Some(o) = first {
             g.roles.insert(o.to_string(), Some("owner".into()));
@@ -590,7 +705,7 @@ impl Gov {
             g.role_history.push((0.0, o.to_string(), Some("owner".into())));
         }
         let mut removed: BTreeSet<String> = BTreeSet::new();
-        for (a, text) in acts {
+        for (a, text, _) in acts {
             // THE SAME ACT AGAIN (its public copy, or another device's row of it): counted already.
             if g.counted.iter().rev().zip(g.written.iter().rev()).take_while(|(c, _)| num(c.get("at")) == num(a.get("at"))).any(|(c, w)| w == text && s(c, "id") == s(&a, "id")) {
                 continue;
@@ -701,6 +816,11 @@ impl Gov {
             };
             if !ok {
                 continue;
+            }
+            if a.get("stood").is_some() {
+                let lost = g.loses(&a, Some(&by));
+                let holds = stood.iter().filter(|(_, st)| Some(st.id.as_str()) == s(&a, "id") && st.by == by && st.at == num(a.get("at")) && lost.contains(&st.did));
+                g.stood.extend(holds.map(|(n, _)| *n));
             }
             let at0 = num(a.get("at"));
             match act {
@@ -843,6 +963,8 @@ impl Gov {
             g.held.remove(d);
         }
         g.gone = removed;
+        g.stood_all = g.stood.len() == said;
+        g.short = !g.missing(&rows.iter().map(|r| r.id.clone()).collect()).is_empty();
         g
     }
 }

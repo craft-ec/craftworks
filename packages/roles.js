@@ -126,7 +126,13 @@ export async function start(ctx) {
     };
     // THE ACTS' DAG — what a new act names and when it is timed, which named acts are not here — is the replay's
     // (`Gov::stamp` / `Gov::missing`: the node writes acts by the same stamp).
-    const stamp = a => JSON.parse(gv.stamp(JSON.stringify(a), Date.now()));
+    // (WHERE THE ACTS STOOD of one a role is taken from (`stood`): said only from a list read whole — an act of theirs not
+    // read here would be taken for one written later.)
+    const stamp = a => {
+      const v = JSON.parse(gv.stamp(JSON.stringify(a), Date.now()));
+      if (!listWhole) delete v.stood;
+      return v;
+    };
     const missingOf = have => JSON.parse(gv.missing(JSON.stringify([...have])));
     // MEMBERS: each member of the group (one per DID), where its credential is really that DID's: signed by the data
     // key its key log names (a credential names any DID it likes; the key log says whose it is). WRITERS: each of their

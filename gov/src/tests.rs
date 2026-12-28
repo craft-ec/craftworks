@@ -670,3 +670,82 @@ fn another_writers_row_of_a_key_is_another_act() {
     let g = gov(&[Row { writer: Some("nm".into()), ..grant.clone() }, grant.clone()]);
     assert_eq!((g.counted.len(), g.counted[0]["by"].clone()), (1, json!(O)));
 }
+
+/// WRITTEN AFTER A ROLE WAS TAKEN, DATED BEFORE: the act that takes the role names the person's acts that counted then
+/// (`stamp`), so one that was not there is judged by what they may do since. CONTROLS: what they did while an admin stands;
+/// without `stood` the given time decides, as before; what a member may do they still may.
+#[test]
+fn an_act_dated_before_a_role_was_taken_counts_only_if_it_stood_then() {
+    let grant = act("g", "no", 1, json!({"act":"grant","did":A,"role":"admin"}));
+    let ban = act("b", "na", 2, json!({"act":"ban","did":"did:y"}));
+    let join = act("p", "no", 3, json!({"act":"policy","path":"","action":"join","who":"anyone"}));
+    let seen = [grant.clone(), ban.clone(), join.clone()];
+    let late = act("l", "na", 2, json!({"act":"ban","did":M}));
+    let again = Row { value: json!({"act":"ban","did":X,"at":2}).to_string(), ..ban.clone() };
+    for v in [json!({"act":"grant","did":A,"role":"member"}), json!({"act":"remove","did":A})] {
+        let taken = gov(&seen).stamp(v, 10.0);
+        assert_eq!(taken["stood"][A].as_array().map(Vec::len), Some(1));
+        let row = |v: &Value| Row { id: "t".into(), value: v.to_string(), writer: Some("no".into()) };
+        let mut rows = seen.to_vec();
+        rows.push(row(&taken));
+        assert!(gov(&rows).bans.contains("did:y"), "control: what stood stands");
+        rows.push(late.clone());
+        let g = gov(&rows);
+        assert_eq!((g.bans.contains("did:y"), g.bans.contains(M)), (true, false));
+        // The same key written again with other words is not the act that stood.
+        assert!(!gov(&[grant.clone(), again.clone(), join.clone(), row(&taken)]).bans.contains(X));
+        // Control: an act from before `stood`.
+        let mut old = taken.clone();
+        old.as_object_mut().unwrap().remove("stood");
+        assert!(gov(&[grant.clone(), row(&old), late.clone()]).bans.contains(M));
+    }
+    // A member's own right, dated back: it counts, after.
+    let taken = gov(&seen).stamp(json!({"act":"grant","did":A,"role":"member"}), 10.0);
+    let add = act("n", "na", 2, json!({"act":"added","did":"did:n"}));
+    let g = gov(&[grant, join, act("t", "no", 10, taken), add]);
+    assert!(g.roster.contains("did:n"));
+}
+
+/// Who says where another's acts stood: only an act that counts and takes a role from them. And one handing the space on
+/// says it of their own.
+#[test]
+fn stood_holds_only_from_an_act_that_took_the_role() {
+    let grant = act("g", "no", 1, json!({"act":"grant","did":A,"role":"admin"}));
+    let ban = act("b", "na", 2, json!({"act":"ban","did":"did:y"}));
+    // A member's removal of the admin counts for nothing, nor does what it says; an admin's change of a role A does not hold.
+    let by_member = act("x", "nm", 5, json!({"act":"remove","did":A,"stood":{A:[]}}));
+    let by_role = act("r", "no", 5, json!({"act":"role","role":"r1","name":"R","perms":[],"stood":{A:[]}}));
+    let g = gov(&[grant.clone(), ban.clone(), by_member, by_role]);
+    let bans: Vec<&Value> = g.counted.iter().filter(|a| a["act"] == "ban").collect();
+    assert_eq!((bans.len(), bans[0]["at"].clone()), (1, json!(2)), "where it was");
+    // THE SPACE HANDED ON: the owner's acts before it stand, another dated before it does not.
+    let handed = gov(&[grant.clone()]).stamp(json!({"act":"transfer","did":M}), 10.0);
+    assert_eq!(handed["stood"][O].as_array().map(Vec::len), Some(1));
+    let row = Row { id: "t".into(), value: handed.to_string(), writer: Some("no".into()) };
+    let g = gov(&[grant, row, act("back", "no", 5, json!({"act":"transfer","did":X}))]);
+    assert_eq!((g.owner.as_deref(), g.role(A, true).as_deref()), (Some(M), Some("admin")));
+}
+
+/// A role composed and taken back, or changed: whoever held it. A list read short says nothing of where acts stood.
+#[test]
+fn stood_is_said_of_every_holder_and_never_from_a_short_list() {
+    let rows = [
+        act("r", "no", 1, json!({"act":"role","role":"mod","name":"Mod","perms":["remove"]})),
+        act("s", "no", 2, json!({"act":"assign","did":M,"role":"mod"})),
+        act("k", "nm", 3, json!({"act":"ban","did":"did:y"})),
+    ];
+    let g = gov(&rows);
+    for v in [json!({"act":"assign","did":M,"role":"mod","on":false}), json!({"act":"role","role":"mod","on":false}), json!({"act":"role","role":"mod","name":"Mod","perms":[]})] {
+        let taken = g.stamp(v, 10.0);
+        assert_eq!(taken["stood"][M].as_array().map(Vec::len), Some(1), "{taken}");
+        let mut all = rows.to_vec();
+        all.push(Row { id: "t".into(), value: taken.to_string(), writer: Some("no".into()) });
+        all.push(act("late", "nm", 3, json!({"act":"ban","did":X})));
+        let after = gov(&all);
+        assert_eq!((after.bans.contains("did:y"), after.bans.contains(X)), (true, false));
+    }
+    let mut short = rows.to_vec();
+    short.push(act("d", "no", 4, json!({"act":"app","app":"board","on":true,"deps":["nowhere"]})));
+    assert!(gov(&short).stamp(json!({"act":"remove","did":M}), 10.0).get("stood").is_none());
+    assert!(g.stamp(json!({"act":"policy","path":"","action":"join","who":"ask"}), 10.0).get("stood").is_none(), "takes nothing from anyone");
+}
