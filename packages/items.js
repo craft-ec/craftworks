@@ -51,7 +51,7 @@ const normalTags = text => [...new Set(String(text ?? "").replace(/#+(?=[^\s,#])
 const isNsfw = it => tagsOf(it).includes(NSFW);
 // (`site()`: this site's address, before its `#`.)
 function pure(kinds, site) {
-  const APP_OF = { video: "video", audio: "audio", image: "image", book: "book", note: "note", file: "drive", document: "drive", form: "form", wiki: "wiki", vote: "vote", doc: "docs", sheet: "sheets", slides: "slides", bundle: "bundle", request: "request" };
+  const APP_OF = { video: "video", audio: "audio", image: "image", book: "book", note: "note", file: "drive", document: "drive", form: "form", wiki: "wiki", vote: "vote", doc: "docs", sheet: "sheets", slides: "slides", bundle: "bundle", request: "request", link: "bookmarks" };
   // A kind with an app of its own (a paste: Paste, though of the note family) first; else its domain's.
   const APP_OF_KIND = { paste: "paste" };
   const appOf = kind => APP_OF_KIND[kind] ?? APP_OF[kinds.domain(kind)] ?? "board";
@@ -175,7 +175,7 @@ export async function start(ctx) {
   const roles = await ctx.require("roles");
   // A space's board room is its place for every item `posts` keeps — posts, videos, captions — so any app on it opens
   // the place (a space with Video and no Board still takes videos).
-  const PLACE_APPS = ["board", "video", "audio", "caption", "note", "drive", "image", "book", "chat", "form", "blog", "wiki", "vote", "docs", "sheets", "slides"];
+  const PLACE_APPS = ["board", "video", "audio", "caption", "note", "drive", "image", "book", "chat", "form", "blog", "wiki", "vote", "docs", "sheets", "slides", "bookmarks"];
   const boards = async () => {
     const all = await space.mine.strict();
     // Its apps once its acts are read (before, a space shows the default apps: a Chat-only space would open a board).

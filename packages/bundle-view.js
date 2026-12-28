@@ -8,7 +8,7 @@
 //   view.maker(sp, { playlist, made, fail })   // [who sees it, "New …"]; made(ref) once it is
 //   view.members(item, { outside })            // its members: played, and (its author's) moved, taken out
 export async function start(ctx) {
-  const [items, kinds, theme, bundles, directory, now, playRow, cards] = await Promise.all(["items", "kinds", "theme", "bundles", "directory", "now-playing", "play-row", "cards"].map(n => ctx.require(n)));
+  const [items, kinds, theme, bundles, directory, now, playRow, cards, links] = await Promise.all(["items", "kinds", "theme", "bundles", "directory", "now-playing", "play-row", "cards", "links"].map(n => ctx.require(n)));
   const { h, icon, row } = theme;
   const style = document.createElement("style");
   style.textContent = `@layer components {
@@ -36,9 +36,11 @@ export async function start(ctx) {
   document.head.append(style);
 
   // The icon of each domain, for what has no picture of its own.
-  const ICONS = { video: "video", audio: "audio", image: "image", book: "book", text: "board", note: "note", document: "docs", wiki: "wiki", vote: "vote", bundle: "bundle", form: "form", caption: "caption" };
+  const ICONS = { video: "video", audio: "audio", image: "image", book: "book", text: "board", note: "note", document: "docs", wiki: "wiki", vote: "vote", bundle: "bundle", form: "form", caption: "caption", link: "link", file: "drive", doc: "docs", sheet: "sheets", slides: "slides", request: "search" };
   const isPlaylist = it => it?.meta?.playlist === true;
-  const nameOf = it => (isPlaylist(it) ? "Playlist" : "Bundle");
+  // A FOLDER: one made in Bookmarks, to keep links and saved things in.
+  const isFolder = it => it?.meta?.folder === true;
+  const nameOf = it => (isPlaylist(it) ? "Playlist" : isFolder(it) ? "Folder" : "Bundle");
   const refsOf = it => (Array.isArray(it?.meta?.members) ? it.meta.members.filter(m => typeof m === "string") : []);
   const isPublic = it => it.audience === "public" || !!it.pub;
   const some = (n, one = "item") => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -49,7 +51,7 @@ export async function start(ctx) {
   function tiles(list, { href, by = false }) {
     return h("div", { className: "cw-bundles" }, ...list.map(b => {
       const refs = refsOf(b);
-      const stack = h("div", { className: "stack" }, icon(isPlaylist(b) ? "queue" : "bundle"), h("span", { className: "n", textContent: some(refs.length) }));
+      const stack = h("div", { className: "stack" }, icon(isPlaylist(b) ? "queue" : isFolder(b) ? "folder" : "bundle"), h("span", { className: "n", textContent: some(refs.length) }));
       if (isPlaylist(b) && refs.length)
         ctx.background("bundle-view: covers", Promise.all(refs.slice(0, 3).map(read)).then(got => {
           const pics = [...new Set(got.map(coverOf).filter(Boolean))];
@@ -97,18 +99,18 @@ export async function start(ctx) {
     });
     // (Only its author changes a bundle: the tools are theirs.)
     const act = p => p.then(() => ((said.hidden = true), view.refresh()), fail);
-    const tools = (refs, i) => {
+    const tools = (refs, i, later) => {
       const small = (title, k, run, disabled = false) => h("button", { type: "button", className: "cw-btn icon", title, ariaLabel: title, disabled, onclick: e => ((e.currentTarget.disabled = true), act(run())) }, icon(k));
       return h("span", { className: "tools" },
         small("Move up", "arrowup", () => bundles.move(ref, refs[i], -1), !i),
         small("Move down", "arrowdown", () => bundles.move(ref, refs[i], 1), i === refs.length - 1),
-        small("Take out", "close", () => bundles.drop(ref, refs[i])));
+        later ? small("Done: take it out", "check", () => bundles.drop(ref, refs[i])) : small("Take out", "close", () => bundles.drop(ref, refs[i])));
     };
     function draw({ b, refs, got, mine }) {
       plays.clear();
       const files = got.map(plays.fileOf);
       playable = refs.filter((_, i) => files[i]);
-      if (!refs.length) return theme.state(mine ? `Nothing in it yet. Open ${isPlaylist(b) ? "a song, a podcast or a video" : "any item"}, and choose “Add to a ${nameOf(b).toLowerCase()}” from its ⋯ menu.` : "Nothing in it yet.");
+      if (!refs.length) return theme.state(mine ? isFolder(b) ? "Nothing in it yet. Save a link here, or press Save on anything and tick this folder." : isPlaylist(b) ? "Nothing in it yet. Press Save on a song, a podcast or a video, and tick this playlist." : "Nothing in it yet. Open any item, and choose “Add to a bundle” from its ⋯ menu." : "Nothing in it yet.");
       const start = shuffle => e => {
         said.hidden = true;
         ctx.background("bundle-view: play", now.playAll(playable, { shuffle }).catch(fail));
@@ -119,7 +121,7 @@ export async function start(ctx) {
         h("span", { textContent: `${some(refs.length)}${long ? ` · ${lasting(long)}` : ""}` }));
       const line = (r, i) => {
         const it = got[i];
-        const own = mine ? tools(refs, i) : null;
+        const own = mine ? tools(refs, i, b.meta?.later === true) : null;
         if (!it) return h("li", {}, row({ pic: icon("lock"), name: "Not available to you" }), own);
         const pic = coverOf(it);
         const label = kinds.of(it.kind)?.label ?? it.kind;
@@ -130,15 +132,17 @@ export async function start(ctx) {
         const x = row({
           pic: pic ? h("img", { src: pic, alt: "" }) : icon(ICONS[kinds.domain(it.kind)] ?? "file"),
           name: it.title || String(it.body ?? "").slice(0, 60) || "Untitled",
-          sub: [`${label} · `, from ?? directory.nameEl(it.by), alone],
+          sub: [it.kind === "link" ? `${links.shown(links.parse(it.meta?.url)) || "This address cannot be opened"} · ` : `${label} · `, from ?? directory.nameEl(it.by), alone],
           href: items.pageOf(r, it.kind),
           end: f?.duration ? [h("span", { textContent: cards.clock(f.duration) })] : [],
         });
+        // (A link opens where it goes; its own page is a step further.)
+        if (it.kind === "link") return h("li", {}, links.anchor(it, { className: "cw-row" }, ...x.childNodes), own);
         return h("li", {}, plays.on(x, it), own);
       };
       return h("div", { className: "cw-bundle-in" }, top, h("ol", {}, ...refs.map(line)));
     }
     return h("div", { className: "cw-bundle-in" }, host, said);
   }
-  return { tiles, maker, members, isPlaylist, nameOf };
+  return { tiles, maker, members, isPlaylist, isFolder, nameOf };
 }

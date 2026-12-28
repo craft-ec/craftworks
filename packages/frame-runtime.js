@@ -103,6 +103,8 @@ export const SOURCE = `
       const own = a && e.target.closest("button, .by");
       if (own && own !== a && a.contains(own)) return;
       if (href && href.startsWith("#/")) { e.preventDefault(); call("go", href).catch(() => {}); }
+      // (A link OUT: the page asks before it is opened — a frame opens no window. It was a click that did nothing.)
+      else if (href && /^https?:/i.test(href) && !a.hasAttribute("download")) { e.preventDefault(); call("system", "link", { url: href, text: a.textContent.slice(0, 300), ref: a.dataset.link || null }).catch(() => {}); }
     }, true);
     addEventListener("hashchange", () => { if (location.hash.startsWith("#/")) call("go", location.hash).catch(() => {}); });
     // ITS MENU: what its where.tabs / where.menu set, handed to the host (an entry's run kept here by number).

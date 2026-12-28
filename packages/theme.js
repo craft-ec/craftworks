@@ -31,6 +31,7 @@ export const APPS = {
   paste: ["#4b5563", "#b6c0cd", "M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5M13.5 5l-3 14"],
   drive: ["#0e6b9a", "#7cc7ee", "M3 6h6.5L12 8.5h9V19H3z"],
   bundle: ["#8a5434", "#e3b08f", "M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"],
+  bookmarks: ["#a0400f", "#f5a878", "M6.5 4h11v16.5L12 16l-5.5 4.5z"],
   video: ["#c42c39", "#ff9a9f", "M3 5h18v14H3zM10 8.8l5.5 3.2-5.5 3.2z"],
   audio: ["#a92f88", "#f39bda", "M9 18V6l11-2.5V15.5M9 18a2.7 2.7 0 1 1-5.4 0A2.7 2.7 0 0 1 9 18zM20 15.5a2.7 2.7 0 1 1-5.4 0 2.7 2.7 0 0 1 5.4 0z"],
   image: ["#4a7519", "#a9d273", "M4 4.5h16v15H4zM4 16l5-5 4.5 4.5 2.5-2.5 4 4M15.5 8.5h.01"],
@@ -402,7 +403,7 @@ export async function start(ctx) {
     .cw-blank { display: grid; place-items: center; width: 100%; height: 100%; background: var(--cw-accent-soft); color: var(--cw-accent); font-size: 2.4rem; }
     /* A LIST's ROW: what it is (an icon, a picture, a face), its name over a quiet line, what is done at its end. */
     .cw-rows { list-style: none; margin: 0; padding: 0; display: grid; }
-    .cw-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: var(--cw-space-3); padding: 10px var(--cw-space-2); border-bottom: 1px solid var(--cw-line); color: inherit; text-decoration: none; border-radius: 0; }
+    .cw-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: var(--cw-space-3); padding: 10px var(--cw-space-2); border-bottom: var(--cw-row-line, 1px solid var(--cw-line)); color: inherit; text-decoration: none; border-radius: 0; }
     a.cw-row:hover, .cw-row.go:hover { background: var(--cw-hover); }
     .cw-row > .pic { width: 44px; height: 44px; border-radius: var(--cw-radius-sm); overflow: hidden; display: grid; place-items: center; background: var(--cw-accent-soft); color: var(--cw-accent); font-size: 1.15rem; }
     .cw-row > .pic img { width: 100%; height: 100%; object-fit: cover; }

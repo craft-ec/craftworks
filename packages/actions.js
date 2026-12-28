@@ -215,10 +215,19 @@ export async function start(ctx) {
     it.signaled = { ...(it.signaled ?? {}), [id]: on || undefined };
   };
 
+  // SAVE, one way everywhere (onlyabrak, 12-28): pressed, it is saved at once, and "Add to…" opens beside it (`save-panel`:
+  // folders, and playlists for what plays), to be used or left. Pressed again, the same panel: its ticks, and Remove.
+  async function saving(it, at, was, show) {
+    if (!was) {
+      show(true);
+      await setSaved(it.ref, true).catch(e => (show(false), Promise.reject(e)));
+    }
+    if (!(await (await ctx.require("save-panel")).open(it, at))) show(false);
+  }
   // SAVE alone (a card's: a note, a file, a track): ☆ / ★ and how many saved it.
   function save(it) {
     let saved = false;
-    const b = h("button", { type: "button", className: "cw-save", title: "Save: kept in this app's Saved", ariaLabel: "Save" });
+    const b = h("button", { type: "button", className: "cw-save", title: "Save: kept in Bookmarks", ariaLabel: "Save" });
     const draw = (on = saved) => ((b.ariaPressed = String(on)), b.replaceChildren(icon("star"), ...(countOf(it, "save") ? [` ${short(countOf(it, "save"))}`] : [])));
     draw();
     isSaved(it.ref).then(on => ((saved = on), draw()));
@@ -226,10 +235,7 @@ export async function start(ctx) {
       e.stopPropagation();
       e.preventDefault();
       if (await visitor()) return;
-      const on = (saved = !saved);
-      bump(it, "save", on);
-      draw(on);
-      await ctx.background("actions: setSaved", setSaved(it.ref, on));
+      await ctx.background("actions: setSaved", saving(it, b, saved, on => ((saved = on), bump(it, "save", on), draw(on))));
     };
     return b;
   }
@@ -256,11 +262,13 @@ export async function start(ctx) {
       const saveLabel = (on = isOn) => [...(tight ? [] : [icon("star")]), h("span", { className: tight ? "" : "w", textContent: on ? "Saved" : "Save" }), n("save")];
       const save = btn("", async () => {
         if (await visitor()) return;
-        const on = (isOn = !isOn);
-        bump(it, "save", on);
-        save.replaceChildren(...saveLabel(on));
-        save.className = on ? "on" : "";
-        await setSaved(it.ref, on).catch(fail);
+        const show = on => {
+          isOn = on;
+          bump(it, "save", on);
+          save.replaceChildren(...saveLabel(on));
+          save.className = on ? "on" : "";
+        };
+        await saving(it, save, isOn, show).catch(fail);
       }, { className: isOn ? "on" : "", ariaLabel: "Save", title: "Save" });
       save.append(...saveLabel());
       // SHARE: its LINK copied (`items.linkOf`: opens it in a browser with a node; pasted in the app, opens it here, or

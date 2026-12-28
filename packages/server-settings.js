@@ -73,7 +73,7 @@ export async function start(ctx) {
   const WORDS = {
     text: "Posts and articles", video: "Videos", audio: "Music and podcasts", image: "Pictures", book: "Books and comics", caption: "Captions",
     note: "Notes", file: "Files", chat: "Chat channels", form: "Forms", wiki: "Wiki pages", vote: "Polls and proposals",
-    bundle: "Bundles (sets of any items)", comments: "Comments", reactions: "Votes and reactions", mail: "Mail to the space", doc: "Documents", sheet: "Sheets", slides: "Slides", contact: "Its people (Contact)",
+    bundle: "Bundles (sets of any items)", link: "Links (Bookmarks)", comments: "Comments", reactions: "Votes and reactions", mail: "Mail to the space", doc: "Documents", sheet: "Sheets", slides: "Slides", contact: "Its people (Contact)",
   };
   // ITS PARTS for the side panel: `[{ key, label, icon }]`.
   async function parts(server) {
