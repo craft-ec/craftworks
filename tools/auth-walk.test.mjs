@@ -485,6 +485,34 @@ test("a build silent when the list is read is read again: its accounts listed, t
   assert.equal(told.at(-1), 2);
   assert.equal(auth.unread(), false);
 });
+// 12-28, freenet 1.0.0: v493's build cut off at every run answers nobody, and each ask of it holds the node 5 to 10 s
+// more. (NEGATIVE CONTROL: a57327e5's auth.js — asked 8 times, 299 s; and the list's own asks went on beside it.)
+test("a words login asks a silent build once and goes on; the list's own asks of it wait meanwhile", async () => {
+  const { n } = await resetting([{ lists: [DID], holds: "X", late: 99 }], { current: [], handed: true });
+  const id = await n.ctx.require("identity");
+  const from = id.accountsFrom;
+  let asks = 0;
+  let joining = false;
+  let beside = 0;
+  id.accountsFrom = async p => ((asks += 1), joining && (beside += 1), from(p));
+  const auth = await authMod.start(n.ctx);
+  assert.ok((await quickly(() => auth.join(new Uint8Array(16), "777777"))).unlocked);
+  assert.equal(asks, 1);
+  // The dialog's list, being asked again as the words are given: nothing more is asked until they have logged in.
+  const listed = quickly(async () => {
+    const list = auth.accounts();
+    await new Promise(r => setTimeout(r, 15000));
+    assert.ok(asks > 1, "control: the list asks it again");
+    const provision = id.provision;
+    id.provision = async (...a) => (await new Promise(r => setTimeout(r, 25000)), provision(...a));
+    joining = true;
+    const r = await auth.join(new Uint8Array(16), "777777", { fresh: true });
+    joining = false;
+    return (await list, r);
+  });
+  assert.ok((await listed).unlocked);
+  assert.equal(beside, 0);
+});
 test("one that never answers: the login says so, and it is never unregistered", async () => {
   const n = routed([{ lists: [DID, OTHER], holds: "X", late: 99 }]);
   const auth = await authMod.start(n.ctx);
