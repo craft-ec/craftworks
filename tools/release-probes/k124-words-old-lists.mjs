@@ -9,7 +9,7 @@
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { SITE, traced, traceDir, nodeTrace, pageReady, until, CROSS_DEVICE_MS, wordsForm, loginForm } = await import(new URL("./trace.mjs", import.meta.url));
+const { SITE, traced, traceDir, nodeTrace, pageReady, until, CROSS_DEVICE_MS, wordsForm, loginForm, askLogin } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url), { OLD, NEW, GONE, BOTH, FIRST, MEMBER } = process.env, here = new URL(".", import.meta.url).pathname;
 const [fresh] = process.argv.slice(2);
 const site = port => `http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}#/settings`;
@@ -46,6 +46,7 @@ async function register(u, pin) {
   let words = null;
   const seen = setInterval(async () => { const w = await u.f.locator("form.words-once .shown li").allTextContents().catch(() => []); if (w.length >= 12) words = w.join(" "); }, 200);
   const dlg = u.f.locator(".auth-dialog");
+  await askLogin(u);
   await dlg.locator("[data-tab=register]").click({ timeout: 120000 });
   await dlg.locator("[data-panel=register] input[name=pin]").fill(pin);
   await dlg.locator("[data-panel=register] input[name=again]").fill(pin);
@@ -60,6 +61,7 @@ async function register(u, pin) {
 }
 async function byWords(u, words, pin) {
   const dlg = u.f.locator(".auth-dialog"), form = dlg.locator("form.words");
+  await askLogin(u);
   await wordsForm(dlg);
   await form.locator("textarea[name=words]").fill(words);
   await form.locator("input[name=pin]").fill(pin);
