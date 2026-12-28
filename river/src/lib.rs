@@ -1,7 +1,7 @@
 //! RIVER, for the page: what an identity token, a room's state and River's version pointer say (`packages/river.js`).
 //!
 //! WHAT RUNS IS RIVER's OWN: its types and its key handling (`river-core`), its pointer check (`freenet-migrate`). NOTHING
-//! HERE WRITES A ROOM: a room is moved to a new version by that version's own contract, run by the page — this package may
+//! HERE WRITES A ROOM (`talk` makes only what is to be added to one): a room is moved to a new version by that version's own contract, run by the page — this package may
 //! be older than the room, and encoding a room again would drop what it does not know (12-28, River's last five versions:
 //! two of the five new rooms, encoded again by the code before them, were refused by the contract).
 
@@ -12,6 +12,8 @@ use river_core::migration::{contract_key_for_code_hash, LEGACY_ROOM_CONTRACT_COD
 use river_core::room_state::{identity::IdentityExport, member::MemberId, ChatRoomParametersV1, ChatRoomStateV1};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+
+pub mod talk;
 
 /// River's author key and the name of its room pointer, as its `FREENET.md` publishes them.
 const AUTHOR: &str = "9Ebskq4y7NvJpTQTrF1FAxU8g6bR4Rhe4TRikXba55EJ";
@@ -114,6 +116,13 @@ pub fn code_hash(code: &[u8]) -> String {
     blake3::hash(code).to_hex().to_string()
 }
 
+/// The keys of a private room this member holds: those their invite brought, and those the room holds for them.
+fn secrets(e: &IdentityExport, s: &ChatRoomStateV1) -> HashMap<u32, [u8; 32]> {
+    let mut all = e.invitation_secrets.clone();
+    all.extend(river_core::pq_secrets::secrets_for_member(&e.signing_key, &e.room_owner, &s.secrets));
+    all
+}
+
 /// A ROOM AS ITS MEMBER SEES IT: its name (opened, where it is private), how many people and messages, whether this
 /// member was banned (`out`).
 pub fn look(token: &str, state: &[u8]) -> Result<Value, String> {
@@ -121,8 +130,7 @@ pub fn look(token: &str, state: &[u8]) -> Result<Value, String> {
     let s = state_of(state)?;
     let me = MemberId::from(&e.signing_key.verifying_key());
     let owner = MemberId::from(&e.room_owner);
-    let mut secrets: HashMap<u32, [u8; 32]> = e.invitation_secrets.clone();
-    secrets.extend(river_core::pq_secrets::secrets_for_member(&e.signing_key, &e.room_owner, &s.secrets));
+    let secrets = secrets(&e, &s);
     let c = &s.configuration.configuration;
     let open = |b| unseal_bytes_with_secrets(b, &secrets).ok().map(|b| line(&String::from_utf8_lossy(&b))).filter(|s| !s.is_empty());
     let nick = s.member_info.member_info.iter().find(|i| i.member_info.member_id == me).and_then(|i| open(&i.member_info.preferred_nickname));
@@ -186,7 +194,31 @@ mod page {
     pub fn look(token: &str, state: &[u8]) -> Result<String, JsError> {
         json(super::look(token, state))
     }
+    #[wasm_bindgen]
+    pub fn read(token: &str, state: &[u8]) -> Result<String, JsError> {
+        json(crate::talk::read(token, state))
+    }
+    /// `[the new message's id, the delta]`.
+    #[wasm_bindgen]
+    pub fn write(token: &str, state: &[u8], nick: &str, now_ms: u64, what: &str) -> Result<js_sys::Array, JsError> {
+        let (id, delta) = plain(crate::talk::write(token, state, nick, now_ms, what))?;
+        Ok([JsValue::from(id), js_sys::Uint8Array::from(&delta[..]).into()].into_iter().collect())
+    }
+    #[wasm_bindgen]
+    pub fn took(before: &[u8], after: &[u8], id: &str) -> Result<(), JsError> {
+        plain(crate::talk::took(before, after, id))
+    }
+    #[wasm_bindgen]
+    pub fn invite(text: &str) -> Result<String, JsError> {
+        json(crate::talk::invite(text))
+    }
+    #[wasm_bindgen]
+    pub fn accept(text: &str, seed: &[u8], nick: &str, state: &[u8]) -> Result<String, JsError> {
+        plain(crate::talk::accept(text, seed, nick, state))
+    }
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod talk_tests;

@@ -417,6 +417,14 @@ impl Core {
         Ok((name, wire::frame_put(c, st, s)?))
     }
 
+    /// ANOTHER APP's CONTRACT UPDATED: a delta for its own program to apply. `(id, frames)`.
+    pub fn frames_update_as(&mut self, id: [u8; 32], code_hash: [u8; 32], delta: &[u8]) -> Result<(String, Vec<Vec<u8>>), String> {
+        use freenet_stdlib::prelude::{CodeHash, ContractInstanceId, ContractKey};
+        let key = ContractKey::from_id_and_code(ContractInstanceId::new(id), CodeHash::new(code_hash));
+        let s = self.stream();
+        Ok((key.id().encode(), wire::frame_update_delta(key, delta.to_vec(), s)?))
+    }
+
     /// The state the node last sent for `id`.
     pub fn got(&self, id: &[u8; 32]) -> Option<&[u8]> {
         self.got.get(id).map(Vec::as_slice)
@@ -2278,6 +2286,11 @@ mod js {
         /// `[id base58, frames]` of a PUT of another app's contract as it is.
         pub fn frames_put_as(&mut self, code: &[u8], params: &[u8], state: &[u8]) -> Result<js_sys::Array, JsValue> {
             let (id, f) = self.0.frames_put_as(code, params, state).map_err(err)?;
+            Ok([JsValue::from(id), JsValue::from(frames(f))].into_iter().collect())
+        }
+        /// `[id base58, frames]` of a delta to another app's contract.
+        pub fn frames_update_as(&mut self, id: &[u8], code_hash: &[u8], delta: &[u8]) -> Result<js_sys::Array, JsValue> {
+            let (id, f) = self.0.frames_update_as(b32(id)?, b32(code_hash)?, delta).map_err(err)?;
             Ok([JsValue::from(id), JsValue::from(frames(f))].into_iter().collect())
         }
         pub fn frames_copies_clear(&mut self, build: &str) -> Result<js_sys::Array, JsValue> {

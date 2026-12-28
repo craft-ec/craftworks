@@ -287,8 +287,11 @@ dependencies = [
  "ciborium",
  "ed25519-dalek",
  "freenet-migrate",
+ "freenet-scaffold",
  "hex",
+ "js-sys",
  "river-core",
+ "serde",
  "serde_json",
  "wasm-bindgen",
 ]

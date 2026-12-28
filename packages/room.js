@@ -9,6 +9,8 @@
 //   const room = await ctx.require("room");
 //   const r = await room.show(el, conversation, "# general")   // renders into `el`
 //   r.close()                                                 // stops following it
+// A room that is not of a space (`river`) brings its own messages and people — `show(el, { id, kind: "group" }, title, { source })`,
+// `source` as `river.talk` gives it: no files, no cards of people, nothing of ours in it.
 export async function start(ctx) {
   const [directory, space, attachments, markdown, mdEditor] = await Promise.all(["directory", "space", "attachments", "markdown", "md-editor"].map(n => ctx.require(n)));
   // The emoji offered: the react signal's (`signals`: one list for messages and every kind).
@@ -99,12 +101,12 @@ export async function start(ctx) {
 
   // `title`: text, or an element (a person's name: `directory.nameEl`, filled in when their card is read).
   // `back`: on a phone, the way back to the list (a button in the head).
-  async function show(host, conversation, title, { back = null } = {}) {
+  async function show(host, conversation, title, { back = null, source = null } = {}) {
     const titleEl = typeof title === "string" ? null : title;
     // (A name still being read is not said in the composer: "Message", never a bare code.)
     title = titleEl ? "" : title;
     const placeholder = `Message ${title}`.trim();
-    const me = await space.me.strict();
+    const me = source ? source.me : await space.me.strict();
     const box = el("div", { className: `cw-room${conversation.kind === "direct" ? " direct" : ""}` });
     const msgs = el("ol", { className: "msgs" });
     const said = el("p", { className: "said", hidden: true });
@@ -112,10 +114,10 @@ export async function start(ctx) {
     const replying = el("div", { className: "replying", hidden: true });
     // THE COMPOSER (`md-editor`, compact): rich text or Markdown, Enter sends, "@" suggests the room's people; FILES
     // with a message (sealed for this conversation's members) — media inline, others under it.
-    const pick = attachments.picker({ space: conversation.scope ?? null, from: { app: "chat" }, media: true });
+    const pick = source ? null : attachments.picker({ space: conversation.scope ?? null, from: { app: "chat" }, media: true });
     // MENTIONS: the one source (`person.mentionable`), with this room's own people.
-    const suggestPeople = async q => (await ctx.require("person")).mentionable(q, { extra: (await candidates()).map(p => p.did) });
-    const ed = mdEditor.create({ compact: true, pick, placeholder, label: placeholder, onSubmit: () => form.requestSubmit(), suggest: suggestPeople });
+    const suggestPeople = async q => source ? source.suggest(q) : (await ctx.require("person")).mentionable(q, { extra: (await candidates()).map(p => p.did) });
+    const ed = mdEditor.create({ compact: true, pick, placeholder, label: placeholder, onSubmit: () => form.requestSubmit(), suggest: suggestPeople, insert: !source });
     ed.disable(true, placeholder);
     // SEND, a button too (touch has no Enter): the one way a write is sent (`theme.action`, as a comment is) — the text
     // kept and "Sending…" said until it is saved, cleared only then; refused, it stays with why (10-22: the text was
@@ -137,7 +139,7 @@ export async function start(ctx) {
     let editing = null;
     // Read by PAGES: the newest messages first, older ones as asked (phase 3, Reads).
     // (The one room of this conversation, opened once a page — `items.room`: reopening it draws what it holds at once.)
-    const room = await (await ctx.require("items")).room(conversation);
+    const room = source ?? (await (await ctx.require("items")).room(conversation));
     room.settled.finally(() => {
       settled = true;
       if (open) draw();
@@ -145,6 +147,7 @@ export async function start(ctx) {
     const names = new Map();
     const nameOf = did => {
       if (!did) return "?";
+      if (source) return source.name(did);
       if (!names.has(did)) {
         names.set(did, null);
         directory.handle.strict(did).then(h => h && open && (names.set(did, h), draw()));
@@ -175,35 +178,35 @@ export async function start(ctx) {
 
     // `first`: the first of its author's messages in a row (their mark, name and hour; the rest under it have none).
     function message(m, byId, first) {
-      const li = el("li", { className: m.kind === "system" ? "msg system" : `msg${first ? " first" : ""}${m.by === me ? " mine" : ""}${m.by !== me && mentionsMe(m.body) ? " me-mentioned" : ""}` });
+      const li = el("li", { className: m.kind === "system" ? "msg system" : `msg${first ? " first" : ""}${m.by === me ? " mine" : ""}${m.by !== me && (m.mentionsMe ?? mentionsMe(m.body)) ? " me-mentioned" : ""}` });
       li.dataset.id = m.id;
       if (m.re) {
         const q = byId.get(m.re);
-        li.append(el("div", { className: "quote" }, theme.icon("reply"), q ? ` ${nameOf(q.by)}: ${markdown.plain(q.body)}` : " a message not shown"));
+        li.append(el("div", { className: "quote" }, theme.icon("reply"), q ? ` ${nameOf(q.by)}: ${markdown.plain(q.body)}` : m.quote ? ` ${m.quote.name}: ${markdown.plain(m.quote.body)}` : " a message not shown"));
       }
-      const card = e => m.by && person.then(p => p.open(e.currentTarget, m.by, { space: conversation }));
-      if (first && m.by) {
+      const card = e => m.by && !source && person.then(p => p.open(e.currentTarget, m.by, { space: conversation }));
+      if (first && m.by && !(source && m.kind === "system")) {
         const mark = faceOf(m.by);
         mark.classList.add("face");
         mark.onclick = card;
         li.prepend(mark);
       }
-      if (first) li.append(el("div", {}, el("span", { className: "who", title: m.by ?? "", onclick: card }, ...theme.named(nameOf(m.by))), theme.time(m.at, hourOf)));
+      if (first && !(source && m.kind === "system")) li.append(el("div", {}, el("span", { className: "who", title: m.by ?? "", onclick: card }, ...theme.named(nameOf(m.by))), theme.time(m.at, hourOf)));
       if (editing === m.id) {
         // EDITING: the same editor, its text and files; Enter saves, Escape leaves it as it was.
-        const epick = attachments.picker({ space: conversation.scope ?? null, from: { app: "chat" }, media: true });
-        epick.preset(m.files ?? []);
+        const epick = source ? null : attachments.picker({ space: conversation.scope ?? null, from: { app: "chat" }, media: true });
+        epick?.preset(m.files ?? []);
         const save = () => {
           const body = fed.value();
           editing = null;
           if ((body || fed.files().length) && (body !== m.body || fed.files().length !== (m.files ?? []).length)) room.edit(m.id, body, { files: fed.files() }).catch(fail("Not edited"));
           draw();
         };
-        const fed = mdEditor.create({ compact: true, pick: epick, value: m.body, label: "Edit the message", onSubmit: save });
+        const fed = mdEditor.create({ compact: true, pick: epick, value: m.body, label: "Edit the message", onSubmit: save, suggest: suggestPeople, insert: !source });
         fed.el.addEventListener("keydown", e => e.key === "Escape" && ((editing = null), draw()));
         li.append(el("div", { className: "editing" }, fed.el, el("div", { className: "hint", textContent: "Enter saves · Escape cancels" })));
         queueMicrotask(() => fed.focus());
-      } else li.append(bodyOf(m.body, m.files));
+      } else li.append(bodyOf(m.shown ?? m.body, m.files));
       if (m.edited) li.append(el("span", { className: "edited", textContent: "(edited)" }));
       const att = attachments.show((m.files ?? []).filter(f => !markdown.inlined(m.body).has(markdown.keyOf(f))));
       if (att && editing !== m.id) li.append(att);
@@ -225,7 +228,7 @@ export async function start(ctx) {
             ),
           ),
         );
-      if (m.kind === "system") return li;
+      if (m.kind === "system" || m.closed) return li;
       const tools = el("div", { className: "tools" });
       // A TAP on the message (not on a link or a button in it) opens its tools — a touch screen has no hover.
       li.addEventListener("click", e => !e.target.closest("button, a, input, textarea, video, audio, .who") && tools.classList.toggle("open"));
@@ -237,7 +240,7 @@ export async function start(ctx) {
       );
       if (m.by === me) tools.append(el("button", { type: "button", textContent: "Edit", onclick: () => ((editing = m.id), draw()) }));
       // Hidden for you only (`moderation`: the one check); its author removes it; a moderator hides it for everyone.
-      if (m.by !== me) tools.append(el("button", { type: "button", textContent: "Hide", onclick: async () => await (await ctx.require("moderation")).lists().then(l => l.hide({ by: m.by, id: m.id })).catch(fail("Not hidden")) }));
+      if (m.by !== me && !source) tools.append(el("button", { type: "button", textContent: "Hide", onclick: async () => await (await ctx.require("moderation")).lists().then(l => l.hide({ by: m.by, id: m.id })).catch(fail("Not hidden")) }));
       if (room.mayRemove(m)) tools.append(el("button", { type: "button", className: "danger", textContent: m.by === me ? "Delete" : "Remove", onclick: () => room.remove(m.id).catch(fail("Not removed")) }));
       li.append(tools);
       return li;
@@ -245,7 +248,7 @@ export async function start(ctx) {
 
     function draw() {
       // A conversation (Messages) shows what people said, never lines about it ("started the conversation", "joined").
-      const items = room.list().filter(m => !(m.kind === "system" && (conversation.kind === "direct" || conversation.kind === "group")));
+      const items = room.list().filter(m => !(m.kind === "system" && !source && (conversation.kind === "direct" || conversation.kind === "group")));
       if (!items.length) {
         if (!settled) return;
         msgs.replaceChildren(el("li", { className: "empty", textContent: title ? `This is the start of ${title}.` : "This is the start of your conversation." }));
@@ -341,8 +344,8 @@ export async function start(ctx) {
     form.onsubmit = async e => {
       e.preventDefault();
       const text = ed.value();
-      if (pick.busy()) return say("Still sending the files: a moment…");
-      const withFiles = pick.files();
+      if (pick?.busy()) return say("Still sending the files: a moment…");
+      const withFiles = pick?.files() ?? [];
       if (!text && !withFiles.length) return;
       say(null);
       await send(text, withFiles).catch(fail("Not sent"));
@@ -365,7 +368,7 @@ export async function start(ctx) {
     const gate = () => {
       const ok = room.mayPost();
       sendBtn.hidden = !ok;
-      ed.disable(!ok, ok ? placeholder : ({ admins: "Only admins post here", owner: "Only the owner posts here", nobody: "Nobody posts here" }[room.postingRule()] ?? "You may not post here"));
+      ed.disable(!ok, ok ? placeholder : ({ admins: "Only admins post here", owner: "Only the owner posts here", nobody: "Nobody posts here", private: "Writing in private River rooms comes later", out: "You were removed from this room", gone: "This room was removed from your account", looking: "Looking for the room…" }[room.postingRule()] ?? "You may not post here"));
       mayPostNow = ok;
     };
     gate();
@@ -373,7 +376,8 @@ export async function start(ctx) {
     if (mayPostNow) ed.focus();
     // On screen: read as it arrives (`activity`), until closed.
     const activity = await ctx.require("activity");
-    activity.showing(conversation);
+    if (source) source.onChange(() => open && document.visibilityState === "visible" && source.read()), source.read();
+    else activity.showing(conversation);
     const mine = (redraw = () => open && (say(null), draw()));
     // Its messages still arriving (every author's feed tried): whoever shows the room waits on it with it.
     return {
@@ -381,7 +385,8 @@ export async function start(ctx) {
         open = false;
         if (redraw === mine) redraw = null;
         if (wanted?.in === conversation.id && wanted.marked) wanted = null;
-        activity.showing(null);
+        if (source) source.close();
+        else activity.showing(null);
       },
       settled: room.settled,
     };
