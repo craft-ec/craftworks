@@ -22,7 +22,7 @@ use craftworks_identity::{self as identity, Host};
 
 use crate::reads::{self, Round};
 use crate::rekey_round::Held;
-use crate::upkeep::{id_of, Io, Reply};
+use crate::upkeep::{id_of, Code, Io, Reply};
 
 pub const ROUND: &[u8] = b"identity_account_tree/round/";
 /// A space's tree as last found CLEAN here: `(the generation marked, the accounts it placed)` (`keep_generations`).
@@ -65,7 +65,9 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
         // (…and one whose key log names a NEW CHANNEL not there yet — `new_channel_wait`: asked again on the door's backoff.)
         // (…and one whose channel is LOST — `channel_lost`: asked again on the same backoff, then written again.)
         // (…and one whose rotation's MOVE is under way — `move_shared`: what is not taken sent again, the new key kept once all is.)
-        if served(h, &member) && !changed(h, &member) && !move_due(h, &member) && !new_channel_due(h, &member) && !lost_due(h, &member) && !identity::upkeep_escrows_over(h, &member) && !reads::stalled(h, &round_of(&member)) && !(crate::door::follows(h, &member) && !served_followed(h, &member)) {
+        // (…and one whose channel this node no longer holds, read from its own copies — `mend`.)
+        let gone = !identity::upkeep_retired(h, &member) && found_gone(h, &member);
+        if served(h, &member) && !changed(h, &member) && !move_due(h, &member) && !new_channel_due(h, &member) && !lost_due(h, &member) && !gone && !identity::upkeep_escrows_over(h, &member) && !reads::stalled(h, &round_of(&member)) && !(crate::door::follows(h, &member) && !served_followed(h, &member)) {
             continue;
         }
         // (Why a member's round does not start, SAID each wake-up.) NOT KEPT OUT OF A PAGE's WAY (as a space's follower is
@@ -225,7 +227,9 @@ thread_local! {
     pub(crate) static NO_WRITE_BACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static NO_VOUCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static NO_FEWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// …and what its own node no longer holds is never looked at (`NO_MEND`).
     /// …and a device logged in with the words makes a new channel at once where the account's is not there.
+    pub(crate) static NO_MEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static NO_FIRST_WAIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 fn no_first_wait() -> bool {
@@ -348,6 +352,10 @@ pub fn notified<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
 /// A TAIL's rows from its state — the account's channel, or its card (`what`) — its tree's blocks, once flushed, each
 /// fetched once: `Err(want)` — read these first.
 fn open_rows(r: &Round, c: &crate::table::Codes, o: &mut data::Open, st: &[u8], what: &str) -> Result<Result<std::collections::BTreeMap<Vec<u8>, Vec<u8>>, Vec<[u8; 32]>>, String> {
+    open_rows_by(r, c, o, st, what, &mut Vec::new())
+}
+/// …and its tree's blocks as read: `(cid, contract)`.
+fn open_rows_by(r: &Round, c: &crate::table::Codes, o: &mut data::Open, st: &[u8], what: &str, blocks: &mut Vec<([u8; 32], [u8; 32])>) -> Result<Result<std::collections::BTreeMap<Vec<u8>, Vec<u8>>, Vec<[u8; 32]>>, String> {
     o.absorb(st);
     loop {
         match o.opened() {
@@ -358,7 +366,10 @@ fn open_rows(r: &Round, c: &crate::table::Codes, o: &mut data::Open, st: &[u8], 
                 for cid in cids {
                     let id = crate::table::block_id(o, &cid, &c.sealed_hash, &c.block_hash).ok_or_else(|| format!("a block of the account's {what} has no place"))?;
                     match got(r, &id) {
-                        Some(Some(st)) => fed |= o.absorb_block(&cid, &st),
+                        Some(Some(st)) => {
+                            fed |= o.absorb_block(&cid, &st);
+                            blocks.push((cid, id));
+                        }
                         Some(None) => return Err(format!("a block of the account's {what} is not there")),
                         None => want.push(id),
                     }
@@ -488,9 +499,13 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
     // (`again`: the channel LOST long enough, this device placed by the tree it keeps — written again past this step.)
     let mut again: Option<u64> = None;
     let mut left: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+    let mut blocks = Vec::new();
     let rows = match ch {
-        Some(ch) => match open_rows(r, &c, &mut o, &ch, "channel") {
+        Some(ch) => match open_rows_by(r, &c, &mut o, &ch, "channel", &mut blocks) {
             Ok(Ok(rows)) => {
+                if let Some(out) = mend(h, r, &c, &o, &ch, &blocks) {
+                    return Ok(out);
+                }
                 let behind = o.seq() < crate::picture::last_seen(h, &member, &ch_id);
                 if channel_lost(h, &member, behind) && writes_again(h, &member, &did, &seed, &log, &creds) {
                     again = Some(past(h, &member, &did, &seed, &o));
@@ -531,6 +546,9 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
             BTreeMap::new()
         }
         None => {
+            if let Some(out) = put_back(h, &member, &c, &o) {
+                return Ok(out);
+            }
             if !channel_lost(h, &member, true) || !writes_again(h, &member, &did, &seed, &log, &creds) {
                 return Err("the account's channel is not there".into());
             }
@@ -913,6 +931,90 @@ fn own_leaf(seed: &[u8; 32], me: &[u8; 32]) -> (Vec<u8>, Vec<u8>) {
 fn writes_again<H: Host>(h: &H, member: &[u8; 32], did: &[u8; 32], seed: &[u8; 32], log: &craftworks_idlog_contract::Log, creds: &[Vec<u8>]) -> bool {
     let (mut g, saved) = saved_tree(h, member, did, seed);
     crate::upkeep::creates() && (if saved { g.placed() } else { !identity::account_generations(h, member).is_empty() }) && craftworks_account::device_members(did, log, creds).contains(&Account::of(seed).id.0.to_bytes())
+}
+/// A LOSS THIS NODE's OWN COPIES HIDE: the door answers a round from the copies it keeps, so a device reads its channel
+/// whole for good though no node holds it any more, its own included (0.2.160, 28 Dec 2026: the first device "in step"
+/// for ten minutes, every other told the channel is not there; 27 Dec's account the same way: its devices read on, a new
+/// one got nothing). So what a whole read was made of is named (`HOLDS`, written when it changes) and every `CHECK_EVERY`
+/// wake-ups THIS node is asked whether it still holds it (`Host::node_holds`: no request, nothing written — idle stays
+/// free). Something gone begins a round, which PUTs the blocks this node lacks again as kept — content-addressed: the
+/// same bytes wherever they are. The tail is let go and read from the network — another device's later step stands — and,
+/// not there, put back as it was (`put_back`).
+const HOLDS: &[u8] = b"identity_account_tree/holds/";
+/// Something found gone: the next whole read mends it, once.
+const GONE: &[u8] = b"identity_account_tree/gone/";
+const TAIL_KEPT: &[u8] = b"identity_account_tree/tail-kept/";
+pub const CHECK_EVERY: u64 = LOST_FOR;
+fn gone_here<H: Host>(h: &H, id: &[u8; 32]) -> bool {
+    h.node_holds(id) == Some(None)
+}
+/// The look (`woke`, before anything else begins the round): true begins it.
+fn found_gone<H: Host>(h: &mut H, member: &[u8; 32]) -> bool {
+    #[cfg(test)]
+    if NO_MEND.with(|f| f.get()) {
+        return false;
+    }
+    let gone = identity::upkeep_wakeups(h).is_multiple_of(CHECK_EVERY) && h.get_secret(&[HOLDS, &member[..]].concat()).is_some_and(|b| b.chunks_exact(32).any(|id| gone_here(h, id.try_into().expect("an id"))));
+    if gone {
+        h.set_secret(&[GONE, &member[..]].concat(), &[1]);
+    }
+    gone
+}
+type Step = (Vec<Io>, Vec<[u8; 32]>, Option<String>);
+fn mend<H: Host>(h: &mut H, r: &Round, c: &crate::table::Codes, o: &data::Open, state: &[u8], blocks: &[([u8; 32], [u8; 32])]) -> Option<Step> {
+    let member = r.member;
+    #[cfg(test)]
+    if NO_MEND.with(|f| f.get()) {
+        return None;
+    }
+    let ch = o.id_bytes();
+    let kept = [TAIL_KEPT, &member[..]].concat();
+    if h.get_secret(&kept).is_some_and(|b| !b.is_empty()) {
+        h.set_secret(&kept, &[]); // (read from the network since: there)
+    }
+    let made_of: Vec<u8> = std::iter::once(ch).chain(blocks.iter().map(|(_, id)| *id)).flatten().collect();
+    let holds = [HOLDS, &member[..]].concat();
+    if h.get_secret(&holds).is_none_or(|b| b != made_of) {
+        h.set_secret(&holds, &made_of);
+    }
+    let found = [GONE, &member[..]].concat();
+    if h.get_secret(&found).is_none_or(|b| b.is_empty()) {
+        return None;
+    }
+    h.set_secret(&found, &[]);
+    let io: Vec<Io> = blocks
+        .iter()
+        .filter(|(_, id)| gone_here(h, id))
+        .filter_map(|(cid, id)| {
+            let (sealed, params) = o.block_params(cid)?;
+            Some(Io::Put { code: if sealed { Code::Sealed } else { Code::Block }, params: params.to_vec(), state: r.got.get(id)?.clone() })
+        })
+        .collect();
+    let tail = gone_here(h, &ch);
+    if io.is_empty() && !tail {
+        return None;
+    }
+    crate::write::carried(h, c, &io);
+    if tail {
+        h.set_secret(&kept, state);
+        crate::door::written(h, &ch);
+    }
+    let why = format!("this node no longer holds its channel ({} block(s){}): put again from the copies kept here", io.len(), if tail { " and the tail, read from the network first" } else { "" });
+    crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &why);
+    mark_changed(h, &member);
+    Some((io, if tail { vec![ch] } else { Vec::new() }, Some(why)))
+}
+/// The channel's tail not there, the state kept as it was let go (`mend`): put back, the same step.
+fn put_back<H: Host>(h: &mut H, member: &[u8; 32], c: &crate::table::Codes, o: &data::Open) -> Option<Step> {
+    let kept = [TAIL_KEPT, &member[..]].concat();
+    let state = h.get_secret(&kept).filter(|b| !b.is_empty())?;
+    h.set_secret(&kept, &[]);
+    let io = Io::Put { code: Code::Tail, params: o.params.clone(), state };
+    crate::write::carried(h, c, std::slice::from_ref(&io));
+    let why = "its channel is not there: put back as this device kept it".to_string();
+    crate::upkeep::followed(h, member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &why);
+    mark_changed(h, member);
+    Some((vec![io], Vec::new(), Some(why)))
 }
 /// The step a lost channel is written past.
 fn past<H: Host>(h: &H, member: &[u8; 32], did: &[u8; 32], seed: &[u8; 32], o: &data::Open) -> u64 {
