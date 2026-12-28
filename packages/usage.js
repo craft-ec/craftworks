@@ -78,7 +78,7 @@ export async function start(ctx) {
     if (!root || !bytes) return;
     const o = owners.get(root);
     o ? add(o.ref, o, { b: bytes }) : add(`file:${root}`, { kind: "file" }, { b: bytes });
-    // PER FILE and DAY too (`r:<day>:<root>`): what pays its keepers (rewards §2: carriers by the data each file brought).
+    // PER FILE and DAY too (`r:<day>:<root>`): the data each file brought, as its day's statement splits the carriers' share (none are paid: owner 12-25; to creators).
     count(`r:${dayOf()}:${root}${PAGE}`, { item: o?.ref ?? null }, { b: bytes });
     // WHAT IT PLAYED, kept for others (rewards step 2): a file of an item that brought bytes here, never one's own.
     if (o?.file && !o.mine) ctx.background("usage: ctx.require", ctx.require("keep").then(k => k.watched(o.file, o.ref, { title: o.title, kind: o.kind })));
@@ -268,19 +268,15 @@ export async function start(ctx) {
       const until = dayOf(c.at + (c.days - 1) * 86400000);
       return day >= from && day <= until ? n + c.amount / c.days : n;
     }, 0);
-  // THE STATEMENT (rewards §2-§3): the month so far, day by day — each day's share split by that day's use: creators by
-  // time on others' items, carriers by the data each file brought (among its keepers, never this person), the network
-  // 10%. A file with no keeper but this person: its share to its item's CREATOR (owner 10-07), else the day's creators
-  // by time; a day with no use at all: its share to the network.
-  // ONE DAY's statement (the CUTOFF is the day, owner 10-07: each contribution starts and ends on its own day, so a
-  // day's split is final once the day is over — never a month that means nothing to a contribution): that day's share
-  // of every running contribution, split by that day's use — creators by time on others' items, carriers by the data
-  // each file brought (among its keepers, never this person), the network 10%. A file with no keeper but this person:
-  // its share to its item's CREATOR (owner 10-07), else the day's creators by time; a day with no use: to the network.
+  // ONE DAY's statement (rewards §2-§3; the CUTOFF is the day, owner 10-07: each contribution starts and ends on its own day,
+  // so a day's split is final once the day is over): that day's share of every running contribution, split by that day's
+  // use — creators by time on others' items; the carriers' share to creators too, by the data each file brought (its item's
+  // CREATOR, else the day's by time: nobody is paid for storing, owner 12-25, so nobody says what they keep); the network
+  // 10%; a day with no use at all: its share to the network.
   // Added up EXACTLY, each share rounded once to the token's 8 decimals, the network taking what is left — so a day's
   // rows always add up to its amount, to the last 0.00000001.
   const UNIT = 10 ** DECIMALS;
-  async function dayStatement(day, { cs = null, me = null, byOf, keepers } = {}) {
+  async function dayStatement(day, { cs = null, me = null, byOf } = {}) {
     cs ??= await contributions();
     const t = await storage.table("usage");
     await t.settled;
@@ -308,9 +304,7 @@ export async function start(ctx) {
       };
       for (const f of files) {
         const share = (fee * SPLIT.carriers * f.b) / data;
-        const ks = (await keepers(f.key)).filter(x => x !== me);
-        if (!ks.length) await toCreators(share, f.item);
-        else for (const x of ks) give(out.carriers, x, share / ks.length);
+        await toCreators(share, f.item);
       }
       if (!data) await toCreators(fee * SPLIT.carriers, null);
     }
@@ -327,16 +321,14 @@ export async function start(ctx) {
     out.network = (total - given) / UNIT;
     return out;
   }
-  // Who made an item, and who keeps a file — asked once per pass.
+  // Who made an item — asked once per pass.
   async function lookups() {
-    const [items, space, keep] = await Promise.all(["items", "space", "keep"].map(n => ctx.require(n)));
+    const [items, space] = await Promise.all(["items", "space"].map(n => ctx.require(n)));
     const bys = new Map();
     const byOf = ref => {
       return ctx.cache(bys, ref, () => (String(ref).startsWith("did:") ? String(ref).slice(0, String(ref).lastIndexOf("/")) : items.get(ref).then(it => it?.by ?? null)), null);
     };
-    const keepersOf = new Map();
-    const keepers = root => (keepersOf.has(root) || keepersOf.set(root, keep.keepers(root)), keepersOf.get(root));
-    return { me: (await space.me.strict()) ?? null, byOf, keepers, cs: await contributions() };
+    return { me: (await space.me.strict()) ?? null, byOf, cs: await contributions() };
   }
   const daysOfMonth = m => {
     const [y, mo] = m.split("-").map(Number);

@@ -99,8 +99,7 @@ export async function start(ctx) {
     };
     // STILL BEING MADE (the uploader's devices, in the background): what is done, and what now.
     const making = h("span", { className: "level" });
-    const kept = h("span", { className: "level" });
-    const el = h("div", { className: "cw-media" }, audio ? view.el : stage, h("div", { className: "made" }, making, kept), view.note, audio ? null : view.said);
+    const el = h("div", { className: "cw-media" }, audio ? view.el : stage, h("div", { className: "made" }, making), view.note, audio ? null : view.said);
     let quiet = 0; // checks in a row with nothing being made (the work may not have started yet)
     const showMaking = async () => {
       if (!el.isConnected || v.by !== (await space.me.strict())) return;
@@ -120,16 +119,10 @@ export async function start(ctx) {
         // File REFS (not only roots): what brings bytes here is also kept for others (`keep.watched`) — not one's own.
         const mine = v.by === await space.me.strict();
         u.track(v.ref, { ...info, mine }, [f]);
-        let roots = [f.root];
         if (f.type === studio.MANIFEST) {
           const m = await ctx.optional("media-look: player.manifest", player.manifest(f), () => null);
           if (m) u.track(v.ref, { ...info, mine }, [m.strip?.ref, ...m.renditions.map(r => r.ref)]);
-          if (m) roots = m.renditions.map(r => r.ref?.root).filter(Boolean);
         }
-        // WHO KEEPS IT (the keepers bag, `keep.keepers`): the people keeping any of its files this month or last.
-        const keep = await ctx.require("keep");
-        const ds = new Set((await Promise.all(roots.map(r => keep.keepers(r)))).flat());
-        if (ds.size && el.isConnected) kept.textContent = ` · kept by ${ds.size} ${ds.size === 1 ? "person" : "people"}`;
       }));
       if (f) view.prepare().catch(e => (view.note.textContent = ctx.say(e)));
       if (f && !audio)

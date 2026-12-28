@@ -20,17 +20,10 @@
 //   await keep.kept()        // { limit, files: [{ root, item, title, size, used, at, whole, missing, error }] }
 //   await keep.setLimit(bytes)   // how much THIS NODE keeps (0: none) — each node its own
 //   await keep.limits(keys)      // { key: bytes } for the account's nodes
-//   await keep.keepers(root) // [did, …]: who keeps a file (this month or last) — the KEEPERS BAG (rewards step 3)
 //   await keep.holdings(epoch) // [{ sp, row, watched } | { assigned: { key, size, missing } }]: what it keeps, fixed for
 //                            // standing epoch `epoch` (the keeper's)
 //   await keep.assign(epoch, candidates) // the registry files this keeper ranks among the keepers of ([{ key, size }], ranked)
 //   await keep.assigned()    // what it keeps of them ([{ key, size }]): found first, then unread, within its limit — never absent
-//
-// THE KEEPERS BAG (rewards step 3): each file's public bag `keepers:<root>` (`index.point`), where a keeper says, once
-// a month, that it keeps the file (`{ did, m: "YYYY-MM" }`; the same claim again merges). A CLAIM, unsigned like every
-// pointer and public like a view count (owner 10-06: confidential later): it shows who keeps what; the proofs (step 4)
-// are what will make a claim count for pay. Never for a file it only WATCHED (12-25: it would say who). Its OWN files' and its spaces' files' holders claim too, once a pass finds
-// them whole (the uploader's node holds the original: the first keeper of anything).
 //
 // PAGE OPEN OR NOT (12-24): a freenet node since 0.2.175 keeps at most 8,192 contracts nobody subscribes to, those read
 // least let go first. So what a pass read here is handed to this node's identity (`identity.keepOnNode`: the ids, as a
@@ -184,9 +177,6 @@ export async function start(ctx) {
     let rec = { ...(await onNode(key, out)), file: row.id, space: sp?.id ?? null };
     delete rec.id;
     if (rec.error) rec = await failed(key, rec);
-    // ITS KEEPER too (owner 10-07): the uploader's node holds the original — said in the keepers bag, as a viewer who
-    // keeps it is, so the data others fetch of it pays its holders (rewards §2), not "no keeper".
-    else if (rec.gens && rec.whole === rec.gens) await claim(row.root).catch(e => ctx.failed("keep", e, `not said in the keepers bag: ${e?.message ?? e}`));
     await (await records()).put(key, JSON.stringify(rec));
     return rec;
   }
@@ -263,36 +253,8 @@ export async function start(ctx) {
       .catch(e => ({ error: e?.message ?? String(e) }))
       .finally(() => clearTimeout(timer));
     const { id: _id, ...rec } = await onNode(w.key, out);
-    // (Never said in its keepers bag: that would name who watched it — owner 12-25.)
     // A failure is retried within the hour, as a table's; a keep is good for a DAY.
     await (await keptTable()).put(w.key, JSON.stringify({ ...w.w, ...rec, at: rec.error ? Date.now() - DAY + RETRY : Date.now() }));
-  }
-  async function keepers(root) {
-    const index = await ctx.require("index");
-    const months = new Set([index.monthOf(), index.monthBefore()]);
-    const claims = await index.pointers(`keepers:${root}`);
-    return [...new Set(claims.filter(c => c && typeof c.did === "string" && months.has(c.m)).map(c => c.did))];
-  }
-  // Said in the bag once the file is WHOLE here (every generation), once a month (the same claim merges).
-  async function claim(root) {
-    const me = await space.me.strict();
-    if (!me) return;
-    const index = await ctx.require("index");
-    await index.point(`keepers:${root}`, { did: me, m: index.monthOf() });
-  }
-  // ITS OWN FILES' CLAIMS, once a month (no re-read: a file its weekly pass found whole is held here): one a turn.
-  async function claimOwn() {
-    const t = await records();
-    const m = (await ctx.require("index")).monthOf();
-    const r = t.rows().find(x => x.key.startsWith("f/") && (v => v && !v.error && v.gens && v.whole === v.gens && v.claimed !== m)(read(x)));
-    if (!r) return;
-    const v = read(r);
-    const list = await space.mine.strict();
-    // (A space not in a list still being read: not "claimed" on a guess — asked again on a later tick.)
-    if (v.space && list.complete === false && !list.some(s => s.id === v.space)) return;
-    const row = (await files.rows.strict(v.space ? list.find(s => s.id === v.space) ?? null : null)).find(x => x.id === v.file);
-    if (row?.root) await claim(row.root);
-    await t.put(r.key, JSON.stringify({ ...v, claimed: m }));
   }
   // ITS HOLDINGS in standing epoch `epoch` (TOKEN §7a: what its keeper proves): the files it keeps WHOLE — its own and
   // its spaces' (a pass found every generation), and those it watched — as `{ sp, row }`, by file id. Fixed for the
@@ -419,7 +381,6 @@ export async function start(ctx) {
         if (a) await keepAssigned(a);
         else if (w) await keepWatched(w);
         else if (d.all) await openAll().catch(e => ctx.failed("keep", e, `not every table opened: ${e?.message ?? e}`));
-        else await claimOwn().catch(e => ctx.failed("keep", e, `own files not said in the keepers bag: ${e?.message ?? e}`));
       }
     } finally {
       running = false;
@@ -450,5 +411,5 @@ export async function start(ctx) {
   // After the page has settled; then one due table a minute.
   // (A JOB: every minute, two minutes after the page is up, while someone is logged in.)
   (await ctx.require("lifecycle")).job("keep", { every: 60000, delay: 120000, needs: async () => !!(await space.account()) || "nobody is logged in", run: () => tick() });
-  return { status: ctx.total("keep.status", () => [], status), now, watched: (f, item, o) => watched(f, item, o).catch(e => ctx.failed("keep", e, `not noted for keeping: ${e?.message ?? e}`)), kept, setLimit, limits, keepers: ctx.total("keep.keepers", () => [], keepers), holdings, assign, assigned: assignedNow };
+  return { status: ctx.total("keep.status", () => [], status), now, watched: (f, item, o) => watched(f, item, o).catch(e => ctx.failed("keep", e, `not noted for keeping: ${e?.message ?? e}`)), kept, setLimit, limits, holdings, assign, assigned: assignedNow };
 }

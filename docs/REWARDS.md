@@ -91,8 +91,7 @@ the keepers' share alone. Opens and views are never paid.
   BLAKE3 of the item with a SECRET: the key of an account table (`viewer-marks`), which only the account's own devices
   can derive. So it is the same on all of a person's devices (one view), different on every item (two of a person's views
   cannot be matched), and compared with nothing public. No account, device, signature, hour or data in the entry; no row
-  about a view, its time or data in anybody's public profile, and no pointer to one; a file kept because it was WATCHED
-  is not claimed in its keepers bag.
+  about a view, its time or data in anybody's public profile, and no pointer to one.
   - *What it costs:* anyone can write made-up entries, and a person can have any number of marks: a public count is a
     hint and no more. It never pays and never makes reputation.
   - *What still tells:* a node near the one that writes an entry can see where it came from, and an item with one known
@@ -325,6 +324,8 @@ A contributor's claims only steer their own contribution (§1): misreporting can
    node's ASSIGNMENT (its arc + under-target files by rendezvous) instead of what was watched.
 3. Keepers bag: claims of who keeps which file — BUILT (claims, unsigned, public). SUPERSEDED 10-10 by the one funnel
    (§4): what a node keeps is its ASSIGNMENT, proven by its standing record; the bag stays only as a display hint.
+   TAKEN OUT of the page 2026-12-28 (storers are not paid, owner 2026-12-25): no claim is written and none is read
+   ("kept by N people" named uploaders only, since viewers stopped claiming); the claims made before stay.
 4. Public DAILY statements (today running, earlier days final), the ledger anyone sums and each one's pending view
    (Usage app: "Your earnings") — BUILT 2026-10-07, in shadow mode (computed, not paid) for a few months to calibrate
    the split; carriers' shares from CLAIMS; a day that does not add up is left out of every sum. No treasury (§5).

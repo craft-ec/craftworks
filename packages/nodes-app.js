@@ -119,11 +119,9 @@ export async function mount(ctx, el) {
     const rows = k.files.map(f => {
       const what = document.createElement("td");
       what.append(f.item ? Object.assign(document.createElement("a"), { href: items.pageOf(f.item, f.kind ?? "video"), textContent: f.title || "an item" }) : `${f.root.slice(0, 8)}…`);
-      const who = cell("…", "num");
-      ctx.optional("nodes-app: keep.keepers", keep.keepers(f.root).then(ds => (who.textContent = String(ds.length))), () => who.textContent = "—");
-      return [what, cell(size(f.size), "num"), cell(ago(f.used)), cell(ago(f.at)), cell(f.error ? f.error : f.gens ? `${f.whole}/${f.gens} whole${f.missing ? `, ${f.missing} unanswered` : ""}` : "—"), who];
+      return [what, cell(size(f.size), "num"), cell(ago(f.used)), cell(ago(f.at)), cell(f.error ? f.error : f.gens ? `${f.whole}/${f.gens} whole${f.missing ? `, ${f.missing} unanswered` : ""}` : "—")];
     });
-    return [row, section("Files it keeps", "Read again now and then, so the network does not drop them.", table([["What"], ["Size", "num"], ["Played"], ["Last read"], ["Health"], ["Keepers", "num"]], rows))];
+    return [row, section("Files it keeps", "Read again now and then, so the network does not drop them.", table([["What"], ["Size", "num"], ["Played"], ["Last read"], ["Health"]], rows))];
   }
 
   // DATA USED: what the account watched, listened to and opened, and the data it took (its `usage` table).
