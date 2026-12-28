@@ -1,12 +1,22 @@
 //! THE LINES SAID TO THE APP HAVE ONE WRITER AND ONE READER (sdk#482; engineer1's condition, the architect's ruling),
-//! held by the source: in the page, page-io and the session, a line is kept only by `say` (which records it first), and
+//! held by the source: in the page and page-io (the SDK's web session is not in this repo), a line is kept only by `say` (which records it first), and
 //! read only by `take_unusable` (which drains) -- the non-draining `unusable()` look is for tests, and no production
 //! code calls it.
 
+mod common;
+
 const SOURCES: &[(&str, &str)] = &[
-    ("page/src/lib.rs", include_str!("../src/lib.rs")),
-    ("page-io/src/lib.rs", include_str!("../../page-io/src/lib.rs")),
-    ("web/src/session.rs", include_str!("../../web/src/session.rs")),
+    ("page/src", common::PAGE),
+    (
+        "page-io/src",
+        concat!(
+            include_str!("../../page-io/src/inbound.rs"),
+            include_str!("../../page-io/src/outbound.rs"),
+            include_str!("../../page-io/src/publishing.rs"),
+            include_str!("../../page-io/src/standing.rs"),
+            include_str!("../../page-io/src/lib.rs"),
+        ),
+    ),
 ];
 
 /// The production lines of `src`: every `#[cfg(test)] mod … { … }` block left out (by brace count).
@@ -51,7 +61,7 @@ fn a_line_is_kept_only_by_say_and_read_only_by_take_unusable() {
     }
     assert!(peeks.is_empty(), "production code reads the lines without draining them: {peeks:#?}");
     // One `self.unusable.push(line)` per crate, inside its `say` (which records the line first).
-    assert_eq!(pushes.len(), 3, "a line is kept other than by `say`: {pushes:#?}");
+    assert_eq!(pushes.len(), 2, "a line is kept other than by `say`: {pushes:#?}");
 
     // THE CONTROL: the scan sees a production peek and a stray push.
     let planted = "fn f(&mut self) {\n    let _ = self.io.unusable();\n    self.unusable.push(x);\n}\n#[cfg(test)]\nmod t {\n    fn g() { p.unusable(); }\n}\n";

@@ -3,6 +3,22 @@
 //! anywhere -- and #401's test-only FIELD cut the second early, so its counts read 0 over nothing. Both read here now.
 #![allow(dead_code)]
 
+/// THE PAGE's OWN CODE as one text: `Page` and what it is made of, split over these files by subject. `lib.rs` is last:
+/// its unit tests (`mod tests`) are what ends production.
+pub const PAGE: &str = concat!(
+    include_str!("../../src/answers.rs"),
+    include_str!("../../src/block_store.rs"),
+    include_str!("../../src/effects.rs"),
+    include_str!("../../src/gets.rs"),
+    include_str!("../../src/head.rs"),
+    include_str!("../../src/head_read.rs"),
+    include_str!("../../src/ops.rs"),
+    include_str!("../../src/sending.rs"),
+    include_str!("../../src/status.rs"),
+    include_str!("../../src/waiting.rs"),
+    include_str!("../../src/lib.rs"),
+);
+
 /// The PRODUCTION part of a source file: everything before its first TOP-LEVEL test module -- a `#[cfg(test)]` in
 /// column 0 whose item (past any further attributes) is a `mod`. A `#[cfg(test)]` on a field, a statement or a
 /// top-level fn is not the end of production; [`items_after_the_cut`] says nothing else follows the cut.
