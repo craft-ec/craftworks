@@ -379,9 +379,6 @@ pub fn live_drop() {
 thread_local! {
     static LIVE: std::cell::RefCell<crate::live::Live<Round>> = const { crate::live::Live::new() };
 }
-fn issued<H: Host>(h: &H) -> Vec<[u8; 32]> {
-    h.get_secret(ISSUED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
-}
 /// What a round sends: each contract it names noted as the round's (its answer routed here).
 /// The contract an operation names (a PUT's: its code's hash and its parameters).
 pub(crate) fn id_of_io(c: &Held, x: &Io) -> [u8; 32] {
@@ -408,13 +405,9 @@ fn note_issued<H: Host>(h: &mut H, c: &Held, io: &[Io]) {
     if io.is_empty() {
         return;
     }
-    let mut all = issued(h);
-    for x in io {
-        all.push(id_of_io(c, x));
-    }
-    let over = all.len().saturating_sub(ISSUED_MAX);
-    all.drain(..over);
-    h.set_secret(ISSUED, &bincode::serialize(&all).expect("ids encode"));
+    let new: Vec<[u8; 32]> = io.iter().map(|x| id_of_io(c, x)).collect();
+    let all = crate::bytes::ids_push(&h.get_secret(ISSUED).unwrap_or_default(), &new, ISSUED_MAX);
+    h.set_secret(ISSUED, &all);
 }
 
 /// NO OTHER HOLDER of what the round in hand writes (`door::page_carry`, interim — FOUNDATION §3 "A SOLE HOLDER's WRITES ARE

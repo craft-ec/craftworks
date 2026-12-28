@@ -60,10 +60,37 @@ pub fn ids_have(kept: &[u8], id: &[u8; 32]) -> bool {
     let Some(ids) = usize::try_from(u64::from_le_bytes(*n)).ok().and_then(|n| n.checked_mul(32)).and_then(|n| ids.get(..n)) else { return false };
     ids.chunks_exact(32).any(|x| x == id)
 }
+/// …and that list with `new` added at its end, only the last `most` kept: the bytes bincode writes, the ids kept before
+/// moved as they are. (`rekey_round::note_issued` decoded and encoded all 4,096 at every step a round sent anything —
+/// 12-28, the state of a node freenet cut off at every run, replayed: 0.7 of that run's 1.5 s.)
+pub fn ids_push(kept: &[u8], new: &[[u8; 32]], most: usize) -> Vec<u8> {
+    let was = kept.split_first_chunk::<8>().and_then(|(n, ids)| ids.get(..usize::try_from(u64::from_le_bytes(*n)).ok()?.checked_mul(32)?)).unwrap_or_default();
+    let n = (was.len() / 32 + new.len()).min(most);
+    let new = &new[new.len().saturating_sub(n)..];
+    let was = &was[was.len() - (n - new.len()) * 32..];
+    [&(n as u64).to_le_bytes()[..], was, new.as_flattened()].concat()
+}
 
 #[cfg(test)]
 mod ids_tests {
-    use super::ids_have;
+    use super::{ids_have, ids_push};
+
+    /// THE SAME BYTES as the list decoded, added to, cut to its last `most` and encoded.
+    #[test]
+    fn a_kept_list_added_to_as_bytes_is_as_encoded() {
+        let id = |i: u8| [i; 32];
+        for (was, new) in [(0, 0), (0, 2), (3, 0), (3, 2), (5, 1), (5, 5), (5, 7), (0, 7), (9, 1)] {
+            let was: Vec<[u8; 32]> = (0..was).map(id).collect();
+            let new: Vec<[u8; 32]> = (100..100 + new).map(id).collect();
+            let mut all = [was.clone(), new.clone()].concat();
+            all.drain(..all.len().saturating_sub(5));
+            assert_eq!(ids_push(&bincode::serialize(&was).unwrap(), &new, 5), bincode::serialize(&all).unwrap(), "{} + {}", was.len(), new.len());
+        }
+        // (None kept, or cut short: as an empty one.)
+        for bad in [&[][..], &[1, 0], &[3, 0, 0, 0, 0, 0, 0, 0, 7]] {
+            assert_eq!(ids_push(bad, &[id(1)], 5), bincode::serialize(&vec![id(1)]).unwrap());
+        }
+    }
 
     /// THE SAME ANSWER as the list decoded: held, not held, empty, never kept, cut short, more after it.
     #[test]
