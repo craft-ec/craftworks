@@ -241,7 +241,8 @@ export async function start(ctx) {
   // words login got none). Opened here, it is kept, copied and put back with the rest.
   // (Read before it is handed; and RECORDED once read, so a page that finds it gone still names it: a list without it
   // would let its copy go just when it is needed.)
-  async function openKeys() {
+  const openKeys = () => keysOpened().catch(e => ctx.failed("keep", e, `the account's key channel not opened: ${e?.message ?? e}`));
+  async function keysOpened() {
     const t = await storage.table(space.tables.channel);
     await t.answer();
     await t.settled;
@@ -253,7 +254,7 @@ export async function start(ctx) {
     if (running || !(await space.account.strict())) return;
     running = true;
     try {
-      await openKeys().catch(e => ctx.failed("keep", e, `the account's key channel not opened: ${e?.message ?? e}`));
+      await openKeys();
       await letGo().catch(e => ctx.failed("keep", e, `files not let go of on this node: ${e?.message ?? e}`));
       await keepApp().catch(e => ctx.failed("keep", e, `the app not kept on this node: ${e?.message ?? e}`));
       await keepHeads().catch(e => ctx.failed("keep", e, `the tables' heads not kept on this node: ${e?.message ?? e}`));

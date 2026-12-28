@@ -40,12 +40,12 @@ async function page(n, { files = [], played = [], records = {}, build = "b1", se
     auth: { check: async () => ({ member: "aa" }) },
   };
   const failed = [];
-  await start({
+  const K = await start({
     require: async m => mods[m] ?? assert.fail(`asked for ${m}`),
     optional: (_w, p, d) => p.catch(d), background: (_w, p) => p, total: (_n, _d, f) => f, cache: (m, k, f) => m.get(k) ?? m.set(k, f()).get(k),
     failed: (_w, e, m) => failed.push(m ?? e.message), log: () => {}, sitePieces: async () => ids("app", 1700),
   });
-  return { keep, read, failed, ticks: async t => { for (let i = 0; i < t; i++) await run(); KEEP_JS_GIVEN || keysGone || assert.deepEqual(failed, []); } };
+  return { keep, read, failed, now: K.now, ticks: async t => { for (let i = 0; i < t; i++) await run(); KEEP_JS_GIVEN || keysGone || assert.deepEqual(failed, []); } };
 }
 const CH = "ab".repeat(32); // (a contract's id: the records are read by them)
 const OPEN = { id: "song", pub: true }, MINE = { id: "letter", pub: false, n: 0 };
@@ -94,4 +94,5 @@ test("the account's key channel is copied, and still named by a page that cannot
   const later = await page(n, { records: Object.fromEntries(p.keep), keysGone: true });
   await later.ticks(1);
   assert.ok(n.lists.get("catalogs").includes(CH), "gone, and named all the same");
+  await later.now(); // ("keep now" goes on without it)
 });
