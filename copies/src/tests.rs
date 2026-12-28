@@ -129,6 +129,33 @@ fn a_shorter_one_never_replaces_the_copy() {
     let put = run(&mut h, 30, &HashMap::new());
     assert_eq!(put, vec![(made(1).0, vec![1; 100])], "put once an hour at most");
 }
+/// A DEVICE BACK AFTER ALL WAS LOST finds another's OLDER copy on the network: its own newer one is put at the next look.
+#[test]
+fn found_older_than_the_copy_the_copy_is_put_soon() {
+    let mut h = node(&[1]);
+    hand(&mut h, "a/heads", 1, false, &[1]);
+    run(&mut h, 6, &HashMap::new());
+    h.here.clear();
+    let older = HashMap::from([(made(1).0, vec![7; 10])]);
+    assert_eq!(run(&mut h, 15, &older), vec![(made(1).0, vec![1; 100])]);
+    assert_eq!(h.here[&made(1).0], vec![1; 100]);
+}
+/// A PUT THE NODE REFUSES (what it needs beside it not there yet) is put again, minutes later and not an hour.
+#[test]
+fn a_put_refused_is_put_again() {
+    let mut h = node(&[1]);
+    hand(&mut h, "a/catalogs", 0, false, &[1]);
+    run(&mut h, 6, &HashMap::new());
+    h.here.clear();
+    let mut mins = 0;
+    while run(&mut h, 1, &HashMap::new()).is_empty() {
+        mins += 1;
+        assert!(mins < 40);
+    }
+    h.here.clear();
+    let again = run(&mut h, 20, &HashMap::new());
+    assert_eq!(again, vec![(made(1).0, vec![1; 100])], "and once taken, not again");
+}
 /// In no list any more (its table deleted, or moved to a new key): its copy goes, and it is never put back.
 #[test]
 fn what_its_owner_let_go_is_not_put_back() {

@@ -156,6 +156,8 @@ struct Entry {
     not_before: u64,
     missing: bool,
     followed: bool,
+    /// Not put over an older one of this node's before.
+    not_over: u64,
     /// The root its copy names, where it is a table's head.
     root: Option<Id>,
 }
@@ -421,10 +423,10 @@ fn look<H: Host>(h: &mut H, x: &mut Index, now: u64, most: usize, io: &mut Vec<I
             let had = (e.n > 0).then(|| h.get(&copy_key(&id, e.n))).flatten();
             if had.as_ref().is_some_and(|c| behind(&params, &st, c)) {
                 // (THE NODE's IS BEHIND: the copy put, once an hour at most; merged there, the next look takes it.)
-                if e.not_before <= now && io.len() < PUTS {
+                if e.not_over <= now && io.len() < PUTS {
                     if let Some(p) = put(h, &id, &e) {
                         io.push(p);
-                        e.not_before = now + REST_MS;
+                        e.not_over = now + REST_MS;
                     }
                 }
             } else if e.n > 0 && e.root != root && !whole(x, &id, root) {
@@ -517,7 +519,9 @@ fn due<H: Host>(h: &mut H, x: &mut Index, now: u64, io: &mut Vec<Io>) {
                 io.push(p);
                 x.back += 1;
             }
-            (e.misses, e.not_before) = (0, now + REST_MS);
+            // (Taken, this node holds it at the next look. Refused — 0.2.160 a contract whose related one, put with it, is not
+            // there yet — or dropped: put again.)
+            e.not_before = now + AGAIN_MS;
         }
         x.all.insert(id, e);
     }
