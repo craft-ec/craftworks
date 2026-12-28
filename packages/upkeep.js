@@ -44,11 +44,29 @@ export async function start(ctx) {
       let follow = false;
       // TELEMETRY: this page's state in each space (the HEARTBEAT, hourly), and what it sees of the other members.
       const seen = [];
+      // WHERE EACH SPACE STANDS, two at a time and before the slower work (12-28, live v493: 68 to 364 s from a login to the
+      // last space's word — one space after another, each behind `idle`, which on a page just opened never comes: its 30 s
+      // cap, every space). The node is asked here (`selfState`: its round for the space, in the request), so on a device
+      // just logged in this is also what gets each space its keys. Not waited for longer than what is unread is.
+      // (NOT PLACED is left to the loop below: a space this account was put out of is said removed there, never "not held".)
+      const lifecycle = await ctx.require("lifecycle");
+      const inOrder = [...servers.filter(s => s.id === ctx.space), ...servers.filter(s => s.id !== ctx.space)];
+      const stands = (sp, self) => !self.why && self.placed != null && lifecycle.become("group", sp.id, !self.placed ? "not-held" : self.u?.length ? "unreadable" : "held", { e: self.e, u: self.u });
+      const left = [...inOrder];
+      const lane = async () => {
+        for (let sp; (sp = left.shift()); ) {
+          const self = await conversation.selfState(sp).catch(e => ({ s: sp.id.slice(0, 6), why: String(e?.message ?? e).slice(0, 80) }));
+          if (self.placed) stands(sp, self);
+        }
+      };
+      await node.idle(undefined, 5000);
+      const asked = ctx.optional("upkeep: where each space stands", Promise.all([lane(), lane()]), () => null);
+      await node.within(asked, 20000);
       // (WHAT IS UNREAD FIRST: it is what the person waits for, and both read the same spaces — side by side, each kept
       // the other from ever finding the node idle, 12-25. Bounded: a page whose places never answer is upkept still.)
       await node.within(ctx.optional("upkeep: what is unread", ctx.require("activity").then(a => a.looked()), () => null), 60000);
       // The space open first.
-      for (const sp of [...servers.filter(s => s.id === ctx.space), ...servers.filter(s => s.id !== ctx.space)]) {
+      for (const sp of inOrder) {
         await node.idle();
         // REMOVED from it (the list says so — K8.2), or NOT ON ITS LIST — its NODE's latest word on it `not-listed`, from
         // its WHOLE picture (G2c: never this page's own read — one "whole" on an acts table open on 0 feeds forgot a DM;
@@ -72,6 +90,7 @@ export async function start(ctx) {
         }
         // What this page cannot read here, reported into the space (seen by any member on Members & roles).
         await conversation.reportReads(sp).catch(e => ctx.failed("upkeep", e, `${sp.name}: reporting reads: ${e.message}`));
+        // (As its node says NOW: from what it said above unless it decided on the space since.)
         const self = await conversation.selfState(sp).catch(e => ({ s: sp.id.slice(0, 6), why: String(e?.message ?? e).slice(0, 80) }));
         seen.push(self);
         // ITS DESCRIPTION IN IT (once): what rebuilds this row should the list lose it (`described`, below) — written only
@@ -84,9 +103,8 @@ export async function start(ctx) {
         // ITS GROUP HERE, as a lifecycle state (FOUNDATION.md §3: `group`): HELD when its tree places this account and
         // nothing here is unreadable, UNREADABLE when something is, NOT_HELD when the tree does not place it (K8.6: the
         // tree's word — no MLS epoch, branch or self-entry).
-        const life = await ctx.require("lifecycle");
         // (What its NODE last said — G2c 3b: `placed` null while this page has not asked it: nothing moved from nothing.)
-        if (!self.why && self.placed != null) life.become("group", sp.id, !self.placed ? "not-held" : self.u?.length ? "unreadable" : "held", { e: self.e, u: self.u });
+        stands(sp, self);
         await conversation.observe(sp).catch(e => ctx.failed("upkeep", e, `${sp.name}: observing members: ${e.message}`));
         // (AN OPEN SPACE's roster public is its owner's NODE's — G2c 4a, `acts::published`: this page publishes nothing.)
         // (Whoever the acts put out is its NODE's to take out of the tree and record as departed — G2c 3e: this page

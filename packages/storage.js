@@ -2080,9 +2080,12 @@ export async function start(ctx) {
         for (const o of now) admit(o, "found by the writers check");
         // A NEW WRITER of a space's table: read now, or not listed in its writers bag yet (read when it is) — said, so a
         // member's write that does not show is seen where it stopped (fx 10-17: one stopped here for minutes, unrecorded).
-        // (Read: routine, journaled. One WAITING — not in the writers bag yet — REPORTED: what a user would otherwise only
-        // see as a member's writing that never shows.)
-        if (sp?.id && sp.kind !== "account") (await ctx.require("lifecycle")).transition("group", sp.id, fresh.length > now.length ? "writers-waiting" : "writers-found", { table: name.slice(-12), fresh: fresh.length, read: now.length, waiting: fresh.length - now.length, why: fresh.length > now.length ? `${fresh.length - now.length} new writer(s) not in the writers bag yet` : undefined });
+        // (ONE NOT LISTED IS ROUTINE: a device is listed once it has written here (`catalogOf`), and most of a member's
+        // devices never do — it was reported as a fault by every page on every release, and named nothing wrong, 12-28.
+        // One pushed out of a full list is `mendList`'s, which looks whether its catalog is there. Said in the page's log.)
+        const waiting = fresh.length - now.length;
+        if (waiting) ctx.log("writers checked", { what: `${name}: ${waiting} device(s) of its members have written nothing here yet` });
+        if (now.length && sp?.id && sp.kind !== "account") (await ctx.require("lifecycle")).transition("group", sp.id, "writers-found", { table: name.slice(-12), fresh: fresh.length, read: now.length, waiting });
       };
       scope.watch?.(rewatch);
       ctx.log("table open", { what: `${name}: ${rows.length} row(s) from ${all.filter(f => !f.absent).length} feed(s)` });

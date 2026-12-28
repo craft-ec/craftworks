@@ -229,6 +229,13 @@ export async function start(ctx) {
     for (const [did, k] of ks.members) {
       // (This page's own state is its heartbeat's.)
       if (k.state === "current" || did === me) continue;
+      // (NO MEMBER ON THEIR CARD: an account not opened since members are written there — its own node writes it at its next
+      // login, and every member's node places it then. Nothing here can, and nobody else waits on it: not a fault, never
+      // reported. 12-28: one such account, reported by every page every hour on every release.)
+      if (k.state === "not in the tree") {
+        const card = await ctx.optional("conversation: their card", directory.card(did), () => null);
+        if (card && !card.beekem) continue;
+      }
       n++;
       await index.health({ k: "member-keys", s: sp.id.slice(0, 6), to: did.replace(/^did:craftec:/, "").slice(0, 6), st: k.state, d: { devs: k.devs, why: k.why, writers: ks.writers, unread: k.unread } });
     }
