@@ -99,10 +99,13 @@ export async function start(ctx) {
       : inSpace
         ? await Promise.all([ctx.require("roles").then(x => x.of(container.scope)), governed ? ctx.require("moderation").then(x => x.of(container.scope)) : null])
         : [null, null];
+    // A space's PUBLIC table is read by an open list, so a writer not known there is NO ONE YET: their rows wait until the
+    // space's people say whose device it is (as `codoc`'s), and what a row says of itself is never taken for it.
+    const openList = inSpace && storage.isPublicTable(container.messages);
     // WHO MADE IT: its row's writer — or, a COLLABORATIVE item (a note) another member changed, its creator as the
     // version says, while that member may edit there (the space's `edit` policy then).
     const byOf = (row, v) => {
-      const writer = (r ? r.author(row) : null) ?? v.by ?? null;
+      const writer = (r ? r.author(row) : null) ?? (openList ? null : (v.by ?? null));
       if (!r || !v.editor || v.editor !== writer || !K.collaborative(v.kind) || typeof v.by !== "string") return writer;
       return R.mayWrite({ action: "edit", item: { kind: v.kind, by: v.by, meta: v.meta }, writer, r, at: Number(v.edited) || Infinity }) === true ? v.by : writer;
     };
@@ -234,7 +237,7 @@ export async function start(ctx) {
       // (THE SPACE's OWN ROWS, not an outsider's of their own profile: what one put out since wrote while in stays.)
       const written = new Set(rowsNow().filter(row => !hidden.has(row.key)).map(item));
       return [...written, ...(extra?.items() ?? []).filter(it => !hidden.has(it.id) && !r?.banned?.(it.by))]
-        .filter(it => it && !lists.flagged({ by: it.by, id: it.id, space: sid }))
+        .filter(it => it && (it.by || !openList) && !lists.flagged({ by: it.by, id: it.id, space: sid }))
         // A post or message by someone the setting did not allow when it was made: not counted. A REACTION by its
         // signal's policy action (`signals`: a view, a save, a share by who may read; a vote by who may vote).
         .filter((it, _, all) => {
@@ -277,6 +280,7 @@ export async function start(ctx) {
         const v = x.value == null ? null : parse(x.value);
         if (!v || v.editor) continue;
         const w = r.author(x);
+        if (!w && openList) continue;
         if (!w) return UNKNOWN;
         if (typeof v.by !== "string" || v.by === w) return w;
       }
@@ -284,6 +288,7 @@ export async function start(ctx) {
     };
     const admitted = (row, all = [row]) => {
       const writer = r.author(row);
+      if (!writer && openList) return false;
       const owner = ownerOf(all);
       if (owner === UNKNOWN) return row.value != null && row === all.at(-1);
       if (row.value == null) {

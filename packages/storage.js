@@ -1347,6 +1347,8 @@ export async function start(ctx) {
   // A feed's own current rows, merged alone: `[{ key, value, id }]` (text; its deletes left out).
   const decoded = rows => rows.map(r => ({ key: dec.decode(r.key), value: dec.decode(r.value), id: r.id }));
   const own = t => decoded(Array.from(feed.merge_feeds([[bytes(t.owner), t.raw()]])));
+  // A space's table anyone reads (its own name starts `pub-`), and whose writers an OPEN list names.
+  const isPublicTable = name => /^x[0-9a-f]{12}-pub-/.test(name);
   // MERGED ROWS (`feed`): each key's current version — or, where the table's READER ADMITS versions (`t.admit(rule)`),
   // the first version it admits, best first (`feed::ranked`: the same order), so a version it refuses never displaces
   // the one it names (10-20: a viewer's edit replaced a shared note). A DELETE is judged against the version it removes
@@ -1610,7 +1612,7 @@ export async function start(ctx) {
       self: sp.self,
       // A PUBLIC table of the space (its own name starts `pub-`: a public board, the public acts): written in the
       // clear, so anyone reads it; still signed in the space (only its members write it).
-      opts: name => ({ space: sp, public: /^x[0-9a-f]{12}-pub-/.test(name) }),
+      opts: name => ({ space: sp, public: isPublicTable(name) }),
       // Its WRITERS BAG: who has a catalog here (`index`'s sealed bag of the space). Its writers are read from it.
       bag: fresh => writersBag(sp, fresh),
       list: ws => listWriters(sp, ws),
@@ -2589,5 +2591,5 @@ export async function start(ctx) {
     const { d, v } = await directoryMark();
     if (v.upkeep?.[key] !== value) await d.put(CATALOG, JSON.stringify({ ...v, upkeep: { ...(v.upkeep ?? {}), [key]: value } }));
   };
-  return { decided, has, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, others: othersTables, namedByOthers, table, setRetention, log, publicTail, listPublicTables, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
+  return { decided, isPublicTable, has, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, others: othersTables, namedByOthers, table, setRetention, log, publicTail, listPublicTables, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
 }
