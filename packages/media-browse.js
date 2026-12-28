@@ -149,7 +149,7 @@ export async function start(ctx) {
   // WHAT EACH APP IS BROWSED BY, in its order: a page of ONE KIND (`kind/movie`), or of a dimension (`media-catalog`).
   const LISTS = { artists: "artist", albums: "album", shows: "show", podcasts: "show", books: "book", genres: "genre", categories: "category", years: "year", people: "person", authors: "author", publishers: "publisher" };
   const NAV = {
-    audio: [["", "Overview"], ["songs", "Songs"], ["albums", "Albums"], ["artists", "Artists"], ["podcasts", "Podcasts"], ["books", "Audiobooks"], ["genres", "Genres"], ["categories", "Categories"], ["people", "People"], ["years", "Years"], ["all", "Everything"]],
+    audio: [["", "Overview"], ["songs", "Songs"], ["albums", "Albums"], ["artists", "Artists"], ["podcasts", "Podcasts"], ["books", "Audiobooks"], ["genres", "Genres"], ["categories", "Categories"], ["people", "Hosts and narrators"], ["years", "Years"], ["all", "Everything"]],
     video: [["", "Overview"], ["movies", "Movies"], ["shows", "Shows"], ["music", "Music videos"], ["shorts", "Shorts"], ["artists", "Artists"], ["people", "Cast and directors"], ["genres", "Genres"], ["categories", "Categories"], ["years", "Years"], ["all", "Everything"]],
     // (Book's first page is its shelf, the app's own list.)
     book: [["", "Books"], ["authors", "Authors"], ["publishers", "Publishers"], ["years", "Years"]],
@@ -678,7 +678,7 @@ export async function start(ctx) {
 
     // ---- A LIST OF THEM
     const NONE = {
-      artists: "No artists yet. A song shows here once it says who it is by.",
+      artists: `No artists yet. A ${video ? "music video" : "song"} shows here once it says who it is by.`,
       albums: "No albums yet. A song shows here once it says which album it is on.",
       podcasts: "No podcasts yet. An episode shows here once it says which show it is from.",
       shows: "No shows yet. An episode shows here once it says which show it is from.",
@@ -688,7 +688,7 @@ export async function start(ctx) {
       genres: "No genres yet. They come from what each upload says it is.",
       categories: "No categories yet. They come from what each upload says it is.",
       years: "No years yet. They come from what each upload says.",
-      people: "No cast or directors yet. They come from the films and shows that name them.",
+      people: video ? "No cast or directors yet. They come from the films and shows that name them." : "No hosts or narrators yet. They come from the podcasts and audiobooks that name them.",
       songs: "No songs yet.",
       movies: "No movies yet.",
       music: "No music videos yet.",

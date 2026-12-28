@@ -49,7 +49,8 @@ const SONGS = [
   { kind: "music", title: "Opening Song", meta: { ...NIGHT, track: "1" } },
   { kind: "music", title: "Middle Song", meta: { ...NIGHT, track: "2" } },
   { kind: "music", title: "Secret Song", meta: { ...NIGHT, album: "Kept Album", genre: "Hidden genre" }, audience: "private" },
-  { kind: "podcast", title: "First Talk", meta: { show: "Long Talks", episode: "1", category: "Society" } },
+  { kind: "podcast", title: "First Talk", meta: { show: "Long Talks", episode: "1", category: "Society", host: "Ines Roth" } },
+  { kind: "audiobook", title: "Chapter One", meta: { author: "Iris Lowe", book: "Salt and Paper", chapter: "1", narrator: "Teo Marsh" } },
   { kind: "audio", title: "Unnamed recording", meta: {} },
 ];
 const make = (x, board = null) => until(`${x.title} made`, () => A.ev(async ([x, board]) => {
@@ -58,6 +59,14 @@ const make = (x, board = null) => until(`${x.title} made`, () => A.ev(async ([x,
   const f = await files.put(new File([x.title], `${x.title}.bin`, { type: "audio/mp4" }), { public: audience === "public", app: "drive", inline: true });
   return items.submit({ kind: x.kind, title: x.title, body: "", files: [f], audience, board, meta: x.meta });
 }, [x, board]).catch(e => (say(x.title, e.message.split("\n")[0].slice(0, 200)), null)), 120000, { every: 3000 });
+const pictures = async (u, name) => {
+  await u.p.waitForTimeout(1500);
+  await u.p.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+  await u.p.setViewportSize({ width: 390, height: 844 });
+  await u.p.waitForTimeout(1200);
+  await u.p.screenshot({ path: `${process.env.SHOTS}/${name}-phone.png` });
+  await u.p.setViewportSize({ width: 1280, height: 900 });
+};
 const refs = {};
 for (const x of SONGS) refs[x.title] = await make(x);
 const room = await until("a space", () => A.ev(async () => {
@@ -138,6 +147,20 @@ await seen("a guest");
 if (process.env.SHOTS) await B.p.screenshot({ path: `${process.env.SHOTS}/browse-guest.png` });
 B.did = await register(B, `${fresh}-b2`, { say });
 await seen("someone logged in");
+
+// WHO IS IN A PODCAST OR AN AUDIOBOOK, apart from who makes the music; and what an empty one says.
+t = await shows(B, `#/audio/u/${A.did}/people`, ["Ines Roth", "Teo Marsh"]);
+check("hosts and narrators: a podcast's and an audiobook's, no artist or writer", has(t, ["Hosts and narrators", "Ines Roth", "Teo Marsh"], ["Ada Finch", "Iris Lowe"]), t);
+if (process.env.SHOTS) await pictures(B, "people");
+t = await shows(B, `#/audio/u/${A.did}/artists`, ["Ada Finch"]);
+check("artists: who the music is by, no host or narrator", has(t, ["Ada Finch"], ["Ines Roth", "Teo Marsh"]), t);
+// (One thing of each that names nobody: with nothing at all, the whole place says so instead.)
+for (const kind of ["audio", "video"]) await until(`B's ${kind}`, () => B.ev(async kind => (await app.require("items")).submit({ kind, title: `Bare ${kind}`, body: "", files: [], audience: "public", meta: {} }), kind).catch(() => null), 60000, { every: 3000 });
+for (const [app, sub, words] of [["audio", "people", "No hosts or narrators yet."], ["video", "people", "No cast or directors yet."], ["audio", "artists", "A song shows here"], ["video", "artists", "A music video shows here"]]) {
+  t = await shows(B, `#/${app}/u/${B.did}/${sub}`, [words]);
+  check(`nothing in ${app}'s ${sub}: ${words}`, t.includes(words), t);
+  if (process.env.SHOTS && sub === "people") await pictures(B, `empty-${app}`);
+}
 
 // CORRECTED by A, seen by B.
 await A.ev(async ([ref, meta]) => { const items = await app.require("items"); const it = (await items.list({}, "new", ["podcast"], { window: "all" })).find(i => i.ref === ref); await items.editItem(ref, it.body ?? "", { title: it.title, meta: { ...it.meta, ...meta } }); }, [refs["First Talk"], { category: "History" }]);
