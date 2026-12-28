@@ -206,7 +206,7 @@ pub enum Request {
     Accounts,
     /// AN EARLIER BUILD's ACCOUNTS, kept here before a page UNREGISTERS it (`prior`: its `<key>:<code hash>`; replaced
     /// for that build): the login still lists them, and the build is registered again when one is chosen (10-31).
-    /// Answered `Parked`. (Appended LAST.)
+    /// Each site its own. Answered `Parked`. (Appended LAST.)
     /// (`dids` None: it CANNOT SAY whom it holds — a build from before `Accounts`: a PIN may still go to it, FOUNDATION B1.)
     Park { prior: String, dids: Option<Vec<[u8; 32]>> },
     /// The earlier builds' accounts kept (`Park`), each with its build. Answered `Parked`. (Appended LAST.)
@@ -1106,6 +1106,10 @@ fn upkeep_site<H: Host>(h: &mut H, app: &[u8; 32]) -> bool {
         _ => h.set_secret(UPKEEP_SITE, app),
     }
 }
+/// Whether `app` is the upkeep site, asked without making it so.
+fn is_upkeep_site<H: Host>(h: &H, app: &[u8; 32]) -> bool {
+    h.get_secret(UPKEEP_SITE).is_some_and(|s| s == app)
+}
 pub fn upkeep_set_clock<H: Host>(h: &mut H, now: u64) {
     let wakeups = u64_of(h.get_secret(UPKEEP_WAKEUPS)).unwrap_or(0);
     h.set_secret(UPKEEP_CLOCK, &[now.to_le_bytes(), wakeups.to_le_bytes()].concat());
@@ -1212,6 +1216,18 @@ pub const ACCOUNTS: &[u8] = b"identity_accounts";
 pub fn accounts<H: Host>(h: &H) -> Vec<[u8; 32]> {
     h.get_secret(ACCOUNTS).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
+/// The accounts told to `app` (`Request::Accounts`): the upkeep site all of them; another site those it is the home of,
+/// or is logged in to or granted a table of.
+fn accounts_for<H: Host>(h: &H, app: &[u8; 32]) -> Vec<[u8; 32]> {
+    let all = accounts(h);
+    if is_upkeep_site(h, app) {
+        return all;
+    }
+    let open = session(h, app).map(|a| a.did);
+    all.into_iter()
+        .filter(|did| Some(*did) == open || current(h, did).is_some_and(|a| a.home == *app || grants(h, &a.public()).iter().any(|(g, _)| g == app)))
+        .collect()
+}
 fn note_account<H: Host>(h: &mut H, did: &[u8; 32]) -> bool {
     let mut all = accounts(h);
     if all.contains(did) {
@@ -1220,31 +1236,61 @@ fn note_account<H: Host>(h: &mut H, did: &[u8; 32]) -> bool {
     all.push(*did);
     h.set_secret(ACCOUNTS, &bincode::serialize(&all).expect("dids encode"))
 }
-/// The ACCOUNTS of earlier builds unregistered from this node (`Request::Park`): `(build, DIDs)`, one entry a build.
-pub const PARKED: &[u8] = b"identity_parked";
-pub fn parked<H: Host>(h: &H) -> Vec<(String, Option<Vec<[u8; 32]>>)> {
-    h.get_secret(PARKED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+/// `PARKED ‖ app` → the ACCOUNTS of earlier builds that site unregistered from this node (`Request::Park`): `(build,
+/// DIDs)`, one entry a build. Each site its own list: what one keeps is neither read nor replaced by another.
+pub const PARKED: &[u8] = b"identity_parked/";
+/// A build's name as a page gives it (`<key>:<code hash>`, a short mark before it): its longest. And how many builds a
+/// site keeps, the oldest let go first; and accounts of one.
+const PRIOR_MAX: usize = 200;
+const PARKED_MAX: usize = 512;
+const PARKED_DIDS: usize = 256;
+pub fn parked<H: Host>(h: &H, app: &[u8; 32]) -> Vec<(String, Option<Vec<[u8; 32]>>)> {
+    h.get_secret(&of(PARKED, app)).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
-fn park<H: Host>(h: &mut H, prior: String, dids: Option<Vec<[u8; 32]>>) -> bool {
-    let mut all = parked(h);
+fn park<H: Host>(h: &mut H, app: &[u8; 32], prior: String, dids: Option<Vec<[u8; 32]>>) -> bool {
+    if prior.len() > PRIOR_MAX || dids.as_ref().is_some_and(|d| d.len() > PARKED_DIDS) {
+        return false;
+    }
+    let mut all = parked(h, app);
     all.retain(|(p, _)| *p != prior);
     all.push((prior, dids));
-    h.set_secret(PARKED, &bincode::serialize(&all).expect("parked encode"))
+    all.drain(..all.len().saturating_sub(PARKED_MAX));
+    h.set_secret(&of(PARKED, app), &bincode::serialize(&all).expect("parked encode"))
 }
-/// The earlier builds a LOGIN is using (`Request::Using`): `(build, the wake-up it was marked at)`, in use for
-/// `IN_USE_WAKEUPS` wake-ups after.
+/// The earlier builds a LOGIN is using (`Request::Using`): `(build, the wake-up it was marked at, by which site)`, in
+/// use for `IN_USE_WAKEUPS` wake-ups after — for every site's sweep. At most `IN_USE_MAX` marks a site, the oldest let go.
 pub const IN_USE: &[u8] = b"identity_prior_in_use";
 pub const IN_USE_WAKEUPS: u64 = 10;
-fn in_use<H: Host>(h: &H) -> Vec<String> {
+const IN_USE_MAX: usize = 64;
+type InUseMark = (String, u64, [u8; 32]);
+fn in_use_marks<H: Host>(h: &H) -> Vec<InUseMark> {
     let now = upkeep_wakeups(h);
-    let all: Vec<(String, u64)> = h.get_secret(IN_USE).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    all.into_iter().filter(|(_, at)| now.saturating_sub(*at) < IN_USE_WAKEUPS).map(|(p, _)| p).collect()
+    let all: Vec<InUseMark> = h.get_secret(IN_USE).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    all.into_iter().filter(|(_, at, _)| now.saturating_sub(*at) < IN_USE_WAKEUPS).collect()
 }
-fn mark_in_use<H: Host>(h: &mut H, prior: String) -> bool {
+fn in_use<H: Host>(h: &H) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (p, ..) in in_use_marks(h) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+fn mark_in_use<H: Host>(h: &mut H, app: &[u8; 32], prior: String) -> bool {
+    if prior.len() > PRIOR_MAX {
+        return false;
+    }
     let now = upkeep_wakeups(h);
-    let mut all: Vec<(String, u64)> = h.get_secret(IN_USE).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    all.retain(|(p, at)| *p != prior && now.saturating_sub(*at) < IN_USE_WAKEUPS);
-    all.push((prior, now));
+    let mut all = in_use_marks(h);
+    all.retain(|(p, _, by)| !(*p == prior && by == app));
+    let mine = all.iter().filter(|(.., by)| by == app).count();
+    if mine >= IN_USE_MAX {
+        if let Some(i) = all.iter().position(|(.., by)| by == app) {
+            all.remove(i);
+        }
+    }
+    all.push((prior, now, *app));
     h.set_secret(IN_USE, &bincode::serialize(&all).expect("in-use encode"))
 }
 /// `SESSION ‖ app contract id` → the public key of the member it opened (empty: closed).
@@ -2375,23 +2421,26 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             decided_for(h, &m, space)
         }
         Request::UpkeepStatus => upkeep_status(h, session(h, &app).map(|a| a.public()).as_ref()),
-        Request::Accounts => Accounts { dids: accounts(h) },
+        Request::Accounts => Accounts { dids: accounts_for(h, &app) },
         Request::Park { prior, dids } => {
-            if park(h, prior, dids) {
-                Parked { builds: parked(h) }
+            if park(h, &app, prior, dids) {
+                Parked { builds: parked(h, &app) }
             } else {
                 Refused(Why::NotSaved)
             }
         }
-        Request::ParkedAccounts => Parked { builds: parked(h) },
+        Request::ParkedAccounts => Parked { builds: parked(h, &app) },
         Request::Using { prior } => {
-            if mark_in_use(h, prior) {
+            if mark_in_use(h, &app, prior) {
                 InUse { priors: in_use(h) }
             } else {
                 Refused(Why::NotSaved)
             }
         }
         Request::InUseBuilds => InUse { priors: in_use(h) },
+        // The node's own account of its work, for whoever keeps the node: the upkeep site, once
+        // there is one (and a local tool, `serve_bytes`).
+        Request::UpkeepTrace if h.get_secret(UPKEEP_SITE).is_some() && !is_upkeep_site(h, &app) => Refused(Why::NotHome),
         Request::UpkeepTrace => Trace { lines: upkeep_trace_lines(h) },
         Request::VouchSign { message } => {
             let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
@@ -2898,7 +2947,7 @@ pub fn serve_bytes<H: Host>(h: &mut H, payload: &[u8], app: Option<[u8; 32]>) ->
     Out::Answer(match (decode_request(payload), app) {
         // THE NODE's DEBUG TRACE to a client with no app origin — a tool on the node's own (local) socket: read-only lines
         // of what the node did (10-30: read without a page, whose opening would itself change what is traced).
-        (Some((id, Request::UpkeepTrace)), None) => encode_answer(id, &serve(h, Request::UpkeepTrace, [0; 32])),
+        (Some((id, Request::UpkeepTrace)), None) => encode_answer(id, &Answer::Trace { lines: upkeep_trace_lines(h) }),
         (Some((id, _)), None) => encode_answer(id, &Answer::Refused(Why::NotAttested)),
         (None, _) => encode_answer(0, &Answer::Refused(Why::Unreadable)),
         (Some((id, Request::Grant { tables })), Some(app)) => match grant(h, id, &tables, app) {

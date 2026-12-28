@@ -1527,3 +1527,52 @@ fn the_steps_the_node_s_limit_drops_are_said_and_a_renumbered_case_is_not_a_drop
     assert_eq!(upkeep_decided(&m, &me).len(), 128);
     assert_eq!(dropped(&m), vec![2, 3], "the limit's drops said, by number");
 }
+
+/// ANOTHER SITE's QUESTIONS: it is told of the accounts it holds, is logged in to or was granted something of, and keeps
+/// its own list of earlier builds; the node's trace is the upkeep site's. CONTROL: the upkeep site is told of every one.
+#[test]
+fn another_site_is_told_only_of_its_own() {
+    let mut m = provisioned(APP);
+    assert_eq!(provision(&mut m, BOB, BOB_DID, BOB_PIN, OTHER), bob());
+    let accounts = |m: &mut Map, app| match serve(m, Request::Accounts, app) {
+        Answer::Accounts { dids } => dids,
+        x => panic!("{x:?}"),
+    };
+    assert_eq!(accounts(&mut m, APP), vec![ALICE_DID, BOB_DID], "the upkeep site: all");
+    assert_eq!(accounts(&mut m, OTHER), vec![BOB_DID], "its own member's");
+    assert_eq!(accounts(&mut m, [0x77; 32]), Vec::<[u8; 32]>::new(), "a site with none");
+    // Logged in to Alice there by her PIN: hers too.
+    assert_eq!(unlock(&mut m, ALICE_PIN, OTHER), alice());
+    assert_eq!(accounts(&mut m, OTHER), vec![ALICE_DID, BOB_DID]);
+
+    let parked = |builds: Vec<(&str, Option<Vec<[u8; 32]>>)>| Answer::Parked { builds: builds.into_iter().map(|(p, d)| (p.to_string(), d)).collect() };
+    serve(&mut m, Request::Park { prior: "k1:c1".into(), dids: Some(vec![ALICE_DID]) }, APP);
+    assert_eq!(serve(&mut m, Request::ParkedAccounts, OTHER), parked(vec![]));
+    assert_eq!(serve(&mut m, Request::Park { prior: "k1:c1".into(), dids: Some(vec![]) }, OTHER), parked(vec![("k1:c1", Some(vec![]))]));
+    assert_eq!(serve(&mut m, Request::ParkedAccounts, APP), parked(vec![("k1:c1", Some(vec![ALICE_DID]))]), "the other's word changed nothing");
+
+    assert_eq!(serve(&mut m, Request::UpkeepTrace, OTHER), Answer::Refused(Why::NotHome));
+    assert!(matches!(serve(&mut m, Request::UpkeepTrace, APP), Answer::Trace { .. }));
+}
+
+/// What a site has kept is bounded: a build's name, how many builds, how many marked in use — and one site's marks never
+/// push another's out.
+#[test]
+fn what_a_site_has_kept_is_bounded() {
+    let mut m = provisioned(APP);
+    let long = "x".repeat(PRIOR_MAX + 1);
+    assert_eq!(serve(&mut m, Request::Park { prior: long.clone(), dids: None }, APP), Answer::Refused(Why::NotSaved));
+    assert_eq!(serve(&mut m, Request::Using { prior: long }, APP), Answer::Refused(Why::NotSaved));
+    for i in 0..PARKED_MAX + 3 {
+        serve(&mut m, Request::Park { prior: format!("k{i}"), dids: None }, APP);
+    }
+    let Answer::Parked { builds } = serve(&mut m, Request::ParkedAccounts, APP) else { panic!("parked") };
+    assert_eq!((builds.len(), builds[0].0.as_str()), (PARKED_MAX, "k3"), "the oldest let go");
+    serve(&mut m, Request::Using { prior: "mine".into() }, APP);
+    for i in 0..IN_USE_MAX + 3 {
+        serve(&mut m, Request::Using { prior: format!("k{i}") }, OTHER);
+    }
+    let Answer::InUse { priors } = serve(&mut m, Request::InUseBuilds, OTHER) else { panic!("in use") };
+    assert_eq!(priors.len(), IN_USE_MAX + 1);
+    assert!(priors.contains(&"mine".to_string()), "another site's mark stays");
+}
