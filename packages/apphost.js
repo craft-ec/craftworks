@@ -514,9 +514,18 @@ export async function start(ctx) {
         if (kind === "refused-expected" || kind === "login-needed") dispatchEvent(new CustomEvent("craftworks:refused", { detail: text }));
         return text;
       },
+      // A FILE SAVED to the person's device (`ctx.save`): the host starts the download, on the person's gesture.
+      save: async (name, blob) => {
+        gesture("saving a file");
+        if (!(blob instanceof Blob)) throw refuse("saving", "not a file");
+        (await ctx.require("theme")).save(String(name), blob);
+        return true;
+      },
       // A SYSTEM PAGE the host draws in the app's place: its SETTINGS in a space (`where.settings`, the same page an
       // app in the page shows) — the frame hidden while the address stays there.
       system: async (page, { kind, yours, ref, outside = null, q = "", playlist = false } = {}) => {
+        // WHAT PEOPLE CAN RELY ON (`theme.relyOn`): that one address, in a tab of its own.
+        if (page === "rely-on") return gesture("opening a page"), window.open((await ctx.require("theme")).RELY_ON, "_blank", "noopener"), true;
         // ONE OF YOURS, PICKED (the editor's Insert): a sheet of the host's — the search the page's editor uses
         // (`md-editor.findYours`); the app is given the one chosen, never the list.
         if (page === "pick-item") {

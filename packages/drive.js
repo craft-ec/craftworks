@@ -149,7 +149,7 @@ export async function mount(ctx, el) {
     // THE FOLDER: a VIEW (`ctx.view` — loading, empty, redrawn when what it read changes: an upload here or on another
     // device, a folder made); the path and the tools drawn once.
     const host = h("div");
-    root.replaceChildren(...[top, others ? null : h("p", { className: "fades", textContent: kinds.FADES }), ups, said, host].filter(Boolean));
+    root.replaceChildren(...[top, others ? null : h("p", { className: "fades" }, `${kinds.FADES} `, theme.relyOn()), ups, said, host].filter(Boolean));
     grid?.stop();
     grid = ctx.view(host, {
       read: async () => {

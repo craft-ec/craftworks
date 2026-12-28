@@ -629,6 +629,18 @@ export async function start(ctx) {
     from?.focus?.({ preventScroll: true });
     if (!done) await navigator.clipboard.writeText(String(text));
   }
+  // A FILE for the person to keep, the one way (`ctx.save`; an app's frame has no downloads of its own: the host's). Its
+  // name as every system takes it.
+  function save(name, blob) {
+    const url = URL.createObjectURL(blob);
+    const a = h("a", { href: url, download: String(name).replace(/[\s\u0000-\u001f\u007f\\/:*?"<>|]+/g, " ").replace(/^[\s.]+/, "").trim().slice(-120) || "file" });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  // …and its link, put after a short note about what can be lost. (A frame opens no window: the host opens this one.)
+  const relyOn = () => h("a", { href: RELY_ON, target: "_blank", rel: "noopener", textContent: "Privacy and reliability", onclick: e => ctx.system && (e.preventDefault(), ctx.background("the page on privacy and reliability", ctx.system("rely-on"))) });
   // AN ELEMENT (every package's): `tag` with `props` set on it, then `kids` appended — nested lists flattened; nothing,
   // false and "" left out.
   const h = (tag, props = {}, ...kids) => {
@@ -664,5 +676,5 @@ export async function start(ctx) {
   const state = (text, { failed = false, act = null, icon: pic = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, pic ? h("span", { className: "round" }, blank(pic)) : null, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, field, make, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask, RELY_ON };
+  return { h, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, field, make, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask, save, RELY_ON, relyOn };
 }

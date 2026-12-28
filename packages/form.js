@@ -382,11 +382,7 @@ export async function mount(ctx, el) {
       type: "button",
       className: "cw-btn",
       textContent: "Export CSV",
-      onclick: () => {
-        const a = h("a", { href: URL.createObjectURL(new Blob([F.toCSV(m.fields, counted, { name: d => handles.get(d) ?? d })], { type: "text/csv" })), download: `${(form.title || "form").replace(/[^\w.-]+/g, "_")}.csv` });
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-      },
+      onclick: () => ctx.background("form: its answers saved", ctx.save(`${(form.title || "form").replace(/[^\w.-]+/g, "_")}.csv`, new Blob([F.toCSV(m.fields, counted, { name: d => handles.get(d) ?? d })], { type: "text/csv" }))),
     });
     const summary = F.summarize(m.fields, counted).map(s => {
       const box = h("div", { className: "q" }, h("div", { className: "label", textContent: s.label }), h("p", { className: "s", textContent: `${s.answered} of ${s.of} answered` }));

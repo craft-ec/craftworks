@@ -6,7 +6,7 @@
 // `:notes`, `:gone`; the deck's `deck:theme` — each key the last write winning.
 //
 //   const d = (await ctx.require("slide-deck")).create({ cells, readOnly, onSet })
-//   d.canvas  d.tools  d.menus  d.undo()  d.redo()  d.set({ cells })  d.busy()  d.readOnly(on)
+//   d.canvas  d.tools  d.menus  d.undo()  d.redo()  d.set({ cells })  d.value()  d.busy()  d.readOnly(on)
 const LAYOUTS = [
   ["title", "Title slide"],
   ["content", "Title and content"],
@@ -33,6 +33,9 @@ export function slidesOf(cells) {
 }
 // A PLACE between two (none: at an end).
 export const between = (a, b) => (a == null && b == null ? 1 : a == null ? Number(b) - 1 : b == null ? Number(a) + 1 : (Number(a) + Number(b)) / 2);
+
+// THE LOOK chosen for it: its background, its text, its accent.
+export const lookOf = cells => THEMES[cells?.["deck:theme"]] ?? THEMES.light;
 
 export async function start(ctx) {
   const theme = await ctx.require("theme");
@@ -103,7 +106,7 @@ export async function start(ctx) {
       const s = redos.pop();
       if (s) (apply(s, false), undos.push(s), draw());
     };
-    const look = () => THEMES[data["deck:theme"]] ?? THEMES.light;
+    const look = () => lookOf(data);
 
     const strip = h("div", { className: "strip" });
     const stage = h("div", { className: "stage" });
@@ -158,11 +161,16 @@ export async function start(ctx) {
       layoutSel.value = s?.layout ?? "content";
       themeSel.value = data["deck:theme"] ?? "light";
     }
-    let notesTimer = null;
+    let notesTimer = null; // (typed, and not taken yet)
+    const noted = () => {
+      clearTimeout(notesTimer);
+      if (notesTimer && curId) put(`s:${curId}:notes`, notes.value || null);
+      notesTimer = null;
+    };
     notes.oninput = () => {
       typing = Date.now();
       clearTimeout(notesTimer);
-      notesTimer = setTimeout(() => curId && put(`s:${curId}:notes`, notes.value || null), 500);
+      notesTimer = setTimeout(noted, 500);
     };
 
     // SLIDES made, copied, removed, moved — each one step to undo.
@@ -288,9 +296,16 @@ export async function start(ctx) {
         if (a && el.contains(a) && (a.isContentEditable || a === notes)) return drawStrip();
         draw();
       },
+      // WHAT IT HOLDS now: a field being typed in is taken first (its own `onblur`).
+      value() {
+        const a = document.activeElement;
+        if (a && el.contains(a) && a.isContentEditable) a.blur();
+        noted();
+        return { cells: { ...data } };
+      },
       busy: () => Date.now() - typing < 1500,
       readOnly: on => ((readOnly = on), (notes.readOnly = on), draw()),
     };
   }
-  return { create };
+  return { create, slidesOf, lookOf };
 }

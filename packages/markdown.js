@@ -281,15 +281,12 @@ export async function start(ctx) {
     const a = Object.assign(document.createElement("a"), { href: "#", textContent: text || ref.name || "file" });
     a.onclick = async e => {
       e.preventDefault();
-      const u = await ctx.optional("markdown: urlOf", urlOf(key, ref).catch(e => {
+      const blob = await ctx.optional("markdown: a file taken", (await ctx.require("files")).get(ref).catch(e => {
         if (!a.nextElementSibling?.classList.contains("cw-md-missing")) a.after(unread(ref, e));
         throw e;
       }), () => null);
-      if (!u) return;
-      const d = Object.assign(document.createElement("a"), { href: u, download: ref.name || "file" });
-      document.body.append(d);
-      d.click();
-      d.remove();
+      if (!blob) return;
+      await ctx.save(ref.name || "file", blob);
       counted();
     };
     return a;

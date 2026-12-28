@@ -677,5 +677,5 @@ export async function start(ctx) {
       readOnly: on => ((readOnly = on), (page.contentEditable = on ? "false" : "true")),
     };
   }
-  return { create, toDoc, toMarkdown };
+  return { create, toDoc, toMarkdown, linesOf, blockOf, runsOf };
 }
