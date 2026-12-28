@@ -44,7 +44,7 @@ async function tick(states, { hang = null, left = null } = {}) {
     items: { syncPublic: nop, settleAll: nop },
     storage: { listPublicTables: nop },
   };
-  const ctx = { space: null, require: async n => mods[n] ?? {}, background: (n, p) => void Promise.resolve(p).catch(() => {}), optional: (n, p, fb) => Promise.resolve(p).catch(fb), failed: () => {}, log: () => {} };
+  const ctx = { space: null, require: async n => mods[n] ?? {}, background: (n, p) => Promise.resolve(p).catch(() => {}), optional: (n, p, fb) => Promise.resolve(p).catch(fb), failed: () => {}, log: () => {} };
   const { start } = await import(`${UPKEEP}?${Math.random()}`);
   await start(ctx);
   await run();
