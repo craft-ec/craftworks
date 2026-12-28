@@ -62,7 +62,7 @@ try {
   const a = await as("A");
   await a.go("#/settings/card");
   await says("Maya's own card in Settings", a, ".acc .cw-standing", /Vouched for by 1 person/, 60000);
-  await a.f.locator(".who .cw-vouched").waitFor({ timeout: 30000 }).then(() => check("the mark beside her own name", true), e => check("the mark beside her own name", false, e.message.slice(0, 80)));
+  await a.f.locator(".acc .who .cw-vouched").waitFor({ timeout: 30000 }).then(() => check("the mark beside her own name", true), e => check("the mark beside her own name", false, e.message.slice(0, 80)));
   if (process.env.SHOTS) await a.p.screenshot({ path: `${process.env.SHOTS}/own-card.png` });
   await a.go("#/settings/reputation");
   await says("Maya's Reputation page", a, ".acc .cw-standing", /Vouched for by 1 person/, 60000);
