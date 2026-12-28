@@ -154,6 +154,11 @@ export async function start(ctx) {
     }
     return null;
   }
+  // WHOM EACH SAID IT HOLDS, as it answered, for a list to SHOW at once (`accounts`' `seen`, told by `hear`) — never for a
+  // login: what the machine holds of it waits for the newer builds (`keptFor`), one of which may not answer.
+  const said = new Map();
+  const hearing = new Set();
+  const hear = () => hearing.forEach(f => f());
   // READ one build into the machine: whom it holds, as it answers (a RETIRED one stays so).
   async function read(prior, kept) {
     if (at(prior).s === "RETIRED") return;
@@ -164,6 +169,7 @@ export async function start(ctx) {
     if (late && a === null) a = await ask();
     if (a?.silent) return void move(prior, "silent");
     if (!a?.missing && !Array.isArray(a?.accounts)) return void move(prior, "cannot-say", { accounts: null });
+    if (a.accounts) (said.set(prior, a.accounts), hear());
     const k = await keptFor(prior, kept);
     if (a.missing && k?.silent) return void move(prior, "silent");
     if (a.missing) return void move(prior, k ? "kept" : "absent", { accounts: k?.accounts ?? null });
@@ -194,6 +200,7 @@ export async function start(ctx) {
         const prior = todo.shift();
         if (!reads.has(prior)) reads.set(prior, read(prior, kept));
         await reads.get(prior);
+        hear();
       }
     }));
     await Promise.all(list.map(p => reads.get(p)));
@@ -474,24 +481,34 @@ export async function start(ctx) {
   // question lists nothing: its accounts are reached by "another account" (the PIN asked of each, as before).
   // In order: this build's, then the earlier builds' newest first (each account under the newest build listing it).
   // `seen(list)`: what is known so far, as it is — this build's, then with the newest earlier builds' — for a page to
-  // show while the rest are read (a node with ~160 of them: up to a minute after an update).
+  // show while the rest are read (a node with ~160 of them: up to a minute after an update), each build's as it answers:
+  // one that answers nothing holds back its own alone (28 Dec 2026: the newest was cut off at every ask, and what the
+  // others list came only once its 30 s were over).
   // `wanted`: an account a login names — no more is waited for than the newest build naming it. `once`: each build asked
   // once, a silent one not again.
-  async function accounts(seen = null, wanted = null, { once = false } = {}) {
+  async function accounts(seen = null, wanted = null, o = {}) {
+    let tell = null;
+    try {
+      return await accounts_(seen, wanted, o, t => hearing.add((tell = t)));
+    } finally {
+      hearing.delete(tell);
+    }
+  }
+  async function accounts_(seen, wanted, { once = false }, heard) {
     const own = await ownAccounts();
-    const listed = () => {
+    const listed = (at = accountsAt) => {
       const out = new Map(own.map(did => [did, null]));
-      for (const prior of ctx.identityPrior) for (const did of accountsAt(prior) ?? []) if (!out.has(did)) out.set(did, prior);
+      for (const prior of ctx.identityPrior) for (const did of at(prior) ?? []) if (!out.has(did)) out.set(did, prior);
       return [...out].map(([did, prior]) => ({ did, prior }));
     };
+    const tell = () => seen?.(listed(p => accountsAt(p) ?? said.get(p)));
+    heard(tell);
     if (seen) {
       seen(own.map(did => ({ did, prior: null })));
       await readList(ctx.identityPrior.slice(0, 8), "the accounts on this node: the newest builds first");
-      seen(listed());
     }
     // (Each build read into the machine: its own list, or the one kept here when it was unregistered — B2.)
     await readAll("the accounts on this node: every build");
-    const tell = () => seen?.(listed());
     tell();
     // (Found: listed, and no newer build is silent — it may name it too, B8.)
     const found = () => {

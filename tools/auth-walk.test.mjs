@@ -485,6 +485,22 @@ test("a build silent when the list is read is read again: its accounts listed, t
   assert.equal(told.at(-1), 2);
   assert.equal(auth.unread(), false);
 });
+// 28 Dec 2026: the newest build cut off at every ask; what the others list came only once its 30 s were over.
+test("one that does not answer holds back its own accounts alone: the others' are told as they answer", async () => {
+  const n = routed([{ lists: [OTHER], holds: null }, { lists: [DID], holds: "X" }]);
+  const id = await n.ctx.require("identity");
+  const from = id.accountsFrom;
+  let answer;
+  const stuck = new Promise(r => (answer = r));
+  id.accountsFrom = async p => (p === n.prior[0] && (await stuck), from(p));
+  const auth = await authMod.start(n.ctx);
+  let told = [];
+  const all = auth.accounts(l => (told = l.map(a => a.did)));
+  await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(told, [DID], "listed while the newest is still silent");
+  answer();
+  assert.deepEqual((await all).map(a => a.did), [OTHER, DID]);
+});
 // 12-28, freenet 1.0.0: v493's build cut off at every run answers nobody, and each ask of it holds the node 5 to 10 s
 // more. (NEGATIVE CONTROL: a57327e5's auth.js — asked 8 times, 299 s; and the list's own asks went on beside it.)
 test("a words login asks a silent build once and goes on; the list's own asks of it wait meanwhile", async () => {

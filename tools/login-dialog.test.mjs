@@ -39,7 +39,7 @@ const page = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
   let tries = 5;
   const auth = {
     check: { strict: async () => null },
-    accounts: async seen => (seen?.(accounts.slice(0, 1)), await new Promise(r => setTimeout(r, 50)), accounts),
+    accounts: async seen => (seen?.(accounts.slice(0, 1)), new URLSearchParams(location.search).has("stuck") && (await new Promise(() => {})), await new Promise(r => setTimeout(r, 50)), accounts),
     unnamed: () => new URLSearchParams(location.search).has("old"),
     unread: () => new URLSearchParams(location.search).has("unread"),
     unlock: async (pin, did, o) => (window.said.unlock.push([pin, did, o]), pin === "246810" ? { unlocked: { did } } : --tries ? { wrongPin: { triesLeft: tries } } : { locked: true }),
@@ -203,6 +203,27 @@ test("an earlier version that did not answer: the list says an account may be mi
     assert.equal(await p.locator(".accounts button").count(), n);
     assert.equal(await p.locator(".looking:visible", { hasText: "did not answer" }).count(), q.includes("unread") ? 1 : 0);
     await close();
+  }
+});
+// 28 Dec 2026, a node whose earlier build was cut off at every ask: "Still looking" for minutes, and nothing said that the
+// words need not wait for it.
+test("an earlier version that does not answer: after 15 s the list says so, and the recovery words are one tap away", async () => {
+  for (const [w, h] of [[1280, 720], [390, 700]]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: process.env.SHOTS ? 2 : 1 });
+    const p = await ctx.newPage();
+    await p.clock.install();
+    await p.goto(`${base}?n=1&stuck`);
+    await p.locator(".accounts button").waitFor();
+    assert.equal(await p.locator(".by-words:visible").count(), 0, "not at once");
+    await p.clock.runFor(16000);
+    await p.locator(".looking:visible", { hasText: "don't have to wait" }).waitFor();
+    if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/still-looking-${w}.png` });
+    const r = await reach(p, ".by-words");
+    assert.ok(r.inside && r.hit, JSON.stringify(r));
+    await p.locator(".by-words").click();
+    assert.ok(await p.locator("form.words textarea").isVisible());
+    assert.equal(await p.locator("form.words .whom:visible").count(), 0, "no account named: the words say which");
+    await ctx.close();
   }
 });
 test("a wrong passphrase said; the id of an account saved here asks only its PIN; the words alone name no account", async () => {
