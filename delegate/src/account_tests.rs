@@ -167,6 +167,7 @@ fn asked(sent: &[Io], x: &[u8; 32]) -> usize {
 
 // THE TESTS, a file per subject (`account_tests/`). A helper several of them use is taken in here, so each sees it.
 mod tree_kept;
+mod lost_channel;
 mod page_steps;
 mod node_alone;
 mod own_files;

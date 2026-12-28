@@ -680,19 +680,40 @@ impl Group {
         let mut pending: Vec<usize> = (0..ops.len()).collect();
         // (The operations REFUSED, by hash: an operation built on one waits forever — said so, not as "not held".)
         let mut refused = std::collections::BTreeSet::new();
-        for _ in 0..64 {
+        // EACH OPERATION OFFERED ONCE, AND ONCE MORE WHEN THE LAST OF ITS PREDECESSORS IS HELD: what it waits on
+        // is nothing else here — the check is the same for every pass. (12-28: every pass offered every waiting operation
+        // again, decoded, hashed and its signature verified each time; a device joining a space of 205 operations, read
+        // feed by feed and so in another order than they were made, verified about 17,000 signatures — 6 s in one step,
+        // which freenet kills at 5 s, and the next run began the same.)
+        let mut waits_on: std::collections::BTreeMap<usize, beekem::collections::Set<Digest<Signed<CgkaOperation>>>> = Default::default();
+        let mut first = true;
+        loop {
             let before = pending.len();
-            pending.retain(|&i| match self.merge(&ops[i], check) {
-                Merged::Applied => (out.applied += 1, out.results[i] = "applied".into(), false).2,
-                Merged::Waiting => true,
-                Merged::Refused(w) => {
-                    if let Some((h, ..)) = op_info(&ops[i]) {
-                        refused.insert(h);
+            pending.retain(|&i| {
+                if !first && !waits_on.get(&i).is_some_and(|p| self.cgka.contains_predecessors(p)) {
+                    return true;
+                }
+                match self.merge(&ops[i], check) {
+                    Merged::Applied => (out.applied += 1, out.results[i] = "applied".into(), false).2,
+                    Merged::Waiting => {
+                        // (Its predecessors held already: it waits on the check, whose word does not change here.)
+                        waits_on.remove(&i);
+                        let preds = bincode::deserialize::<Signed<CgkaOperation>>(&ops[i]).map(|op| op.payload.predecessors()).unwrap_or_default();
+                        if !self.cgka.contains_predecessors(&preds) {
+                            waits_on.insert(i, preds);
+                        }
+                        true
                     }
-                    out.results[i] = format!("refused: {w}");
-                    (out.refused.push(w), false).1
+                    Merged::Refused(w) => {
+                        if let Some((h, ..)) = op_info(&ops[i]) {
+                            refused.insert(h);
+                        }
+                        out.results[i] = format!("refused: {w}");
+                        (out.refused.push(w), false).1
+                    }
                 }
             });
+            first = false;
             if pending.is_empty() || pending.len() == before {
                 break;
             }
@@ -749,14 +770,43 @@ impl Group {
     /// no feed — the owner's own operations waited on it everywhere, Ivvor never placed — while the owner's saved tree
     /// held it). Written again by a device that holds them, their authors' signatures as they were.
     pub fn unpublished(&self, published: &[Vec<u8>], check: &impl Check) -> Vec<Vec<u8>> {
+        self.beyond(published).into_iter().filter(|op| admitted(op, check).is_ok()).filter_map(|op| bincode::serialize(&op).ok()).collect()
+    }
+    /// Every operation this tree HOLDS that `published` lacks, judged by nothing.
+    fn beyond(&self, published: &[Vec<u8>]) -> Vec<Signed<CgkaOperation>> {
         let have: std::collections::BTreeSet<Vec<u8>> = published.iter().filter_map(|o| bincode::deserialize::<Signed<CgkaOperation>>(o).ok()).map(|o| Digest::hash(&o).as_slice().to_vec()).collect();
         let Ok(batches) = self.cgka.ops() else { return Vec::new() };
-        batches
-            .into_iter()
-            .flat_map(|b| b.into_iter())
-            .filter(|op| !have.contains(Digest::hash(op.as_ref()).as_slice()) && admitted(op, check).is_ok())
-            .filter_map(|op| bincode::serialize(op.as_ref()).ok())
-            .collect()
+        batches.into_iter().flat_map(|b| b.into_iter()).filter(|op| !have.contains(Digest::hash(op.as_ref()).as_slice())).map(|op| op.as_ref().clone()).collect()
+    }
+    /// AN ACCOUNT's CHECK GIVEN WHAT THIS TREE KNOWS, where its channel (`published`) LACKS operations this tree holds:
+    /// who made its root and each added device's leaf, beside the channel's own (which stand). Each was judged by the
+    /// channel's rows when it was merged here. A channel that lost its rows names neither: judged by it alone, the
+    /// root this tree holds was refused, and the tree made again without it placed nobody (28 Dec 2026). `false`: the
+    /// channel lacks nothing, the check left as it is.
+    pub fn vouch(&self, published: &[Vec<u8>], check: &mut AccountCheck) -> bool {
+        if self.beyond(published).is_empty() {
+            return false;
+        }
+        for op in self.beyond(&[]) {
+            let CgkaOperation::Add { added_id, pk, .. } = &op.payload else { continue };
+            let by = op.issuer().to_bytes();
+            if op.payload.predecessors().is_empty() && !check.writers.contains(&by) {
+                check.writers.push(by);
+            }
+            check.leaves.entry(added_id.0.to_bytes()).or_insert_with(|| pk.to_bytes());
+        }
+        true
+    }
+    /// WHETHER `made`, this tree made again from `published`, places FEWER members only because operations are missing: a
+    /// member gone from it that no published operation removes, with no root published that this tree lacks (a lower
+    /// maker's tree replaces this one by the check's rule). Such a tree never replaces this one.
+    pub fn fewer_by_loss(&mut self, made: &mut Group, published: &[Vec<u8>]) -> bool {
+        let (before, after) = (self.members(), made.members());
+        let ops: Vec<Signed<CgkaOperation>> = published.iter().filter_map(|o| bincode::deserialize(o).ok()).collect();
+        let held: std::collections::BTreeSet<Vec<u8>> = self.beyond(&[]).iter().map(|o| Digest::hash(o).as_slice().to_vec()).collect();
+        let another = ops.iter().any(|o| o.payload.predecessors().is_empty() && !held.contains(Digest::hash(o).as_slice()));
+        let removed = |m: &[u8; 32]| ops.iter().any(|o| matches!(&o.payload, CgkaOperation::Remove { id, .. } if id.0.to_bytes() == *m));
+        !another && before.iter().any(|m| !after.contains(m) && !removed(m))
     }
 
     /// THE TREE AFRESH (FOUNDATION "THE TREE IS WHAT THE CHECK MAKES OF THE OPERATIONS"; page and node, one rule): a new

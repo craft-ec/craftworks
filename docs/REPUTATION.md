@@ -1,5 +1,8 @@
 # Reputation: a weight earned from others, lost on proof
 
+> §§1–7 lean on the token (witnesses, keepers, stake), NOT IN THE TREE since 12-28 (TOKEN.md's note). What runs is §8,
+> vouching by itself; its "height" is the voucher's own clock.
+
 Owner 10-10: "while there is no token stake, perhaps we can include reputation stake? reputation is something that we can
 design and implement for our whole ecosystem." This is that design. Status: DESIGN — nothing built.
 

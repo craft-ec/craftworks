@@ -4,34 +4,16 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 publish = false
-description = "The token, keeper and witness rules the page and the identity delegate both run: pure, over what a caller read."
+description = "The rules the page and the identity delegate both run: pure, over what a caller read."
 
 [dependencies]
 # A key operation's row key (`members::keyop_key`): its SHA-256.
 sha2 = { version = "0.10", default-features = false }
-craftworks-token-contract = { path = "../contracts-src/token", default-features = false }
-craftworks-wallet = { path = "../wallet" }
-craftworks-standing = { path = "../standing" }
-craftworks-standing-contract = { path = "../contracts-src/standing", default-features = false }
-craftworks-allowance-contract = { path = "../contracts-src/allowance", default-features = false }
-craftworks-beacon-contract = { path = "../contracts-src/beacon", default-features = false }
-craftworks-bag-contract = { path = "../contracts-src/bag", default-features = false }
 craftworks-idlog-contract = { path = "../contracts-src/idlog", default-features = false }
-craftworks-reputation = { path = "../reputation" }
 craftworks-identity = { path = "../identity" }
 # THE GUARDS (`guards`): a key's credential against its owner's log (`account`), standing and levels by the acts (`gov`).
 craftworks-account = { path = "../account", default-features = false }
 craftworks-gov = { path = "../gov" }
 serde_json = "1"
-blake3 = { version = "1", default-features = false }
-ed25519-dalek = { version = "=2.2.0", default-features = false }
-
-[features]
-# The test LOT (six stakers, a beacon past their lots): other crates' tests run the rules against it.
-testlot = ["craftworks-token-contract/testlot"]
 
 [dev-dependencies]
-craftworks-reputation = { path = "../reputation", features = ["testing"] }
-craftworks-token-contract = { path = "../contracts-src/token", default-features = false, features = ["testlot"] }
-freenet-prolly = { workspace = true }
-engine = { workspace = true }

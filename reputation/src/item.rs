@@ -1,16 +1,9 @@
 //! A SIGNED VOUCH (docs/REPUTATION.md, TOKEN §7d "the two rules"): "`from` vouches for `to`" — or withdraws it — at
 //! beacon height `at`, signed by one of `from`'s DEVICES (its node key, the credential its owner key gave it at key log
-//! seq `key_seq`). Signed, it is the row in the voucher's public vouch table AND an item ANYONE may relay into the
-//! epoch's vouch registry (a bag) — the voucher need not be online. Whoever computes reputation verifies every item
+//! seq `key_seq`). Signed, it is the row in the voucher's public vouch table. Whoever computes reputation verifies every item
 //! against the voucher's key log; a forged item counts for nothing.
 use crate::{Did, Vouch};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
-
-/// The VOUCH REGISTRY of standing epoch `epoch`, bag `k` (CHAINED: `bag::chained` — audit 10-11: one bag an epoch
-/// let anyone with more work evict every real vouch from it): where anyone relays the signed vouches made in it.
-pub fn registry_address(epoch: u64, k: u32) -> [u8; 32] {
-    craftworks_bag_contract::chained::address("craftworks 2026-10-11 vouch registry", epoch, k)
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {

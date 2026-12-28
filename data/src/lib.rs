@@ -674,6 +674,18 @@ impl Open {
         self.writer.body().entries.keys().filter(|k| k.first() != Some(&0)).count()
     }
 
+    /// The rows the tail itself holds, in the clear: what is left to read of a table whose tree's blocks are gone.
+    pub fn tail_only(&self) -> BTreeMap<Vec<u8>, Vec<u8>> {
+        let mut rows = BTreeMap::new();
+        for (k, _, v) in self.tail_rows(&self.writer.body()).0 {
+            match v {
+                Some(v) => rows.insert(k, v),
+                None => rows.remove(&k),
+            };
+        }
+        rows
+    }
+
     /// The root's parity ids, as the tail names them.
     pub fn root_parity_ids(&self) -> Vec<Cid> {
         let body = self.writer.body();

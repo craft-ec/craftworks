@@ -209,7 +209,10 @@ t.onState(fn)
     of 5 s or more a page heard within 3 minutes is asked anew before anything more is read here. A tool's request asks
     no page: what it is answered reaches none.
   - THERE IS THE NODE'S WORD, not the page's (`first::there`): a contract the page got and its node did not keep is got
-    again, twice; only then is the network asked here.
+    again at once, twice, then once a wake-up; never read from the network here while a page is (12-28: the publishing
+    node's open page unanswered for 15 and 38 s). The same for following what this node made and no longer holds
+    (`lib.rs` `send`): with a page open its place is given back. A read of 5 s or more here is said in the trace, with
+    how long since a page spoke.
   - NO PAGE: the network is asked as before, nobody waiting behind it; what a page that left did not say is let out by
     the next runs. The daily reading of what the node keeps (`kept.rs`) goes on either way: with a page open it reads
     what is held, and the page gets back what was let go; with none
@@ -233,7 +236,7 @@ t.onState(fn)
   is waited for afresh. The rounds that wanted the write run again after the read. Measured on d90aad2f (0.2.181): a new
   account's page listed `posts` on its card, the node wrote its own row over it from the step before, 10 accounts of 15.
   WHAT ELSE PARKS: a PUT or UPDATE whose contract asks a RELATED contract the store lacks. Tails, bags, sealed blocks and
-  pieces ask none; the keeper's and the witness's token-family UPDATEs ask what their round read first. An UPDATE of a
+  pieces ask none. An UPDATE of a
   contract the node does not hold is answered with an error at once.
   (History: 11-26 to 12-22 the page read first and handed its STATE over, two copies of a fact with two clocks; 919dd753
   removed the page's word and with it the rule, and v467 to v472 parked again. This keeps one read path and the rule.)
@@ -789,7 +792,9 @@ correlated request/response (an answer moves only the step that asked for it).
   (`door::RUN_WRITES`, 120 keys): past it the door carries what it would answer from its copies to the next call
   (measured: a node of 20 accounts settling — one GET answer's run stepped every account's round, 473 keys, 2.8–5.7 s
   of writes at 6–12 ms — the kill's own range; bounded, the heaviest run 145 keys, gate
-  `cost_gate_the_heaviest_runs_stay_far_under_freenets_five_seconds`). A RUN IS ONE ANSWER: measured 11-03 (fx, a run counter in the trace) — a batch
+  `cost_gate_the_heaviest_runs_stay_far_under_freenets_five_seconds`). AND BY ITS TIME (`door::RUN_MS`, 1.5 s): a run can
+  compute that long and write hardly anything — 12-28, freenet 1.0.0, a newcomer's node with three accounts in a space of
+  19: 23 runs in a row killed at 5 s, each losing all it did and the next beginning the same work. A RUN IS ONE ANSWER: measured 11-03 (fx, a run counter in the trace) — a batch
   of GETs is answered on one fresh instance of the module (runs 1–4, then its SUBSCRIBEs 5–8), and a GET sent from
   within one of those runs is answered on ANOTHER fresh instance; nothing says an instance's last answer has come, so a
   write held past its run would be lost. A round waiting on N answers therefore still keeps its state N times — once
@@ -1061,6 +1066,14 @@ correlated request/response (an answer moves only the step that asked for it).
   answered first in the next call — the pass goes on where it stopped. Measured 11-03 (row 39, fx DEBUG): past the cap
   the rest was traced and returned unsent ("left for the next event", which never sent it); a round then waited on a
   devices lookup nobody asked ("ask GET 322b86a3", no "door: out GET [322b86a3]") until it stalled 3 wake-ups later.
+  A CHAIN's READS END BEFORE FREENET ENDS THE CHAIN (`door::CALLS_MAX` 90, 12-28): a request and the answers to all it
+  led to are one chain, stopped by freenet at 100 calls — what the last one asked dropped, the node never told. Past 90
+  the rest waits in the door's queue for the next chain's first run (which call it is: kept in the delegate's context).
+  WORK CARRIED AND NOTHING OUT ASKS FOR ITS NEXT CALL ITSELF (`door::again`, 12-28): an unprompted run that carries work
+  and sends nothing gets no answer; with no page open and freenet skipping the wake-ups nothing called the node, and a
+  round deeper than `PUMPS` levels never ended — each newcomer's ask began it again (full 1.0.0 nodes: two members' nodes,
+  120 generations, no wake-up for 665 s, the newcomer without a key after 10 minutes). It asks for one contract it holds
+  already; the answer is the next call, never a read. One out at a time, under the cap.
   A ROUND WAITING ON THE NETWORK GIVES WAY (`upkeep::woke`): one not moved since the last wake-up sends its space to
   the END of the pass and the next space begins in the same wake-up — its asks stay out at the door, so the pass,
   coming back to it, finds them answered from the copies; ONCE a pass (`identity_upkeep/gave-way`) — waiting again it
@@ -1101,8 +1114,8 @@ WAKE-UP, a page ASKING):
 | `Writing{after}` | impossible | all answered → `Replan`: read again; `Row`: old pieces burned, next file; refused → done | nothing | stuck → dropped |
 | `Taking` | its read (`file_io::FileRead`) on; whole → held; whole or failed → the next row another node re-keyed, else done | impossible | nothing | stuck → dropped |
 
-**Keeper and witness rounds** (`reads::Round`): `(none) → waiting{asked} → (none)`; an answer it asked for is taken, any
-other nothing (R2); paused (its step left work for later) kept; stuck → dropped.
+**The account round's reads** (`reads::Round`): `(none) → waiting{asked} → (none)`; an answer it asked for is taken, any
+other nothing (R2); stuck → dropped.
 
 A **model test** drives these over the real code with seeded random sequences — the real answers, duplicates, strays,
 answers that never come, refusals — and checks R2 and R3 after every event; it fails on a tree where a stray answer
@@ -2228,7 +2241,7 @@ The app machine makes each app what a separately published site already is, and 
 
 - **The OS and the apps (10-15).** The OS is what every app stands on, and stays in the page: Home, Settings, the
   account, Spaces and a space's home, the App Store, Tag (search across every kind), Contacts, Chat and Mail (the
-  MLS groups and their keys), and the token pages (Wallet, Nodes, Network). Everything else is an APP and runs framed:
+  MLS groups and their keys), and the reports desk. Everything else is an APP and runs framed:
   Paste (framed already), then Wiki, Vote, Forms, Notes, Board, Blog, Videos/Audio/Images/Books,
   Captions, Drive, Bundles. `tools/app-check.mjs` holds the line: an app module not framed fails the build unless it
   is on its NOT-YET list, which only shrinks (an app moved is taken off it in the same change).

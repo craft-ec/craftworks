@@ -347,7 +347,7 @@ export async function start(ctx) {
       // (ITS LIST, if it was never read — it answers now: kept as "cannot say", the OTHER accounts there were on no list
       // after its unregistering, 12-24. Still not read: said, and the sweep leaves it for the next login.)
       if (r.retired && at(prior).s === "SILENT") await read(prior, await (keptOnce ??= keptHere()));
-      if (r.retired) move(prior, "retired", { accounts: accountsAt(prior) ?? accounts, unread: at(prior).s === "SILENT", witnessed: r.witnessed ?? 0 });
+      if (r.retired) move(prior, "retired", { accounts: accountsAt(prior) ?? accounts, unread: at(prior).s === "SILENT" });
       else if (r.silent) move(prior, "silent");
       else if (!r.missing) move(prior, "stopped", { why: r.said ?? null });
       if (r.retired) {

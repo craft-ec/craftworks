@@ -31,9 +31,6 @@ pub mod acts;
 pub mod circles;
 pub mod decide;
 pub mod reads;
-pub mod witness_round;
-pub mod witness_statement;
-pub mod keeper_round;
 pub mod account_round;
 pub mod codes;
 pub mod door;
@@ -54,12 +51,6 @@ mod table_tests;
 mod follow_tests;
 #[cfg(test)]
 mod testhost;
-#[cfg(test)]
-mod witness_tests;
-#[cfg(test)]
-mod statement_tests;
-#[cfg(test)]
-mod keeper_tests;
 #[cfg(test)]
 mod account_tests;
 #[cfg(test)]
@@ -208,6 +199,12 @@ mod entry {
         };
     }
 
+    /// ONE KEY KEPT AT ONCE, past the run's journal: there should freenet kill the run (`node::overdue_wakeup`). Never a
+    /// key a run also writes through its journal, which is read first.
+    fn keep_now(c: &mut Ctx, key: &[u8], value: &[u8]) {
+        assert!(c.0.set_secret(key, value), "the secret store did not keep a secret");
+    }
+
     impl identity::Host for Ctx<'_> {
         fn get_secret(&self, key: &[u8]) -> Option<Vec<u8>> {
             if let Some(v) = pending().get(key) {
@@ -279,7 +276,19 @@ mod entry {
             }
         }
         // (WHAT THIS NODE MADE, IT FOLLOWS: a node serves others what it uses — `door::to_follow`.)
+        // (One it wrote and no longer holds: its subscription would wait on the network, and an open page behind it — taken
+        // as refused, its place given back. No page: said, and asked.)
         for id in crate::door::to_follow(c) {
+            let held = holds(c, &id);
+            if !held {
+                let page = crate::first::here(c);
+                identity::upkeep_trace(c, &[format!("door: {} made here is not on this node: {}", identity::hex(&id[..4]), if page { "not followed, a page is open" } else { "followed over the network" })]);
+                if page {
+                    let io = crate::node::subscribed(c, id, false);
+                    out.extend(send(c, io));
+                    continue;
+                }
+            }
             out.push(subscribe(id));
         }
         out
@@ -383,6 +392,22 @@ mod entry {
                 InboundDelegateMsg::WakeupFired { .. } | InboundDelegateMsg::ApplicationMessage(_) | InboundDelegateMsg::UserResponse(_) | InboundDelegateMsg::PutContractResponse(_) | InboundDelegateMsg::UpdateContractResponse(_)
             ));
             unsafe { RUNS += 1 };
+            // (WHICH CALL OF ITS CHAIN this is, `door::set_call`: an instance is one call; an answer's goes on with its
+            // chain, anything else begins one. Kept in the context, never the store: it costs a run no write, and a node
+            // that loses it counts from 1.)
+            if unsafe { RUNS } == 1 {
+                let goes_on = matches!(
+                    inbound,
+                    InboundDelegateMsg::GetContractResponse(_)
+                        | InboundDelegateMsg::PutContractResponse(_)
+                        | InboundDelegateMsg::UpdateContractResponse(_)
+                        | InboundDelegateMsg::SubscribeContractResponse(_)
+                        | InboundDelegateMsg::UserResponse(_)
+                );
+                let was = if goes_on { ctx.read().try_into().map(u32::from_le_bytes).unwrap_or(0) } else { 0 };
+                crate::door::set_call(was + 1);
+                ctx.write(&(was + 1).to_le_bytes());
+            }
             // (The run's clock, for the write spacing — `door::spaced`, FOUNDATION "A WRITE IS SPACED".)
             crate::door::set_now_ms((freenet_stdlib::time::now().timestamp_micros().max(0) / 1000) as u64);
             #[cfg(feature = "spend")]
@@ -391,11 +416,11 @@ mod entry {
                 (crate::spend::kind(&inbound), clock_us())
             };
             let was = identity::upkeep_first(&Ctx(ctx));
-            let woke = matches!(inbound, InboundDelegateMsg::WakeupFired { .. });
+            let mut woke = matches!(inbound, InboundDelegateMsg::WakeupFired { .. });
             // (A TOOL's request, no page's: what it is answered reaches no page, so none is told or asked there — its
             // silence would count from a question it never got.)
             let tool = matches!(inbound, InboundDelegateMsg::ApplicationMessage(_)) && !matches!(origin, Some(MessageOrigin::WebApp(_)));
-            let mut out = run(ctx, origin, inbound);
+            let mut out = run(ctx, origin, inbound, &mut woke);
             // (NEW READS FOR THE PAGE, said in the run that wants them: its page has them with the answer, `first`.)
             // (Or the page asked whether it is still there.)
             let told = if tool { None } else { crate::first::tells(&mut Ctx(ctx), &was, woke) };
@@ -444,7 +469,7 @@ mod entry {
         }
     }
 
-    fn run(ctx: &mut DelegateCtx, origin: Option<MessageOrigin>, inbound: InboundDelegateMsg) -> Result<Vec<OutboundDelegateMsg>, DelegateError> {
+    fn run(ctx: &mut DelegateCtx, origin: Option<MessageOrigin>, inbound: InboundDelegateMsg, woke: &mut bool) -> Result<Vec<OutboundDelegateMsg>, DelegateError> {
         {
             match inbound {
                 InboundDelegateMsg::ApplicationMessage(m) => {
@@ -481,6 +506,12 @@ mod entry {
                                 if let Some(crate::upkeep::Io::Get { id, subscribe }) = crate::first::there(&mut c, &id, held) {
                                     sent.extend(read(id, subscribe));
                                 }
+                            }
+                            // (FREENET RUNS NO WAKE-UP: its step here, `node::overdue_wakeup`.)
+                            if let Some((io, out)) = crate::node::overdue_wakeup(&mut c, "a page's request", crate::door::ran_ms(), keep_now) {
+                                *woke = true;
+                                traced(&mut c, "a wake-up's step, a page asked".into(), &io);
+                                sent.extend(send(&mut c, out));
                             }
                             // A `Decide` ANSWERED AFTER ITS ROUND (G2c 3b, `node::decided_answer`): what this request
                             // decided, and what it waits for the page to get.
@@ -568,7 +599,14 @@ mod entry {
                     let id: [u8; 32] = *n.contract_id;
                     let (io, out) = crate::node::notified(&mut c, id, n.new_state.as_ref());
                     traced(&mut c, format!("NOTIFIED {} {}B", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), n.new_state.as_ref().len()), &io);
-                    Ok(send(&mut c, out))
+                    let mut sent = send(&mut c, out);
+                    // (FREENET RUNS NO WAKE-UP: its step here, `node::overdue_wakeup`.)
+                    if let Some((io, out)) = crate::node::overdue_wakeup(&mut c, "a notification", crate::door::ran_ms(), keep_now) {
+                        *woke = true;
+                        traced(&mut c, "a wake-up's step, a notification".into(), &io);
+                        sent.extend(send(&mut c, out));
+                    }
+                    Ok(sent)
                 }
                 // THE NODE STARTED: what it keeps is read again from the beginning (`kept`), at the next wake-up.
                 InboundDelegateMsg::Lifecycle(_) => {

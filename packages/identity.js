@@ -58,7 +58,7 @@ export async function start(ctx) {
     return told(as(said.kind === "identity" ? said.answers.find(a => a.id === id)?.answer ?? null : null));
   }
   // A PIN ASK OF AN EARLIER BUILD, FOR THE ACCOUNT PICKED (`did`): `ask` — `unlock`, `handover`, `keys`, `spaces`,
-  // `names`, `witnessed`. ONE PIN IS ONE ACCOUNT's (owner 12-24): asked by account where the build reads that
+  // `names`. ONE PIN IS ONE ACCOUNT's (owner 12-24): asked by account where the build reads that
   // (`ForAccount`). A build from before (v467 and older: null, unreadable, no try counted) finds a member by its PIN
   // alone: asked so, and what it says of ANOTHER account is a wrong PIN here — the same answer as one nobody has, with no
   // count (it counts one and not the other), in the trace too. `did` null: an account the login cannot name.
@@ -615,16 +615,9 @@ export async function start(ctx) {
       });
     },
     sign: (params, seq, valueHash, space = NONE, table = "") => call(() => core.frames_sign(params, BigInt(seq), valueHash, space ?? NONE, table), "signing"),
-    // A TOKEN ENTRY signed by this node's member (`TokenSign`: the home site only; a message under the token's entry
-    // domain) — the account's device on its token chains (`editions`).
-    tokenSign: message => call(() => core.frames_token_sign(message), "signing a token entry"),
-    // WITNESS (TOKEN §7a): `entry` at (`chain`, `seq`) — never a second entry at a place (the delegate's record).
-    witnessSign: (chain, seq, entry, at) => call(() => core.frames_witness_sign(chain, seq, entry, at), "witnessing an entry"),
-    // The WITNESS MANDATE: what the delegate needs to witness with no page open (codes, the beacon, the pool; the
-    // standing code for the epoch statement it builds — the Block code is the core's own).
-    witnessMandate: (token, idlog, bag, beaconCode, beacon, pool, standing) => call(() => core.frames_witness_mandate(token, idlog, bag, beaconCode, beacon, pool, standing), "handing the witness round over"),
-    keeperMandate: (standingCode, beaconCode, beacon, epoch, hosted, tokenCode, idlogCode, bagCode, did, publicKey, creds, seat) =>
-      call(() => core.frames_keeper_mandate(standingCode, beaconCode, beacon, epoch, hosted, tokenCode, idlogCode, bagCode, did, publicKey, creds, seat), "handing the keeper round over"),
+    // A VOUCH signed by this node's member, the account's device (`VouchSign`: the home site only, a message under the
+    // vouch domain).
+    vouchSign: message => call(() => core.frames_vouch_sign(message), "signing a vouch"),
     // Leave to write one of the account's tables. The node may ask the person (its own prompt, which waits up to a
     // minute), so this waits longer than any other call.
     grant: tables => changing("", call(() => core.frames_grant(tables), `asking for ${tables.map(t => `“${t}”`).join(", ")}`, 90000, { once: true })),
@@ -801,11 +794,7 @@ export async function start(ctx) {
       // TAKEN: its upkeep answer — or one in its own build's layout (an earlier build's fields differ: answered, not
       // refused). A refusal or no answer: not retired.
       if (!m?.upkeep && m !== "unreadable") return { said: m?.silent ? "no answer" : JSON.stringify(m) };
-      // Its WITNESSED PLACES carried here (after it is retired: it signs nothing more), so this build never signs another
-      // entry where it did — one key, two builds (a build from before answers nothing it can read: none carried).
-      const w = (await askPin(prior, "witnessed", pin, did, "the places it witnessed"))?.handedWitnessed ?? [];
-      const kept = w.length ? (await call(() => core.frames_witnessed_keep(w), "keeping its witnessed places"))?.witnessedKept ?? 0 : 0;
-      return { retired: true, witnessed: kept };
+      return { retired: true };
     },
     // A space's EPOCH SECRETS an earlier build holds (unlocked there first: `retireFrom`), below `below`, kept here when
     // this build lacks them — the MLS epochs a handover from it left behind (10-18). How many kept, or why not.

@@ -176,7 +176,7 @@ export async function start(ctx) {
       try {
         // (THE NODE MOVED ITS KEYS: the space's keys this page holds dropped, its tables told — above, by this page's own
         // look at the node's sequence.)
-        // (A step about no space — the node's keeper, witness, re-key turns: `steps::ACCOUNT` — is the account's.)
+        // (A step about no space — the node's re-key turns: `steps::ACCOUNT` — is the account's.)
         life.transition("group", /^0+$/.test(String(d.space)) ? "account" : d.space, known ? d.step : "node-step", detail);
         // (A space's HISTORY kept by the node — an answer it found in this account's inbox, FOUNDATION (f): the space's
         // tables read again with the epochs the identity now holds — the one keeper of a history, G2c 3c.)

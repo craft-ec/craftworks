@@ -160,7 +160,7 @@ fn entry<H: Host>(h: &H, id: &[u8; 32]) -> Option<Entry> {
 /// wake-ups, nothing naming which, nor whether it was out, parked on the page, or answered to no one).
 pub fn entry_said<H: Host>(h: &H, id: &[u8; 32]) -> String {
     let e = entry(h, id).map(|e| format!("{:?}{}", e.s, if e.subscribed { "+sub" } else { "" })).unwrap_or_else(|| "-".into());
-    let out = if list::<H, [u8; 32]>(h, ASKED).contains(id) { " asked" } else { "" };
+    let out = if listed(h, ASKED, id) { " asked" } else { "" };
     format!("{e}{out}")
 }
 fn put_entry<H: Host>(h: &mut H, id: &[u8; 32], e: Option<Entry>) {
@@ -168,6 +168,10 @@ fn put_entry<H: Host>(h: &mut H, id: &[u8; 32], e: Option<Entry>) {
 }
 fn list<H: Host, T: for<'a> Deserialize<'a>>(h: &H, k: &[u8]) -> Vec<T> {
     h.get_secret(k).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+/// Whether a list of ids kept holds `id` (never decoded for it: `bytes::ids_have`).
+fn listed<H: Host>(h: &H, k: &[u8], id: &[u8; 32]) -> bool {
+    h.get_secret(k).is_some_and(|b| crate::bytes::ids_have(&b, id))
 }
 fn put_list<H: Host, T: Serialize>(h: &mut H, k: &[u8], v: &[T]) {
     // (Written only when it changed: an idle wake-up's door writes nothing — R7, the cost gate.)
@@ -456,6 +460,28 @@ fn gap_past(id: &[u8; 32], now: u64, run: u64) -> bool {
 /// gap from the last one sent (`LAST` stamped when it actually goes).
 pub const MAX_OPS_PER_RUN: usize = 4;
 const QUEUED: &[u8] = b"door/queued";
+/// A CHAIN's READS END BEFORE FREENET ENDS THE CHAIN (12-28, full 1.0.0 nodes, a space of 120 key changes, an account's
+/// first minutes on a new build): a request, and the answers to all it led to, are ONE chain of calls, which freenet
+/// stops at its 100th answer (`contract.rs` `MAX_CONTRACT_REQUEST_ITERATIONS`) — what the last call asked is dropped,
+/// this node never told. fx: one tree block (9faa9024) asked at a chain's end, never answered, the space's round waiting
+/// on it until dropped as stuck — five minutes with nothing to write with. So past `CALLS_MAX` calls a chain's GETs and
+/// UPDATEs wait in the queue, sent by the next chain's first run: a page's next request, a notification, a wake-up.
+/// (An unprompted chain is held far under it by `duty::SAVED_MAX`; a page's is free.)
+pub const CALLS_MAX: u32 = 90;
+thread_local! {
+    /// Which call of its chain this is (1: the chain's first; 0: not known, the tests' scheduler), set at each (`lib.rs`).
+    static CALL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+pub fn set_call(n: u32) {
+    CALL.with(|c| c.set(n));
+}
+fn chain_ends() -> bool {
+    #[cfg(test)]
+    if NO_CHAIN_END.with(|f| f.get()) {
+        return false;
+    }
+    CALL.with(|c| c.get()) >= CALLS_MAX
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 enum Q {
     Get([u8; 32], bool),
@@ -513,7 +539,8 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     }
     let queued: Vec<Queued> = list(h, QUEUED);
     let room = crate::duty::room(h);
-    if queued.is_empty() && out.iter().map(ops_of).sum::<usize>() + INSTANCE_OPS.with(|s| s.get()) <= MAX_OPS_PER_RUN && out.iter().map(crate::duty::cap_of).sum::<usize>() <= room {
+    let ends = chain_ends();
+    if queued.is_empty() && (!ends || out.iter().all(|x| ops_of(x) == 0)) && out.iter().map(ops_of).sum::<usize>() + INSTANCE_OPS.with(|s| s.get()) <= MAX_OPS_PER_RUN && out.iter().map(crate::duty::cap_of).sum::<usize>() <= room {
         // (The common run: within the limit, nothing waiting — as it is; its UPDATEs stamped.)
         let now = now_ms();
         let run = RUN.with(|r| r.get());
@@ -598,7 +625,7 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     let mut updated: std::collections::BTreeSet<[u8; 32]> = std::collections::BTreeSet::new();
     let mut held_updates: std::collections::BTreeSet<[u8; 32]> = std::collections::BTreeSet::new();
     let mut keep: Vec<Queued> = Vec::new();
-    let mut full = false;
+    let mut full = ends;
     #[cfg(test)]
     let spacing = !NO_SPACING.with(|f| f.get());
     #[cfg(not(test))]
@@ -649,7 +676,7 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     // (Said only when this run's own operations wait — a trace line is a store write.)
     let waits = keep.len().saturating_sub(n_queued.min(keep.len()));
     if fresh > 0 && waits > 0 && is_loud() {
-        let why = if room == usize::MAX { format!("freenet answers past {MAX_OPS_PER_RUN} a run as not there") } else { format!("this wake-up's cap {} reached, or freenet's {MAX_OPS_PER_RUN} a run", crate::duty::CAP) };
+        let why = if ends { format!("its chain's call {}: freenet drops what is asked past 100", CALL.with(|c| c.get())) } else if room == usize::MAX { format!("freenet answers past {MAX_OPS_PER_RUN} a run as not there") } else { format!("this wake-up's cap {} reached, or freenet's {MAX_OPS_PER_RUN} a run", crate::duty::CAP) };
         identity::upkeep_trace(h, &[format!("door: {} network operation(s) this run, {} queued to the next runs ({why})", spent, keep.len())]);
     }
     sent
@@ -669,7 +696,7 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
     let mut io: Vec<Io> = carried.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(release_puts(h)).chain(copies).chain(io).collect();
     let mut out = Vec::new();
     let mut bounded = false;
-    for _ in 0..PUMPS {
+    for _ in 0..pumps() {
         let asked: Vec<([u8; 32], bool)> = io.iter().filter_map(|x| if let Io::Get { id, subscribe } = x { Some((*id, *subscribe)) } else { None }).collect();
         let (net, here) = issue(h, io);
         said(h, &net, &here);
@@ -678,7 +705,7 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
             return out;
         }
         io = Vec::new();
-        // A RUN's WORK BOUNDED BY ITS WRITES (`RUN_WRITES`): past it, the rest of what the door answered from its
+        // A RUN's WORK BOUNDED BY ITS WRITES AND ITS TIME (`over`): past it, the rest of what the door answered from its
         // copies is carried to the next call, as past the cap — what the answers stepped so far asks goes on below.
         let mut left = Vec::new();
         for r in here {
@@ -703,7 +730,7 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
     said(h, &net, &here);
     out.extend(net);
     let carried = carry(h, &asked, &here);
-    let why = if bounded { format!("wrote {} keys in one run (bound {RUN_WRITES})", h.run_writes()) } else { format!("answered from its copies {PUMPS} times in one call") };
+    let why = if bounded { over_said(h) } else { format!("answered from its copies {PUMPS} times in one call") };
     identity::upkeep_trace(h, &[format!("door: {why} — {} sent, {carried} carried to the next call", out.len())]);
     out
 }
@@ -713,9 +740,41 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
 /// more rounds — what the door would answer from its copies is CARRIED (`door/carry`), answered first by the next call.
 /// (Measured 12-10, the cost gate's node of 20 accounts settling: one GET answer's run took its batch together and
 /// stepped every account's round — 473 keys, 2.8–5.7 s of writes.)
+///
+/// …AND BY ITS TIME (`RUN_MS`): a run computing that long steps no more either. (12-28, freenet 1.0.0, a newcomer's node
+/// with three accounts in a space of 19: 23 runs in a row killed at 5 s with ~10,000 store reads and hardly a write — all
+/// each did was lost, the next began the same work again, and nothing there moved for two minutes.)
 pub const RUN_WRITES: usize = 120;
+pub const RUN_MS: u64 = 1_500;
 pub fn over<H: Host>(h: &H) -> bool {
-    h.run_writes() >= RUN_WRITES
+    h.run_writes() >= RUN_WRITES || ran_ms() >= RUN_MS
+}
+/// What this run did, against its bounds: said where it stops at one.
+pub fn over_said<H: Host>(h: &H) -> String {
+    format!("this run wrote {} keys (bound {RUN_WRITES}) in {} ms (bound {RUN_MS})", h.run_writes(), ran_ms())
+}
+/// What this run took so far, ms (0: no clock known).
+#[cfg(all(not(test), feature = "freenet-main-delegate"))]
+pub fn ran_ms() -> u64 {
+    match now_ms() {
+        0 => 0,
+        at => (freenet_stdlib::time::now().timestamp_millis().max(0) as u64).saturating_sub(at),
+    }
+}
+#[cfg(all(not(test), not(feature = "freenet-main-delegate")))]
+pub fn ran_ms() -> u64 {
+    0
+}
+#[cfg(test)]
+thread_local!(static RAN_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+/// (A test's run: as long as it says.)
+#[cfg(test)]
+pub fn set_ran_ms(ms: u64) {
+    RAN_MS.set(ms);
+}
+#[cfg(test)]
+pub fn ran_ms() -> u64 {
+    RAN_MS.get()
 }
 /// Answers the door has (`here`, from its copies) carried to the next call, each read as it was asked (`asked`: followed
 /// or not; not named there — as an unfollowed read). How many are carried now.
@@ -734,6 +793,69 @@ pub fn carry<H: Host>(h: &mut H, asked: &[([u8; 32], bool)], here: &[Reply]) -> 
         put_list(h, CARRY, &carry);
     }
     carry.len()
+}
+/// WORK CARRIED, AND NOTHING OUT TO COME BACK FOR IT (12-28, full 1.0.0 nodes, every page closed): what a run carries
+/// is taken by "the next call" — an answer, a notification, a page's request, a wake-up. A run that sent nothing gets no
+/// answer; with no page open and the wake-ups skipped by freenet (665 s on end) no call came. Two members' nodes stopped
+/// there at every ask of a newcomer, 130 s apart, each ask beginning the space's round again from its first read — more
+/// than `PUMPS` levels deep, so never ended: the newcomer had no key after ten minutes. So such a run asks for ONE
+/// contract it holds already (one it follows where it can: its node hosts it, the answer is there at once) — a plain GET
+/// whose answer is taken as the next call, never as a read (`came_again`). One out at a time, counted against the cap
+/// like any (`duty`), an unprompted run's only (`node::unprompted`: a page's request waits for its chain to end).
+const AGAIN: &[u8] = b"door/again";
+/// One asked this long ago is taken as lost: another may be sent.
+const AGAIN_LOST_MS: u64 = 60_000;
+pub fn again<H: Host>(h: &mut H) -> Option<Io> {
+    #[cfg(test)]
+    if NO_AGAIN.with(|f| f.get()) {
+        return None;
+    }
+    let carried: Vec<([u8; 32], bool)> = list(h, CARRY);
+    if carried.is_empty() || chain_ends() || crate::duty::room(h) == 0 || INSTANCE_OPS.with(|s| s.get()) >= MAX_OPS_PER_RUN {
+        return None;
+    }
+    let now = now_ms();
+    if again_out(h).is_some_and(|(_, at)| now > 0 && at <= now && now - at < AGAIN_LOST_MS) {
+        return None;
+    }
+    let inbox = identity::upkeep_inbox(h);
+    let id = carried.iter().map(|(id, _)| *id).chain(inbox).find(|id| followed(h, id) && held(h, id).is_some()).unwrap_or(carried[0].0);
+    h.set_secret(AGAIN, &bincode::serialize(&(id, now)).expect("an id encodes"));
+    INSTANCE_OPS.with(|s| s.set(s.get() + 1));
+    crate::duty::took(h, 1);
+    Some(Io::Get { id, subscribe: false })
+}
+fn again_out<H: Host>(h: &H) -> Option<([u8; 32], u64)> {
+    h.get_secret(AGAIN).and_then(|b| bincode::deserialize(&b).ok())
+}
+/// Whether this answer is that call (`again`): nothing of it kept, whatever it says — the copy held stays. One a round
+/// has asked the network for since is that round's read, as any.
+pub fn came_again<H: Host>(h: &mut H, id: &[u8; 32]) -> bool {
+    if again_out(h).is_none_or(|(x, _)| x != *id) {
+        return false;
+    }
+    h.set_secret(AGAIN, &[]);
+    !waits(h, id)
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (a0a162a2): a chain's last call asks like any other.
+    pub(crate) static NO_CHAIN_END: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (5fab99a7): work carried with nothing out waits for a call that may never come.
+    pub(crate) static NO_AGAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A test's `PUMPS`: a small world's rounds past the cap.
+    pub(crate) static FEW_PUMPS: std::cell::Cell<usize> = const { std::cell::Cell::new(PUMPS) };
+}
+/// The reads carried now.
+#[cfg(test)]
+pub(crate) fn carried_now<H: Host>(h: &H) -> usize {
+    list::<H, ([u8; 32], bool)>(h, CARRY).len()
+}
+fn pumps() -> usize {
+    #[cfg(test)]
+    return FEW_PUMPS.with(|f| f.get());
+    #[cfg(not(test))]
+    PUMPS
 }
 /// A WRITE INTO A BAG IS MADE INTO THE BAG'S REAL COPY (FOUNDATION §3 R7). A delegate's PUT is, BY DESIGN, a local upsert
 /// then a broadcast (freenet `contract.rs:1758`): into a contract its node does not hold, the upsert makes a new local
@@ -1062,7 +1184,7 @@ pub fn waits<H: Host>(h: &H, id: &[u8; 32]) -> bool {
 /// Whether it is to be SUBSCRIBED now that its read is answered (`first`): followed, its place taken (`issue`), its
 /// subscription not answered yet.
 pub fn to_subscribe<H: Host>(h: &H, id: &[u8; 32]) -> bool {
-    entry(h, id).is_some_and(|e| e.follows && !e.subscribed) && list::<H, [u8; 32]>(h, SUBS).contains(id)
+    entry(h, id).is_some_and(|e| e.follows && !e.subscribed) && listed(h, SUBS, id)
 }
 /// AN ASK STILL OUT (sent, not answered): the rounds are driven when none is — the answers taken together.
 pub fn outstanding<H: Host>(h: &H) -> bool {
@@ -1109,7 +1231,7 @@ pub fn take_answered<H: Host>(h: &mut H) -> Vec<Reply> {
 /// A contract WRITTEN here (a PUT answered — its id known only then; an UPDATE is let go as it is sent): the door's
 /// copy is the old one — read again on the next ask.
 pub fn written<H: Host>(h: &mut H, id: &[u8; 32]) {
-    if list::<H, [u8; 32]>(h, ASKED).contains(id) {
+    if listed(h, ASKED, id) {
         return;
     }
     if let Some(e) = entry(h, id).filter(|e| e.s == S::Held) {
@@ -1832,6 +1954,39 @@ mod tests {
         let out = pump(&mut h, vec![], &mut chain(41));
         assert_eq!(out, vec![get(41, false)], "carried, answered first in the next call, and the read beyond it sent");
         assert!(pump(&mut h, vec![], &mut chain(41)).is_empty(), "carried once, not again");
+    }
+
+    /// A RUN PAST ITS TIME (`RUN_MS`) steps no more: what the copies would answer is carried, a read needing the network
+    /// still sent, and the next run takes the rest — nothing lost, nothing answered twice.
+    #[test]
+    fn a_run_past_its_time_carries_the_rest_to_the_next() {
+        let mut h = Map::default();
+        for i in 1..=6 {
+            issue(&mut h, vec![get(i, false)]);
+            assert!(got(&mut h, &[i; 32], Some(b"held")));
+        }
+        let mut taken = Vec::new();
+        let run = |h: &mut Map, io: Vec<Io>, taken: &mut Vec<u8>| {
+            set_ran_ms(0);
+            // (Each answer a second of computing; the first asks one the network has.)
+            let out = pump(h, io, &mut |_, id, _| {
+                set_ran_ms(ran_ms() + 1000);
+                taken.push(id[0]);
+                if id[0] == 1 { vec![get(9, false)] } else { vec![] }
+            });
+            let t = ran_ms();
+            set_ran_ms(0);
+            (out, t)
+        };
+        let (out, t) = run(&mut h, (1..=6).map(|i| get(i, false)).collect(), &mut taken);
+        assert_eq!((out, t, taken.len()), (vec![get(9, false)], 2000, 2), "stopped at its bound, the network's read out");
+        for n in [4, 6] {
+            let (out, t) = run(&mut h, vec![], &mut taken);
+            assert_eq!((out, t, taken.len()), (vec![], 2000, n));
+        }
+        taken.sort();
+        assert_eq!(taken, [1, 2, 3, 4, 5, 6], "each answered once");
+        assert_eq!(run(&mut h, vec![], &mut taken), (vec![], 0), "nothing left");
     }
 
     /// A contract is got and subscribed ONCE; held and subscribed, it is answered here — no second GET.

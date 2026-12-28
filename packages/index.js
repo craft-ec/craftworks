@@ -15,7 +15,7 @@
 //   await index.openPointers(ref)                    // a THING's public bag, made (by its author, when it is made)
 //   await index.point(ref, { from })                 // a pointer (plain) to where something about `ref` is: its bag
 //   await index.pointers(ref)                        // the pointers in it (claims: the reader resolves each)
-//   await index.bag.chained(addressOf, epoch, item, what) // an item into an epoch's CHAINED list (`wallet::chained`)
+//   await index.bag.chained(addressOf, epoch, item, what) // an item into an epoch's CHAINED list (`bag::chained`)
 //   await index.bag.chain(addressOf, epoch, what)         // every item of an epoch's chained list
 //   await index.bag.long.add(name, items)   // a LONG LIST, by its name: added to at its end …
 //   await index.bag.long.read(name, k)      // … and read from it: { items, before } — its newest bag, then `before`
@@ -249,7 +249,7 @@ export async function start(ctx) {
   // DOMAIN (text, video, audio) and MONTH (UTC `YYYY-MM`), each pointer naming exactly where its item is (`ref`, `kind`,
   // `at`, and its writer and table — `w`, `t`, `sp` — on a space's public board, or `did` on a profile). A reader reads
   // only the months it shows and only the tails named; each pointer is a claim it checks against what is there.
-  // A MONTH's key (UTC `YYYY-MM`) — the one: the Discover bags', usage's, keepers', statements' (`at`: now) — and the
+  // A MONTH's key (UTC `YYYY-MM`) — the one: the Discover bags', usage's, statements' (`at`: now) — and the
   // month `n` before one.
   const monthOf = (at = Date.now()) => new Date(at).toISOString().slice(0, 7);
   const monthBefore = (m = monthOf(), n = 1) => {
