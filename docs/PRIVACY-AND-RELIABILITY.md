@@ -1,6 +1,6 @@
 # Privacy and reliability
 
-What you can count on when you use Craftworks, and what you can't. Checked against version 494 (28 December 2026).
+What you can count on when you use Craftworks, and what you can't. Checked against version 497 (28 December 2026).
 
 **In short**
 
