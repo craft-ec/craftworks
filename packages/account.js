@@ -230,10 +230,10 @@ export async function mount(ctx, el) {
 
     async storage() {
       // STORAGE: each of the account's tables, and how this page read them.
+      const { FADES } = await ctx.require("kinds");
       const sto = document.createElement("section");
-      sto.innerHTML = `<p>Your data lives on the network. This node puts it back there about once a week while a page is open, and makes missing pieces again.</p>
+      sto.innerHTML = `<p>Your data lives on the network. This node puts it back there about once a week while a page is open, and makes missing pieces again. Files are not put back. ${FADES}</p>
         <p><button type="button" class="keep-now cw-btn primary">Keep everything now</button> <span class="note kept-said"></span></p>
-        <p class="files-kept"></p>
         <details><summary>Details, table by table</summary><p class="note">Health: whole (all its pieces are there), degraded (enough to rebuild it) or damaged.</p>
         <div style="overflow-x:auto"><table class="tables"><thead><tr><th>Table</th><th>Rows</th><th>Sealed</th><th>Where</th><th>Kept</th><th>Health</th><th>Address</th></tr></thead>
         <tbody><tr><td colspan="7">Reading…</td></tr></tbody></table></div><p class="note blocks"></p></details>`;
@@ -243,7 +243,7 @@ export async function mount(ctx, el) {
         const m = Math.round((Date.now() - at) / 60000);
         return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
       };
-      const health = k => (!k ? "—" : k.lost ? `LOST: not on the network, no copy here (${k.error})` : k.error ? `failed: ${k.error}` : !k.groups ? "no tree yet" : `${k.whole}/${k.groups} whole${k.degraded ? `, ${k.degraded} degraded` : ""}${k.damaged ? `, ${k.damaged} DAMAGED` : ""} · ${k.blocks - k.missing}/${k.blocks} blocks`);
+      const health = k => (!k ? "—" : k.error ? `failed: ${k.error}` : !k.groups ? "no tree yet" : `${k.whole}/${k.groups} whole${k.degraded ? `, ${k.degraded} degraded` : ""}${k.damaged ? `, ${k.damaged} DAMAGED` : ""} · ${k.blocks - k.missing}/${k.blocks} blocks`);
       const row = (t, label) => {
         const tr = document.createElement("tr");
         const where = (t.unopened ? `${t.unopened} feed(s) not readable here — log in with your recovery words; ` : "") + (t.flushed ? (t.pending ? `tree + ${t.pending} in the tail` : "tree") : `tail (${t.pending} row${t.pending === 1 ? "" : "s"})`);
@@ -258,13 +258,6 @@ export async function mount(ctx, el) {
         ([list, kept, spaces]) => {
           last = new Map();
           for (const k of kept) if (k.name && (!last.has(k.name) || last.get(k.name).at < k.at)) last.set(k.name, k);
-          // FILES: how the coded files stand (each kept on its own; a damaged one named).
-          const fk = kept.filter(k => k.file);
-          const sum = (f, k) => fk.reduce((n, x) => n + (x[k] ?? 0), 0);
-          const bad = fk.filter(x => x.error || x.damaged);
-          sto.querySelector(".files-kept").textContent = fk.length
-            ? `Files: ${fk.length} kept — ${sum(fk, "whole")}/${sum(fk, "gens")} generation(s) whole, ${sum(fk, "degraded")} degraded, ${sum(fk, "damaged")} damaged; ${sum(fk, "pieces") - sum(fk, "missing")}/${sum(fk, "pieces")} pieces there.${fk.some(x => x.lost) ? ` LOST (no copy anywhere, not asked again): ${fk.filter(x => x.lost).map(x => `${x.file.slice(0, 8)}…`).join(", ")}.` : ""}${bad.some(x => !x.lost) ? ` Being tried again: ${bad.filter(x => !x.lost).map(x => `${x.file.slice(0, 8)}… (${x.error ?? "damaged"})`).join(", ")}.` : ""}`
-            : "Files: none kept yet.";
           sto.querySelector("tbody").replaceChildren(
             ...list.map(t => {
               const tr = document.createElement("tr");
@@ -294,7 +287,7 @@ export async function mount(ctx, el) {
         const out = await keep.now({ onProgress: p => (said.textContent = `Keeping ${p.done + 1} of ${p.of}: ${p.name}…`) }).catch(err => [{ error: ctx.say(err) }]);
         const bad = out.filter(k => k.error || k.damaged);
         // What needs attention, named (a table not kept in time, one damaged).
-        said.textContent = `${out.length - bad.length} of ${out.length} kept${bad.length ? `; not kept: ${bad.map(k => k.name ?? (k.file ? `file ${k.file.slice(0, 8)}…` : "?")).join(", ")}` : ""}.`;
+        said.textContent = `${out.length - bad.length} of ${out.length} kept${bad.length ? `; not kept: ${bad.map(k => k.name ?? "?").join(", ")}` : ""}.`;
         e.target.disabled = false;
         draw();
       };

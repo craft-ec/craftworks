@@ -29,6 +29,8 @@
 // Earnings. What was made for a level STAYS sealed to it and its members stay in: this hides the offer, never opens an
 // item. Set true when a contribution is a real payment (REWARDS §5a "LIVE, THE LEVELS ARE PAID").
 const LEVELS_OPEN = false;
+// NO FILE IS KEPT for anyone (owner 12-28, `keep.js`): said wherever files are put or listed, in these words.
+const FADES = "A file nobody opens for a long time can disappear, so keep your own copy.";
 // The domains kept private at first in their maker's own space (`yoursStartsAs`).
 const KEPT_PRIVATE = new Set(["file", "note", "doc", "sheet", "slides", "wiki", "bundle", "chat"]);
 // THE CATALOGS: what items are browsed by — an artist, a writer, a genre, a year … Each kind's schema below says, beside
@@ -228,6 +230,7 @@ export async function start() {
   };
   return {
     LEVELS_OPEN,
+    FADES,
     // (A BUNDLE's page is a card — its members listed by its app — with votes, comments and its about.)
     parts: kind => (kind === "bundle" ? { look: "list", votes: true, comments: true, about: true } : PARTS[byKind.get(kind)?.domain] ?? { look: "card", votes: false, comments: false, about: false }),
     of: kind => byKind.get(kind) ?? onTo.get(kind) ?? null,

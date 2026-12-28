@@ -54,7 +54,7 @@ const CLOCK = /Date\.now\(\)\s*-\s*[\w$.?]+\s*[<>]=?|Date\.now\(\)\s*\+\s*\d|Dat
 const CLOCK_HOMES = {
   "node.js": 3, // the door: a HELD copy's freshness, an ABSENT contract's one backoff, a failed GET's (R6)
   "beacon.js": 1, // the beacon's stall: a clock protocol (its height must move within STALE)
-  "keep.js": 4, // the keeper's schedule: each holding checked again a DAY on (a keeper's work is by time)
+  "keep.js": 1, // its schedule: a table kept again a DAY on
   "blog-press.js": 1, // scheduled posts: due by their time (checked at most once a minute)
   "storage.js": 1, // the reopen event, at most every 30 s (a redraw's pace, not a read)
   "doc-editor.js": 2, "sheet-grid.js": 1, "slide-deck.js": 1, // typing in progress; an undo step's grouping

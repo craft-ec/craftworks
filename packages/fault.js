@@ -9,7 +9,7 @@
 //   rows = await read().catch(fault.absentOnly)                         // null for absent / not yet; the rest thrown
 //   el.textContent = fault.say(e)                                       // what a person reads, by kind
 export async function start(ctx) {
-  const KINDS = ["refused-expected", "login-needed", "not-yet", "absent", "sealed", "transient", "refused", "cancelled", "extension", "bug"];
+  const KINDS = ["refused-expected", "login-needed", "not-yet", "absent", "gone", "sealed", "transient", "refused", "cancelled", "extension", "bug"];
 
   class Fault extends Error {
     // `message`: what the trace says (the details), defaulting to `what`. `cause`: the error this one classifies.
@@ -36,6 +36,7 @@ export async function start(ctx) {
     "login-needed": { tries: 1, report: "never" },
     extension: { tries: 1, report: "never" },
     absent: { tries: 1, report: "never" },
+    gone: { tries: 1, report: "never" },
     cancelled: { tries: 1, report: "never" },
   };
 
@@ -116,6 +117,7 @@ export async function start(ctx) {
     transient: "Your node did not answer in time — try again in a moment.",
     sealed: "This is sealed with keys this device does not have yet.",
     absent: "Not found.",
+    gone: "This file is gone: nobody online has it any more.",
     cancelled: "Stopped.",
   };
   const say = e => {

@@ -354,6 +354,7 @@ export async function start(ctx) {
       if (one) one.title.name = "title";
       drawFields();
       el.replaceChildren(
+        h("p", { className: "s", textContent: kinds.FADES }),
         h("div", { className: `cols${one ? "" : " wide"}` },
           h("div", { className: "main" },
             one ? h("section", {}, field("Title", one.title), field("Description", body)) : several(),
