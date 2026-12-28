@@ -56,12 +56,11 @@ export async function start(ctx) {
       const standing = async () => {
         for (const sp of inOrder) {
           // (One not answered in 5 s waits on the network: the next is asked beside it.)
-          await node.within(conversation.selfState(sp).then(self => self.placed && stands(sp, self), () => null), 5000);
+          await node.within(ctx.optional("upkeep: where a space stands", conversation.selfState(sp).then(self => self.placed && stands(sp, self)), () => null), 5000);
         }
       };
       await node.idle(undefined, 5000);
-      const asked = ctx.optional("upkeep: where each space stands", standing(), () => null);
-      await node.within(asked, 20000);
+      await node.within(ctx.background("upkeep: where each space stands", standing()), 20000);
       // (WHAT IS UNREAD FIRST: it is what the person waits for, and both read the same spaces — side by side, each kept
       // the other from ever finding the node idle, 12-25. Bounded: a page whose places never answer is upkept still.)
       await node.within(ctx.optional("upkeep: what is unread", ctx.require("activity").then(a => a.looked()), () => null), 60000);
