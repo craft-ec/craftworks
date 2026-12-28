@@ -26,14 +26,24 @@ export async function start(ctx) {
     const said = await ask(frames, s => (s.kind === "identity" && s.answers.some(a => a.id === id)) || (s.kind === "delegate-missing" && String(s.delegate).includes(keyOf(which))), what, 90000);
     return said.kind === "identity" ? said.answers.find(a => a.id === id).answer : null;
   }
+  // WHETHER THIS NODE HOLDS IT: asked once a page, by whoever is first (12-28, 1.0.0: of five questions at once to a
+  // delegate not there the node answered one, "missing", and the rest ran into their 90 s: every table a new device found
+  // absent waited so).
+  let here = null;
+  const isHere = () =>
+    (here ??= to(build, core.frames_copies_status(build), "whether the node holds the copies delegate").then(Boolean, e => {
+      here = null;
+      throw e;
+    }));
   // REGISTERED on a node that lacks it, once a page; the builds before it told to let go, then unregistered (each would go
   // on putting back what it last held).
   let ready = null;
   const registered = () =>
     (ready ??= (async () => {
-      if (await to(build, core.frames_copies_status(build), "whether the node holds the copies delegate")) return;
+      if (await isHere()) return;
       const reg = await ask(core.frames_register_prior(build, await ctx.require("copies-wasm")), s => (s.kind === "registered" && String(s.delegate).includes(keyOf(build))) || s.kind === "refused", "registering the copies delegate", 180000);
       if (reg.kind !== "registered") throw new Error(`the node refused the copies delegate: ${reg.said}`);
+      here = Promise.resolve(true);
       ctx.log("copies", { what: "the copies delegate registered on this node" });
       for (const b of earlier) if (await to(b, core.frames_copies_clear(b), "an earlier copies delegate to let go")) ctx.background("copies: an earlier build unregistered", ask(core.frames_unregister_prior(b), s => s.kind !== "partial", "unregistering an earlier copies delegate", 30000));
     })().catch(e => {
@@ -83,6 +93,7 @@ export async function start(ctx) {
     }
   }
   async function putBack(id) {
+    if (!(await isHere())) return false; // (no copy of anything here)
     core.set_tail_code(await ctx.require("tail-wasm"));
     core.set_sealed_code(await ctx.require("sealed-wasm"));
     core.set_block_code(await ctx.require("block-wasm"));
