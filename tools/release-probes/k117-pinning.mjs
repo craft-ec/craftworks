@@ -82,7 +82,7 @@ try {
   }
   const me = await register(u, `${fresh}1`, { say });
   await u.go("#/");
-  await u.f.locator(".cw-dock .pins.none").waitFor({ state: "attached", timeout: 60000 });
+  await u.f.locator(".cw-dock .pins.none").waitFor({ state: "attached", timeout: 60000 }); // (an empty place shows only while something is dragged: 40fa1eb6)
   await u.app("Wiki").waitFor();
   await u.p.waitForTimeout(1500);
   check("no pin icon, no Pinned section on Home", (await u.f.locator(".cw-pin").count()) === 0 && !/Pinned/.test(await u.f.locator(".cw-desk").innerText()));

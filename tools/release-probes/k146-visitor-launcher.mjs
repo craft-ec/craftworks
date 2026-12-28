@@ -6,7 +6,7 @@
 // FIREFOX=<binary> PUPPETEER=<puppeteer-core's folder>: the same in Firefox. SHOTS=<dir>: pictures.
 import { createRequire } from "node:module";
 const { SITE, until } = await import(new URL("./trace.mjs", import.meta.url));
-const port = process.argv[2] ?? "17691";
+const port = /^\d+$/.test(process.argv[2] ?? "") ? process.argv[2] : "17691"; // (run.sh gives every probe the run's id: not a port.)
 const url = hash => `http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${Date.now()}${hash}`;
 const FF = process.env.FIREFOX;
 const size = { width: 1280, height: 860 };
