@@ -1586,6 +1586,48 @@ fn a_join_reaches_a_members_node_through_its_work_list_in_the_notifications_run(
     assert_eq!(control, 0);
 }
 
+/// A ROUND DEEPER THAN ONE CALL GOES, NO PAGE OPEN AND NO WAKE-UP (12-28, full 1.0.0 nodes: freenet ran none for 665 s,
+/// and a newcomer was never answered — `door::again`): a change of the space's key operations begins its round in the
+/// notification's run, which stops at its cap with nothing out; the round still comes to its end. NEGATIVE CONTROL
+/// (`door::NO_AGAIN`): it stops there, its rest carried for a call that does not come — and the change again only begins
+/// it from its start.
+#[test]
+fn a_round_past_the_pump_cap_ends_with_no_page_and_no_wake_up() {
+    fn run(control: bool) -> (usize, usize, usize) {
+        let mut g = Gate::with(1, 1);
+        g.settle();
+        crate::door::NO_AGAIN.with(|f| f.set(control));
+        crate::door::FEW_PUMPS.with(|f| f.set(3));
+        let sp = g.accts[0].spaces[0].id;
+        let wakes = identity::upkeep_wakeups(&g.h.m);
+        let ended = |g: &Gate| identity::upkeep_trace_lines(&g.h.m).iter().filter(|l| l.contains("decided keys-")).count();
+        let stops = |g: &Gate| identity::upkeep_trace_lines(&g.h.m).iter().filter(|l| l.contains("times in one call")).count();
+        let (e0, s0) = (ended(&g), stops(&g));
+        let mut asked = 0;
+        for i in 0..3u8 {
+            // (Someone's entry in the space's writers bag: its round's input moved.)
+            let address = table::sealed_bag_address(&sp, "writers");
+            let bag = upkeep::id_of(&contract_keys::code_hash(BAG), &address);
+            let mut items = craftworks_bag_contract::read(&address, &g.net.st[&bag]).unwrap();
+            items.push(craftworks_bag_contract::grind(&address, &table::seal_open_item(&sp, &json!({ "w": hex([0x70 + i; 32]) }), [3 + i; 12])));
+            g.net.st.insert(bag, craftworks_bag_contract::encode(&address, &items));
+            let n = g.ops.len();
+            g.notify();
+            asked += g.ops.len() - n;
+        }
+        crate::door::FEW_PUMPS.with(|f| f.set(crate::door::PUMPS));
+        crate::door::NO_AGAIN.with(|f| f.set(false));
+        assert_eq!(identity::upkeep_wakeups(&g.h.m), wakes, "no wake-up ran");
+        assert!(control || crate::door::carried_now(&g.h.m) == 0, "nothing left carried");
+        (ended(&g) - e0, stops(&g) - s0, asked)
+    }
+    let ours = run(false);
+    let control = run(true);
+    eprintln!("PAST THE PUMP CAP, NO PAGE, NO WAKE-UP (rounds ended, runs stopped at the cap, GETs): {ours:?}; NEGATIVE CONTROL {control:?}");
+    assert!(ours.0 >= 3 && ours.1 > 0, "each change's round ended: {ours:?}");
+    assert_eq!(control.0, 0, "control: stopped at the cap each time, never ended: {control:?}");
+}
+
 /// THE NODE FOLLOWS ITS WORK LISTS (FOUNDATION §3 "Work lists"): each space's list read and subscribed
 /// once (no second read once followed), and a list's change runs its space in the notification's run. NEGATIVE CONTROL
 /// (`work::NO_FOLLOW`): no list read, so no change of one reaches the node. (A queued read sent once: the door's

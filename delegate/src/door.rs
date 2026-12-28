@@ -673,7 +673,7 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
     let mut io: Vec<Io> = carried.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(release_puts(h)).chain(copies).chain(io).collect();
     let mut out = Vec::new();
     let mut bounded = false;
-    for _ in 0..PUMPS {
+    for _ in 0..pumps() {
         let asked: Vec<([u8; 32], bool)> = io.iter().filter_map(|x| if let Io::Get { id, subscribe } = x { Some((*id, *subscribe)) } else { None }).collect();
         let (net, here) = issue(h, io);
         said(h, &net, &here);
@@ -770,6 +770,67 @@ pub fn carry<H: Host>(h: &mut H, asked: &[([u8; 32], bool)], here: &[Reply]) -> 
         put_list(h, CARRY, &carry);
     }
     carry.len()
+}
+/// WORK CARRIED, AND NOTHING OUT TO COME BACK FOR IT (12-28, full 1.0.0 nodes, every page closed): what a run carries
+/// is taken by "the next call" — an answer, a notification, a page's request, a wake-up. A run that sent nothing gets no
+/// answer; with no page open and the wake-ups skipped by freenet (665 s on end) no call came. Two members' nodes stopped
+/// there at every ask of a newcomer, 130 s apart, each ask beginning the space's round again from its first read — more
+/// than `PUMPS` levels deep, so never ended: the newcomer had no key after ten minutes. So such a run asks for ONE
+/// contract it holds already (one it follows where it can: its node hosts it, the answer is there at once) — a plain GET
+/// whose answer is taken as the next call, never as a read (`came_again`). One out at a time, counted against the cap
+/// like any (`duty`), an unprompted run's only (`node::unprompted`: a page's request waits for its chain to end).
+const AGAIN: &[u8] = b"door/again";
+/// One asked this long ago is taken as lost: another may be sent.
+const AGAIN_LOST_MS: u64 = 60_000;
+pub fn again<H: Host>(h: &mut H) -> Option<Io> {
+    #[cfg(test)]
+    if NO_AGAIN.with(|f| f.get()) {
+        return None;
+    }
+    let carried: Vec<([u8; 32], bool)> = list(h, CARRY);
+    if carried.is_empty() || crate::duty::room(h) == 0 || INSTANCE_OPS.with(|s| s.get()) >= MAX_OPS_PER_RUN {
+        return None;
+    }
+    let now = now_ms();
+    if again_out(h).is_some_and(|(_, at)| now > 0 && at <= now && now - at < AGAIN_LOST_MS) {
+        return None;
+    }
+    let inbox = identity::upkeep_inbox(h);
+    let id = carried.iter().map(|(id, _)| *id).chain(inbox).find(|id| followed(h, id) && held(h, id).is_some()).unwrap_or(carried[0].0);
+    h.set_secret(AGAIN, &bincode::serialize(&(id, now)).expect("an id encodes"));
+    INSTANCE_OPS.with(|s| s.set(s.get() + 1));
+    crate::duty::took(h, 1);
+    Some(Io::Get { id, subscribe: false })
+}
+fn again_out<H: Host>(h: &H) -> Option<([u8; 32], u64)> {
+    h.get_secret(AGAIN).and_then(|b| bincode::deserialize(&b).ok())
+}
+/// Whether this answer is that call (`again`): nothing of it kept, whatever it says — the copy held stays. One a round
+/// has asked the network for since is that round's read, as any.
+pub fn came_again<H: Host>(h: &mut H, id: &[u8; 32]) -> bool {
+    if again_out(h).is_none_or(|(x, _)| x != *id) {
+        return false;
+    }
+    h.set_secret(AGAIN, &[]);
+    !waits(h, id)
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (5fab99a7): work carried with nothing out waits for a call that may never come.
+    pub(crate) static NO_AGAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A test's `PUMPS`: a small world's rounds past the cap.
+    pub(crate) static FEW_PUMPS: std::cell::Cell<usize> = const { std::cell::Cell::new(PUMPS) };
+}
+/// The reads carried now.
+#[cfg(test)]
+pub(crate) fn carried_now<H: Host>(h: &H) -> usize {
+    list::<H, ([u8; 32], bool)>(h, CARRY).len()
+}
+fn pumps() -> usize {
+    #[cfg(test)]
+    return FEW_PUMPS.with(|f| f.get());
+    #[cfg(not(test))]
+    PUMPS
 }
 /// A WRITE INTO A BAG IS MADE INTO THE BAG'S REAL COPY (FOUNDATION §3 R7). A delegate's PUT is, BY DESIGN, a local upsert
 /// then a broadcast (freenet `contract.rs:1758`): into a contract its node does not hold, the upsert makes a new local
