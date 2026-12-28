@@ -486,7 +486,7 @@ mod entry {
                                 }
                             }
                             // (FREENET RUNS NO WAKE-UP: its step here, `node::overdue_wakeup`.)
-                            if let Some((io, out)) = crate::node::overdue_wakeup(&mut c) {
+                            if let Some((io, out)) = crate::node::overdue_wakeup(&mut c, "a page's request") {
                                 *woke = true;
                                 traced(&mut c, "a wake-up's step, a page asked".into(), &io);
                                 sent.extend(send(&mut c, out));
@@ -577,7 +577,14 @@ mod entry {
                     let id: [u8; 32] = *n.contract_id;
                     let (io, out) = crate::node::notified(&mut c, id, n.new_state.as_ref());
                     traced(&mut c, format!("NOTIFIED {} {}B", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), n.new_state.as_ref().len()), &io);
-                    Ok(send(&mut c, out))
+                    let mut sent = send(&mut c, out);
+                    // (FREENET RUNS NO WAKE-UP: its step here, `node::overdue_wakeup`.)
+                    if let Some((io, out)) = crate::node::overdue_wakeup(&mut c, "a notification") {
+                        *woke = true;
+                        traced(&mut c, "a wake-up's step, a notification".into(), &io);
+                        sent.extend(send(&mut c, out));
+                    }
+                    Ok(sent)
                 }
                 // THE NODE STARTED: what it keeps is read again from the beginning (`kept`), at the next wake-up.
                 InboundDelegateMsg::Lifecycle(_) => {
