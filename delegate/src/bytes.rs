@@ -50,3 +50,34 @@ mod tests {
         assert!(bincode::deserialize::<(u64, Vec<(Buf, Option<Buf>)>)>(&was[..was.len() - 1]).is_err(), "cut short: refused, as before");
     }
 }
+
+/// Whether a KEPT LIST OF IDS (`Vec<[u8; 32]>` as bincode keeps it: its length, then the ids as they are) holds `id`,
+/// looked at as bytes, never decoded: `rekey_round::wants` decoded 4,096 of them (131 KB, a byte at a time) for EVERY
+/// answer of every round — 2.5 ms each in WASM, and a round of a space of 19 people takes 340 answers in one run (12-28:
+/// freenet cut members' runs off at 5 s).
+pub fn ids_have(kept: &[u8], id: &[u8; 32]) -> bool {
+    let Some((n, ids)) = kept.split_first_chunk::<8>() else { return false };
+    let Some(ids) = usize::try_from(u64::from_le_bytes(*n)).ok().and_then(|n| n.checked_mul(32)).and_then(|n| ids.get(..n)) else { return false };
+    ids.chunks_exact(32).any(|x| x == id)
+}
+
+#[cfg(test)]
+mod ids_tests {
+    use super::ids_have;
+
+    /// THE SAME ANSWER as the list decoded: held, not held, empty, never kept, cut short, more after it.
+    #[test]
+    fn a_kept_list_looked_at_as_bytes_answers_as_decoded() {
+        let ids: Vec<[u8; 32]> = (0..5u8).map(|i| [i; 32]).collect();
+        let kept = bincode::serialize(&ids).unwrap();
+        let decoded = |b: &[u8], id: &[u8; 32]| bincode::deserialize::<Vec<[u8; 32]>>(b).unwrap_or_default().contains(id);
+        // (One lying across two of them is none of them.)
+        let across: [u8; 32] = kept[24..56].try_into().unwrap();
+        for b in [kept.clone(), kept[..kept.len() - 1].to_vec(), [&kept[..], &[9; 32]].concat(), bincode::serialize(&Vec::<[u8; 32]>::new()).unwrap(), Vec::new(), vec![255; 8], vec![1, 2]] {
+            for id in ids.iter().chain([&[9; 32], &across]) {
+                assert_eq!(ids_have(&b, id), decoded(&b, id), "{} B, {id:?}", b.len());
+            }
+        }
+        assert!(ids_have(&kept, &[4; 32]) && !ids_have(&kept, &across));
+    }
+}

@@ -160,7 +160,7 @@ fn entry<H: Host>(h: &H, id: &[u8; 32]) -> Option<Entry> {
 /// wake-ups, nothing naming which, nor whether it was out, parked on the page, or answered to no one).
 pub fn entry_said<H: Host>(h: &H, id: &[u8; 32]) -> String {
     let e = entry(h, id).map(|e| format!("{:?}{}", e.s, if e.subscribed { "+sub" } else { "" })).unwrap_or_else(|| "-".into());
-    let out = if list::<H, [u8; 32]>(h, ASKED).contains(id) { " asked" } else { "" };
+    let out = if listed(h, ASKED, id) { " asked" } else { "" };
     format!("{e}{out}")
 }
 fn put_entry<H: Host>(h: &mut H, id: &[u8; 32], e: Option<Entry>) {
@@ -168,6 +168,10 @@ fn put_entry<H: Host>(h: &mut H, id: &[u8; 32], e: Option<Entry>) {
 }
 fn list<H: Host, T: for<'a> Deserialize<'a>>(h: &H, k: &[u8]) -> Vec<T> {
     h.get_secret(k).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+/// Whether a list of ids kept holds `id` (never decoded for it: `bytes::ids_have`).
+fn listed<H: Host>(h: &H, k: &[u8], id: &[u8; 32]) -> bool {
+    h.get_secret(k).is_some_and(|b| crate::bytes::ids_have(&b, id))
 }
 fn put_list<H: Host, T: Serialize>(h: &mut H, k: &[u8], v: &[T]) {
     // (Written only when it changed: an idle wake-up's door writes nothing — R7, the cost gate.)
@@ -1062,7 +1066,7 @@ pub fn waits<H: Host>(h: &H, id: &[u8; 32]) -> bool {
 /// Whether it is to be SUBSCRIBED now that its read is answered (`first`): followed, its place taken (`issue`), its
 /// subscription not answered yet.
 pub fn to_subscribe<H: Host>(h: &H, id: &[u8; 32]) -> bool {
-    entry(h, id).is_some_and(|e| e.follows && !e.subscribed) && list::<H, [u8; 32]>(h, SUBS).contains(id)
+    entry(h, id).is_some_and(|e| e.follows && !e.subscribed) && listed(h, SUBS, id)
 }
 /// AN ASK STILL OUT (sent, not answered): the rounds are driven when none is — the answers taken together.
 pub fn outstanding<H: Host>(h: &H) -> bool {
@@ -1109,7 +1113,7 @@ pub fn take_answered<H: Host>(h: &mut H) -> Vec<Reply> {
 /// A contract WRITTEN here (a PUT answered — its id known only then; an UPDATE is let go as it is sent): the door's
 /// copy is the old one — read again on the next ask.
 pub fn written<H: Host>(h: &mut H, id: &[u8; 32]) {
-    if list::<H, [u8; 32]>(h, ASKED).contains(id) {
+    if listed(h, ASKED, id) {
         return;
     }
     if let Some(e) = entry(h, id).filter(|e| e.s == S::Held) {
