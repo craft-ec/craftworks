@@ -71,6 +71,8 @@ const listed = u => until("listed", () => u.ev(async () => (await (await app.req
 
 // A ASKS, in the form.
 let t = await shows(A, LIST, ["Make a request"]);
+// (The page's head is drawn before its list is read — 12-28, 0.2.160: read between the two, it said neither.)
+if (!(await rows(A)).length) t = await shows(A, null, ["Nothing is asked for yet"], 60000);
 check("nothing asked for says so", (await rows(A)).length > 0 || t.includes("Nothing is asked for yet"), t);
 await go(A, `${LIST}/ask`);
 let f = await until("the form", () => frameWith(A, ".cw-req form"), 60000);
