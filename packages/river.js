@@ -1,0 +1,527 @@
+// RIVER, a capability: the rooms of River (Freenet's group chat) this person is in, KEPT WITH THEIR ACCOUNT. River has no
+// account: a room is one contract, and who one is there is a key in one browser's node, saved by hand. Here that identity
+// is a row of the account's table `river` (sealed as every table of the account is; on each of their devices, and back
+// with the 12 words), and each room is followed and COPIED (`copies`), so it can be put back when the network lost it.
+//
+// WHERE A ROOM IS: under the hash of River's room program, so a new version of the program moves every room. River signs
+// which version is current (`pointer`), and a room is moved HERE, with no release of ours (owner 12-28: "if we are not
+// around during the change, we could be down until we publish new reference?"): the new program is read from the network,
+// taken only if it is the one River signed, and IT makes the moved state. This page never writes a room by itself: older
+// code drops what it does not know (`river/src/lib.rs`).
+//
+//   const river = await ctx.require("river");
+//   await river.rooms()      // [{ owner, name, nick, mine, at, state, members, messages, private, out, bytes, copied }]
+//                            // `state`: "here" | "looking" | "missing" | "waiting" (River's new program not found yet)
+//   await river.add(token)   // River's "Export identity" text: the room, kept from now on
+//   await river.token(owner) // the same text again
+//   await river.remove(owner)
+//   river.onChange(fn)
+//   river.isInvite(text)     // (a promise) an invite, rather than an identity
+//   await river.join(text, name)   // by an invite, under a new key only this account holds: the room's owner
+//   await river.link(owner, on)    // say on this person's PUBLIC card which member of the room they are (off: until chosen)
+//   await river.talk(owner)  // the room to talk in, as `room` shows one: { me, name, settled, list, post, edit, react, … }
+export async function start(ctx) {
+  const [node, storage, space, copies] = await Promise.all(["node", "storage", "space", "copies"].map(n => ctx.require(n)));
+  const { core, ask, bytes } = node;
+  const { Fault } = await ctx.require("fault");
+  const TABLE = "river";
+  const EVERY = 5 * 60000;
+  const GONE_MS = 40000; // not found for this long, asked again: this page puts the copy back
+  // RIVER's CODE is read when the first room is (0.7 MB): a person with none never loads it.
+  let loaded = null;
+  const river = () => (loaded ??= (async () => {
+    const g = await ctx.require("river-glue");
+    await g.default({ module_or_path: await ctx.require("river-wasm") });
+    return g;
+  })());
+
+  const fns = new Set();
+  const changed = () => fns.forEach(f => f());
+  const table = async () => {
+    const t = await storage.table(TABLE);
+    await t.settled;
+    return t;
+  };
+  const read = r => {
+    try {
+      const v = JSON.parse(r.value);
+      return v?.token && /^[0-9a-f]{64}$/.test(r.key) ? { owner: r.key, ...v } : null;
+    } catch {
+      return null;
+    }
+  };
+  const all = async () => (await table()).rows().map(read).filter(Boolean).sort((a, b) => a.at - b.at);
+  const save = async ({ owner, ...v }) => (await table()).put(owner, JSON.stringify(v));
+  // (Some of a row changed, the rest as it is NOW: what another device, or this page meanwhile, wrote stays.)
+  const patch = async (owner, some) => {
+    const now = (await all()).find(r => r.owner === owner);
+    if (now && Object.entries(some).some(([k, v]) => JSON.stringify(now[k]) !== JSON.stringify(v))) await save({ ...now, ...some });
+  };
+
+  // RIVER's VERSION NOW, its signature checked: never below what this package knows, nor what a room here was moved to.
+  async function version(list) {
+    const g = await river();
+    const id = g.pointer();
+    const there = await ctx.optional("river: its version", node.read(bytes(id), "River's version"), () => false);
+    const state = there ? core.held_state(id) : null;
+    const said = JSON.parse(await ctx.optional("river: its version", (async () => g.pointed(state ?? undefined))(), () => g.pointed()));
+    const most = list.reduce((m, r) => ((r.v ?? 0) > m.version && r.code ? { version: r.v, code: r.code } : m), { version: 0 });
+    // (Withdrawn — no code: what is known stands.)
+    return said.code && said.version >= most.version ? said : most.code ? most : JSON.parse(g.pointed());
+  }
+
+  // A ROOM AS THE NETWORK HAS IT: its state; null: not there; a fault: no answer (never taken for "not there").
+  async function stateOf(id, follow) {
+    if (follow) return (await node.read(bytes(id), "a River room")) ? core.held_state(id) : null;
+    const said = await node.contract(id, "a River room, at an earlier version", { frames: () => [], match: s => (s.kind === "got" || s.kind === "get-failed") && s.id === id, follow: false });
+    return said.held || said.kind === "got" ? core.held_state(id) : null;
+  }
+
+  // RIVER's ROOM PROGRAM, run as the node runs it, on bytes of this page alone: one import (its input buffer), nothing it
+  // can reach. Read from a room that is at this version already: one of these, else River's official room (read, never joined).
+  const programs = new Map(); // code hash → { code, call }
+  async function program(code, owners) {
+    if (programs.has(code)) return programs.get(code);
+    const g = await river();
+    for (const owner of new Set([...owners, g.official()])) {
+      const id = g.room(owner, code);
+      if (!(await node.whole(id, "River's room program"))) continue;
+      const wasm = core.made_code(bytes(id));
+      if (!wasm || g.code_hash(wasm) !== code) continue;
+      const mod = await WebAssembly.compile(wasm);
+      const odd = WebAssembly.Module.imports(mod).find(i => i.module !== "freenet_contract_io" || i.name !== "__frnt__fill_buffer");
+      if (odd) throw new Fault("refused", "river: its room program", { message: `River's new room program needs ${odd.module}.${odd.name}: Craftworks needs an update to follow it` });
+      const p = { code: wasm, call: runner(mod) };
+      programs.set(code, p);
+      return p;
+    }
+    return null;
+  }
+  // (freenet-stdlib's buffers: a call's inputs written whole, its answer a bincode result.)
+  const runner = mod => async (fn, ...inputs) => {
+    const { exports: x } = await WebAssembly.instantiate(mod, { freenet_contract_io: { __frnt__fill_buffer: () => 0 } });
+    const ptrs = inputs.map(b => {
+      const p = x.__frnt__initiate_buffer(b.length + 4);
+      const v = new DataView(x.memory.buffer);
+      const [start, end] = [Number(v.getBigInt64(Number(p), true)), Number(v.getBigInt64(Number(p) + 24, true))];
+      v.setUint32(start, b.length, true);
+      new Uint8Array(x.memory.buffer).set(b, start + 4);
+      v.setUint32(end, b.length + 4, true);
+      return BigInt(p);
+    });
+    const r = Number(x[fn](...ptrs));
+    const v = new DataView(x.memory.buffer);
+    const at = Number(v.getBigInt64(r, true));
+    return new Uint8Array(x.memory.buffer.slice(at, at + v.getUint32(r + 12, true)));
+  };
+  const num = (n, big) => {
+    const b = new Uint8Array(big ? 8 : 4);
+    const v = new DataView(b.buffer);
+    if (big) v.setBigUint64(0, BigInt(n), true);
+    else v.setUint32(0, n, true);
+    return b;
+  };
+  const joined = (...parts) => new Uint8Array(parts.flatMap(p => [...p]));
+  const words = b => Array.from(b.slice(0, 300), c => (c > 31 && c < 127 ? String.fromCharCode(c) : " ")).join("").replace(/\s+/g, " ").trim();
+  // WHAT THE PROGRAM MAKES of a state and what is given to it (`kind`: 0 a whole state, 1 a delta), its answer checked by it.
+  async function made(p, params, state, kind, given, what) {
+    const u = await p.call("update_state", params, state, joined(num(1, true), num(kind), num(given.length, true), given));
+    if (u[0] !== 0 || u[4] !== 1) throw new Fault("refused", `river: ${what}`, { message: `River's room did not take ${what}: ${words(u)}` });
+    const out = u.slice(13, 13 + Number(new DataView(u.buffer, u.byteOffset).getBigUint64(5, true)));
+    const ok = await p.call("validate_state", params, out, num(0, true));
+    if (ok[0] !== 0 || ok[4] !== 0) throw new Fault("refused", `river: ${what}`, { message: `River's room did not accept ${what}: ${words(ok)}` });
+    return out;
+  }
+  // THE PROGRAM's OWN MOVE: an older state given to it, of the state itself: it leaves what the new version accepts.
+  const moved = (p, params, state) => made(p, params, state, 0, state, "a room moved");
+  async function put(p, params, state, id) {
+    const [key, frames] = core.frames_put_as(p.code, params, state);
+    const said = await ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", "a River room put", 120000);
+    if (said.kind !== "put") throw new Fault("refused", "river: a room put", { message: `the node did not take the room: ${said.said}` });
+    node.changed(id);
+  }
+
+  // AN OLDER ONE: where this room was last, its copy there; never seen here, or slept through several versions: every
+  // earlier address, the newest that answers (once a page: thirty asks).
+  const swept = new Set();
+  async function older(r, now) {
+    const g = await river();
+    if (r.code && r.code !== now) {
+      const id = g.room(r.owner, r.code);
+      const st = (await ctx.optional("river: a room before", stateOf(id, false), () => null)) ?? (await ctx.optional("river: a copy", copies.copy(id), () => null));
+      if (st) return st;
+    }
+    if (swept.has(`${r.owner}|${now}`)) return null;
+    swept.add(`${r.owner}|${now}`);
+    const at = g.versions().filter(c => c !== now && c !== r.code);
+    const got = await Promise.all(at.map(c => ctx.optional("river: a room before", stateOf(g.room(r.owner, c), false), () => null)));
+    return got.find(Boolean) ?? null;
+  }
+
+  const seen = new Map(); // owner → what this page last saw of it
+  const goneSince = new Map();
+  // ONE ROOM: found, or moved, or put back; what is seen of it.
+  async function follow(r, now, owners) {
+    const g = await river();
+    const id = g.room(r.owner, now.code);
+    const params = g.params(r.owner);
+    let state = await stateOf(id, true);
+    const moves = !!r.code && r.code !== now.code;
+    const next = { ...r, v: now.version, code: now.code };
+    if (moves) next.was = r.code;
+    // (MERGED into what is there already: another member may have moved a state without this one's latest.)
+    if (!state || moves) {
+      let old = await older(r, now.code);
+      // (GONE from where it should be: this page's copy, once it was not found for a while — the copies delegate does it
+      // too, page open or not; freenet to 0.2.160 serves a page only what a page put.)
+      if (!old && !state && r.code === now.code) {
+        if (!goneSince.has(r.owner)) goneSince.set(r.owner, Date.now()), setTimeout(() => ctx.background("river: a room not found, asked again", again()), GONE_MS + 5000);
+        if (Date.now() - goneSince.get(r.owner) >= GONE_MS) old = await ctx.optional("river: a copy", copies.copy(id), () => null);
+      }
+      if (old) {
+        const p = await program(now.code, owners);
+        if (!p) return see(r, { state: state ? "here" : "waiting" }, state);
+        await put(p, params, await moved(p, params, old), id);
+        ctx.log("river", { what: `${r.owner.slice(0, 8)}: ${moves || !r.code ? "moved to River's version" : "put back at version"} ${now.version}, ${old.length} B` });
+        state = await stateOf(id, true);
+      } else if (!state) return see(r, { state: "missing" });
+    }
+    goneSince.delete(r.owner);
+    const info = see(next, { state: "here" }, state, g);
+    await patch(r.owner, { v: next.v, code: next.code, was: next.was, name: info.name ?? r.name, nick: info.nick ?? r.nick });
+    // (Each change of it is pushed: what is said of it here is said again.)
+    if (!followed.has(id)) followed.add(id), node.onContract(id, () => ctx.background("river: a room changed", heard(r.owner)));
+  }
+  const followed = new Set();
+  async function heard(owner) {
+    const r = (await all()).find(x => x.owner === owner);
+    const g = await river();
+    const state = r?.code && core.held_state(g.room(owner, r.code));
+    if (state) see(r, { state: "here" }, state, g);
+    changed();
+  }
+  function see(r, how, state, g = null) {
+    let info = {};
+    try {
+      if (state && g) {
+        info = JSON.parse(g.look(r.token, state));
+        // (New since it was last read here, or since it was added.)
+        if (!info.private) {
+          const said = JSON.parse(g.read(r.token, state));
+          info.unread = said.messages.filter(m => m.kind === "message" && m.by !== said.me && m.at > (r.read ?? r.at)).length;
+        }
+      }
+    } catch (e) {
+      // (A room this package cannot read any more is still kept, moved and copied.)
+      ctx.log("river", { what: `${r.owner.slice(0, 8)}: not readable here: ${e?.message ?? e}` });
+    }
+    seen.set(r.owner, { ...seen.get(r.owner), ...info, ...how });
+    return info;
+  }
+
+  // THE COPIES: each room where it is; after a move also where it was, until the copy at the new place is read here.
+  let handed = "";
+  async function copy() {
+    const g = loaded && (await loaded);
+    const list = await all();
+    if (!g || (!list.length && !(await table()).removed?.().length)) return;
+    const ids = list.flatMap(r => [r.code, r.was].filter(Boolean).map(c => g.room(r.owner, c)));
+    const said = ids.join();
+    if (said !== handed && (await copies.hand(TABLE, 2, ids))) {
+      handed = said;
+      await copies.look();
+    }
+    // (Handed is not yet copied: the copy itself read, once a room a page.)
+    for (const r of list) {
+      const s = seen.get(r.owner);
+      if (r.code && s && s.copied !== r.code && handed === said && (await ctx.optional("river: a copy", copies.copy(g.room(r.owner, r.code)), () => null))) s.copied = r.code;
+      if (r.was && s?.copied === r.code) await patch(r.owner, { was: undefined });
+    }
+  }
+
+  let turn = null;
+  const tick = () => (turn ??= round().finally(() => (turn = null)));
+  async function round() {
+    const list = await all();
+    if (list.length) {
+      const now = await version(list);
+      const owners = list.map(r => r.owner);
+      for (const r of list) {
+        await follow(r, now, owners).catch(e => {
+          // (No answer, or refused: what was seen of it stands, tried again at the next round.)
+          if (!seen.get(r.owner)) see(r, { state: "looking" });
+          ctx.failed("river", e, `${r.owner.slice(0, 8)}: ${e?.message ?? e}`);
+        });
+        changed();
+      }
+    }
+    for (const o of watched) await ctx.optional("river: who is who", relink(o), () => null);
+    await copy().catch(e => ctx.failed("river", e, `not copied yet: ${e?.message ?? e}`));
+    changed();
+  }
+
+  // WHO A MEMBER IS IN CRAFTWORKS, where they chose to say so: two halves, each worthless alone — their account's public
+  // card names their River key (only that account writes it), and that key signed the account (`sig`). A pointer in one
+  // public bag a room says whose card to read. NOTHING of it is in the room: people in River see the nickname alone.
+  const LINKS = owner => `river:${owner}`;
+  const linked = new Map(); // owner → Map(member id → { did, handle })
+  const watched = new Set();
+  async function relink(owner, fresh = false) {
+    const [g, index, directory] = await Promise.all([river(), ctx.require("index"), ctx.require("directory")]);
+    const r = (await all()).find(x => x.owner === owner);
+    const state = r?.code && core.held_state(g.room(owner, r.code));
+    if (!state) return;
+    const at = new Map(JSON.parse(g.read(r.token, state)).people.map(p => [p.vk, p.id]));
+    if (!watched.has(owner)) watched.add(owner), await index.watch(LINKS(owner), () => ctx.background("river: who is who", relink(owner, true)));
+    const claims = (await index.pointers(LINKS(owner), { show: true })).filter(p => at.has(p?.vk) && /^did:craftec:/.test(p.did));
+    const said = [...new Map(claims.map(p => [`${p.did} ${p.vk}`, p])).values()];
+    const found = new Map();
+    for (let i = 0; i < said.length; i += 8)
+      await Promise.all(said.slice(i, i + 8).map(async ({ did, vk }) => {
+        const card = await ctx.optional("river: a member's card", directory.card(did, { fresh }), () => null);
+        const l = card?.river?.[owner];
+        if (l?.vk !== vk || !g.linked(owner, vk, did, String(l.sig))) return;
+        // (Two accounts with one key: whoever gave the invite holds it too. Neither is shown.)
+        const had = found.get(at.get(vk));
+        if (!had || had.did === did) found.set(at.get(vk), { did, handle: card.handle });
+        else had.did = null;
+      }));
+    for (const [id, x] of found) if (!x.did) found.delete(id);
+    const as = m => JSON.stringify([...(m ?? [])].sort());
+    const was = as(linked.get(owner));
+    if (as(found) === was) return;
+    linked.set(owner, found);
+    changed();
+  }
+  // THIS PERSON's OWN. Only a key nobody else holds: one made here, or the room's owner's.
+  async function link(owner, on) {
+    const [g, index, directory] = await Promise.all([river(), ctx.require("index"), ctx.require("directory")]);
+    const r = (await all()).find(x => x.owner === owner);
+    if (!r) return;
+    if (on && !r.mine && !r.made) throw new Fault("refused-expected", "river: a link", { message: "Your key to this room came with an invite, so whoever invited you has it too. It can't be linked to your account." });
+    const { id: did } = await space.account.strict();
+    const l = JSON.parse(g.link(r.token, did));
+    await directory.setRiver(owner, on ? l : null);
+    // (On or off, a new pointer: the room's readers follow the bag, not every card, and read this one again.)
+    await index.point(LINKS(owner), { did, vk: l.vk, at: Date.now() });
+    await relink(owner);
+    changed();
+  }
+  const mine = async () => {
+    const me = await space.account();
+    return me ? ((await (await ctx.require("directory")).card(me.id))?.river ?? {}) : {};
+  };
+
+  async function rooms() {
+    const list = await all();
+    const links = list.length ? await mine() : {};
+    return list.map(({ token, code, v, was, read: _, ...r }) => ({ linked: !!links[r.owner], ...r, state: "looking", ...seen.get(r.owner), copied: !!code && seen.get(r.owner)?.copied === code, name: seen.get(r.owner)?.name ?? r.name, nick: seen.get(r.owner)?.nick ?? r.nick }));
+  }
+  async function add(text) {
+    const g = await river();
+    let it;
+    try {
+      it = JSON.parse(g.identity(String(text)));
+    } catch (cause) {
+      throw new Fault("refused-expected", "river: an identity", { cause, message: "That is not a River identity. Copy all of it, from BEGIN to END, and paste it again." });
+    }
+    const had = (await all()).find(r => r.owner === it.owner);
+    // (Two identities in one room: the one here is never written over — it may be the only copy of that key.)
+    if (had && had.me !== it.me) throw new Fault("refused-expected", "river: an identity", { message: `You already have this room here${had.nick ? `, as ${had.nick}` : ""}. Save that identity and remove the room first.` });
+    if (!had) await save({ ...it, at: Date.now() });
+    changed();
+    ctx.background("river: a new room", again());
+    return it.owner;
+  }
+  const isInvite = async text => {
+    const g = await river();
+    try {
+      return !!g.invite(String(text));
+    } catch {
+      return false;
+    }
+  };
+  // JOINED BY AN INVITE. Its key is one its sender has too: it lets in a new one, made here and KEPT FIRST, before the room
+  // hears of it (`accept`).
+  async function join(text, name) {
+    const g = await river();
+    const bad = message => new Fault("refused-expected", "river: an invite", { message });
+    name = String(name ?? "").trim();
+    if (!name) throw bad("Choose the name the room will know you by.");
+    if (!(await isInvite(text))) throw bad("That is not a River invite. Copy the whole link, and paste it again.");
+    const { owner } = JSON.parse(g.invite(String(text)));
+    const list = await all();
+    if (list.some(r => r.owner === owner)) throw bad("You already have this room here.");
+    const now = await version(list);
+    const state = (await stateOf(g.room(owner, now.code), true)) ?? (await older({ owner }, now.code));
+    if (!state) throw bad("The room was not found on the network just now. Try again in a few minutes.");
+    let it;
+    try {
+      it = JSON.parse(g.identity(g.accept(String(text), crypto.getRandomValues(new Uint8Array(32)), name, state)));
+    } catch (e) {
+      throw bad(e?.message ?? String(e));
+    }
+    // (`made`: a key only this account ever held — an invite's own, brought here in an identity, its sender has too.)
+    await save({ ...it, at: Date.now(), made: true });
+    changed();
+    try {
+      await again();
+      await write(owner, { do: "join" });
+    } catch (e) {
+      // (Refused by the room — a ban, a full one: not kept. No answer: kept, and the first message lets them in as well.)
+      if (/^refused/.test(e?.kind)) {
+        await (await table()).remove(owner);
+        changed();
+      }
+      throw e;
+    }
+    return owner;
+  }
+
+  // WHAT THIS PERSON WRITES, one at a time in each room: made of the room as it is now, TRIED on this page's copy by the
+  // room's own program (`took`: it is in it, and nobody lost anything), then sent. Never a second time by itself.
+  const lines = new Map();
+  const write = (owner, what) => {
+    const p = (lines.get(owner) ?? Promise.resolve()).then(() => written(owner, what));
+    lines.set(owner, ctx.optional("river: the write before", p, () => null));
+    return p;
+  };
+  const refused = (what, e) => new Fault("refused-expected", `river: ${what}`, { cause: e, message: e?.message ?? String(e) });
+  async function written(owner, what) {
+    const g = await river();
+    const list = await all();
+    const r = list.find(x => x.owner === owner);
+    if (!r?.code) throw refused("not here", new Error("The room is not here yet. Try again in a moment."));
+    const id = g.room(owner, r.code);
+    const state = await stateOf(id, true);
+    if (!state) throw refused("not found", new Error("The room was not found on the network just now. Try again in a few minutes."));
+    const p = await program(r.code, list.map(x => x.owner));
+    if (!p) throw refused("no program", new Error("River's room program was not found on the network just now. Try again in a few minutes."));
+    let said, delta, after;
+    try {
+      [said, delta] = g.write(r.token, state, r.nick ?? "", BigInt(Date.now()), JSON.stringify(what));
+      after = await made(p, g.params(owner), state, 1, delta, "a message");
+      g.took(state, after, said);
+    } catch (e) {
+      throw e instanceof Fault ? e : refused("a write", e);
+    }
+    const [key, frames] = core.frames_update_as(bytes(id), bytes(r.code), delta);
+    const a = await ask(frames, x => (x.kind === "updated" && x.key === key) || x.kind === "refused", "a River message", 60000);
+    if (a.kind !== "updated") throw new Fault("refused", "river: a message", { message: `the node did not take it: ${a.said}` });
+    // ("Updated" does not say it was kept: the room read again has it.)
+    const has = b => b && JSON.parse(g.read(r.token, b)) && (g.took(state, b, said), true);
+    let now = core.held_state(id);
+    try {
+      has(now);
+    } catch {
+      node.changed(id);
+      now = await stateOf(id, true);
+      try {
+        has(now);
+      } catch (e) {
+        throw refused("not kept", e);
+      }
+    }
+    await heard(owner);
+    return said;
+  }
+
+  // A ROOM TO TALK IN (`room`'s `source`): its messages as River reads them, each write River's own.
+  async function talk(owner) {
+    const g = await river();
+    const rowOf = async () => (await all()).find(r => r.owner === owner);
+    if (!(await rowOf())) return null;
+    let said = null;
+    let last = null, wasOut = false, wasWho = null;
+    let gone = false;
+    const own = new Set();
+    // (The people a mention names: `person:river:REF`, as the composer writes one; River's own way of writing it.)
+    const out = text => String(text).replace(/\[@([^\]]*)\]\(person:river:([A-Z0-9]+)\)/g, "@[$1](rv:$2)").trim();
+    const one = m => ({
+      id: m.id, by: m.by, at: m.at, re: m.re, edited: m.edited, reactions: m.reactions, mentionsMe: m.me,
+      kind: m.kind === "joined" ? "system" : "message",
+      body: m.body ?? "",
+      // (A picture from elsewhere is a link here: showing it would tell its host who reads this room, and when.)
+      shown: m.kind === "joined" ? `${nameOf(m.by)} joined the room` : m.kind === "other" ? "*Craftworks cannot show this message yet.*" : m.body.replace(/!\[/g, "["),
+      quote: m.quote && { ...m.quote, name: plain(m.quote.name) },
+      closed: m.kind === "other",
+    });
+    async function load() {
+      const r = await rowOf();
+      if (!r) return void (gone || ((gone = true), own.forEach(f => f())));
+      const state = r.code && core.held_state(g.room(owner, r.code));
+      const now = state ? g.read(r.token, state) : null;
+      // (Told only when something in it changed: a message's open tools close as the room is drawn again.)
+      const out = !!seen.get(owner)?.out;
+      const whom = linked.get(owner);
+      if (!now || (now === last && out === wasOut && whom === wasWho)) return;
+      [said, last, wasOut, wasWho] = [JSON.parse(now), now, out, whom];
+      own.forEach(f => f());
+    }
+    const off = onChange(() => ctx.background("river: a room shown", load()));
+    await load();
+    const settled = (said ? Promise.resolve() : again().then(load)).then(() => void 0);
+    // (Its program now, so the first message does not wait for it.)
+    ctx.background("river: a room's program", rowOf().then(r => r?.code && program(r.code, [owner])));
+    const { shown } = await ctx.require("directory");
+    const who = id => linked.get(owner)?.get(id) ?? null;
+    ctx.background("river: who is who", relink(owner));
+    // (A nickname that ends as a Craftworks name does, `pat#8r4orC`, would pass for a linked person: without its end.)
+    const plain = n => n.replace(/\s*#[1-9A-HJ-NP-Za-km-z]{6}\s*$/, "") || "Member";
+    const nick = id => said?.people.find(p => p.id === id)?.name ?? said?.messages.find(m => m.by === id)?.name ?? "Member";
+    // (Linked, but no name on their card: the nickname, with their account's code.)
+    const nameOf = id => (who(id) ? shown(who(id).did, who(id).handle || plain(nick(id))) : plain(nick(id)));
+    let marking = null;
+    return {
+      get me() { return said?.me; },
+      settled,
+      name: nameOf,
+      nick,
+      did: id => who(id)?.did ?? null,
+      people: () => (said?.people ?? []).map(p => ({ ...p, name: nameOf(p.id), nick: p.name, did: who(p.id)?.did ?? null, me: p.id === said.me })),
+      found: () => !!said,
+      list: () => (said?.messages ?? []).map(one),
+      suggest: q => (said?.people ?? []).filter(p => p.id !== said.me && [p.name, who(p.id)?.handle ?? ""].some(n => n && n.toLowerCase().startsWith(q.toLowerCase()))).map(p => ({ did: `river:${p.ref}`, shown: p.name.replace(/[[\]()]/g, "") })),
+      post: (_, body, { re = null } = {}) => write(owner, { do: "say", body: out(body), ...(re ? { re } : {}) }),
+      edit: (id, body) => write(owner, { do: "edit", id, body: out(body) }),
+      react: (id, emoji, on) => write(owner, { do: "react", id, emoji, on }),
+      remove: id => write(owner, { do: "delete", id }),
+      mayRemove: m => m.by === said?.me,
+      mayPost: () => !!said && !said.private && !gone && !seen.get(owner)?.out,
+      postingRule: () => (gone ? "gone" : seen.get(owner)?.out ? "out" : said?.private ? "private" : "looking"),
+      onChange: f => own.add(f),
+      // READ up to its newest message, on every device of theirs: said once it has been on screen a moment.
+      read() {
+        marking ??= setTimeout(async () => {
+          marking = null;
+          const r = await rowOf();
+          const last = Math.max(0, ...(said?.messages ?? []).map(m => m.at));
+          if (r && last > (r.read ?? 0)) await ctx.optional("river: read", patch(owner, { read: last }), () => null);
+          await heard(owner);
+        }, 1500);
+      },
+      close: () => (off(), clearTimeout(marking), own.clear()),
+    };
+  }
+
+  // (A round under way began before this change: one after it.)
+  const again = async () => {
+    await turn;
+    return tick();
+  };
+  async function token(owner) {
+    return (await all()).find(r => r.owner === owner)?.token ?? null;
+  }
+  async function remove(owner) {
+    // (Taken off their card first: nothing here could say it later.)
+    if ((await mine())[owner]) await link(owner, false);
+    await (await table()).remove(owner);
+    seen.delete(owner);
+    changed();
+    ctx.background("river: a room removed", again());
+  }
+  addEventListener("craftworks:data", () => fns.size && changed());
+  (await ctx.require("lifecycle")).job("river", { every: EVERY, delay: 20000, needs: async () => !!(await space.account()) || "nobody is logged in", run: () => tick() });
+  const onChange = f => (fns.add(f), () => fns.delete(f));
+  return { rooms, add, isInvite, join, link, talk, token, remove, look: again, licence: async () => (await river()).licence(), onChange };
+}

@@ -11,7 +11,7 @@
 // composer alike: after "@", people to pick (`suggest(q)` → [{ did, shown }]; by default `person.mentionable`), each
 // written `[@name#abc123](person:DID)` — drawn by `markdown` as a link to their card.
 //
-//   const ed = (await ctx.require("md-editor")).create({ value, placeholder, pick, compact, onSubmit, suggest })
+//   const ed = (await ctx.require("md-editor")).create({ value, placeholder, pick, compact, onSubmit, suggest, insert })   // `insert: false`: no ＋ Insert
 //   form.append(ed.el)   ed.value()   ed.set(md)   ed.files()   ed.busy()   ed.focus()   ed.clear()   ed.disable(bool)
 export async function start(ctx) {
   const [markdown, kinds, attachments] = await Promise.all([ctx.require("markdown"), ctx.require("kinds"), ctx.require("attachments")]);
@@ -265,7 +265,7 @@ export async function start(ctx) {
     document.addEventListener("pointerdown", e => insertGroup.isConnected && !insertMenu.hidden && !insertGroup.contains(e.target) && (insertMenu.hidden = true));
     return insertGroup;
   }
-  function create({ name = "body", value = "", placeholder = "", pick = null, label = "", compact = false, onSubmit = null, suggest = null, bare = false } = {}) {
+  function create({ name = "body", value = "", placeholder = "", pick = null, label = "", compact = false, onSubmit = null, suggest = null, bare = false, insert = true } = {}) {
     let mode = savedMode();
     const ta = h("textarea", { name, value, placeholder, ariaLabel: label || placeholder || "Text", hidden: true });
     const rich = h("div", { className: "rich cw-md", contentEditable: "true", role: "textbox", ariaMultiLine: "true", ariaLabel: label || placeholder || "Text", hidden: true });
@@ -542,7 +542,7 @@ export async function start(ctx) {
     insertGroup.firstChild.className = "insert";
     insertGroup.firstChild.replaceChildren(icon("plus"), ...(compact ? [] : ["Insert"]));
     const el = compact
-      ? h("div", { className: "cw-mde compact" }, list, bar, h("div", { className: "line-in" }, h("span", { className: "tools-in" }, aa, ...mediaGroup, insertGroup), ta, rich))
+      ? h("div", { className: "cw-mde compact" }, list, bar, h("div", { className: "line-in" }, h("span", { className: "tools-in" }, aa, ...mediaGroup, ...(insert ? [insertGroup] : [])), ta, rich))
       : h("div", { className: `cw-mde${bare ? " bare" : ""}` }, list, bar, ta, rich);
     setMode(mode);
     if (mode === "rich") toRich(value);
