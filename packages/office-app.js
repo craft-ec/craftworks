@@ -135,7 +135,6 @@ export async function open(ctx, el, spec) {
       canvas: ed.canvas,
     });
     shell.status(first?.ready === false ? "Opening its first change…" : first?.mayEdit ? "saved" : "View only");
-    openArea = shell.el;
     box.replaceChildren(said, shell.el);
     const tick = async () => {
       if (!shell.el.isConnected) return;
@@ -187,10 +186,13 @@ export async function open(ctx, el, spec) {
     })());
   }
 
-  // ONE VIEW (`ctx.view`, render form); an open editor never drawn again under the person (`hold`, while on screen).
-  let openArea = null;
+  // ONE VIEW (`ctx.view`, render form); an open editor never drawn again under the person (`hold`, while on screen), nor
+  // built a second time behind it. (12-28: each change of the data built another, and it took the place of the open one as
+  // soon as the focus left it: a link asked for with Ctrl+K was lost, and so was what could be undone.)
+  const editing = () => root.querySelector(".os");
   ctx.view(root, {
     render: async () => {
+      if (editing()) return root.firstElementChild;
       const box = h("div", { style: "display:contents" });
       // (Open, it fills the app and scrolls itself; a list scrolls as a page.)
       el.classList.toggle("cw-fill", sub.startsWith("p/"));
@@ -199,6 +201,6 @@ export async function open(ctx, el, spec) {
       else await home(box);
       return box;
     },
-    hold: () => !!openArea?.isConnected,
+    hold: () => !!editing(),
   });
 }

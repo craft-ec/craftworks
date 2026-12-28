@@ -78,6 +78,17 @@ try {
   await prints("a document", () => menu("Print"), /^Trip: plan\/2\|\s*Bring the tent and the map\s*$/);
   await (await where(".de .page")).click();
   await prints("a document, by Ctrl+P,", () => p.keyboard.press("Control+p"), /Bring the tent/);
+  // (The panel that asks for the address takes the focus: the document must still be the one open after it.)
+  await (await where(".de .page")).click();
+  await p.keyboard.press("Control+End");
+  for (let i = 0; i < 3; i++) await p.keyboard.press("Shift+ArrowLeft");
+  await p.keyboard.press("Control+k");
+  await where(".cw-ask input");
+  await p.waitForTimeout(1500);
+  await p.keyboard.press("Control+a");
+  await p.keyboard.type("https://example.com/map");
+  await p.keyboard.press("Enter");
+  check("a link made in a document stays", (await (await where('.de .page a:text-is("map")', 5000).catch(() => null))?.getAttribute("href")) === "https://example.com/map", null);
   await (await where(".os .menus > div > button:text-is('File')")).click();
   await shot("file-menu");
   await p.keyboard.press("Escape");
@@ -129,13 +140,19 @@ try {
     const put = (text, name) => files.put(new File([text], name, { type: "text/plain" }), { public: true, app: "drive" });
     const f = await put("the lease", "lease.txt");
     await drive.add(await put(`kept: ${mine}`, mine), { public: true });
+    const canvas = Object.assign(document.createElement("canvas"), { width: 300, height: 200 });
+    canvas.getContext("2d").fillRect(0, 0, 200, 100);
+    const pic = await files.put(new File([await new Promise(done => canvas.toBlob(done, "image/png"))], "pic.png", { type: "image/png" }), { public: true, app: "board" });
     const form = await items.submit({ kind: "form", title: "Who comes", body: "", meta: { fields: [{ id: "q1", type: "short", label: "Name" }], open: true }, audience: "public" });
-    const post = await items.submit({ kind: "post", title: "A file", body: `Read [the lease](file:${markdown.keyOf(f)}) and [this](https://example.com/).`, files: [f], audience: "public" });
+    const post = await items.submit({ kind: "post", title: "A file", body: `Read [the lease](file:${markdown.keyOf(f)}) and [this](https://example.com/). ![pic](file:${markdown.keyOf(pic)})`, files: [f, pic], audience: "public" });
     return { post: items.pageOf(post, "post"), form };
   }, mine);
   await go(refs.post);
   got = await taken("a file linked in a post", async () => (await where('a:text-is("the lease")')).first().click());
   check("... its bytes", got?.bytes.toString() === "the lease", got?.name);
+  await (await where("img.cw-md-media")).first().click();
+  check("a picture in a post opens large", !!(await where("dialog.cw-md-full[open] img", 5000).catch(() => null)), null);
+  await p.keyboard.press("Escape");
   const out = context.waitForEvent("page", { timeout: 6000 }).catch(() => null);
   await (await where('a:text-is("this")')).first().click();
   say("a link to another site, in a post, opens:", !!(await out));

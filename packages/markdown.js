@@ -44,6 +44,9 @@ export async function start(ctx) {
     .cw-md sup { font-size: 0.75em; }
     .cw-md .cw-md-media { display: block; max-width: min(560px, 100%); margin: 6px 0; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); background: var(--cw-surface); }
     .cw-md img.cw-md-media { max-height: 480px; cursor: zoom-in; }
+    .cw-md-full { border: 0; padding: 0; margin: auto; background: none; max-width: 100vw; max-height: 100vh; cursor: zoom-out; }
+    .cw-md-full::backdrop { background: rgba(0, 0, 0, .85); }
+    .cw-md-full img { display: block; max-width: 96vw; max-height: 96vh; object-fit: contain; }
     .cw-md audio.cw-md-media { width: min(560px, 100%); border: 0; background: none; }
     .cw-md .cw-md-ph { display: block; aspect-ratio: 16 / 9; width: min(560px, 100%); background: var(--cw-hover); }
     .cw-md .cw-md-ph.audio { aspect-ratio: 1; width: min(240px, 100%); }
@@ -247,6 +250,17 @@ export async function start(ctx) {
     return ctx.cache(urls, key, async () => URL.createObjectURL(await (await ctx.require("files")).get(ref)));
   };
   const unread = (ref, e) => Object.assign(document.createElement("span"), { className: "cw-md-missing", textContent: `${ref.name}: ${ctx.say(e)}` });
+  // A PICTURE AS LARGE AS THE SCREEN, over the page: gone with a press or Escape. (Never a window of its own: an app's
+  // frame opens none, so the press did nothing.)
+  function full(src, alt) {
+    const d = document.createElement("dialog");
+    d.className = "cw-md-full";
+    d.append(Object.assign(document.createElement("img"), { src, alt }));
+    d.onclick = () => d.close();
+    d.onclose = () => d.remove();
+    document.body.append(d);
+    d.showModal();
+  }
   function media(key, ref, alt, item = null) {
     const kind = kindOf(ref);
     // COUNTED for its ITEM once it is READ — loaded, or taken — (`usage.trackItem`); a player counts
@@ -262,7 +276,7 @@ export async function start(ctx) {
         if (!small) img.replaceWith(unread(ref, e));
         throw e;
       })));
-      img.onclick = () => img.src && window.open(img.src, "_blank", "noopener");
+      img.onclick = () => img.src && full(img.src, img.alt);
       return img;
     }
     if (spec) {
