@@ -295,7 +295,7 @@ export async function start(ctx) {
       return chip;
     }
     function toRich(md) {
-      rich.innerHTML = markdown.html(md);
+      rich.replaceChildren(markdown.fragment(md));
       for (const s of rich.querySelectorAll("[data-item]")) s.replaceWith(itemChip(s.dataset.item, s.dataset.alt));
       for (const s of rich.querySelectorAll("[data-file]")) s.replaceWith(mediaChip(`![${s.dataset.alt ?? ""}](file:${s.dataset.file})`, s.dataset.file, s.dataset.alt));
       for (const a of rich.querySelectorAll("[data-file-link]")) {
