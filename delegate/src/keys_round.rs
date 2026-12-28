@@ -888,15 +888,14 @@ fn departed_converge<H: Host>(h: &mut H, r: &Round, pic: &crate::picture::SpaceP
     // over it, the one version named. `pub-departed` is not read each round, so there it can still stand: seed 16.)
     let reads = r.reading.rows("departed");
     let mut due: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
-    for (k, row) in r.reading.rows("pub-keyops") {
-        let Some(dev) = std::str::from_utf8(&k).ok().and_then(craftworks_rules::members::departed_device) else { continue };
-        let Some(did) = serde_json::from_slice::<serde_json::Value>(&row.value).ok().and_then(|v| v["did"].as_str().map(str::to_string)) else { continue };
+    for (dev, said) in r.reading.stood("pub-keyops", &|k| craftworks_rules::members::departed_device(k)) {
+        let Some(did) = serde_json::from_slice::<serde_json::Value>(&said).ok().and_then(|v| v["did"].as_str().map(str::to_string)) else { continue };
         if !pic.outs.contains_key(&did) {
             continue;
         }
         let key = hex(&dev).into_bytes();
-        if !wrote.iter().any(|(x, v)| *x == key && *v == row.value) || reads.get(&key).is_some_and(|x| x.value != row.value) {
-            due.push((key, Some(row.value.clone())));
+        if !wrote.iter().any(|(x, v)| *x == key && *v == said) || reads.get(&key).is_some_and(|x| x.value != said) {
+            due.push((key, Some(said)));
         }
     }
     if due.is_empty() {
@@ -973,11 +972,9 @@ fn record_short(v: &serde_json::Value, space: &[u8; 32]) -> bool {
 /// The records this round makes whole (`d/` rows for its key operations); those still short asked for the next reading.
 fn stands<H: Host>(h: &mut H, c: &Held, r: &Round, pic: &crate::picture::SpacePicture, name: &str) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
     let mut short: std::collections::BTreeMap<[u8; 32], serde_json::Value> = Default::default();
-    let (tables, beside) = (r.reading.rows("departed"), r.reading.rows("pub-keyops"));
     // (THE RECORD is the merged key operations'; `departed` alone where a removal is from before it travelled with it.)
-    let of = |k: &Vec<u8>, beside: bool| std::str::from_utf8(k).ok().and_then(|k| if beside { craftworks_rules::members::departed_device(k) } else { unhex32(k) });
-    for (dev, row) in tables.iter().filter_map(|(k, v)| Some((of(k, false)?, v))).chain(beside.iter().filter_map(|(k, v)| Some((of(k, true)?, v)))) {
-        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&row.value) else { continue };
+    for (dev, said) in r.reading.stood("departed", &|k| unhex32(k)).into_iter().chain(r.reading.stood("pub-keyops", &|k| craftworks_rules::members::departed_device(k))) {
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&said) else { continue };
         if v["did"].as_str().is_some_and(|d| pic.outs.contains_key(d)) && record_short(&v, &r.space) {
             short.insert(dev, v);
         } else {
@@ -1110,7 +1107,8 @@ pub(crate) fn retire_dropped_in<H: Host>(h: &mut H, reading: &crate::table::Read
     let Some(heads) = reading.retired_heads() else { return };
     let at = identity::upkeep_now_ms(h);
     let tables = ["departed", "pub-departed"];
-    let have: Vec<std::collections::BTreeMap<Vec<u8>, craftworks_feed::Row>> = tables.iter().map(|t| reading.rows(t)).collect();
+    // (Recorded by another writer than the device itself.)
+    let have: Vec<Vec<(Vec<u8>, craftworks_feed::Row)>> = tables.iter().map(|t| reading.rows_each(t)).collect();
     let mut owed = departed_owed(h, member, space);
     let mut n = 0;
     for (node, hd) in heads {
@@ -1121,7 +1119,7 @@ pub(crate) fn retire_dropped_in<H: Host>(h: &mut H, reading: &crate::table::Read
         let row = serde_json::json!({ "did": did, "heads": hd, "at": at }).to_string().into_bytes();
         let mut any = false;
         for (t, rows) in tables.iter().zip(&have) {
-            if rows.contains_key(&key) {
+            if rows.iter().any(|(k, row)| *k == key && row.id.0 != node) {
                 continue;
             }
             match owed.iter_mut().find(|(x, _)| x == t) {

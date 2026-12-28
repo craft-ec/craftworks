@@ -287,6 +287,41 @@ fn what_a_removed_person_wrote_is_in_their_departure_record() {
     assert_eq!(then.get(&name("chat")), Some(&later), "such a record made whole, as it stands then: {then:?}");
 }
 
+/// THE RECORD OF A DEPARTURE IS THE OTHERS' (`account::departed_row`): B's own feeds already hold a row of where B's device
+/// stands, naming far more, when B is removed; the record every node ends with is what the others found.
+#[test]
+fn a_departure_record_is_the_others_word() {
+    let people = People::new();
+    let acts = [json!({ "act": "added", "did": people.did(1), "at": 10 }), json!({ "act": "added", "did": people.did(2), "at": 11 })];
+    let name = |t: &str| table::table_name(&SPACE, t);
+    let mut w = world(&people, &acts, &[1, 2]);
+    let mut c = Count::default();
+    settle(&mut w, &people, &mut c, &[]);
+    let b = w.nodes[1].member;
+    let says = json!({ "did": people.did(1), "heads": { name("tables"): 9999, name("chat"): 9999, name("pub-keyops"): 9999 }, "at": 5 }).to_string();
+    let mut k = Feed::new(&w.nodes[1].key.clone(), &name("pub-keyops"), &name("pub-keyops"), &[]);
+    k.o.public = true;
+    if let Some(st) = w.net.st.get(&k.o.id_bytes()).cloned() {
+        k.o.absorb(&st);
+    }
+    k.put(&craftworks_rules::members::departed_key(&b), &says);
+    w.net.seed_tail(&k.o);
+    let _ = identity::upkeep_sign_space(&mut w.nodes[1].h, &b, &k.o.params, k.o.seq(), &[0; 32]);
+    settle(&mut w, &people, &mut c, &[]);
+    w.acts.push((format!("a{}", w.acts.len()), json!({ "act": "remove", "did": people.did(1), "at": 20 })));
+    write_acts(&mut w);
+    settle(&mut w, &people, &mut c, &[people.member(1)]);
+    assert_eq!(departures_recorded(&w, &people, &[1]), None, "recorded");
+    for n in [0, 2] {
+        let mut o = data::Open::new(TAIL, &w.nodes[n].member, &name("pub-departed"));
+        o.public = true;
+        o.absorb(w.net.st.get(&o.id_bytes()).expect("written by each node"));
+        let Ok(data::Step::Ready(rows)) = o.opened() else { panic!("a public feed opens") };
+        let said: Vec<Vec<u8>> = rows.values().filter_map(|e| craftworks_feed::open(e)?.value).collect();
+        assert!(!said.is_empty() && !said.iter().any(|v| String::from_utf8_lossy(v).contains("9999")), "node {n}: what the others found, {:?}", said.iter().map(|v| String::from_utf8_lossy(v).into_owned()).collect::<Vec<_>>());
+    }
+}
+
 /// THE NODE DECIDES IN ITS PAGE's REQUEST (`Request::Decide`, `node::page_asked` — G2c): no wake-up ever runs; the two
 /// pages only ask their nodes to decide and answer the reads they wait on — B placed, every listed member holds its
 /// keys. CONTROL: no `Decide` — nothing moves.

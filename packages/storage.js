@@ -1613,7 +1613,7 @@ export async function start(ctx) {
     const rows = departedRows ?? (await (async () => {
       const t = await merged(space.tableOf(sp, "departed"), sp);
       await t.settled;
-      return t.rows();
+      return [...t.rows(), ...t.each()]; // (its current rows, then each writer's own: `account::departed_row` chooses)
     })());
     // (WHOSE a departed device was: every device its account has had, asked only of the accounts these rows name whose
     // devices are known here. Not read: the row says it alone, as before.)

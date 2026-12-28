@@ -990,13 +990,20 @@ impl Reading {
             by_did.entry(d.clone()).or_default().push(*n);
         }
         let members: Vec<(String, Vec<[u8; 32]>)> = by_did.into_iter().collect();
+        // (The table's current rows, then each writer's own: `account::departed_row`.)
         let rows: Vec<craftworks_account::Departed> = merged
             .into_iter()
+            .chain(feeds.into_iter().flat_map(|f| merge(&[f], &BTreeMap::new())))
             .filter_map(|(k, row)| Some(craftworks_account::Departed { node: String::from_utf8(k).ok()?, value: String::from_utf8(row.value).ok()?, by: Some(row.id.0) }))
             .collect();
         let mut io = Vec::new();
+        // (THIS ACCOUNT's OWN DROPPED DEVICE recorded by nobody but itself: not recorded yet — `retiring`, below.)
+        let recorded: std::collections::BTreeSet<[u8; 32]> = rows.iter().filter_map(|d| Some((unhex32(&d.node)?, d.by?))).filter(|(n, by)| n != by).map(|(n, _)| n).collect();
         for w in craftworks_account::writers(&members, &rows, &self.ever) {
             let Some(caps) = w.caps else { continue };
+            if self.dropped.contains(&w.node) && !recorded.contains(&w.node) {
+                continue;
+            }
             // (Its caps kept: every feed of this writer read to there — `rows`.)
             self.departed_caps.insert(w.node, caps.clone().into_iter().collect());
             if !self.writers.contains(&w.node) {
@@ -1190,6 +1197,29 @@ impl Reading {
     pub fn rows_each(&self, name: &str) -> Vec<(Vec<u8>, craftworks_feed::Row)> {
         let (feeds, caps) = self.feeds_capped(name);
         feeds.into_iter().flat_map(|f| merge(&[f], &caps)).collect()
+    }
+    /// WHERE THE DEVICES NAMED BY A TABLE's ROWS STOOD (`device`: the device a row's key names), each by the row that says it
+    /// (`account::departed_row`): the row's value. ANOTHER ACCOUNT's word alone: these are written on by this node as its own.
+    pub fn stood(&self, name: &str, device: &dyn Fn(&str) -> Option<[u8; 32]>) -> BTreeMap<[u8; 32], Vec<u8>> {
+        let rows: Vec<craftworks_account::Departed> = self
+            .rows(name)
+            .into_iter()
+            .chain(self.rows_each(name))
+            .filter(|(k, row)| {
+                let whose = |n: &[u8; 32]| self.writer_dids.iter().find(|(x, _)| x == n).map(|(_, d)| d.as_str());
+                let said = serde_json::from_slice::<serde_json::Value>(&row.value).ok();
+                let did = said.as_ref().and_then(|v| v["did"].as_str());
+                std::str::from_utf8(k).ok().and_then(device) != Some(row.id.0) && whose(&row.id.0).is_none_or(|w| Some(w) != did)
+            })
+            .filter_map(|(k, row)| Some(craftworks_account::Departed { node: hex(&device(std::str::from_utf8(&k).ok()?)?), value: String::from_utf8(row.value).ok()?, by: Some(row.id.0) }))
+            .collect();
+        let mut by_did: BTreeMap<String, Vec<[u8; 32]>> = BTreeMap::new();
+        for (n, d) in &self.writer_dids {
+            by_did.entry(d.clone()).or_default().push(*n);
+        }
+        let members: Vec<(String, Vec<[u8; 32]>)> = by_did.into_iter().collect();
+        let nodes: std::collections::BTreeSet<[u8; 32]> = rows.iter().filter_map(|d| unhex32(&d.node)).collect();
+        nodes.into_iter().filter_map(|n| craftworks_account::departed_row(&n, &members, &rows, &self.ever).map(|(i, ..)| (n, rows[i].value.clone().into_bytes()))).collect()
     }
     fn feeds_capped(&self, name: &str) -> (Vec<Feed>, BTreeMap<[u8; 32], u64>) {
         let t = self.tname(name);
