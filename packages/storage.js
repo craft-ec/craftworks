@@ -1458,8 +1458,11 @@ export async function start(ctx) {
   // (`user`: the person's own save — said by the `save` machine; carried from the merged table's put.)
   const versioned = (t, key, value, after, user) => versionedRows(t, [[key, value, after]], user);
   // MANY VERSIONS in as few steps as the tail takes (`putRows`): `[[key, value, after]]`.
-  const versionedRows = (t, rows, user, said) =>
-    t.putRows(rows.map(([key, value, after]) => [key, () => feed.version(bytes(t.owner), t.tailNext(), after ?? "", value === null ? undefined : enc.encode(value))]), user, rows, said);
+  // (`value` a function: called as each step is made — a step made again asks it again.)
+  const versionedRows = (t, rows, user, said) => {
+    const made = value => (value === null ? undefined : enc.encode(typeof value === "function" ? value() : value));
+    return t.putRows(rows.map(([key, value, after]) => [key, () => feed.version(bytes(t.owner), t.tailNext(), after ?? "", made(value))]), user, rows, said);
+  };
 
   // THE DIRECTORY: the account's shared catalog (its data key). Its rows: its channels and public tables found by name,
   // and `node:<key>` for every node that has feeds; its `CATALOG` row keeps upkeep's marks. Made with the account.
@@ -2170,7 +2173,14 @@ export async function start(ctx) {
       };
       const copyNotBack = () => [...silent.values(), ...all].some(f => f.state?.copy);
       // `rows`: `[[key, value]]` (a null value deletes) — many rows in as few steps as the tail takes (`putRows`).
+      // A CHANGE TO A ROW is a function `mine => value`: given THIS WRITER's OWN row as its feed holds it when the step is
+      // made (its text, or null), asked again where the step is made again. The node writes the same feed (a file's re-key):
+      // its step landing first, a value worked out before it went back over it (12-28: a file attached in a space kept its
+      // old key for good).
       const writeRows = async (rows, user = !!navigator.userActivation?.isActive) => {
+        const wrote = new Map();
+        const mineNow = key => own(me).find(r => r.key === key)?.value ?? null;
+        rows = rows.map(([key, value]) => [key, typeof value === "function" ? () => (wrote.set(key, String(value(mineNow(key)))), wrote.get(key)) : value]);
         // (K8.3: no fresh MLS group read before a write — the table's newest key is checked below, its own only.)
         // A newer epoch just learned: the open tails move onto it before this is sealed — the ACCOUNT's tables too
         // (K8.5: a write right after a device was removed went out under the generation before, which the removed
@@ -2200,7 +2210,7 @@ export async function start(ctx) {
           remerge();
           const mine = new Map(own(me).map(r => [r.key, r]));
           for (const [key, value] of rows)
-            if (value === null ? mine.get(key) : mine.get(key)?.value !== String(value))
+            if (value === null ? mine.get(key) : mine.get(key)?.value !== (wrote.get(key) ?? String(value)))
               throw new Fault("bug", `${name}: written, not in its own feed here`, { message: `${name}: not saved here — what was written does not read back on this device`, d: { app: name } });
         }
         return out;

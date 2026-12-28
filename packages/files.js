@@ -116,10 +116,20 @@ export async function start(ctx) {
     return r ? parseRow(r) : null;
   }
   // (`rules::rekey::key_row_write`, the node's too.)
+  const written = row => glue.file_key_row_write(row.id, JSON.stringify(row), Date.now());
   const setRow = async (sp, row) => {
-    const [k, v] = glue.file_key_row_write(row.id, JSON.stringify(row), Date.now());
+    const [k, v] = written(row);
     await (await table(sp)).put(k, v);
   };
+  // SOME FIELDS of a row, over the row as it stands when it is written: its node re-keys it in the same feed, and a whole
+  // row read before that put the old key back (12-28). `row`: as judged (`rowFor`) — kept unless this writer's own, of the
+  // same content, is as new.
+  const setFields = async (sp, row, fields) =>
+    (await table(sp)).put(`k/${row.id}`, now => {
+      const mine = now && parseRow({ key: `k/${row.id}`, value: now });
+      const base = mine && (!mine.h || !row.h || mine.h === row.h) && (mine.n ?? -2) >= (row.n ?? -2) ? mine : row;
+      return written({ ...base, ...fields })[1];
+    });
   const inOf = sp => (shared(sp) ? sp.id : null);
   // `u/<id>` in the account's own `files`: an upload to space `sp` (its key, root, burn hash, content hash, app) — read
   // by its node alone (`rekey_round::keep_own`); written once. The own files' salt asked of the node with it (its node
@@ -217,7 +227,7 @@ export async function start(ctx) {
     for (const ref of refs ?? []) {
       if (!ref?.id || (ref.in ?? null) !== inOf(sp)) continue;
       const row = await ctx.optional("files: rowFor", rowFor(sp, ref), () => null);
-      if (row && (!!row.pub !== !!pub || (dom && row.dom !== dom))) await setRow(sp, { ...row, pub: !!pub, ...(dom ? { dom } : {}) });
+      if (row && (!!row.pub !== !!pub || (dom && row.dom !== dom))) await setFields(sp, row, { pub: !!pub, ...(dom ? { dom } : {}) });
     }
   }
 

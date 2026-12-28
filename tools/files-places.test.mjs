@@ -21,7 +21,7 @@ async function world({ merged = [], each = merged, shared = true } = {}) {
   const net = new Map();
   const asked = [];
   const puts = [];
-  const t = { rows: () => merged, each: () => each, settled: Promise.resolve(), put: async (k, v) => puts.push([k, JSON.parse(v)]), onChange: () => {} };
+  const t = { rows: () => merged, each: () => each, settled: Promise.resolve(), put: async (k, v) => puts.push([k, JSON.parse(typeof v === "function" ? v(null) : v)]), onChange: () => {} };
   const id = (key, x) => `${hex(key)}/${x}`;
   const live = b => new Uint8Array([2, ...new Uint8Array(32), ...b]);
   const core = {
