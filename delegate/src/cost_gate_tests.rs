@@ -2222,6 +2222,62 @@ fn what_a_long_chain_asks_is_never_lost() {
     assert_eq!(control.0, 596, "control: the last call's reads are lost");
 }
 
+/// A SIGNED STEP GOES OUT IN THE RUN THAT SIGNED IT (`door::metered`), of whatever table: as the page's chain's time is up,
+/// within the page's turn, and with more reads waiting than a run sends — the reads wait, the write does not; past the
+/// chain's `CALLS_MAX`th call, where freenet may drop it, it waits. NEGATIVE CONTROL (`NO_WRITES_FIRST`, ed332c76): held in
+/// each, for the page to write over (12-28: a file's new key lost).
+#[test]
+fn a_signed_step_is_sent_by_the_run_that_signed_it() {
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum At {
+        TimeUp,
+        Turn,
+        ReadsWaiting,
+        PastCalls,
+    }
+    // What the run sends: (the step's UPDATE, its reads).
+    fn run(at: At, control: bool) -> (bool, usize) {
+        const T0: u64 = 1_000_000;
+        crate::door::NO_WRITES_FIRST.with(|f| f.set(control));
+        crate::duty::set_free(true);
+        crate::door::set_ran_ms(0);
+        let mut h = Secrets::default();
+        let read = |i: u8| Io::Get { id: [i; 32], subscribe: false };
+        crate::door::set_now_ms(T0);
+        crate::first::heard(&mut h);
+        let mut kept = Some(crate::door::call_begins(&mut h, None, true).to_vec());
+        let mut now = T0;
+        let mut next = |h: &mut Secrets, kept: &mut Option<Vec<u8>>, later: u64| {
+            now += later;
+            crate::door::set_now_ms(now);
+            *kept = Some(crate::door::call_begins(h, kept.take(), true).to_vec());
+        };
+        match at {
+            At::TimeUp => next(&mut h, &mut kept, crate::door::CHAIN_MS),
+            At::Turn => {
+                // (A long chain left reads behind; a request that waited begins the page's turn.)
+                next(&mut h, &mut kept, crate::door::CHAIN_MS);
+                assert!(crate::door::metered(&mut h, vec![read(1)]).is_empty(), "the chain's reads wait");
+                kept = None;
+                next(&mut h, &mut kept, 10);
+            }
+            At::ReadsWaiting => assert_eq!(crate::door::metered(&mut h, (1..=12).map(read).collect()).len(), crate::door::MAX_OPS_PER_RUN),
+            At::PastCalls => (1..crate::door::CALLS_MAX).for_each(|_| next(&mut h, &mut kept, 1)),
+        }
+        let out = crate::door::metered(&mut h, vec![read(20), Io::Update { id: [0xA0 + at as u8 + if control { 8 } else { 0 }; 32], delta: vec![7] }]);
+        crate::door::set_now_ms(0);
+        crate::door::NO_WRITES_FIRST.with(|f| f.set(false));
+        (out.iter().any(|x| matches!(x, Io::Update { .. })), out.iter().filter(|x| matches!(x, Io::Get { .. })).count())
+    }
+    assert_eq!(run(At::TimeUp, false), (true, 0), "the chain's time is up: its reads wait, its write goes");
+    assert_eq!(run(At::Turn, false), (true, 0), "the page's turn: the same");
+    assert_eq!(run(At::ReadsWaiting, false), (true, crate::door::MAX_OPS_PER_RUN - 1), "ahead of the reads waiting");
+    assert_eq!(run(At::PastCalls, false), (false, 0), "where freenet drops what is asked: held");
+    for at in [At::TimeUp, At::Turn, At::ReadsWaiting] {
+        assert!(!run(at, true).0, "control: held, {at:?}");
+    }
+}
+
 /// A PAGE's CHAIN IS SHORT AND THE PAGE HAS ITS TURN (`door::CHAIN_MS`, `door/turn`): the same 600 reads, a call 300 ms,
 /// thirty of the page's requests waiting behind the first, then one every 3 s (`upkeep.js`). Freenet runs the chains one
 /// after another: the longest wait of a request is a few seconds, and every read is answered. NEGATIVE CONTROL

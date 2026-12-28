@@ -471,8 +471,8 @@ pub const CALLS_MAX: u32 = 90;
 /// …AND A PAGE's CHAIN IS SHORT (`CHAIN_MS`), THE PAGE's TURN AFTER IT (`TURN_MS`). Freenet runs a delegate's chains one
 /// after another and hands a request's answer only when its whole chain has ended. (12-28, a space of 142 key changes, a
 /// newcomer's node: chains of up to 162 answers; the page heard nothing for 14 s, 16 s and 13 s in a row, its longest
-/// request 42 s, and it had not joined in 180.) So a page's chain asks nothing more once it has run `CHAIN_MS`: its
-/// operations wait in the queue. And a chain of `TURN_AFTER_MS` or more that leaves work behind — queued, or carried —
+/// request 42 s, and it had not joined in 180.) So a page's chain reads nothing more once it has run `CHAIN_MS`: its
+/// reads wait in the queue (never its UPDATEs: `metered`). And a chain of `TURN_AFTER_MS` or more that leaves work behind — queued, or carried —
 /// gives the page a turn when one of its requests waited behind it (begun within `WAITED_MS` of its end): for `TURN_MS`
 /// its requests are answered and take up none of it (else each of forty waiting would run as long again). None waited:
 /// the next goes on with the work at once. (`CHAIN_MS` under the 3 s the page speaks at: its next word finds the chain ended.) The page speaks every 3 s (`upkeep.js` "first reads"): the
@@ -542,7 +542,15 @@ fn chain_ends() -> bool {
         return false;
     }
     let c = CHAIN.with(|c| c.get());
-    c.call >= CALLS_MAX || timed(&c) && (c.turn || chain_ran_ms(&c) >= CHAIN_MS)
+    chain_drops() || timed(&c) && (c.turn || chain_ran_ms(&c) >= CHAIN_MS)
+}
+/// Whether freenet may drop what this run asks (`CALLS_MAX`).
+fn chain_drops() -> bool {
+    #[cfg(test)]
+    if NO_CHAIN_END.with(|f| f.get()) {
+        return false;
+    }
+    CHAIN.with(|c| c.get()).call >= CALLS_MAX
 }
 /// Whether what was carried stays carried in this run: the page's turn.
 fn turn_now() -> bool {
@@ -592,6 +600,8 @@ thread_local! {
     /// THE NEGATIVE CONTROL (`release_puts` before 12-22): every due re-read of a pending write's bag a try — waiting
     /// behind the cap too.
     pub(crate) static NO_ASKED_TRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (ed332c76): a signed step behind the reads, and held once the page's chain's time is up.
+    pub(crate) static NO_WRITES_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (12-23): a held-back write's read queued as any other read — behind each run's own.
     pub(crate) static NO_PUT_READ_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -708,7 +718,20 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     }
     high.extend(queued_subs);
     first.extend(high);
-    let high = first;
+    let mut high = first;
+    // A SIGNED STEP GOES OUT IN THE RUN THAT SIGNED IT: ahead of every read, and past the page's chain's time (`CHAIN_MS`)
+    // — held only by freenet's own limits. The identity refuses any other step of that number, so a page writing the same
+    // table waits on it, unseen, and then writes on top of it what it had worked out before. (12-28, ed332c76 on 1.0.0,
+    // two runs of two: a file's new key signed as its chain ended, sent at the page's next request; the page's older row
+    // of that file went over it, the file's own copy lost for good.)
+    #[cfg(test)]
+    let writes_first = !NO_WRITES_FIRST.with(|f| f.get());
+    #[cfg(not(test))]
+    let writes_first = true;
+    if writes_first {
+        high.sort_by_key(|x| !matches!(x, Io::Update { .. }));
+    }
+    let drops = chain_drops();
     let mut spent = INSTANCE_OPS.with(|s| s.get());
     let mut updated: std::collections::BTreeSet<[u8; 32]> = std::collections::BTreeSet::new();
     let mut held_updates: std::collections::BTreeSet<[u8; 32]> = std::collections::BTreeSet::new();
@@ -721,7 +744,7 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     for (is_low, x) in high.into_iter().map(|x| (false, x)).chain(lows.into_iter().map(|x| (true, x))) {
         let c = ops_of(&x);
         let k = crate::duty::cap_of(&x);
-        let go = !full
+        let go = (!full || writes_first && !drops && matches!(x, Io::Update { .. }))
             && spent + c <= MAX_OPS_PER_RUN
             && capped + k <= room
             && match &x {
