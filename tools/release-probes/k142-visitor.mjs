@@ -65,7 +65,7 @@ try {
   links.push(["a post of a public space", await make({ kind: "post", title: t("inside"), body: "words", board: openS }), t("inside")]);
   const post = links[0][1];
   links.push(["the public space", `#/s/${openS}`, `Open ${RUN}`], ["its board", `#/s/${openS}/board`, t("inside")], ["a person", `#/u/${did}`, `#${did.replace(/^did:craftec:/, "").slice(0, 6)}`], ["their notes", `#/note/u/${did}`, t("note")], ["their files", `#/drive/u/${did}`, t("file")],
-    ["Home", "#/", "Productivity"], ["Note's Home", "#/note", t("note")], ["Board's Home", "#/discover/board", t("post")]);
+    ["Home", "#/", "Latest posts"], ["Note's Home", "#/note", t("note")], ["Board's Home", "#/discover/board", t("post")]);
   // What is not public: said on the page, no dialog.
   const own = [["a members' space", `#/s/${shutS}`, "log in to open it"], ["its board", `#/s/${shutS}/board`, "log in to open it"], ["a post kept private", await make({ kind: "post", title: t("secret"), body: "words", audience: "private" }), "log in to open it"], ["Chat", "#/chat", "Log in to open your messages"], ["Docs", "#/docs", "Log in to open your documents"], ["Settings", "#/settings", "Log in to open your settings"]];
   await a.p.waitForTimeout(40000); // (its page pushes what it made)
@@ -90,9 +90,9 @@ try {
 
   // 2. LOOKING AROUND: links pressed, the page read past its own saves (every 30 s) with a press just before each.
   const v = await open(17692, "#/");
-  await until("Home drawn", async () => (await v.text()).includes("Productivity"), 60000);
+  await until("Home drawn", async () => (await v.text()).includes("Latest posts"), 60000);
   let asked = 0;
-  await v.press('.cw-icons a[href="#/discover/board"]');
+  await v.press('.desk .cw-widget a[href^="#/"]');
   for (let i = 0; i < 40; i++) (asked += await v.dialog(), await v.p.mouse.click(640, 780), await v.p.waitForTimeout(1000));
   await v.ev(async h => (location.hash = h), post);
   await until("the post", async () => (await v.text()).includes(t("post")), 60000);
