@@ -10,6 +10,10 @@
 //   drag.how("an app", "to the bar")     // the words of how, for a mouse and for a finger
 //   box.append(drag.item(box, { ref, name, on, kept, ghost }))   // `box` can be dragged. `on`: pinned now; `kept`: this
 //                                        // is its place in the area (dragged out: unpinned); `ghost()`: what follows
+//   drag.item(box, { …, to, lift, done })   // `lift()`: picked up; `done(did)`: let go (false: nothing came of it).
+//                                        // `to` ({ label, move(x, y) → inside, end(dropped) }): another place it can be
+//                                        // dropped, and nothing is pinned then (Home); `only`: there alone, never pinned (a
+//                                        // widget; its box takes no Pin button)
 //   drag.now(refs)   drag.onChange(fn)   // the pins read, with what was just dropped and is still being saved
 //   drag.busy(redraw)                    // true while something is held: `redraw` is called once it is let go
 //
@@ -32,7 +36,8 @@ export async function start(ctx) {
     .cw-pinning, .cw-pinning * { cursor: grabbing !important; }
     .cw-pin-key { position: absolute; z-index: 3; left: 50%; bottom: 0; translate: -50% 0; opacity: 0; pointer-events: none; font: inherit; font-size: var(--cw-text-sm); font-weight: 600; line-height: 1.4;
       padding: 4px 14px; border: 0; border-radius: var(--cw-radius-pill); background: var(--cw-accent); color: var(--cw-accent-fg); box-shadow: var(--cw-shadow-lg); cursor: pointer; white-space: nowrap; }
-    .cw-pin-key:focus { opacity: 1; pointer-events: auto; }
+    .cw-pin-item:has(> .cw-pin-key:focus) > .cw-pin-key { opacity: 1; pointer-events: auto; }
+    .cw-pin-key + .cw-pin-key { bottom: 34px; }
     .cw-pin-empty { display: grid; place-items: center; box-sizing: border-box; min-height: 60px; margin: var(--cw-space-2) 0; padding: var(--cw-space-3); border: 1.5px dashed var(--cw-line);
       border-radius: var(--cw-radius); color: var(--cw-muted); font-size: var(--cw-text-sm); text-align: center; }
     .cw-pin-touch { display: none; }
@@ -98,8 +103,9 @@ export async function start(ctx) {
     document.documentElement.classList.add("cw-pinning");
     document.body.append(g);
     const mine = held;
+    it.lifted?.();
     for (const a of areas) {
-      if (!a.el.isConnected) continue;
+      if (it.only || !a.el.isConnected) continue;
       a.used = true;
       // (Something lying in the wider place already, and not pinned, is pinned only on the area itself: a nudge does nothing.)
       const place = !it.kept && a.over.contains(it.el) ? a.el : a.over;
@@ -128,14 +134,16 @@ export async function start(ctx) {
       p.classList.toggle("under", under);
       held.inside ||= under;
     }
+    held.there = !!it.to?.move(x, y) && !held.inside;
     const to = outcome({ ...it, inside: held.inside });
-    label.textContent = to === null ? "" : to ? "Pin" : "Unpin";
+    label.textContent = held.there ? it.to.label : to === null ? "" : to ? "Pin" : "Unpin";
     // (Above a finger, which would hide it.)
     const [w, t] = [g.offsetWidth, g.offsetHeight];
     g.style.transform = `translate(${x - w / 2}px, ${Math.max(held.top ?? -Infinity, touch ? y - t - 12 : y - t + g.lastChild.getBoundingClientRect().height / 2)}px)`;
   }
+  addEventListener("craftworks:home", () => held && move(held.x, held.y)); // (Home came into view under what is held)
   function drop(cancelled = false) {
-    const { it, g, bars, at, inside } = held;
+    const { it, g, bars, at, inside, there } = held;
     held = null;
     it.el.classList.remove("held");
     document.documentElement.classList.remove("cw-pinning");
@@ -144,10 +152,12 @@ export async function start(ctx) {
     // (Kept under the pointer until the press is over: the click that ends it lands on nothing, and opens nothing.)
     g.style.opacity = 0;
     setTimeout(() => g.remove());
-    const to = cancelled ? null : outcome({ ...it, inside });
+    const to = cancelled || there ? null : outcome({ ...it, inside });
     const redraws = [...waiting];
     waiting.clear();
+    it.to?.end(there && !cancelled);
     if (to !== null) set(it.ref, to, it.name);
+    it.done?.(to !== null || (there && !cancelled));
     redraws.forEach(f => f());
   }
 
@@ -156,8 +166,8 @@ export async function start(ctx) {
     const c = e.target.closest?.("button, input, textarea, select, video, audio");
     return !!c && c !== el && el.contains(c);
   };
-  function item(el, { ref, name, on, kept = false, ghost, className = "" }) {
-    const it = { el, ref, name, on, kept, ghost };
+  function item(el, { ref, name, on, kept = false, ghost, className = "", to = null, only = false, lift: lifted = null, done = null }) {
+    const it = { el, ref, name, on, kept, ghost, to, only, lifted, done };
     const key = h("button", { type: "button", className: `cw-pin-key ${className}`.trim(), textContent: on ? "Unpin" : "Pin", ariaLabel: `${on ? "Unpin" : "Pin"} ${name}` });
     key.dataset.pin = `${ref}${kept ? " kept" : ""}`;
     key.onmousedown = e => e.preventDefault(); // (the focus stays, and with it the button)
@@ -189,6 +199,7 @@ export async function start(ctx) {
       const at = { signal: off.signal };
       addEventListener("pointermove", go, at);
       addEventListener("pointerup", () => end(false), at);
+      addEventListener("dragstart", d => d.preventDefault(), at); // (the browser's own drag, of a link or of marked words, would take the pointer)
       addEventListener("pointercancel", () => end(true), at);
       addEventListener("blur", () => end(true), at);
       addEventListener("keydown", k => k.key === "Escape" && mine && (k.stopPropagation(), end(true)), { ...at, capture: true });
@@ -223,7 +234,8 @@ export async function start(ctx) {
       const t = letGo(false);
       if (!t?.up) return;
       if (e.cancelable) e.preventDefault(); // (no click: held, it does not open)
-      if (!t.moved && key.isConnected) key.focus({ preventScroll: true });
+      // (Its box may have been drawn anew meanwhile: the button of the one there is.)
+      if (!t.moved) (key.isConnected ? key : [...document.querySelectorAll(".cw-pin-key")].find(k => k.dataset.pin === key.dataset.pin))?.focus({ preventScroll: true });
     });
     el.addEventListener("touchcancel", () => letGo(true));
 
