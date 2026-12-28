@@ -606,36 +606,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "craftworks-allowance-contract"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "craftworks-reputation",
- "craftworks-token-contract",
- "freenet-prolly",
-]
-
-[[package]]
 name = "craftworks-bag-contract"
 version = "0.1.0"
 dependencies = [
  "blake3",
-]
-
-[[package]]
-name = "craftworks-beacon-contract"
-version = "0.1.0"
-dependencies = [
- "blake3",
-]
-
-[[package]]
-name = "craftworks-beacon-step"
-version = "0.1.0"
-dependencies = [
- "craftworks-beacon-contract",
- "craftworks-standing",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -664,9 +638,7 @@ dependencies = [
  "craftec-register-contract",
  "craftec-tail-contract",
  "craftworks-account",
- "craftworks-allowance-contract",
  "craftworks-bag-contract",
- "craftworks-beacon-contract",
  "craftworks-copies",
  "craftworks-data",
  "craftworks-devices-contract",
@@ -676,10 +648,6 @@ dependencies = [
  "craftworks-idlog-contract",
  "craftworks-reputation",
  "craftworks-rules",
- "craftworks-standing",
- "craftworks-standing-contract",
- "craftworks-token-contract",
- "craftworks-wallet",
  "ed25519-dalek",
  "engine",
  "freenet-prolly",
@@ -724,7 +692,6 @@ dependencies = [
  "craftec-tail-contract",
  "craftworks-account",
  "craftworks-bag-contract",
- "craftworks-beacon-contract",
  "craftworks-data",
  "craftworks-devices-contract",
  "craftworks-feed",
@@ -733,11 +700,7 @@ dependencies = [
  "craftworks-groups",
  "craftworks-identity",
  "craftworks-idlog-contract",
- "craftworks-reputation",
  "craftworks-rules",
- "craftworks-standing",
- "craftworks-token-contract",
- "craftworks-wallet",
  "ed25519-dalek",
  "freenet-stdlib 0.12.1",
  "getrandom 0.2.17",
@@ -821,6 +784,7 @@ dependencies = [
  "blake3",
  "chacha20poly1305",
  "craftec-register-contract",
+ "craftworks-idlog-contract",
  "ed25519-dalek",
  "hex",
  "serde",
@@ -866,34 +830,19 @@ name = "craftworks-reputation"
 version = "0.1.0"
 dependencies = [
  "blake3",
- "craftworks-bag-contract",
  "craftworks-identity",
  "craftworks-idlog-contract",
  "ed25519-dalek",
- "engine",
- "freenet-prolly",
 ]
 
 [[package]]
 name = "craftworks-rules"
 version = "0.1.0"
 dependencies = [
- "blake3",
  "craftworks-account",
- "craftworks-allowance-contract",
- "craftworks-bag-contract",
- "craftworks-beacon-contract",
  "craftworks-gov",
  "craftworks-identity",
  "craftworks-idlog-contract",
- "craftworks-reputation",
- "craftworks-standing",
- "craftworks-standing-contract",
- "craftworks-token-contract",
- "craftworks-wallet",
- "ed25519-dalek",
- "engine",
- "freenet-prolly",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -914,57 +863,6 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "craftworks-standing"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "craftworks-identity",
- "ed25519-dalek",
- "freenet-prolly",
-]
-
-[[package]]
-name = "craftworks-standing-contract"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "contract-keys",
- "craftworks-beacon-contract",
- "craftworks-standing",
-]
-
-[[package]]
-name = "craftworks-token-contract"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "contract-keys",
- "craftworks-bag-contract",
- "craftworks-beacon-contract",
- "craftworks-identity",
- "craftworks-idlog-contract",
- "craftworks-reputation",
- "craftworks-standing",
- "ed25519-dalek",
- "engine",
- "freenet-prolly",
-]
-
-[[package]]
-name = "craftworks-wallet"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "craftworks-bag-contract",
- "craftworks-identity",
- "craftworks-idlog-contract",
- "craftworks-token-contract",
- "curve25519-dalek",
- "ed25519-dalek",
- "sha2 0.10.9",
 ]
 
 [[package]]

@@ -278,7 +278,7 @@ export async function start(ctx) {
   // THE TRUST CORE stays here (the node, the keys, the tables, the identity, the spaces and their items): a frame gets
   // it only as proxies, each call checked. EVERYTHING ELSE — UI, pure libraries, an app's own logic — is loaded into the
   // frame by its hash (as a phone's frameworks into an app's process), its own requires resolved the same way there.
-  const HOST = new Set(["node", "storage", "identity", "auth", "keys", "access", "index", "files", "membership", "conversation", "space", "items", "roles", "directory", "lifecycle", "activity", "usage", "upkeep", "edge", "drafts", "installed", "yours", "catalog", "apphost", "places", "login", "blocks", "account", "ordering", "statement", "tokens", "beacon", "witness", "vote-tally", "person", "keep", "video-studio", "moderation", "wiki-pages", "blog-press", "editions", "app-settings", "share", "codoc", "publishing", "now-playing", "requests", "bulk"]);
+  const HOST = new Set(["node", "storage", "identity", "auth", "keys", "access", "index", "files", "membership", "conversation", "space", "items", "roles", "directory", "lifecycle", "activity", "usage", "upkeep", "edge", "drafts", "installed", "yours", "catalog", "apphost", "places", "login", "blocks", "account", "ordering", "vote-tally", "person", "keep", "video-studio", "moderation", "wiki-pages", "blog-press", "app-settings", "share", "codoc", "publishing", "now-playing", "requests", "bulk"]);
   const FRAME_LOCAL = { has: name => !HOST.has(name) };
   const { SOURCE: RUNTIME_CTX } = await ctx.require("frame-runtime");
   // (`bytes`: a module given as it is — a probe's — in place of a package by name.)
@@ -475,7 +475,7 @@ export async function start(ctx) {
         if (!calls.has(`${name}.${method}`)) throw refuse(`${name}.${method}`, "not one of its calls");
         await checkKinds(`${name}.${method}`, Array.isArray(args) ? args : []);
         // A VIEW COUNTED (`usage.trackItem`) of files this frame READ through its door needs no gesture: the count is the
-        // reading. Of any other file, a gesture (an app never inflates what a keeper is paid for).
+        // reading. Of any other file, a gesture (an app never inflates a file's count).
         const viewOfRead = name === "usage" && method === "trackItem" && Array.isArray(args?.[1]) && args[1].length > 0 && args[1].every(f => f?.root && readHere.has(String(f.root)));
         if (WRITES.test(method) && !viewOfRead) gesture(`${name}.${method}`);
         // A VISITOR LOGS IN from an app: the PAGE starts again with them (`login`'s own rule), not only the app's frame.
@@ -572,23 +572,6 @@ export async function start(ctx) {
           const got = await pickSheet("Add to a bundle", async () => list.map(b => ({ label: `${b.title} · ${b.n} item${b.n === 1 ? "" : "s"}${b.has ? " ✓" : ""}`, value: b })), null, { label: "New bundle's name", run });
           if (got?.ref && !got.has) await bundles.add(got.ref, String(ref));
           return got?.title ?? null;
-        }
-        // AN ITEM's EDITIONS (bought and sold): a sheet over the app, the host's (`editions.section`).
-        if (page === "editions") {
-          const it = await (await ctx.require("items")).get.strict(String(ref), { outside: unmarshal(outside) });
-          if (!it) throw Object.assign(new Error("that item is not here"), { kind: "absent" });
-          const sheet = document.createElement("dialog");
-          sheet.className = "cw-sheet";
-          const close = Object.assign(document.createElement("button"), { type: "button", className: "cw-btn", textContent: "Close", onclick: () => sheet.close() });
-          const body = document.createElement("div");
-          sheet.append(body, close);
-          document.body.append(sheet);
-          const draw = async () => body.replaceChildren((await (await ctx.require("editions")).section(it, { changed: draw })) ?? Object.assign(document.createElement("p"), { textContent: "No editions." }));
-          await draw();
-          sheet.showModal();
-          await new Promise(done => sheet.addEventListener("close", done, { once: true }));
-          sheet.remove();
-          return true;
         }
         if (page !== "settings") throw Object.assign(new Error(`no such system page: ${page}`), { kind: "refused" });
         const at = await (await ctx.require("where")).of({ kind: String(kind ?? ""), app: String(ctx.route).replace(/^\//, ""), yours: String(yours ?? "Yours") });

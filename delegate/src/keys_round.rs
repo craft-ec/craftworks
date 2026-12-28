@@ -55,10 +55,10 @@ fn bound_mine_add<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], writt
     }
 }
 /// THE BINDING ROWS THIS NODE OWES (#68, `groups::bindings_owed`, the page's too): for each member its tree places by an
-/// add it merged — none visible yet, or one that entered by itself — the card value it read, as `b/<member>`.
-fn owed_bindings(r: &Round, ops: &[Vec<u8>], placed: &[[u8; 32]], me: &[u8; 32], mine: &[[u8; 32]], values: &[([u8; 32], Vec<u8>)]) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
-    let rows = r.reading.rows("pub-keyops");
-    let visible = |m: &[u8; 32]| rows.contains_key(craftworks_rules::members::binding_key(m).as_bytes());
+/// add it merged — none visible yet (`bound`: those that verify), or one that entered by itself — the card value it read, as
+/// `b/<member>`.
+fn owed_bindings(bound: &[[u8; 32]], ops: &[Vec<u8>], placed: &[[u8; 32]], me: &[u8; 32], mine: &[[u8; 32]], values: &[([u8; 32], Vec<u8>)]) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+    let visible = |m: &[u8; 32]| bound.contains(m);
     craftworks_groups::bindings_owed(ops, placed, me, &visible, &|m| mine.contains(m))
         .into_iter()
         .filter_map(|m| values.iter().find(|(x, _)| *x == m).map(|(_, v)| (craftworks_rules::members::binding_key(&m).into_bytes(), Some(v.clone()))))
@@ -112,7 +112,7 @@ fn acts_name(r: &Round, did: &str) -> bool {
         return false;
     }
     let by: std::collections::BTreeMap<String, &String> = r.reading.writer_dids.iter().map(|(n, d)| (crate::table::hex(n), d)).collect();
-    r.reading.rows("acts").into_iter().chain(r.reading.rows("pub-acts")).any(|(_, row)| {
+    r.reading.rows_each("acts").into_iter().chain(r.reading.rows_each("pub-acts")).any(|(_, row)| {
         let Ok(mut a) = serde_json::from_slice::<serde_json::Value>(&row.value) else { return false };
         if a.get("by").is_none() {
             if let (Some(o), Some(d)) = (a.as_object_mut(), by.get(&crate::table::hex(&row.id.0))) {
@@ -391,7 +391,7 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     // THE BINDINGS THIS NODE OWES (#68): each member its tree places by an add it merged — none visible, or one that
     // entered by itself — bound in ITS feed too, once (`groups::bindings_owed`, the page's too).
     let my_id: [u8; 32] = Account::of(&seed).id.0.to_bytes();
-    let owed = if no_bindings() { Vec::new() } else { owed_bindings(&r, ops, &placed, &my_id, &bound_mine(h, &r.member, &r.space), &pic.values) };
+    let owed = if no_bindings() { Vec::new() } else { owed_bindings(&pic.bound, ops, &placed, &my_id, &bound_mine(h, &r.member, &r.space), &pic.values) };
     // (The REPLACED members still placed: taken out with the reconcile — K8.7.)
     let retiring: Vec<[u8; 32]> = pic.superseded.iter().map(|(_, id, _)| *id).filter(|id| placed.contains(id)).collect();
     // WHAT THIS ROUND WRITES WHATEVER THE RECONCILE DOES: the tree's root or this account's own entry (its add, its key
@@ -405,7 +405,7 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     }
     if entered && !no_bindings() {
         let key = craftworks_rules::members::binding_key(&my_id).into_bytes();
-        if let Some((_, v)) = pic.values.iter().find(|(x, _)| *x == my_id).filter(|_| !r.reading.rows("pub-keyops").contains_key(&key)) {
+        if let Some((_, v)) = pic.values.iter().find(|(x, _)| *x == my_id).filter(|_| !pic.bound.contains(&my_id)) {
             extra.push((key, Some(v.clone())));
         }
     }
@@ -541,11 +541,10 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     }
     // BESIDE EACH ADD, ITS MEMBER's BINDING (#68, FOUNDATION "THE BINDING TRAVELS WITH THE ADD"): the card value this
     // node read for it (`b/<member>`), so no fresh merge waits on whose it is after its card stops naming it.
-    let have: Vec<Vec<u8>> = r.reading.rows("pub-keyops").into_iter().map(|(k, _)| k).collect();
     for did in done.added.iter().filter(|_| !no_bindings()) {
         for (_, id, _) in members.iter().filter(|(d, _, _)| d == did) {
             let key = craftworks_rules::members::binding_key(id).into_bytes();
-            if let Some((_, v)) = pic.values.iter().find(|(x, _)| x == id).filter(|_| !have.contains(&key)) {
+            if let Some((_, v)) = pic.values.iter().find(|(x, _)| x == id).filter(|_| !pic.bound.contains(id)) {
                 rows.push((key, Some(v.clone())));
             }
         }
@@ -956,6 +955,8 @@ fn first_salt<H: Host>(h: &mut H, r: &Round, m: &Mandate, roster: &std::collecti
     }
     if crate::rekey::salt(&r.reading.rows("files")).is_some() {
         set_salt_asked(h, &r.member, &r.space, false);
+        // (Rows may have waited for it — a file attached there: the space's files round begun.)
+        crate::rekey_round::clean_now(h, &r.member, &r.space, true);
         return (None, Vec::new());
     }
     #[cfg(test)]
@@ -1095,6 +1096,8 @@ fn part_key(g: u64) -> Vec<u8> {
 }
 /// Where `file_io` keeps a key operation's read and write between calls.
 const READ_SLOT: &[u8] = b"keyop-read/";
+/// The largest key operation read from a file.
+const KEYOP_FILE_MAX: u64 = 16 << 20;
 const WRITE_SLOT: &[u8] = b"keyop-write/";
 
 /// The first of `files` READ (`file_io::FileRead`, from the reference its row names).
@@ -1140,6 +1143,10 @@ pub(super) fn file_got<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, 
             }
         }
     };
+    // (No key operation is this large: a row that names such a file names none, and it is read no further.)
+    if read.size() > KEYOP_FILE_MAX {
+        return failed(h, r, "larger than any key operation".into());
+    }
     if read.done() {
         let op: Vec<u8> = (0..parts).flat_map(|g| h.get_secret(&part_key(g)).unwrap_or_default()).collect();
         for g in 0..parts {
@@ -1258,8 +1265,8 @@ pub(super) fn write<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, tab
 const LISTED: &[u8] = b"identity_upkeep/listed/";
 fn owe_acts<H: Host>(h: &mut H, r: &mut Round, m: &Mandate, gov: &craftworks_gov::Gov, me: &str) -> Vec<Io> {
     let now_ms = identity::upkeep_now_ms(h);
-    let (sealed, public) = (r.reading.rows("acts"), r.reading.rows("pub-acts"));
-    let i = crate::acts::Inputs { gov, me, sealed: &sealed, public: &public, contrib: &r.reading.card_contrib, now_ms };
+    let (sealed, public) = (crate::rekey::acts(&r.reading, "acts"), crate::rekey::acts(&r.reading, "pub-acts"));
+    let i = crate::acts::Inputs { gov, me, sealed: &sealed, public: &public, writers: &r.reading.writer_dids, contrib: &r.reading.card_contrib, now_ms };
     let mut rows = crate::acts::published(&i);
     let lapsed = crate::acts::lapsed(&i);
     // (…a level running out tonight by time alone: judged again soon — `acts::lapse_ends_today`.)

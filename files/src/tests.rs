@@ -1,32 +1,5 @@
 use super::*;
 
-#[test]
-fn a_listed_file_is_found_only_when_every_generation_can_be_rebuilt() {
-    // 3 generations: two of GEN chunks, a last of 5 — indexes in `registered` order.
-    let size = (2 * GEN as u64 + 5) * MAX_CHUNK as u64;
-    let plan = Plan::of(size);
-    let order: Vec<(u64, u8)> = registered(&plan).collect();
-    assert_eq!(order.len(), 2 * (GEN + EXTRA) + 5 + EXTRA);
-    let of_gen = |g: u64| order.iter().enumerate().filter(|(_, x)| x.0 == g).map(|(i, _)| i).collect::<Vec<_>>();
-    // Nothing missing; EXTRA missing in each generation (the last too): found.
-    assert!(found(size, &[]));
-    let extra_each: Vec<usize> = (0..3).flat_map(|g| of_gen(g).into_iter().take(EXTRA)).collect();
-    assert!(found(size, &extra_each));
-    // One more in any one generation (the last's included): not rebuildable, not found.
-    for g in 0..3 {
-        let mut m = extra_each.clone();
-        m.push(of_gen(g)[EXTRA]);
-        assert!(!found(size, &m), "generation {g}");
-    }
-    // A listing nothing serves: its first generation all missing.
-    assert!(!found(size, &of_gen(0)));
-    // A SIZE LIE: one generation stored, three claimed — the claimed ones never answer.
-    let lie: Vec<usize> = of_gen(1).into_iter().chain(of_gen(2)).collect();
-    assert!(!found(size, &lie));
-    // Repeats and indexes past the end are not more missing.
-    assert!(found(size, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 10_000]));
-}
-
 fn bytes(n: usize, seed: u8) -> Vec<u8> {
     let mut x = seed as u32 ^ 0x9E37;
     (0..n)
@@ -444,4 +417,41 @@ fn a_store_replaces_what_was_not_stored() {
     assert_eq!(store_next(&plan, 0, k, MAX_LISTED, 0), StoreNext::Done, "every j tried, k stored");
     assert_eq!(store_next(&plan, 0, k - 1, MAX_LISTED, 1), StoreNext::Wait);
     assert_eq!(store_next(&plan, 0, k - 1, MAX_LISTED, 0), StoreNext::Failed);
+}
+
+/// A ROOT's SHAPE is its size's: one that lists another number of pieces, another depth, or a size past the largest is
+/// refused before anything is counted from it; a leaf listing nothing for a part too. CONTROL: the same bytes
+/// with the shape their size gives.
+#[test]
+fn a_root_of_another_shape_than_its_size_gives_is_refused() {
+    let key = [7; 32];
+    let opened = |size: u64, depth: u8, children: usize| {
+        let mut b = [MAGIC.as_slice(), &[CODEC], &size.to_be_bytes(), &(Plan::of(size.min(MAX_SIZE)).chunk as u32).to_be_bytes(), &[depth]].concat();
+        b.resize(b.len() + 32 * children, 1);
+        let p = seal_index_h(&key, b"root", &b);
+        Root::open(&key, &p.hash(), &p.state).map(|r| r.plan.size)
+    };
+    assert_eq!(opened(1 << 20, 0, 1), Ok(1 << 20), "control");
+    for (size, depth, children) in [(1 << 20, 0, 0), (1 << 20, 0, 2), (1 << 20, 1, 1), (MAX_SIZE + 1, 0, 1), (u64::MAX, 0, 1)] {
+        assert_eq!(opened(size, depth, children), Err(Error::Malformed), "{size} {depth} {children}");
+    }
+    let plan = Plan::of(1 << 20);
+    let leaf = |n: usize| {
+        let p = seal_index_h(&key, b"leaf", &[vec![n as u8], vec![0; 33 * n]].concat());
+        open_leaf(&key, &plan, 0, &p.hash(), &p.state).map(|l| l[0].len())
+    };
+    assert_eq!((leaf(1), leaf(0)), (Ok(1), Err(Error::Malformed)));
+}
+
+/// A file's content hash joined from its parts is its bytes' own, whatever its size.
+#[test]
+fn the_parts_hashes_join_to_the_content_hash() {
+    const P: usize = 4 * 1024 * 1024;
+    for size in [1, 70_000, P - 1, P, P + 1, 2 * P, 3 * P + 5, 5 * P, 7 * P + 123] {
+        let b: Vec<u8> = (0..size).map(|i| (i * 31 % 251) as u8).collect();
+        let plan = Plan::of(size as u64);
+        let parts: Vec<[u8; 32]> = (0..plan.gens).map(|g| plan.range(g)).enumerate().map(|(g, (a, z))| part_hash(&plan, g as u64, &b[a as usize..z as usize])).collect();
+        assert_eq!(content_hash(&plan, &parts), Some(*blake3::hash(&b).as_bytes()), "{size} bytes, {} part(s)", plan.gens);
+        assert_eq!(content_hash(&plan, &parts[1..]), None, "a part missing");
+    }
 }

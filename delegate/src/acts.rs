@@ -76,18 +76,26 @@ fn keyed(act: &str, did: &str, basis: &str) -> String {
 }
 
 /// THE PICTURE an act is decided on: the space's replay (`gov`), this node's account, the space's `acts` (sealed) and
-/// `pub-acts` rows as read, each card read's contributions, and the round's clock.
+/// `pub-acts` as read (`rekey::acts`: each writer's own rows), whose each writer is, each card read's contributions, and
+/// the round's clock.
 pub struct Inputs<'a> {
     pub gov: &'a Gov,
     pub me: &'a str,
-    pub sealed: &'a BTreeMap<Vec<u8>, craftworks_feed::Row>,
-    pub public: &'a BTreeMap<Vec<u8>, craftworks_feed::Row>,
+    pub sealed: &'a [craftworks_gov::Row],
+    pub public: &'a [craftworks_gov::Row],
+    pub writers: &'a [([u8; 32], String)],
     pub contrib: &'a [(String, Option<Vec<u8>>)],
     pub now_ms: u64,
 }
 impl Inputs<'_> {
+    /// Whether the act keyed `k` is written: it counted, or this account wrote it (whatever became of it — never written
+    /// again and again). Another's row under that key that does not count is not it.
     fn have(&self, k: &str) -> bool {
-        self.sealed.contains_key(k.as_bytes()) || self.public.contains_key(k.as_bytes())
+        self.gov.counted.iter().any(|a| a.get("id").and_then(Value::as_str) == Some(k)) || self.sealed.iter().chain(self.public).any(|r| r.id == k && self.by(r) == Some(self.me))
+    }
+    fn by(&self, r: &craftworks_gov::Row) -> Option<&str> {
+        let w = r.writer.as_deref()?;
+        self.writers.iter().find(|(n, _)| identity::hex(n) == w).map(|(_, d)| d.as_str())
     }
 }
 
@@ -99,15 +107,21 @@ pub fn published(i: &Inputs) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
     if no_publish() || i.gov.owner.as_deref() != Some(i.me) || !i.gov.is_public() {
         return Vec::new();
     }
-    let mut rows: Vec<(Vec<u8>, Option<Vec<u8>>)> = i
-        .gov
-        .counted
-        .iter()
-        .filter(|a| a.get("act").and_then(Value::as_str).is_some_and(|x| !SECRET_ACTS.contains(&x)))
-        .filter_map(|a| a.get("id").and_then(Value::as_str))
-        .filter(|id| !i.public.contains_key(id.as_bytes()))
-        .filter_map(|id| Some((id.as_bytes().to_vec(), Some(i.sealed.get(id.as_bytes())?.value.clone()))))
-        .collect();
+    // (Public: this account wrote a row of its key there, or its own author the act itself.)
+    let mut out: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+    for r in i.public {
+        if let Some(by) = i.by(r).filter(|by| *by == i.me || out.get(r.id.as_str()).is_none_or(|(b, _)| *b != i.me)) {
+            out.insert(&r.id, (by, &r.value));
+        }
+    }
+    let mut owed: BTreeMap<&str, &str> = BTreeMap::new();
+    for (a, text) in i.gov.counted.iter().zip(&i.gov.written) {
+        let (Some(act), Some(id), Some(by)) = (a.get("act").and_then(Value::as_str), a.get("id").and_then(Value::as_str), a.get("by").and_then(Value::as_str)) else { continue };
+        if !SECRET_ACTS.contains(&act) && !out.get(id).is_some_and(|(b, t)| *b == i.me || (*b == by && t == text)) {
+            owed.entry(id).or_insert(text);
+        }
+    }
+    let mut rows: Vec<(Vec<u8>, Option<Vec<u8>>)> = owed.into_iter().map(|(id, text)| (id.as_bytes().to_vec(), Some(text.as_bytes().to_vec()))).collect();
     if !no_vouch() {
         rows.extend(vouched(i));
     }
@@ -123,7 +137,7 @@ fn vouched(i: &Inputs) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
         .filter(|a| a.get("by").and_then(Value::as_str).is_some_and(|d| i.gov.roster.contains(d)))
         .filter_map(craftworks_gov::vouch)
         .filter_map(|v| Some((keyed(craftworks_gov::VOUCHED, v["did"].as_str()?, v["join"].as_str()?), v)))
-        .filter(|(k, _)| !i.public.contains_key(k.as_bytes()))
+        .filter(|(k, _)| !i.public.iter().any(|r| r.id == *k && i.by(r) == Some(i.me)))
         .map(|(k, v)| (k.into_bytes(), Some(v.to_string().into_bytes())))
         .collect()
 }
@@ -244,7 +258,7 @@ pub fn lists(k: u32, state: &[u8], item: &[u8]) -> Lists {
 /// Its PUT into bag `k`: the item in the bag (a host merges it into what it holds).
 pub fn listing_put(k: u32, item: &[u8]) -> crate::upkeep::Io {
     let address = listing_address(k);
-    crate::upkeep::Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, item)]) }
+    crate::upkeep::Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_account::bags::grind(&address, item)]) }
 }
 
 /// A SPACE's GROUPS — spaces kept to ANOTHER space's list (a share of one of its items, `item:<space>/<id>`; an
@@ -405,5 +419,5 @@ pub fn tell(m: &Mandate, did: &str, inbox: &[u8; 32], from: &str) -> Option<crat
     let eph = blake3::derive_key("craftworks 2026-12-20 node tell", &[&m.space[..], did.as_bytes()].concat());
     let sealed = identity::seal_to(inbox, item.as_bytes(), eph);
     let address = identity::inbox_address(&craftworks_account::did_bytes(did)?);
-    Some(crate::upkeep::Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) })
+    Some(crate::upkeep::Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_account::bags::grind(&address, &sealed)]) })
 }

@@ -68,6 +68,9 @@ pub enum Missing {
     /// A SET's copy here lacks an element a record names (VERSIONED COPIES, G2c 3c/3d.7): the writers bag not listing
     /// this device though it wrote here — its copy V(bag, device) read; decided once read or let go.
     SetBehind(String),
+    /// The account's tree made again from its channel places fewer devices than the one kept here, no operation read
+    /// removing them: the channel lacks operations, and the tree kept here stays.
+    TreeFewer,
 }
 impl Missing {
     pub fn said(&self) -> String {
@@ -79,6 +82,7 @@ impl Missing {
             Missing::OwnSignedUnread { read, signed } => format!("its own feed read at seq {read}, below seq {signed} its identity signed (a page's write): decided once a read holds it"),
             Missing::ReadersUnread(n) => format!("{n} member(s) named now whose feeds this round did not read: the round that reads them runs now"),
             Missing::OpsUnread(n) => format!("{n} key operation(s) stored as files did not read: decided once they do"),
+            Missing::TreeFewer => "its channel lacks operations of the tree kept here: that tree stays".into(),
             Missing::SetBehind(why) => format!("{why}: its copy read — decided once it is (or let go)"),
         }
     }
@@ -138,7 +142,7 @@ pub fn settled(_: Proof, merged: &MergedAll) -> Option<Settled> {
 /// member's devices unread, no acts feed silent, no act named and not held, and no account the writers bag names that
 /// this round did not read.
 pub(crate) fn list_missing<H: Host>(h: &H, r: &Round, gov: &craftworks_gov::Gov) -> Vec<Missing> {
-    let have: std::collections::BTreeSet<String> = r.reading.rows("acts").keys().chain(r.reading.rows("pub-acts").keys()).map(|k| String::from_utf8_lossy(k).into_owned()).collect();
+    let have: std::collections::BTreeSet<String> = r.reading.rows_each("acts").iter().chain(&r.reading.rows_each("pub-acts")).map(|(k, _)| String::from_utf8_lossy(k).into_owned()).collect();
     let mut out = Vec::new();
     if let Err(why) = craftworks_rules::guards::list_whole(&r.reading.devices_unread, &r.reading.feeds_unread, gov.missing(&have).len()) {
         out.push(Missing::ListShort(why));
@@ -257,6 +261,8 @@ pub struct SpacePicture {
     pub removed_at: BTreeMap<String, u64>,
     /// This round's clock (ms).
     pub now_ms: u64,
+    /// The members a binding row read here names and verifies (`bound`).
+    pub bound: Vec<[u8; 32]>,
     missing: Vec<Missing>,
 }
 #[cfg(test)]
@@ -441,31 +447,18 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
         ..ListCheck::default()
     };
     // …and the members BOUND BY THEIR ADDS (#68): taken only where no card names them (`ListCheck::bind`, the page's too).
+    let mut bound_here: Vec<[u8; 32]> = Vec::new();
     for (d, id, leaf, current) in bound(r, &data_keys) {
         list.bind(&d, id, leaf, current);
+        bound_here.push(id);
     }
-    // THE OPERATIONS (`members::keyop_row`, the page's too): one in its row, or a large one stored as a FILE — read once
-    // by `file_io::FileRead`, then kept here by its key.
-    use craftworks_rules::members::{keyop_row, KeyopRow};
-    let mut ops: Vec<Vec<u8>> = Vec::new();
-    let mut to_read: Vec<(String, String)> = Vec::new();
-    for (k, row) in r.reading.rows("pub-keyops") {
-        let (Ok(k), Ok(v)) = (std::str::from_utf8(&k), std::str::from_utf8(&row.value)) else { continue };
-        match keyop_row(v) {
-            Some(KeyopRow::Op(o)) => ops.push(o),
-            Some(KeyopRow::File(f)) => match h.get_secret(&crate::upkeep::keys_round::file_op_key(k)).filter(|o| !o.is_empty()) {
-                Some(o) => ops.push(o),
-                None if !r.files_unread.iter().any(|x| x == k) => to_read.push((k.to_string(), f.to_string())),
-                None => {}
-            },
-            None => {}
-        }
-    }
+    // THE OPERATIONS (`ops_read`): one stored as a file is read once, then kept here by its key.
+    let OpsRead { ops, to_read, unread } = ops_read(r.reading.rows_each("pub-keyops"), &|k| h.get_secret(&crate::upkeep::keys_round::file_op_key(k)).filter(|o| !o.is_empty()), &r.files_unread);
     if !to_read.is_empty() {
         return Err(to_read);
     }
-    if !r.files_unread.is_empty() {
-        missing.push(Missing::OpsUnread(r.files_unread.len()));
+    if unread > 0 {
+        missing.push(Missing::OpsUnread(unread));
     }
     // (Each account's LATEST act letting it in / putting it out: what an add or a removal names.)
     let acts = |inn: bool| -> BTreeMap<String, [u8; 32]> {
@@ -493,7 +486,7 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
         }
     }
     let members = named_now(members, &superseded);
-    Ok(SpacePicture { list, members, own, superseded, data_keys, values, ops, ins, outs, removers, removed_at, now_ms, missing })
+    Ok(SpacePicture { list, members, own, superseded, data_keys, values, ops, ins, outs, removers, removed_at, now_ms, bound: bound_here, missing })
 }
 
 // ---- THE ACCOUNT's PICTURE ----
@@ -576,11 +569,18 @@ pub(crate) fn stale_again<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32
 /// The seq of `id` this member's pictures last read (0: none) — the sim's I-v.
 #[cfg(test)]
 pub(crate) fn seen_seq<H: Host>(h: &H, member: &[u8; 32], id: &[u8; 32]) -> u64 {
+    last_seen(h, member, id)
+}
+/// THE LAST STEP KNOWN HERE of the tail `id`: read by this member's rounds, or signed by its identity (0: none).
+pub(crate) fn last_known<H: Host>(h: &H, member: &[u8; 32], id: &[u8; 32], params: &[u8]) -> u64 {
+    last_seen(h, member, id).max(identity::signed_seq(h, params).unwrap_or(0))
+}
+pub(crate) fn last_seen<H: Host>(h: &H, member: &[u8; 32], id: &[u8; 32]) -> u64 {
     h.get_secret(&seen_key(member, id)).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(0)
 }
 /// A STATE BEHIND ONE ALREADY READ (a tail's seq only grows): `Some(Missing)`; else the read recorded.
 fn behind<H: Host>(h: &mut H, member: &[u8; 32], id: &[u8; 32], seq: u64) -> Option<Missing> {
-    let seen = h.get_secret(&seen_key(member, id)).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(0);
+    let seen = last_seen(h, member, id);
     if seq < seen {
         return Some(Missing::StateBehind { read: seq, seen });
     }
@@ -864,12 +864,62 @@ fn learn_values<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], read: &
     all
 }
 
+/// What the key-operations feeds hold (`ops_read`).
+struct OpsRead {
+    ops: Vec<Vec<u8>>,
+    /// Those stored as files and not held here yet: `(key, the row's reference)`.
+    to_read: Vec<(String, String)>,
+    /// Those whose file did not read this round.
+    unread: usize,
+}
+/// THE OPERATIONS of `rows`, EACH WRITER's OWN (`Reading::rows_each`): an operation is judged by itself, whoever's row
+/// holds it, and one several feeds hold is taken once. One in its row, or a large one stored as a FILE
+/// (`members::keyop_row`): `held` here by its key, else read from any writer's reference to it (`file_io::FileRead`) —
+/// `failed`: the keys whose files did not read this round.
+fn ops_read(rows: Vec<(Vec<u8>, craftworks_feed::Row)>, held: &dyn Fn(&str) -> Option<Vec<u8>>, failed: &[String]) -> OpsRead {
+    use craftworks_rules::members::{keyop_row, KeyopRow};
+    let mut said: std::collections::BTreeSet<(Vec<u8>, Vec<u8>)> = Default::default();
+    let mut taken: std::collections::BTreeSet<Vec<u8>> = Default::default();
+    let mut unread: std::collections::BTreeSet<String> = Default::default();
+    let mut out = OpsRead { ops: Vec::new(), to_read: Vec::new(), unread: 0 };
+    for (k, row) in rows {
+        if !said.insert((k.clone(), row.value.clone())) {
+            continue;
+        }
+        let (Ok(k), Ok(v)) = (std::str::from_utf8(&k), std::str::from_utf8(&row.value)) else { continue };
+        let op = match keyop_row(v) {
+            Some(KeyopRow::Op(o)) => o,
+            Some(KeyopRow::File(f)) => match held(k) {
+                Some(o) => o,
+                None if failed.iter().any(|x| x == k) => {
+                    unread.insert(k.to_string());
+                    continue;
+                }
+                None => {
+                    out.to_read.push((k.to_string(), f.to_string()));
+                    continue;
+                }
+            },
+            None => continue,
+        };
+        if taken.insert(op.clone()) {
+            out.ops.push(op);
+        }
+    }
+    out.unread = unread.len();
+    out
+}
+
 /// THE MEMBERS BOUND BY THEIR ADDS (#68): each `b/<member>` row of the key-operations feeds, verified against its
 /// account's data keys as kept (`account::beekem_bound`) — `(DID, member id, leaf, current)`. A row whose account's key
-/// log was never read here, or that does not verify, binds nobody.
+/// log was never read here, or that does not verify, binds nobody — and stands in for no other writer's (`rows_each`).
 fn bound(r: &Round, data_keys: &[(String, Vec<[u8; 32]>)]) -> Vec<(String, [u8; 32], [u8; 32], bool)> {
     let mut out = Vec::new();
-    for (k, row) in r.reading.rows("pub-keyops") {
+    let mut said: std::collections::HashSet<(Vec<u8>, Vec<u8>)> = Default::default();
+    for (k, row) in r.reading.rows_each("pub-keyops") {
+        if !said.insert((k.clone(), row.value.clone())) {
+            continue;
+        }
         let Some(member) = std::str::from_utf8(&k).ok().and_then(craftworks_rules::members::binding_member) else { continue };
         let Some(did) = craftworks_account::beekem_binding_did(&row.value) else { continue };
         let name = craftworks_account::did(&did);
@@ -1063,6 +1113,22 @@ mod tests {
         assert!(crate::decide::strays(&mut g, &pic(vec![ai, bi]), proof).is_empty(), "control: B on the list — none");
     }
 
+    /// EACH WRITER's KEY OPERATIONS ARE READ (`ops_read`): another writer's row under an operation's key leaves the
+    /// operation read, one two feeds hold is taken once, and a file is asked from every reference to it until it is held.
+    #[test]
+    fn a_key_operation_is_read_whoever_else_wrote_under_its_key() {
+        let row = |w: u8, k: &str, v: &str| (k.as_bytes().to_vec(), craftworks_feed::Row { value: v.as_bytes().to_vec(), id: ([w; 32], 1) });
+        let rows = || vec![row(1, "k1", "0a0b"), row(2, "k1", "0c"), row(3, "k1", "0a0b"), row(1, "k2", r#"{"file":{"key":"aa","root":"bb"}}"#), row(2, "k2", r#"{"file":{"key":"cc","root":"dd"}}"#), row(2, "k3", "no operation")];
+        let none = |_: &str| None;
+        let got = ops_read(rows(), &none, &[]);
+        assert_eq!(got.ops, vec![vec![0x0a, 0x0b], vec![0x0c]]);
+        assert_eq!((got.to_read.len(), got.unread), (2, 0), "both references asked");
+        let got = ops_read(rows(), &none, &["k2".into()]);
+        assert_eq!((got.to_read.len(), got.unread), (0, 1), "neither read: one operation missing");
+        let got = ops_read(rows(), &|k: &str| (k == "k2").then(|| vec![9]), &["k2".into()]);
+        assert_eq!((got.ops.len(), got.to_read.len(), got.unread), (3, 0, 0), "held from the other's reference: not missing");
+    }
+
     /// A NODE ENTERS BY ITSELF ONCE, AND NEVER AS A MEMBER ITS ACCOUNT REPLACED (`decide::enter` — fx 11-29, k90's run: a
     /// node whose member was superseded entered every second wake-up, an add and a key change each time). B listed, not
     /// placed in A's tree: it enters (CONTROL). Its own add of itself already on a feed: not again. Its member replaced:
@@ -1084,7 +1150,7 @@ mod tests {
             if superseded {
                 list.superseded.insert(bi);
             }
-            SpacePicture { list, members: Vec::new(), own: vec![("did:b".into(), bi, bl)], superseded: Vec::new(), data_keys: Vec::new(), values: Vec::new(), ops, ins: BTreeMap::new(), outs: BTreeMap::new(), removers: BTreeMap::new(), removed_at: BTreeMap::new(), now_ms: 0, missing: Vec::new() }
+            SpacePicture { list, members: Vec::new(), own: vec![("did:b".into(), bi, bl)], superseded: Vec::new(), data_keys: Vec::new(), values: Vec::new(), ops, ins: BTreeMap::new(), outs: BTreeMap::new(), removers: BTreeMap::new(), removed_at: BTreeMap::new(), now_ms: 0, bound: Vec::new(), missing: Vec::new() }
         };
         let tree = |p: &SpacePicture| {
             let mut g = Group::empty(&space, b.clone());

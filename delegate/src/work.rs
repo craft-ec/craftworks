@@ -233,13 +233,13 @@ pub fn order(node: &[u8; 32], listed: &Listed) -> Vec<([u8; 32], Item)> {
 /// THE WRITE posting `e` to the list at `address` (a PUT of the bag's item — the door reads the bag first where it does
 /// not hold it, `door::hold_first`).
 pub fn post(address: &[u8; 32], e: &Entry, how: Seal) -> Io {
-    let item = craftworks_bag_contract::grind(address, &seal(e, how));
+    let item = craftworks_account::bags::grind(address, &seal(e, how));
     Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(address, &[item]) }
 }
 
 /// Several entries in ONE write (one PUT, one operation against the cap): the bag unions them.
 pub fn post_all(address: &[u8; 32], es: &[Entry], how: Seal) -> Io {
-    let items: Vec<Vec<u8>> = es.iter().map(|e| craftworks_bag_contract::grind(address, &seal(e, how))).collect();
+    let items: Vec<Vec<u8>> = es.iter().map(|e| craftworks_account::bags::grind(address, &seal(e, how))).collect();
     Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(address, &items) }
 }
 /// EVERY WRITE INTO THE LIST at `address` among `io` MADE ONE (one PUT, one operation): the bag unions their items.

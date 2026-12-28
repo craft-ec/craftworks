@@ -211,7 +211,7 @@ fn the_node_marks_nothing_from_a_tree_its_merge_left_short() {
 
 /// The account's channel as a fresh page's first step leaves it: its devices' signed leaves, NO operation yet (or a
 /// node's stale copy of it) — what the round read 11-28 on the upgrade gate (0 operation(s), 1 current, 1 leaf).
-fn channel_with_no_operation(w: &mut World) {
+pub(super) fn channel_with_no_operation(w: &mut World) {
     let data_key = SigningKey::from_bytes(&w.data);
     let name = account_round::channel_name(&w.did);
     let mut o = data::Open::new(TAIL, &data_key.verifying_key().to_bytes(), &name);

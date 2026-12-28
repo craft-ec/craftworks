@@ -1,5 +1,8 @@
 # Token: a standard of our own
 
+> NOT IN THE TREE since 12-28 (owner: "remove all proof of storage and token code from the release. we'll create separate
+> token system later on"). The code it describes is in git, last at 03c8a850; kept here for the design.
+
 Owner, 2026-10-08: our own token on Freenet with the BEHAVIOUR of a blockchain's token programs (Solana's SPL,
 Ethereum's ERC-20/721/1155) — not their method. **No central authority, no sequencer, no consensus**: "central authority
 like blockchain is expensive." Every piece of state has ONE owner; everything else is a rule anyone checks.

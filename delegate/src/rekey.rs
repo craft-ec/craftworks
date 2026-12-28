@@ -83,21 +83,21 @@ pub fn key_rows(files: &BTreeMap<Vec<u8>, craftworks_feed::Row>) -> Vec<KeyRow> 
         .collect()
 }
 
-/// The space's acts REPLAYED (`gov`): its sealed `acts` and public `pub-acts` (the same act in both counts once, by
-/// its key), each act's writer → DID from the roster (`writers`: writer key → DID).
-pub fn governance(r: &Reading, writers: &[([u8; 32], String)], owner: &str, now_ms: u64) -> craftworks_gov::Gov {
-    let mut rows: BTreeMap<Vec<u8>, craftworks_feed::Row> = r.rows("pub-acts");
-    for (k, v) in r.rows("acts") {
-        rows.insert(k, v);
-    }
-    let gov_rows: Vec<craftworks_gov::Row> = rows
+/// The space's acts as read, each writer's own (`gov::Row`): of its sealed `acts` or its public `pub-acts`.
+pub fn acts(r: &Reading, name: &str) -> Vec<craftworks_gov::Row> {
+    r.rows_each(name)
         .into_iter()
         .map(|(k, row)| craftworks_gov::Row {
             id: String::from_utf8_lossy(&k).into_owned(),
             value: String::from_utf8_lossy(&row.value).into_owned(),
             writer: Some(crate::table::hex(&row.id.0)),
         })
-        .collect();
+        .collect()
+}
+/// The space's acts REPLAYED (`gov`): its sealed `acts`, then its public `pub-acts` (the same act in both counts once),
+/// each act's writer → DID from the roster (`writers`: writer key → DID).
+pub fn governance(r: &Reading, writers: &[([u8; 32], String)], owner: &str, now_ms: u64) -> craftworks_gov::Gov {
+    let gov_rows: Vec<craftworks_gov::Row> = acts(r, "acts").into_iter().chain(acts(r, "pub-acts")).collect();
     let map: BTreeMap<String, String> = writers.iter().map(|(w, d)| (crate::table::hex(w), d.clone())).collect();
     craftworks_gov::Gov::replay(&gov_rows, &map, Some(owner), now_ms as f64)
 }

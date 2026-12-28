@@ -1586,6 +1586,48 @@ fn a_join_reaches_a_members_node_through_its_work_list_in_the_notifications_run(
     assert_eq!(control, 0);
 }
 
+/// A ROUND DEEPER THAN ONE CALL GOES, NO PAGE OPEN AND NO WAKE-UP (12-28, full 1.0.0 nodes: freenet ran none for 665 s,
+/// and a newcomer was never answered — `door::again`): a change of the space's key operations begins its round in the
+/// notification's run, which stops at its cap with nothing out; the round still comes to its end. NEGATIVE CONTROL
+/// (`door::NO_AGAIN`): it stops there, its rest carried for a call that does not come — and the change again only begins
+/// it from its start.
+#[test]
+fn a_round_past_the_pump_cap_ends_with_no_page_and_no_wake_up() {
+    fn run(control: bool) -> (usize, usize, usize) {
+        let mut g = Gate::with(1, 1);
+        g.settle();
+        crate::door::NO_AGAIN.with(|f| f.set(control));
+        crate::door::FEW_PUMPS.with(|f| f.set(3));
+        let sp = g.accts[0].spaces[0].id;
+        let wakes = identity::upkeep_wakeups(&g.h.m);
+        let ended = |g: &Gate| identity::upkeep_trace_lines(&g.h.m).iter().filter(|l| l.contains("decided keys-")).count();
+        let stops = |g: &Gate| identity::upkeep_trace_lines(&g.h.m).iter().filter(|l| l.contains("times in one call")).count();
+        let (e0, s0) = (ended(&g), stops(&g));
+        let mut asked = 0;
+        for i in 0..3u8 {
+            // (Someone's entry in the space's writers bag: its round's input moved.)
+            let address = table::sealed_bag_address(&sp, "writers");
+            let bag = upkeep::id_of(&contract_keys::code_hash(BAG), &address);
+            let mut items = craftworks_bag_contract::read(&address, &g.net.st[&bag]).unwrap();
+            items.push(craftworks_bag_contract::grind(&address, &table::seal_open_item(&sp, &json!({ "w": hex([0x70 + i; 32]) }), [3 + i; 12])));
+            g.net.st.insert(bag, craftworks_bag_contract::encode(&address, &items));
+            let n = g.ops.len();
+            g.notify();
+            asked += g.ops.len() - n;
+        }
+        crate::door::FEW_PUMPS.with(|f| f.set(crate::door::PUMPS));
+        crate::door::NO_AGAIN.with(|f| f.set(false));
+        assert_eq!(identity::upkeep_wakeups(&g.h.m), wakes, "no wake-up ran");
+        assert!(control || crate::door::carried_now(&g.h.m) == 0, "nothing left carried");
+        (ended(&g) - e0, stops(&g) - s0, asked)
+    }
+    let ours = run(false);
+    let control = run(true);
+    eprintln!("PAST THE PUMP CAP, NO PAGE, NO WAKE-UP (rounds ended, runs stopped at the cap, GETs): {ours:?}; NEGATIVE CONTROL {control:?}");
+    assert!(ours.0 >= 3 && ours.1 > 0, "each change's round ended: {ours:?}");
+    assert_eq!(control.0, 0, "control: stopped at the cap each time, never ended: {control:?}");
+}
+
 /// THE NODE FOLLOWS ITS WORK LISTS (FOUNDATION §3 "Work lists"): each space's list read and subscribed
 /// once (no second read once followed), and a list's change runs its space in the notification's run. NEGATIVE CONTROL
 /// (`work::NO_FOLLOW`): no list read, so no change of one reaches the node. (A queued read sent once: the door's
@@ -2142,4 +2184,215 @@ fn a_pending_write_survives_wake_ups_whose_cap_is_taken() {
     eprintln!("PENDING WRITE behind the cap {CAPPED} wake-ups: kept {kept}, its read out at the first with room {read}; NEGATIVE CONTROL (each due re-read a try): kept {}", control.0);
     assert!(kept && read, "the write survives the capped wake-ups and its read goes out with room");
     assert!(!control.0, "control: every due re-read a try — the write let go behind the cap");
+}
+
+/// A LARGE ENTRY INTO A FULL INBOX NEVER HOLDS A RUN (`door::over_held`, 28 Dec 2026): two answers of 10 KB into two inboxes
+/// full of entries of 14 zeros and more. Each run spends its share finding their work (`GRIND_MAX`) and goes on where the
+/// last stopped; a run with nothing out asks to be called again; both writes go out, each entry with the work it takes to
+/// be kept. NEGATIVE CONTROL (`NO_WORK_PARTS`, 4f467def): all of it in the one run.
+#[test]
+fn a_large_entry_into_a_full_inbox_never_holds_a_run() {
+    use craftworks_bag_contract::{encode, merge, payload, read, work};
+    fn run(control: bool) -> (u64, usize) {
+        crate::door::NO_WORK_PARTS.with(|f| f.set(control));
+        crate::duty::set_free(false);
+        let mut h = Gate::new(1).h.m;
+        h.set_secret(identity::UPKEEP_WAKEUPS, &1u64.to_le_bytes());
+        let mut puts = Vec::new();
+        for who in [0x3Cu8, 0x3D] {
+            let address = identity::inbox_address(&person(who).did);
+            // (Full: written over an emptier one, as nodes do.)
+            let mut full: Vec<Vec<u8>> = Vec::new();
+            for i in 0..32u8 {
+                let p = [&[i, who][..], &vec![i ^ who; 8_100]].concat();
+                let mut t = craftworks_account::bags::Tries::new(&address, &p);
+                full.push(craftworks_account::bags::entry((0..).find(|n| t.work(*n) >= 14).unwrap(), &p));
+            }
+            let full = merge(&address, &full, &[]);
+            crate::door::got(&mut h, &id(BAG, &address), None);
+            let ask = Io::Get { id: id(BAG, &address), subscribe: true };
+            crate::door::pump(&mut h, vec![ask], &mut |_, _, _| Vec::new());
+            assert!(crate::door::got(&mut h, &id(BAG, &address), Some(&encode(&address, &full))));
+            let answer = [&[who][..], &vec![who; 10_333]].concat();
+            puts.push((address, answer.clone(), full));
+        }
+        let first: Vec<Io> = puts.iter().map(|(a, p, _)| Io::Put { code: crate::upkeep::Code::Bag, params: a.to_vec(), state: encode(a, &[craftworks_account::bags::grind(a, p)]) }).collect();
+        let (mut most, mut runs, mut sent) = (0, 0, Vec::new());
+        let mut io = first;
+        while sent.len() < 2 {
+            runs += 1;
+            assert!(runs < 60, "never all found: {} sent", sent.len());
+            let out = crate::door::pump(&mut h, std::mem::take(&mut io), &mut |_, _, _| Vec::new());
+            most = most.max(crate::door::ground_now());
+            let out = crate::door::metered(&mut h, out);
+            if out.is_empty() && !control {
+                let Some(Io::Get { id, .. }) = crate::door::again(&mut h) else { panic!("run {runs}: nothing out, and no call asked for") };
+                assert!(crate::door::came_again(&mut h, &id));
+            }
+            sent.extend(out.into_iter().filter_map(|x| if let Io::Put { params, state, .. } = x { Some((params, state)) } else { None }));
+        }
+        for (address, answer, full) in &puts {
+            let (_, state) = sent.iter().find(|(p, _)| p[..] == address[..]).expect("each sent");
+            let got = read(address, state).unwrap();
+            assert!(payload(&got[0]) == &answer[..] && work(address, &got[0]) >= 16, "the entry, with the work wanted");
+            assert!(merge(address, full, &got).iter().any(|i| payload(i) == &answer[..]), "kept in the full inbox");
+        }
+        assert!(crate::door::held_back_bags(&h).is_empty(), "nothing left waiting");
+        crate::door::NO_WORK_PARTS.with(|f| f.set(false));
+        (most, runs)
+    }
+    let (most, runs) = run(false);
+    let control = run(true);
+    eprintln!("TWO LARGE ENTRIES INTO FULL INBOXES: {runs} run(s), at most {most} blocks in one; NEGATIVE CONTROL: {} run(s), {} blocks in one", control.1, control.0);
+    assert!(most <= crate::door::GRIND_MAX + 21, "a run's share: {most}");
+    assert!(control.0 > crate::door::GRIND_MAX, "control: more than a run's share at once");
+}
+
+/// WHAT A LONG CHAIN ASKS IS NEVER LOST (`door::CALLS_MAX`): a page's request asks 600 reads; freenet's node answers each
+/// run's in one more call, and past the chain's 100th call drops what was asked (`MAX_CONTRACT_REQUEST_ITERATIONS`). The
+/// page asks again, each a new chain, until nothing waits: every read answered. NEGATIVE CONTROL (`NO_CHAIN_END`,
+/// a0a162a2): the reads of the 100th call never are.
+#[test]
+fn what_a_long_chain_asks_is_never_lost() {
+    fn run(control: bool) -> (usize, usize) {
+        crate::door::NO_CHAIN_END.with(|f| f.set(control));
+        crate::duty::set_free(true);
+        let mut h = Secrets::default();
+        let mut ask: Vec<Io> = (0..600u32).map(|i| { let mut id = [0u8; 32]; id[..4].copy_from_slice(&i.to_le_bytes()); id[31] = 0x5C; Io::Get { id, subscribe: false } }).collect();
+        let (mut answered, mut chains, mut kept) = (0, 0, None);
+        while chains < 20 {
+            chains += 1;
+            for call in 1..=100u32 {
+                kept = Some(crate::door::call_begins(&mut h, if call == 1 { None } else { kept }, true).to_vec());
+                let out = crate::door::metered(&mut h, std::mem::take(&mut ask));
+                if out.is_empty() {
+                    break;
+                }
+                // (Its answers are the next call: there is none past the 100th.)
+                answered += if call < 100 { out.len() } else { 0 };
+            }
+            if crate::door::queued(&h) == 0 {
+                break;
+            }
+        }
+        crate::door::NO_CHAIN_END.with(|f| f.set(false));
+        (answered, chains)
+    }
+    let (ours, control) = (run(false), run(true));
+    eprintln!("A LONG CHAIN: {} of 600 reads answered in {} chain(s); NEGATIVE CONTROL: {} in {}", ours.0, ours.1, control.0, control.1);
+    assert_eq!(ours.0, 600, "every read answered");
+    assert_eq!(control.0, 596, "control: the last call's reads are lost");
+}
+
+/// A SIGNED STEP GOES OUT IN THE RUN THAT SIGNED IT (`door::metered`), of whatever table: as the page's chain's time is up,
+/// within the page's turn, and with more reads waiting than a run sends — the reads wait, the write does not; past the
+/// chain's `CALLS_MAX`th call, where freenet may drop it, it waits. NEGATIVE CONTROL (`NO_WRITES_FIRST`, ed332c76): held in
+/// each, for the page to write over (12-28: a file's new key lost).
+#[test]
+fn a_signed_step_is_sent_by_the_run_that_signed_it() {
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum At {
+        TimeUp,
+        Turn,
+        ReadsWaiting,
+        PastCalls,
+    }
+    // What the run sends: (the step's UPDATE, its reads).
+    fn run(at: At, control: bool) -> (bool, usize) {
+        const T0: u64 = 1_000_000;
+        crate::door::NO_WRITES_FIRST.with(|f| f.set(control));
+        crate::duty::set_free(true);
+        crate::door::set_ran_ms(0);
+        let mut h = Secrets::default();
+        let read = |i: u8| Io::Get { id: [i; 32], subscribe: false };
+        crate::door::set_now_ms(T0);
+        crate::first::heard(&mut h);
+        let mut kept = Some(crate::door::call_begins(&mut h, None, true).to_vec());
+        let mut now = T0;
+        let mut next = |h: &mut Secrets, kept: &mut Option<Vec<u8>>, later: u64| {
+            now += later;
+            crate::door::set_now_ms(now);
+            *kept = Some(crate::door::call_begins(h, kept.take(), true).to_vec());
+        };
+        match at {
+            At::TimeUp => next(&mut h, &mut kept, crate::door::CHAIN_MS),
+            At::Turn => {
+                // (A long chain left reads behind; a request that waited begins the page's turn.)
+                next(&mut h, &mut kept, crate::door::CHAIN_MS);
+                assert!(crate::door::metered(&mut h, vec![read(1)]).is_empty(), "the chain's reads wait");
+                kept = None;
+                next(&mut h, &mut kept, 10);
+            }
+            At::ReadsWaiting => assert_eq!(crate::door::metered(&mut h, (1..=12).map(read).collect()).len(), crate::door::MAX_OPS_PER_RUN),
+            At::PastCalls => (1..crate::door::CALLS_MAX).for_each(|_| next(&mut h, &mut kept, 1)),
+        }
+        let out = crate::door::metered(&mut h, vec![read(20), Io::Update { id: [0xA0 + at as u8 + if control { 8 } else { 0 }; 32], delta: vec![7] }]);
+        crate::door::set_now_ms(0);
+        crate::door::NO_WRITES_FIRST.with(|f| f.set(false));
+        (out.iter().any(|x| matches!(x, Io::Update { .. })), out.iter().filter(|x| matches!(x, Io::Get { .. })).count())
+    }
+    assert_eq!(run(At::TimeUp, false), (true, 0), "the chain's time is up: its reads wait, its write goes");
+    assert_eq!(run(At::Turn, false), (true, 0), "the page's turn: the same");
+    assert_eq!(run(At::ReadsWaiting, false), (true, crate::door::MAX_OPS_PER_RUN - 1), "ahead of the reads waiting");
+    assert_eq!(run(At::PastCalls, false), (false, 0), "where freenet drops what is asked: held");
+    for at in [At::TimeUp, At::Turn, At::ReadsWaiting] {
+        assert!(!run(at, true).0, "control: held, {at:?}");
+    }
+}
+
+/// A PAGE's CHAIN IS SHORT AND THE PAGE HAS ITS TURN (`door::CHAIN_MS`, `door/turn`): the same 600 reads, a call 300 ms,
+/// thirty of the page's requests waiting behind the first, then one every 3 s (`upkeep.js`). Freenet runs the chains one
+/// after another: the longest wait of a request is a few seconds, and every read is answered. NEGATIVE CONTROL
+/// (`NO_CHAIN_TIME`, 100f53fc): behind a chain of 90 calls. And a page heard once a minute (a hidden tab): its chain is
+/// not cut, the reads done within its first two requests.
+#[test]
+fn a_page_waits_for_no_long_chain() {
+    fn run(control: bool, every: u64, burst: u64) -> (usize, u64, usize, u64) {
+        const T0: u64 = 1_000_000;
+        crate::door::NO_CHAIN_TIME.with(|f| f.set(control));
+        crate::duty::set_free(true);
+        crate::door::set_ran_ms(0);
+        let mut h = Secrets::default();
+        let mut now = T0;
+        crate::door::set_now_ms(now);
+        crate::first::heard(&mut h);
+        let mut ask: Vec<Io> = (0..600u32).map(|i| { let mut id = [0u8; 32]; id[..4].copy_from_slice(&i.to_le_bytes()); id[31] = 0x5D; Io::Get { id, subscribe: false } }).collect();
+        // (The first after a page's gap of `every`.)
+        now += every;
+        let mut due: std::collections::VecDeque<u64> = (0..=burst).map(|i| now + i).collect();
+        let (mut answered, mut longest, mut requests, mut done) = (0, 0, 0, 0);
+        while let Some(asked) = due.pop_front() {
+            requests += 1;
+            if due.is_empty() && requests < 400 {
+                due.push_back(asked + every);
+            }
+            now = now.max(asked);
+            let mut kept = None;
+            for call in 1..=100u32 {
+                crate::door::set_now_ms(now);
+                kept = Some(crate::door::call_begins(&mut h, if call == 1 { None } else { kept }, true).to_vec());
+                crate::first::heard(&mut h);
+                let out = crate::door::metered(&mut h, std::mem::take(&mut ask));
+                now += if out.is_empty() { 20 } else { 300 };
+                if out.is_empty() {
+                    break;
+                }
+                answered += if call < 100 { out.len() } else { 0 };
+            }
+            longest = longest.max(now - asked);
+            if crate::door::queued(&h) == 0 {
+                done = now - T0;
+                break;
+            }
+        }
+        crate::door::set_now_ms(0);
+        crate::door::NO_CHAIN_TIME.with(|f| f.set(false));
+        (answered, longest, requests, done)
+    }
+    let (ours, control, hidden) = (run(false, 3_000, 30), run(true, 3_000, 30), run(false, 60_000, 0));
+    eprintln!("A PAGE BEHIND A LONG CHAIN (reads answered, longest wait ms, requests, done ms): ours {ours:?}; NEGATIVE CONTROL {control:?}; a hidden page {hidden:?}");
+    assert_eq!((ours.0, control.0, hidden.0), (600, 600, 600), "every read answered");
+    assert!(ours.1 <= 6_000, "no request waits long: {} ms", ours.1);
+    assert!(control.1 >= 25_000, "control: behind the whole chain: {} ms", control.1);
+    assert!(hidden.2 <= 2, "a hidden page's chain goes on: {} requests", hidden.2);
 }

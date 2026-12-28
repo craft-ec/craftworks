@@ -248,7 +248,6 @@ fn two_accounts_here_may_have_one_pin_and_each_opens_its_own() {
     assert!(matches!(ask(&mut m, BOB_DID, PinAsk::HandoverKeys), Answer::HandedKeys { .. }));
     assert!(matches!(ask(&mut m, BOB_DID, PinAsk::HandoverSpaces), Answer::HandedSpaces { .. }));
     assert!(matches!(ask(&mut m, BOB_DID, PinAsk::HandoverNames), Answer::HandedNames { .. }));
-    assert!(matches!(ask(&mut m, BOB_DID, PinAsk::HandoverWitnessed), Answer::HandedWitnessed { .. }));
     // NAMING NOBODY: the same answer for a PIN both have and one nobody has; no try counted.
     let before = m.s.clone();
     for pin in [ALICE_PIN, "000000"] {
@@ -930,66 +929,34 @@ fn a_decide_for_a_space_not_handed_says_so() {
     assert_eq!(why_of(decide(&mut m, Some([0x5C; 32]))), DECIDE_UNMANDATED, "another space, not handed");
 }
 
-/// A TOKEN ENTRY is signed with the member's key for the home site only, and only a message under the token's domain.
+/// A VOUCH is signed with the member's key for the home site only, and only a message under the vouch domain.
 #[test]
-fn a_token_entry_is_signed_by_the_member_for_its_home_only() {
+fn a_vouch_is_signed_by_the_member_for_its_home_only() {
     let mut m = provisioned(APP);
     let Answer::Unlocked { public, .. } = unlock(&mut m, ALICE_PIN, APP) else { panic!("unlocked") };
-    let msg = [TOKEN_ENTRY_DOMAIN, &[0u8; 8 + 32][..], b"nonce stamp body"].concat();
-    let Answer::Signed { sig } = serve(&mut m, Request::TokenSign { message: msg.clone() }, APP) else { panic!("signed") };
+    let msg = [VOUCH_DOMAIN, b"from to at on"].concat();
+    let Answer::Signed { sig } = serve(&mut m, Request::VouchSign { message: msg.clone() }, APP) else { panic!("signed") };
     let key = ed25519_dalek::VerifyingKey::from_bytes(&public).unwrap();
     assert!(key.verify_strict(&msg, &ed25519_dalek::Signature::from_bytes(&sig.try_into().unwrap())).is_ok(), "by the member's key");
-    assert_eq!(serve(&mut m, Request::TokenSign { message: b"seq prev nonce stamp body".to_vec() }, APP), Answer::Refused(Why::NotAnEntry), "no domain: not signed");
-    let vouch = [VOUCH_DOMAIN, b"from to at on"].concat();
-    assert!(matches!(serve(&mut m, Request::TokenSign { message: vouch }, APP), Answer::Signed { .. }), "a vouch: signed");
-    let standing = [STANDING_DOMAIN, b"holdings key peer epoch root count bytes"].concat();
-    assert!(matches!(serve(&mut m, Request::TokenSign { message: standing }, APP), Answer::Signed { .. }), "a standing record: signed");
+    for other in [&b"from to at on"[..], b"craftworks token entry\0seq prev"] {
+        assert_eq!(serve(&mut m, Request::VouchSign { message: other.to_vec() }, APP), Answer::Refused(Why::NotAVouch), "another domain: not signed");
+    }
     assert_eq!(unlock(&mut m, ALICE_PIN, OTHER), alice());
-    assert_eq!(serve(&mut m, Request::TokenSign { message: msg.clone() }, OTHER), Answer::Refused(Why::NotHome));
+    assert_eq!(serve(&mut m, Request::VouchSign { message: msg.clone() }, OTHER), Answer::Refused(Why::NotHome));
     assert_eq!(serve(&mut m, Request::Lock, APP), Answer::LoggedOut);
-    assert_eq!(serve(&mut m, Request::TokenSign { message: msg }, APP), Answer::Refused(Why::NoSession));
+    assert_eq!(serve(&mut m, Request::VouchSign { message: msg }, APP), Answer::Refused(Why::NoSession));
 }
 
-/// WITNESSING (TOKEN §7a): a member's key signs a witness message only through `WitnessSign`, which records the place
-/// first and never signs another entry there — the equivocation that burns a witness's stake.
+/// THE RETIRED REQUESTS (the token's, 12-28) do nothing: each refused, nothing kept.
 #[test]
-fn a_member_witnesses_one_entry_per_place_never_two() {
+fn a_retired_request_is_refused_and_keeps_nothing() {
     let mut m = provisioned(APP);
-    let Answer::Unlocked { public, .. } = unlock(&mut m, ALICE_PIN, APP) else { panic!("unlocked") };
-    let key = ed25519_dalek::VerifyingKey::from_bytes(&public).unwrap();
-    let (chain, a, b) = ([7u8; 32], [1u8; 32], [2u8; 32]);
-    let Answer::Signed { sig } = serve(&mut m, Request::WitnessSign { chain, seq: 4, entry: a, at: 7 }, APP) else { panic!("signed") };
-    assert!(key.verify_strict(&witness_message(&chain, 4, &a, 7), &ed25519_dalek::Signature::from_bytes(&sig.clone().try_into().unwrap())).is_ok(), "the witness message, by the member's key");
-    assert_eq!(serve(&mut m, Request::WitnessSign { chain, seq: 4, entry: a, at: 7 }, APP), Answer::Signed { sig }, "the same entry again: the same signature");
-    assert_eq!(serve(&mut m, Request::WitnessSign { chain, seq: 4, entry: b, at: 7 }, APP), Answer::Refused(Why::Equivocation), "another entry at that place");
-    assert!(matches!(serve(&mut m, Request::WitnessSign { chain, seq: 5, entry: b, at: 7 }, APP), Answer::Signed { .. }), "another place: signed");
-    // TokenSign never signs a witness message (it would skip the record); it signs a stake claim.
-    assert_eq!(serve(&mut m, Request::TokenSign { message: witness_message(&chain, 9, &b, 7) }, APP), Answer::Refused(Why::NotAnEntry));
-    assert!(matches!(serve(&mut m, Request::TokenSign { message: claim_message(&[3; 32], &[4; 32], 10, 2, &public) }, APP), Answer::Signed { .. }));
-    // Only the home site.
-    assert_eq!(unlock(&mut m, ALICE_PIN, OTHER), alice());
-    assert_eq!(serve(&mut m, Request::WitnessSign { chain, seq: 6, entry: a, at: 7 }, OTHER), Answer::Refused(Why::NotHome));
-}
-
-/// UPKEEP WITNESSES through the SAME guard as a page (TOKEN §7a): whichever signs a place first, the other may sign the
-/// same entry there again, never another; the mandate kept for the home site only.
-#[test]
-fn upkeep_and_page_share_one_witness_guard() {
-    let mut m = provisioned(APP);
-    let Answer::Unlocked { public, .. } = unlock(&mut m, ALICE_PIN, APP) else { panic!("unlocked") };
-    let (chain, a, b) = ([7u8; 32], [1u8; 32], [2u8; 32]);
-    let Answer::Signed { sig } = serve(&mut m, Request::WitnessSign { chain, seq: 4, entry: a, at: 7 }, APP) else { panic!("signed") };
-    assert_eq!(upkeep_witness_sign(&mut m, &public, &chain, 4, &b, 7), Err(Why::Equivocation), "upkeep never signs another entry there");
-    assert_eq!(upkeep_witness_sign(&mut m, &public, &chain, 4, &a, 7).map(|s| s.to_vec()), Ok(sig), "the same entry: the same signature");
-    upkeep_witness_sign(&mut m, &public, &chain, 9, &b, 7).unwrap();
-    assert_eq!(serve(&mut m, Request::WitnessSign { chain, seq: 9, entry: a, at: 7 }, APP), Answer::Refused(Why::Equivocation), "nor the page after upkeep");
-    // The mandate: kept for the home site; another site refused.
-    let mandate = WitnessMandate { token: [1; 32], idlog: [2; 32], bag: [3; 32], beacon_code: [4; 32], beacon: [5; 32], pool: [6; 32], standing: [7; 32], block: [8; 32] };
-    assert_eq!(serve(&mut m, Request::WitnessMandate { mandate: mandate.clone() }, APP), Answer::WitnessMandated);
-    assert_eq!(upkeep_witness_mandate(&m, &public), Some(mandate.clone()));
-    assert_eq!(upkeep_members(&m), vec![public], "a witness mandate lists its member for upkeep");
-    assert_eq!(unlock(&mut m, ALICE_PIN, OTHER), alice());
-    assert_eq!(serve(&mut m, Request::WitnessMandate { mandate }, OTHER), Answer::Refused(Why::NotHome));
+    let _ = unlock(&mut m, ALICE_PIN, APP);
+    let before = m.s.clone();
+    for r in [Request::Retired1, Request::Retired2, Request::Retired3, Request::Retired4, Request::Retired5] {
+        assert_eq!(serve(&mut m, r, APP), Answer::Refused(Why::Unreadable));
+    }
+    assert_eq!(m.s, before);
 }
 
 /// GUESSING BETWEEN ITS OWN UNLOCKS (audit 10-11): a site that knows its own member's PIN unlocking it between wrong
@@ -1027,32 +994,6 @@ fn a_huge_kept_epoch_never_makes_a_walk_from_zero() {
     assert!(t.elapsed().as_secs() < 5, "walked a window, not 2^64 epochs");
 }
 
-/// ONE KEY, TWO BUILDS (audit 10-11): the places the earlier build signed are handed to the next one, which then never
-/// signs another entry there; and retiring the earlier build's upkeep clears its witness and keeper mandates, so its
-/// rounds never sign again.
-#[test]
-fn a_members_next_build_carries_its_witnessed_places_and_the_old_one_retires() {
-    let (chain, x, y) = ([7u8; 32], [1u8; 32], [2u8; 32]);
-    // The EARLIER build: signs x at (chain, 4); holds a witness mandate.
-    let mut old = provisioned(APP);
-    let Answer::Unlocked { public, .. } = unlock(&mut old, ALICE_PIN, APP) else { panic!("unlocked") };
-    let Answer::Signed { .. } = serve(&mut old, Request::WitnessSign { chain, seq: 4, entry: x, at: 7 }, APP) else { panic!("signed") };
-    let mandate = WitnessMandate { token: [1; 32], idlog: [2; 32], bag: [3; 32], beacon_code: [4; 32], beacon: [5; 32], pool: [6; 32], standing: [7; 32], block: [8; 32] };
-    assert_eq!(serve(&mut old, Request::WitnessMandate { mandate }, APP), Answer::WitnessMandated);
-    // RETIRED: its mandates cleared.
-    let _ = serve(&mut old, Request::UpkeepMandate { me: String::new(), spaces: vec![], spent: vec![] }, APP);
-    assert_eq!(upkeep_witness_mandate(&old, &public), None, "a retired build witnesses no more");
-    // HANDED OVER: its places, into the NEXT build's guard.
-    let Answer::HandedWitnessed { places } = serve(&mut old, Request::HandoverWitnessed { pin: ALICE_PIN.into() }, APP) else { panic!("handed") };
-    assert_eq!(places, vec![(chain, 4, x)]);
-    assert_eq!(serve(&mut old, Request::HandoverWitnessed { pin: ALICE_PIN.into() }, OTHER), Answer::Refused(Why::NotHome));
-    let mut new = provisioned(APP);
-    let _ = unlock(&mut new, ALICE_PIN, APP);
-    assert_eq!(serve(&mut new, Request::WitnessedKeep { places: places.clone() }, APP), Answer::WitnessedKept { kept: 1 });
-    assert_eq!(serve(&mut new, Request::WitnessSign { chain, seq: 4, entry: y, at: 7 }, APP), Answer::Refused(Why::Equivocation), "never another entry where the old build signed");
-    assert!(matches!(serve(&mut new, Request::WitnessSign { chain, seq: 4, entry: x, at: 7 }, APP), Answer::Signed { .. }), "the same entry again: fine");
-}
-
 /// THE UPKEEP SITE (audit 10-11): the node-wide upkeep settings are the first site's; another site — home of a member
 /// of its own — may not rewrite them (it would send every member's upkeep writes to its own contracts).
 #[test]
@@ -1069,37 +1010,16 @@ fn only_the_upkeep_site_rewrites_the_node_wide_upkeep_settings() {
     assert!(matches!(serve(&mut m, codes(3), APP), Answer::Upkeep { .. }), "the upkeep site changes them");
 }
 
-/// THE PLACE WINDOW (audit 10-11): two different token entries at one chain place (seq + the hash before it) — two
-/// tabs racing — would freeze the chain. The second is refused while the first is fresh; the same one again is fine;
-/// after the window another may be signed (an entry that never went out does not wedge the wallet).
-#[test]
-fn two_token_entries_at_one_place_are_not_signed_moments_apart() {
-    let mut m = provisioned(APP);
-    let _ = unlock(&mut m, ALICE_PIN, APP);
-    let entry = |stamp: u8| [TOKEN_ENTRY_DOMAIN, &4u64.to_le_bytes()[..], &[9u8; 32], &[stamp; 24]].concat();
-    let sign = |m: &mut Map, msg: Vec<u8>| serve(m, Request::TokenSign { message: msg }, APP);
-    assert!(matches!(sign(&mut m, entry(1)), Answer::Signed { .. }));
-    assert!(matches!(sign(&mut m, entry(1)), Answer::Signed { .. }), "the same entry again");
-    assert_eq!(sign(&mut m, entry(2)), Answer::Refused(Why::PlaceBusy), "another entry at the place, moments after");
-    // Another place (the next seq): fine.
-    let next = [TOKEN_ENTRY_DOMAIN, &5u64.to_le_bytes()[..], &[9u8; 32], &[2u8; 24]].concat();
-    assert!(matches!(sign(&mut m, next), Answer::Signed { .. }));
-    // Two wake-ups on: the place is free again.
-    m.set_secret(UPKEEP_WAKEUPS, &2u64.to_le_bytes());
-    assert!(matches!(sign(&mut m, entry(2)), Answer::Signed { .. }), "after the window");
-}
-
-/// FORGOTTEN (audit 10-11): a member forgotten here is no longer one upkeep serves — its witness mandate gone with it.
+/// FORGOTTEN (audit 10-11): a member forgotten here is no longer one upkeep serves — its mandate gone with it.
 #[test]
 fn a_forgotten_member_s_upkeep_stops() {
     let mut m = provisioned(APP);
     let Answer::Unlocked { public, .. } = unlock(&mut m, ALICE_PIN, APP) else { panic!("unlocked") };
-    let mandate = WitnessMandate { token: [1; 32], idlog: [2; 32], bag: [3; 32], beacon_code: [4; 32], beacon: [5; 32], pool: [6; 32], standing: [7; 32], block: [8; 32] };
-    assert_eq!(serve(&mut m, Request::WitnessMandate { mandate }, APP), Answer::WitnessMandated);
+    let mandate = Mandate { space: [0x5B; 32], name: "s".into(), kind: "server".into(), owner: "did:o".into(), nonce: None, channel: "c".into(), epoch: 0, state: vec![], group: None };
+    serve(&mut m, Request::UpkeepMandate { me: "did:me".into(), spaces: vec![mandate], spent: vec![] }, APP);
     assert_eq!(upkeep_members(&m), vec![public]);
     assert_eq!(serve(&mut m, Request::Forget, APP), Answer::LoggedOut);
     assert!(upkeep_members(&m).is_empty(), "not served any more");
-    assert_eq!(upkeep_witness_mandate(&m, &public), None);
 }
 
 /// 10-18 (v401 → v403): a space's epochs are MLS epochs (small numbers) AND BeeKEM generations (depth × 2^24 + a
@@ -1170,7 +1090,7 @@ fn the_requests_and_answers_an_earlier_build_speaks_keep_their_index() {
         (Request::HandoverSpaces { pin: pin() }, 18),
         (Request::UpkeepMandate { me: String::new(), spaces: vec![], spent: vec![] }, 23),
         (Request::EpochSecrets { space: [0; 32], below: 0 }, 25),
-        (Request::HandoverWitnessed { pin: pin() }, 30),
+        (Request::Retired4, 30),
         (Request::ForAccount { did: [0; 32], ask: PinAsk::Unlock, pin: pin() }, 56),
         (Request::MemberByWords { did: [0; 32], data: vec![] }, 57),
     ];
@@ -1184,7 +1104,7 @@ fn the_requests_and_answers_an_earlier_build_speaks_keep_their_index() {
         (Answer::HandedKeys { mls: None, epochs: vec![] }, 14),
         (Answer::HandedSpaces { spaces: vec![] }, 17),
         (Answer::EpochSecrets { epochs: vec![] }, 20),
-        (Answer::HandedWitnessed { places: vec![] }, 23),
+        (Answer::Retired3, 23),
     ];
     for (a, i) in answers {
         assert_eq!(idx(bincode::serialize(&a).unwrap()), i, "{a:?}");
@@ -1606,4 +1526,114 @@ fn the_steps_the_node_s_limit_drops_are_said_and_a_renumbered_case_is_not_a_drop
     }
     assert_eq!(upkeep_decided(&m, &me).len(), 128);
     assert_eq!(dropped(&m), vec![2, 3], "the limit's drops said, by number");
+}
+
+/// ANOTHER SITE's QUESTIONS: it is told of the accounts it holds, is logged in to or was granted something of, and keeps
+/// its own list of earlier builds; the node's trace is the upkeep site's. CONTROL: the upkeep site is told of every one.
+#[test]
+fn another_site_is_told_only_of_its_own() {
+    let mut m = provisioned(APP);
+    assert_eq!(provision(&mut m, BOB, BOB_DID, BOB_PIN, OTHER), bob());
+    let accounts = |m: &mut Map, app| match serve(m, Request::Accounts, app) {
+        Answer::Accounts { dids } => dids,
+        x => panic!("{x:?}"),
+    };
+    assert_eq!(accounts(&mut m, APP), vec![ALICE_DID, BOB_DID], "the upkeep site: all");
+    assert_eq!(accounts(&mut m, OTHER), vec![BOB_DID], "its own member's");
+    assert_eq!(accounts(&mut m, [0x77; 32]), Vec::<[u8; 32]>::new(), "a site with none");
+    // Logged in to Alice there by her PIN: hers too.
+    assert_eq!(unlock(&mut m, ALICE_PIN, OTHER), alice());
+    assert_eq!(accounts(&mut m, OTHER), vec![ALICE_DID, BOB_DID]);
+
+    let parked = |builds: Vec<(&str, Option<Vec<[u8; 32]>>)>| Answer::Parked { builds: builds.into_iter().map(|(p, d)| (p.to_string(), d)).collect() };
+    serve(&mut m, Request::Park { prior: "k1:c1".into(), dids: Some(vec![ALICE_DID]) }, APP);
+    assert_eq!(serve(&mut m, Request::ParkedAccounts, OTHER), parked(vec![]));
+    assert_eq!(serve(&mut m, Request::Park { prior: "k1:c1".into(), dids: Some(vec![]) }, OTHER), parked(vec![("k1:c1", Some(vec![]))]));
+    assert_eq!(serve(&mut m, Request::ParkedAccounts, APP), parked(vec![("k1:c1", Some(vec![ALICE_DID]))]), "the other's word changed nothing");
+
+    assert_eq!(serve(&mut m, Request::UpkeepTrace, OTHER), Answer::Refused(Why::NotHome));
+    assert!(matches!(serve(&mut m, Request::UpkeepTrace, APP), Answer::Trace { .. }));
+}
+
+/// What a site has kept is bounded: a build's name, how many builds, how many marked in use — and one site's marks never
+/// push another's out.
+#[test]
+fn what_a_site_has_kept_is_bounded() {
+    let mut m = provisioned(APP);
+    let long = "x".repeat(PRIOR_MAX + 1);
+    assert_eq!(serve(&mut m, Request::Park { prior: long.clone(), dids: None }, APP), Answer::Refused(Why::NotSaved));
+    assert_eq!(serve(&mut m, Request::Using { prior: long }, APP), Answer::Refused(Why::NotSaved));
+    for i in 0..PARKED_MAX + 3 {
+        serve(&mut m, Request::Park { prior: format!("k{i}"), dids: None }, APP);
+    }
+    let Answer::Parked { builds } = serve(&mut m, Request::ParkedAccounts, APP) else { panic!("parked") };
+    assert_eq!((builds.len(), builds[0].0.as_str()), (PARKED_MAX, "k3"), "the oldest let go");
+    serve(&mut m, Request::Using { prior: "mine".into() }, APP);
+    for i in 0..IN_USE_MAX + 3 {
+        serve(&mut m, Request::Using { prior: format!("k{i}") }, OTHER);
+    }
+    let Answer::InUse { priors } = serve(&mut m, Request::InUseBuilds, OTHER) else { panic!("in use") };
+    assert_eq!(priors.len(), IN_USE_MAX + 1);
+    assert!(priors.contains(&"mine".to_string()), "another site's mark stays");
+}
+
+/// WRONG PINS ON ANOTHER SITE never lock an account on its home site; every other site shares one count. CONTROL: five
+/// at home lock it there. The account's words start both again.
+#[test]
+fn wrong_pins_elsewhere_do_not_lock_the_home_site() {
+    let mut m = provisioned(APP);
+    let third = [0x77; 32];
+    for (n, app) in [OTHER, third, OTHER, third].into_iter().enumerate() {
+        assert_eq!(unlock(&mut m, "000000", app), Answer::WrongPin { tries_left: MAX_TRIES - 1 - n as u8 }, "one count for them all");
+    }
+    assert_eq!(unlock(&mut m, "000000", OTHER), Answer::Locked);
+    assert_eq!(unlock(&mut m, ALICE_PIN, third), Answer::Locked, "locked on every other site");
+    assert_eq!(unlock(&mut m, "000000", APP), Answer::WrongPin { tries_left: MAX_TRIES - 1 }, "at home: its own count");
+    assert_eq!(unlock(&mut m, ALICE_PIN, APP), alice());
+    // A right PIN at home takes one of theirs back too, no more.
+    assert_eq!(unlock(&mut m, "000000", OTHER), Answer::Locked);
+    for _ in 0..MAX_TRIES {
+        let _ = unlock(&mut m, "000000", APP);
+    }
+    assert_eq!(unlock(&mut m, ALICE_PIN, APP), Answer::Locked, "control: five at home lock it there");
+    assert_eq!(provision(&mut m, [0x31; 32], ALICE_DID, "555555", APP), opened([0x31; 32], ALICE_DID));
+    assert_eq!(unlock(&mut m, "000000", APP), Answer::WrongPin { tries_left: MAX_TRIES - 1 });
+    assert_eq!(unlock(&mut m, "000000", OTHER), Answer::WrongPin { tries_left: MAX_TRIES - 1 });
+}
+
+/// THE ACCOUNT PROVEN by its key log's first event: seeds that are its own make its member even where another was made
+/// under its name before — whose PIN and session then open nothing. CONTROLS: the same seeds without it, another
+/// account's event, and seeds the event does not name are refused.
+#[test]
+fn the_key_logs_first_event_proves_an_account_s_seeds() {
+    use craftworks_idlog_contract::{commit, Event, Log};
+    let (names, data, key) = ([0x61; 32], [0x62; 32], [0x63; 32]);
+    let first = |names: [u8; 32]| Event::signed(0, [0; 32], &key, commit(&public([0x64; 32])), public(names), [0; 32], vec![]).unwrap();
+    let (event, other) = (first(names), first([0x65; 32]));
+    let did = event.id();
+    let log = |e: &Event| Log { events: vec![e.clone()] }.encode();
+    let ask = |m: &mut Map, seed: u8, pin: &str, data: Vec<u8>, app| serve(m, Request::Provision { seed: [seed; 32], did, pin: pin.into(), data }, app);
+
+    let mut m = Map::default();
+    assert!(matches!(ask(&mut m, 1, "111111", vec![0xEE; 32], OTHER), Answer::Unlocked { .. }), "one made here before, unproven");
+    let seeds = [names, data].concat();
+    assert_eq!(ask(&mut m, 2, "222222", seeds.clone(), APP), Answer::Refused(Why::NotTheAccount), "control: no proof");
+    assert_eq!(ask(&mut m, 2, "222222", [&seeds[..], &log(&other)].concat(), APP), Answer::Refused(Why::BadDataKey), "another account's event");
+    let not_its = [&[0xEE; 32][..], &data, &log(&event)].concat();
+    assert_eq!(ask(&mut m, 2, "222222", not_its, APP), Answer::Refused(Why::BadDataKey), "seeds it does not name");
+
+    let Answer::Unlocked { public: p, .. } = ask(&mut m, 2, "222222", [&seeds[..], &log(&event)].concat(), APP) else { panic!("proven") };
+    assert_eq!(p, public([2; 32]));
+    assert_eq!(who(&mut m, OTHER), Answer::Refused(Why::NoSession), "the one before is out");
+    assert_eq!(pick(&mut m, did, "111111", APP), Answer::WrongPin { tries_left: MAX_TRIES - 1 });
+    assert!(matches!(pick(&mut m, did, "222222", APP), Answer::Unlocked { .. }));
+    // The account's from here on, with the proof or without; never the one's before.
+    assert!(matches!(ask(&mut m, 3, "333333", seeds.clone(), APP), Answer::Unlocked { .. }));
+    assert_eq!(ask(&mut m, 4, "444444", vec![0xEE; 32], OTHER), Answer::Refused(Why::NotTheAccount));
+
+    // One seed until the first rotation, given twice: kept as one.
+    let mut m = Map::default();
+    let e = first(names);
+    assert!(matches!(ask(&mut m, 5, "555555", [&names[..], &names, &log(&e)].concat(), APP), Answer::Unlocked { .. }));
+    assert_eq!(member(&m, &public([5; 32])).map(|a| (a.data, a.names)), Some((Some(names), None)));
 }

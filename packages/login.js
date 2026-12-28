@@ -112,6 +112,7 @@ export async function start(ctx) {
               <h2>Choose your account</h2>
               <div class="accounts"></div>
               <p class="note looking" role="status">Looking for the accounts saved on this node…</p>
+              <button type="button" class="swap by-words" data-to="words" hidden>Log in with my recovery words</button>
               <button type="button" class="swap" data-to="find">Log in to another account</button>
             </div>
             <form class="device" data-screen="device" hidden>
@@ -340,11 +341,17 @@ export async function start(ctx) {
       ctx.background("login: accounts", (async () => {
         // (An earlier version slow to answer is asked again, up to a few minutes: said, the ones found shown meanwhile.)
         const looking = pick.querySelector(".looking");
-        const slow = setTimeout(() => (looking.textContent = "Still looking. An earlier version of Craftworks on this node is slow to answer."), 15000);
+        // (And the way in that needs nothing of it, 28 Dec 2026: one cut off at every ask may never answer, and an account
+        // it alone holds is then on no list.)
+        const byWords = pick.querySelector(".by-words");
+        const slow = setTimeout(() => {
+          looking.textContent = "Still looking. An earlier version of Craftworks on this node is slow to answer. If your account isn't listed, you don't have to wait: log in with your recovery words.";
+          byWords.hidden = false;
+        }, 15000);
         const all = await ctx.optional("login: auth.accounts", auth.accounts(add), () => []);
         clearTimeout(slow);
         add(all);
-        looking.hidden = !auth.unread();
+        looking.hidden = byWords.hidden = !auth.unread();
         looking.textContent = "An earlier version of Craftworks on this node did not answer, so an account may be missing here. Reload the page to look again, or log in to it with its recovery words.";
         q("form.find .old").hidden = !auth.unnamed();
         ctx.log("login", { what: `${all.length} account(s) listed` });
@@ -400,7 +407,7 @@ export async function start(ctx) {
       for (const b of box.querySelectorAll("button.swap[data-to]")) {
         b.addEventListener("click", () => {
           const from = b.closest("[data-screen]").dataset.screen;
-          if (from === "find" && b.dataset.to === "words") return prove(null, "words");
+          if (["find", "pick"].includes(from) && b.dataset.to === "words") return prove(null, "words");
           show(b.dataset.to);
         });
       }

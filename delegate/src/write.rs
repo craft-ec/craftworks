@@ -90,6 +90,24 @@ pub(crate) fn signed_with<H: Host>(h: &mut H, member: &[u8; 32], o: &mut data::O
             sign(h, member, &o.params, seq, &hash)?
         }
     };
+    sent(h, member, o, sig)
+}
+/// A PREPARED STEP MOVED PAST `last` AND SIGNED: a whole state over a tail LOST from the network, or left there below a
+/// step known here, for long (`account_round::channel_lost`, the one caller's wait). A copy above `last` on this node:
+/// read again first.
+pub(crate) fn signed_past<H: Host>(h: &mut H, member: &[u8; 32], o: &mut data::Open, step: (u64, [u8; 32]), last: u64, sign: Signer<H>) -> Result<Io, String> {
+    let id = o.id_bytes();
+    if h.node_holds(&id).flatten().and_then(|st| data::tail_state_seq(&o.params, &st)).is_some_and(|n| n > last) {
+        read_again(h, &id);
+        return Err(format!("lost at step {last}, this node holds a later one: read again first"));
+    }
+    let (seq, hash) = o.skip_to(last).unwrap_or(step);
+    let sig = sign(h, member, &o.params, seq, &hash)?;
+    unread_done(h, &id);
+    sent(h, member, o, sig)
+}
+/// A step signed: committed, its copy and its landing recorded — what to send.
+fn sent<H: Host>(h: &mut H, member: &[u8; 32], o: &mut data::Open, sig: [u8; 64]) -> Result<Io, String> {
     let send = o.commit(sig).ok_or("the tail would not take its own step")?;
     // (VERSIONED COPIES — `versioned::wrote`: this step's copy goes out with it.)
     crate::versioned::wrote(h, o);
@@ -321,7 +339,7 @@ fn bag_item(r: &Reading, me: &[u8; 32]) -> Result<Io, String> {
     let value = serde_json::json!({ "w": table::hex(me) });
     let item = table::seal_open_item(&space, &value, craftworks_account::bags::open_nonce(value.to_string().as_bytes()));
     let address = table::sealed_bag_address(&space, "writers");
-    let state = craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]);
+    let state = craftworks_bag_contract::encode(&address, &[craftworks_account::bags::grind(&address, &item)]);
     Ok(Io::Put { code: Code::Bag, params: address.to_vec(), state })
 }
 

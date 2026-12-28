@@ -102,8 +102,9 @@ export async function start(ctx) {
   }
 
   async function open(sp, { outside: out = false } = {}) {
-    // THE ACTS: the sealed ones and the PUBLIC ones (the same act in both — a copy — counts once: by its key). From
-    // outside, only the public ones, read from the writers found so far.
+    // THE ACTS: the sealed ones, then the PUBLIC ones, EACH WRITER's OWN rows (`each`): an act is its writer's word, and
+    // another's row under its key is another act (the same act in both — a copy — counts once: the replay's rule, the
+    // node's too). From outside, only the public ones, read from the writers found so far.
     const pubName = space.tableOf(sp, "pub-acts");
     const index = await ctx.require("index");
     const [first, me, sealedActs, pubActs] = await Promise.all([
@@ -113,11 +114,7 @@ export async function start(ctx) {
       out ? storage.readOnly(pubName, []) : storage.table(pubName, sp),
     ]);
     const t = {
-      rows: () => {
-        const byKey = new Map();
-        for (const r of [...(sealedActs?.rows() ?? []), ...pubActs.rows()]) if (!byKey.has(r.key)) byKey.set(r.key, r);
-        return [...byKey.values()];
-      },
+      rows: () => [...(sealedActs?.each() ?? []), ...pubActs.each()],
       onChange: f => (sealedActs?.onChange(f), pubActs.onChange(f)),
       settled: Promise.all([sealedActs?.settled, pubActs.settled]),
       // Read or not (R5): the narrowest of its tables' states — "unknown" while any is, never "none" for unread.
@@ -129,7 +126,13 @@ export async function start(ctx) {
     };
     // THE ACTS' DAG — what a new act names and when it is timed, which named acts are not here — is the replay's
     // (`Gov::stamp` / `Gov::missing`: the node writes acts by the same stamp).
-    const stamp = a => JSON.parse(gv.stamp(JSON.stringify(a), Date.now()));
+    // (WHERE THE ACTS STOOD of one a role is taken from (`stood`): said only from a list read whole — an act of theirs not
+    // read here would be taken for one written later.)
+    const stamp = a => {
+      const v = JSON.parse(gv.stamp(JSON.stringify(a), Date.now()));
+      if (!listWhole) delete v.stood;
+      return v;
+    };
     const missingOf = have => JSON.parse(gv.missing(JSON.stringify([...have])));
     // MEMBERS: each member of the group (one per DID), where its credential is really that DID's: signed by the data
     // key its key log names (a credential names any DID it likes; the key log says whose it is). WRITERS: each of their
@@ -138,7 +141,8 @@ export async function start(ctx) {
     const writers = new Map();
     // (Told when the map GROWS — a writer learned: what judged their rows before judges again, `onWriters`.)
     const onWriters = [];
-    const learnWriter = (n, did) => !writers.has(n) && (writers.set(n, did), true);
+    // (`known`: from the one map, `writersOf` — it corrects what only an act named, `learned`.)
+    const learnWriter = (n, did, known = false) => (known ? writers.get(n) !== did : !writers.has(n)) && (writers.set(n, did), true);
     const told = grew => grew && onWriters.forEach(f => f());
     let devicesUnread = [];
     let group = [];
@@ -163,7 +167,7 @@ export async function start(ctx) {
       const w = await storage.writersOf(sp, { name: space.tableOf(sp, "acts") });
       group = [...roster].map(did => ({ did }));
       groupRead = t.state?.s === "present" || t.state?.s === "absent";
-      told([...w.byNode].map(([n, x]) => learnWriter(n, x.did)).some(Boolean));
+      told([...w.byNode].map(([n, x]) => learnWriter(n, x.did, true)).some(Boolean));
       // Members whose DEVICES did not read (`account::devices_step`'s why): their acts not looked for — the list short.
       devicesUnread = [...new Set(group.map(m => m.did))].map(d => [d, directory.devicesWhy(d)]).filter(([, why]) => why).map(([d, why]) => `${d}: ${why}`);
       (await ctx.require("lifecycle")).logOnce("roles", sp.id, `${sp.name ?? sp.id.slice(0, 8)}: its list — ${group.length} listed, ${w.byNode.size} writer device(s)${left ? " (this node removed)" : ""}`);
@@ -237,7 +241,7 @@ export async function start(ctx) {
     // the departed record changes (it may arrive after the acts).
     async function authors() {
       const w = await storage.writersOf(sp, { roster: [...known], departedRows: pubDeparted.rows() });
-      told([...w.byNode].map(([n, x]) => learnWriter(n, x.did)).some(Boolean));
+      told([...w.byNode].map(([n, x]) => learnWriter(n, x.did, true)).some(Boolean));
       const caps = new Map([...w.byNode].filter(([, x]) => x.caps).map(([n, x]) => [n, x.caps[pubName]]).filter(([, c]) => typeof c === "number"));
       await pubActs.add([...w.byNode.keys()].filter(n => actWriters.includes(n)), caps);
       replay();

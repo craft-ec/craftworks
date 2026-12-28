@@ -57,144 +57,9 @@ use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
 
 
-
-/// What every TOKEN CHAIN ENTRY's signed message begins with (the token's `ENTRY_DOMAIN`): a member's key signs other
-/// things too, and `TokenSign` signs only messages that begin with this.
-pub const TOKEN_ENTRY_DOMAIN: &[u8] = b"craftworks token entry 2026-10-10\0";
 /// What every VOUCH's signed message begins with (docs/REPUTATION.md: a vouch is signed by the voucher's device, so
 /// anyone can relay it into the epoch's vouch registry).
 pub const VOUCH_DOMAIN: &[u8] = b"craftworks vouch 2026-10-10\0";
-/// What every STANDING RECORD's signed message begins with (TOKEN §7a: a keeper node's holdings, its answers to the
-/// beacon's challenges, its binding and its attestations of peers — signed by the node's member key, which the account
-/// credentialed: what keeper issuance is paid on).
-pub const STANDING_DOMAIN: &[u8] = b"craftworks standing 2026-10-10\0";
-/// What every STAKE CLAIM's signed message begins with (TOKEN §7a: "I stake this much of the pool in this epoch, my
-/// witness key this one" — a claim cannot equivocate: one per staker per epoch, settled by the registry's merge).
-pub const CLAIM_DOMAIN: &[u8] = b"craftworks stake claim 2026-10-11\0";
-/// What every WITNESS SIGNATURE's message begins with (a chain entry's, or an epoch statement's root). NOT one of
-/// [`SIGN_DOMAINS`]: signing two entries at one place is the equivocation that burns the witness's stake, so only
-/// `WitnessSign` signs it — after recording the place durably, never a second entry there.
-pub const WITNESS_DOMAIN: &[u8] = b"craftworks witness 2026-10-11\0";
-/// The domains `TokenSign` signs under — and nothing else (a member's key signs its tables too).
-pub const SIGN_DOMAINS: &[&[u8]] = &[TOKEN_ENTRY_DOMAIN, VOUCH_DOMAIN, STANDING_DOMAIN, CLAIM_DOMAIN];
-
-/// A STAKE CLAIM's message (the one form: the token's `StakeClaim` signs this).
-pub fn claim_message(definition: &[u8; 32], owner: &[u8; 32], amount: u128, epoch: u64, key: &[u8; 32]) -> Vec<u8> {
-    [CLAIM_DOMAIN, definition, owner, &amount.to_le_bytes(), &epoch.to_le_bytes(), key].concat()
-}
-/// A WITNESS SIGNATURE's message: the entry `entry` (its hash, or a statement's root) at place (`chain`, `seq`), signed
-/// at beacon height `at` (TOKEN §7a: WHEN it was signed is part of what is signed — a claims epoch's valid stake counts
-/// only what was accepted before the epoch's registry froze) — the one form: the token's `WitnessSig` signs this.
-pub fn witness_message(chain: &[u8; 32], seq: u64, entry: &[u8; 32], at: u64) -> Vec<u8> {
-    [WITNESS_DOMAIN, chain, &seq.to_le_bytes(), entry, &at.to_le_bytes()].concat()
-}
-/// Where a member's WITNESSED places are kept (`WitnessSign`'s guard): `<prefix><member key><chain><seq>` → the entry.
-const WITNESSED: &[u8] = b"identity/witnessed/";
-/// Where a member's WITNESS MANDATE is kept.
-const WITNESS_MANDATE: &[u8] = b"identity/witness-mandate/";
-
-/// THE WITNESS GUARD (page and upkeep alike): member `member` may sign `entry` at (`chain`, `seq`) — never another
-/// entry at a place it signed; the place saved BEFORE any signature is made.
-fn witnessed<H: Host>(h: &mut H, member: &[u8], chain: &[u8; 32], seq: u64, entry: &[u8; 32]) -> Result<(), Why> {
-    let place = [WITNESSED, member, &chain[..], &seq.to_le_bytes()].concat();
-    match h.get_secret(&place) {
-        Some(had) if had != entry => Err(Why::Equivocation),
-        Some(_) => Ok(()),
-        None if h.set_secret(&place, entry) && index_witnessed(h, member, chain, seq) => Ok(()),
-        None => Err(Why::NotSaved),
-    }
-}
-/// The places a member signed, newest last (the newest `WITNESSED_KEPT`: older ones are past any entry a witness
-/// still signs) — what a member's next build is handed (`HandoverWitnessed`), so the two never sign one place twice.
-const WITNESSED_INDEX: &[u8] = b"identity/witnessed-index/";
-const WITNESSED_KEPT: usize = 4096;
-fn witnessed_places<H: Host>(h: &H, member: &[u8]) -> Vec<([u8; 32], u64)> {
-    h.get_secret(&[WITNESSED_INDEX, member].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
-}
-fn index_witnessed<H: Host>(h: &mut H, member: &[u8], chain: &[u8; 32], seq: u64) -> bool {
-    let mut all = witnessed_places(h, member);
-    all.push((*chain, seq));
-    if all.len() > WITNESSED_KEPT {
-        all.drain(..all.len() - WITNESSED_KEPT);
-    }
-    h.set_secret(&[WITNESSED_INDEX, member].concat(), &bincode::serialize(&all).expect("places encode"))
-}
-
-/// UPKEEP WITNESSES with no page open: member `member`'s key signs `entry` at (`chain`, `seq`) through the SAME guard
-/// as `WitnessSign` (neither ever signs an entry the other signed differently there), at beacon height `at`.
-pub fn upkeep_witness_sign<H: Host>(h: &mut H, m: &[u8; KEY_LEN], chain: &[u8; 32], seq: u64, entry: &[u8; 32], at: u64) -> Result<[u8; 64], Why> {
-    let key = member(h, m).ok_or(Why::NoSession)?.key();
-    witnessed(h, &m[..], chain, seq, entry)?;
-    Ok(key.sign(&witness_message(chain, seq, entry, at)).to_bytes())
-}
-
-/// Where a member's KEEPER MANDATE is kept.
-const KEEPER_MANDATE: &[u8] = b"identity/keeper-mandate/";
-
-/// A MANDATE handed over by the session's HOME site (`bytes` under `prefix` + its member key), its member listed for
-/// upkeep and ticked (its page is here now).
-fn keep_mandate<H: Host>(h: &mut H, app: [u8; 32], prefix: &[u8], bytes: &[u8]) -> Result<(), Why> {
-    let a = session(h, &app).ok_or(Why::NoSession)?;
-    if a.home != app {
-        return Err(Why::NotHome);
-    }
-    let m = a.public();
-    (h.set_secret(&[prefix, &m[..]].concat(), bytes) && upkeep_enlist(h, &m) && upkeep_set_tick(h, &m)).then_some(()).ok_or(Why::NotSaved)
-}
-
-/// A member's KEEPER MANDATE (`None`: no page handed one over).
-pub fn upkeep_keeper_mandate<H: Host>(h: &H, member: &[u8; KEY_LEN]) -> Option<KeeperMandate> {
-    bincode::deserialize(&h.get_secret(&[KEEPER_MANDATE, &member[..]].concat())?).ok()
-}
-/// The keeper round moved the mandate on (an epoch it opened with no page open).
-pub fn upkeep_set_keeper_mandate<H: Host>(h: &mut H, member: &[u8; KEY_LEN], m: &KeeperMandate) -> bool {
-    h.set_secret(&[KEEPER_MANDATE, &member[..]].concat(), &bincode::serialize(m).expect("a mandate encodes"))
-}
-/// UPKEEP CLAIMS with no page open: member `m`'s key signs a token entry or a stake claim — the domains `TokenSign`
-/// signs for the page (`SIGN_DOMAINS`), nothing else; through the same place window.
-pub fn upkeep_token_sign<H: Host>(h: &mut H, m: &[u8; KEY_LEN], message: &[u8]) -> Result<[u8; 64], Why> {
-    if !SIGN_DOMAINS.iter().any(|d| message.starts_with(d)) {
-        return Err(Why::NotAnEntry);
-    }
-    let key = member(h, m).ok_or(Why::NoSession)?.key();
-    token_place(h, m, message)?;
-    Ok(key.sign(message).to_bytes())
-}
-/// THE PLACE WINDOW (audit 10-11): two token entries the owner signs at one chain place (its seq and the hash before
-/// it) are an equivocation that freezes the chain. Two tabs — or a page and its delegate — racing one account's chain
-/// would build exactly that. A token entry's place is kept with the wake-up it was signed at; ANOTHER entry there is
-/// refused for `PLACE_WINDOW` wake-ups (the racer reads the chain again and builds the next one). After it, an entry
-/// that never went out does not wedge the wallet.
-const TOKEN_PLACE: &[u8] = b"identity/token-place/";
-const PLACE_WINDOW: u64 = 2;
-fn token_place<H: Host>(h: &mut H, m: &[u8], message: &[u8]) -> Result<(), Why> {
-    let Some(content) = message.strip_prefix(TOKEN_ENTRY_DOMAIN) else { return Ok(()) };
-    let Some(place) = content.get(..8 + 32) else { return Err(Why::NotAnEntry) };
-    let key = [TOKEN_PLACE, m, place].concat();
-    let hash = *blake3::hash(message).as_bytes();
-    let now = u64_of(h.get_secret(UPKEEP_WAKEUPS)).unwrap_or(0);
-    if let Some(held) = h.get_secret(&key).filter(|b| b.len() == 40) {
-        let at = u64::from_le_bytes(held[32..40].try_into().expect("8 bytes"));
-        if held[..32] != hash && now.saturating_sub(at) < PLACE_WINDOW {
-            return Err(Why::PlaceBusy);
-        }
-    }
-    h.set_secret(&key, &[&hash[..], &now.to_le_bytes()].concat()).then_some(()).ok_or(Why::NotSaved)
-}
-/// UPKEEP KEEPS with no page open: member `member`'s key signs a STANDING record message (its binding, holdings or an
-/// answer) — that domain only, as `TokenSign` would for the page.
-pub fn upkeep_standing_sign<H: Host>(h: &mut H, m: &[u8; KEY_LEN], message: &[u8]) -> Result<[u8; 64], Why> {
-    if !message.starts_with(STANDING_DOMAIN) {
-        return Err(Why::NotAnEntry);
-    }
-    Ok(member(h, m).ok_or(Why::NoSession)?.key().sign(message).to_bytes())
-}
-
-/// A member's WITNESS MANDATE (`None`: no page handed one over).
-/// Handed over by the member's home page (`Request::WitnessMandate`), which also lists them for upkeep and ticks.
-pub fn upkeep_witness_mandate<H: Host>(h: &H, member: &[u8; KEY_LEN]) -> Option<WitnessMandate> {
-    bincode::deserialize(&h.get_secret(&[WITNESS_MANDATE, &member[..]].concat())?).ok()
-}
 
 /// Every identity message starts with this, so a page tells an identity answer from any other delegate's.
 pub const MAGIC: &[u8; 4] = b"ID01";
@@ -284,30 +149,17 @@ pub enum Request {
     /// The secrets this member holds of a space's EARLIER epochs (below `below`): handed to a member let in later (a
     /// welcome, or their ask), so they read the space's whole history without walking its logs. The home site only.
     EpochSecrets { space: [u8; 32], below: u64 },
-    /// Sign a TOKEN CHAIN ENTRY or a VOUCH (TOKEN §7c, REPUTATION.md: this node is the account's device) with the
-    /// session's member key: only a message under one of [`SIGN_DOMAINS`], and only for the home site (another site
-    /// never spends the person's money or vouches in their name).
-    TokenSign { message: Vec<u8> },
-    /// WITNESS with the session's member key (TOKEN §7a: a witness seated by lot): sign [`witness_message`] for the
-    /// entry `entry` at place (`chain`, `seq`), at the beacon height `at` the page reads now — only for the home site, and never a DIFFERENT entry at a place this
-    /// member signed already (the same one again: the same signature). The place is saved BEFORE the signature is
-    /// returned, so a crash can lose a signature nobody received, never sign twice.
-    WitnessSign { chain: [u8; 32], seq: u64, entry: [u8; 32], at: u64 },
-    /// WITNESS WITH NO PAGE OPEN (TOKEN §7a): what the delegate's witness round needs, handed over by the home site —
-    /// the codes' hashes (token, key log, bag, beacon), the beacon, the stake pool. Kept per member; the round then
-    /// witnesses what this member's stake is drawn for on every wake-up.
-    WitnessMandate { mandate: WitnessMandate },
-    /// KEEP WITH NO PAGE OPEN (TOKEN §7a): what the delegate's keeper round needs, handed over by the home site once it
-    /// opened a standing epoch — the codes' hashes (standing, beacon), the beacon, the epoch and what this node hosts.
-    /// Kept per member; the round then answers the beacon's challenges on every wake-up the page is away.
-    KeeperMandate { mandate: KeeperMandate },
-    /// The PLACES this member signed as a witness (an earlier build asked by the next, after its upkeep is retired):
-    /// carried over so the two builds — one key — never sign one place twice (audit 10-11: the old build kept its own
-    /// guard and, woken with a stale mandate, could sign another entry where the new one had: a burn).
-    HandoverWitnessed { pin: String },
-    /// Places signed by this member's earlier build, kept in this one's guard (home site only; a place held stays —
-    /// keeping one only ever restricts signing).
-    WitnessedKeep { places: Vec<([u8; 32], u64, [u8; 32])> },
+    /// Sign a VOUCH (docs/REPUTATION.md: this node is the account's device) with the session's member key: only a message
+    /// under [`VOUCH_DOMAIN`] (a member's key signs its tables too), and only for the home site (another site never
+    /// vouches in the person's name).
+    VouchSign { message: Vec<u8> },
+    /// RETIRED (12-28, owner: the token and proof of storage taken out; in git at 03c8a850): five requests' places kept,
+    /// since a request's index is its place. Refused.
+    Retired1,
+    Retired2,
+    Retired3,
+    Retired4,
+    Retired5,
     // (NEW VARIANTS GO LAST: a request's bincode index is its place — an earlier build decodes by it.)
     /// THE FOLLOWER NOW: the node runs its round at once (`upkeep_take_now`, taken by the delegate after it answers) —
     /// a page saw a request or a key; the node's wake-up would come within a minute anyway. Home only. `now`: the page's
@@ -354,7 +206,7 @@ pub enum Request {
     Accounts,
     /// AN EARLIER BUILD's ACCOUNTS, kept here before a page UNREGISTERS it (`prior`: its `<key>:<code hash>`; replaced
     /// for that build): the login still lists them, and the build is registered again when one is chosen (10-31).
-    /// Answered `Parked`. (Appended LAST.)
+    /// Each site its own. Answered `Parked`. (Appended LAST.)
     /// (`dids` None: it CANNOT SAY whom it holds — a build from before `Accounts`: a PIN may still go to it, FOUNDATION B1.)
     Park { prior: String, dids: Option<Vec<[u8; 32]>> },
     /// The earlier builds' accounts kept (`Park`), each with its build. Answered `Parked`. (Appended LAST.)
@@ -435,7 +287,6 @@ pub enum PinAsk {
     HandoverKeys,
     HandoverSpaces,
     HandoverNames,
-    HandoverWitnessed,
 }
 
 impl PinAsk {
@@ -447,7 +298,6 @@ impl PinAsk {
             PinAsk::HandoverKeys => Request::HandoverKeys { pin },
             PinAsk::HandoverSpaces => Request::HandoverSpaces { pin },
             PinAsk::HandoverNames => Request::HandoverNames { pin },
-            PinAsk::HandoverWitnessed => Request::HandoverWitnessed { pin },
         }
     }
 }
@@ -466,45 +316,6 @@ pub const DECIDE_SALT: u8 = 3;
 /// `Decided`'s `why` for a space the node is NOT HANDED (its mandate does not name it): no round runs for it — the page
 /// hands the mandate (`upkeep.js`, `craftworks:mandate`). (Its prefix is what the page reads.)
 pub const DECIDE_UNMANDATED: &str = "unmandated: this node's mandate does not name the space yet";
-
-/// What the delegate's WITNESS round needs (handed over by a page: `Request::WitnessMandate`): the codes' hashes
-/// (token, key log, bag, beacon), the beacon's and the $CRAFT pool's ids — and, for the EPOCH STATEMENT it builds and
-/// signs as the page does (`rules::statement::build`), the standing contract's code hash (keepers' records) and the
-/// Block contract's (the previous statement's lines, read from its tree's blocks).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WitnessMandate {
-    pub token: [u8; 32],
-    pub idlog: [u8; 32],
-    pub bag: [u8; 32],
-    pub beacon_code: [u8; 32],
-    pub beacon: [u8; 32],
-    pub pool: [u8; 32],
-    pub standing: [u8; 32],
-    pub block: [u8; 32],
-}
-
-/// What the delegate's KEEPER round needs (handed over by a page: `Request::KeeperMandate`): where the node's standing
-/// record is (the standing contract's code hash, the beacon's code hash and id), the standing epoch the page opened and
-/// the pieces it committed (`hosted`: id, size) — the round opens the epochs after it on the same.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KeeperMandate {
-    pub standing: [u8; 32],
-    pub beacon_code: [u8; 32],
-    pub beacon: [u8; 32],
-    pub epoch: u64,
-    pub hosted: Vec<([u8; 32], u64)>,
-    /// THE ACCOUNT on this node (audit 10-11: listing and claiming were the open page's only — a node whose page was
-    /// closed for an epoch earned nothing though its delegate answered): its DID, this device's credential and key seq,
-    /// the codes' hashes (token, key log, bag) — what its listing in the keepers registry and its stake claim need —
-    /// and whether this node holds the account's witness SEAT (only that node claims).
-    pub did: [u8; 32],
-    pub credential: Vec<u8>,
-    pub key_seq: u32,
-    pub token: [u8; 32],
-    pub idlog: [u8; 32],
-    pub bag: [u8; 32],
-    pub seat: bool,
-}
 
 /// A space as the node follows it: what NAMES the space and its group — never a page-computed copy of its member list
 /// (who is in, the codes, the bans, who may let in: the node reads them from the space's acts itself).
@@ -590,14 +401,11 @@ pub enum Answer {
         dropped: Vec<u64>,
     },
     EpochSecrets { epochs: Vec<(u64, [u8; 32])> },
-    /// The witness mandate is kept (`Request::WitnessMandate`).
-    WitnessMandated,
-    /// The keeper mandate is kept (`Request::KeeperMandate`).
-    KeeperMandated,
-    /// The places this member signed (`HandoverWitnessed`): (chain, seq, entry).
-    HandedWitnessed { places: Vec<([u8; 32], u64, [u8; 32])> },
-    /// Places kept (`WitnessedKeep`): how many were new here.
-    WitnessedKept { kept: u32 },
+    /// RETIRED with their requests (`Request::Retired1`…): their places kept.
+    Retired1,
+    Retired2,
+    Retired3,
+    Retired4,
     // (NEW VARIANTS GO LAST — see `Request`.)
     /// This device's member seed in the account's tree (`Request::DeviceMember`).
     DeviceMember { seed: [u8; 32] },
@@ -684,13 +492,11 @@ pub enum Why {
     Unreadable,
     /// No MLS epoch secret is held here (for that epoch, or at all yet).
     NoEpoch,
-    /// Not a token chain entry's message.
-    NotAnEntry,
-    /// This member witnessed ANOTHER entry at that place already: signing this one too would be an equivocation.
-    Equivocation,
-    /// This member signed ANOTHER token entry at that chain place moments ago (another tab, another round): read the
-    /// chain again and build the next entry.
-    PlaceBusy,
+    /// Not a vouch's message (`Request::VouchSign`).
+    NotAVouch,
+    /// RETIRED (12-28, the token's): their places kept.
+    Retired1,
+    Retired2,
     /// Only the node sets this (the writing mark, G2c phase 3a): a page asks `Decide`. (Appended LAST.)
     NodeOnly,
     /// A PIN with no account named, and several accounts are here: whose it is, is not said (`ForAccount` names one). No
@@ -1099,7 +905,7 @@ pub fn upkeep_members<H: Host>(h: &H) -> Vec<[u8; KEY_LEN]> {
 pub fn upkeep_mandate<H: Host>(h: &H, m: &[u8; KEY_LEN]) -> Option<(String, Vec<Mandate>)> {
     h.get_secret(&of(UPKEEP_MANDATE, m)).and_then(|b| bincode::deserialize(&b).ok())
 }
-/// Member `m` listed among the members upkeep serves (a space mandate or a witness mandate puts them there).
+/// Member `m` listed among the members upkeep serves (a mandate puts them there).
 fn upkeep_enlist<H: Host>(h: &mut H, m: &[u8; KEY_LEN]) -> bool {
     let mut all = upkeep_members(h);
     all.contains(m) || {
@@ -1300,6 +1106,10 @@ fn upkeep_site<H: Host>(h: &mut H, app: &[u8; 32]) -> bool {
         _ => h.set_secret(UPKEEP_SITE, app),
     }
 }
+/// Whether `app` is the upkeep site, asked without making it so.
+fn is_upkeep_site<H: Host>(h: &H, app: &[u8; 32]) -> bool {
+    h.get_secret(UPKEEP_SITE).is_some_and(|s| s == app)
+}
 pub fn upkeep_set_clock<H: Host>(h: &mut H, now: u64) {
     let wakeups = u64_of(h.get_secret(UPKEEP_WAKEUPS)).unwrap_or(0);
     h.set_secret(UPKEEP_CLOCK, &[now.to_le_bytes(), wakeups.to_le_bytes()].concat());
@@ -1398,13 +1208,28 @@ pub const MEMBER: &[u8] = b"identity_member/";
 /// `PIN ‖ DID` → the public key of the member the account's PIN opens here (empty: none). ONE for each account: the PIN
 /// it was given LAST (12-24: a PIN is set anew because someone may know the old one). Found by the account, never by a PIN.
 pub const PIN: &[u8] = b"identity_pin/";
-/// `TRIES ‖ DID` → wrong PINs in a row for that account on this node (one byte). Each account its own: a member's own
+/// `TRIES ‖ DID` → wrong PINs in a row for that account on this node, given on its member's home site; `TRIES ‖ DID ‖
+/// AWAY` → those given on every other site together (one byte each): a mistake, or a guess, on another site never shuts
+/// a person out of the site their account is at home on, and going from site to site buys no more tries. Each account its own: a member's own
 /// right PIN never buys a guess at another's, and guesses at one never lock another out.
 pub const TRIES: &[u8] = b"identity_tries";
+const AWAY: &[u8] = b"/away";
 /// The ACCOUNTS held here (DIDs, each once): kept as each is provisioned — registered, moved in, a device joined.
 pub const ACCOUNTS: &[u8] = b"identity_accounts";
 pub fn accounts<H: Host>(h: &H) -> Vec<[u8; 32]> {
     h.get_secret(ACCOUNTS).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+/// The accounts told to `app` (`Request::Accounts`): the upkeep site all of them; another site those it is the home of,
+/// or is logged in to or granted a table of.
+fn accounts_for<H: Host>(h: &H, app: &[u8; 32]) -> Vec<[u8; 32]> {
+    let all = accounts(h);
+    if is_upkeep_site(h, app) {
+        return all;
+    }
+    let open = session(h, app).map(|a| a.did);
+    all.into_iter()
+        .filter(|did| Some(*did) == open || current(h, did).is_some_and(|a| a.home == *app || grants(h, &a.public()).iter().any(|(g, _)| g == app)))
+        .collect()
 }
 fn note_account<H: Host>(h: &mut H, did: &[u8; 32]) -> bool {
     let mut all = accounts(h);
@@ -1414,31 +1239,61 @@ fn note_account<H: Host>(h: &mut H, did: &[u8; 32]) -> bool {
     all.push(*did);
     h.set_secret(ACCOUNTS, &bincode::serialize(&all).expect("dids encode"))
 }
-/// The ACCOUNTS of earlier builds unregistered from this node (`Request::Park`): `(build, DIDs)`, one entry a build.
-pub const PARKED: &[u8] = b"identity_parked";
-pub fn parked<H: Host>(h: &H) -> Vec<(String, Option<Vec<[u8; 32]>>)> {
-    h.get_secret(PARKED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+/// `PARKED ‖ app` → the ACCOUNTS of earlier builds that site unregistered from this node (`Request::Park`): `(build,
+/// DIDs)`, one entry a build. Each site its own list: what one keeps is neither read nor replaced by another.
+pub const PARKED: &[u8] = b"identity_parked/";
+/// A build's name as a page gives it (`<key>:<code hash>`, a short mark before it): its longest. And how many builds a
+/// site keeps, the oldest let go first; and accounts of one.
+const PRIOR_MAX: usize = 200;
+const PARKED_MAX: usize = 512;
+const PARKED_DIDS: usize = 256;
+pub fn parked<H: Host>(h: &H, app: &[u8; 32]) -> Vec<(String, Option<Vec<[u8; 32]>>)> {
+    h.get_secret(&of(PARKED, app)).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
-fn park<H: Host>(h: &mut H, prior: String, dids: Option<Vec<[u8; 32]>>) -> bool {
-    let mut all = parked(h);
+fn park<H: Host>(h: &mut H, app: &[u8; 32], prior: String, dids: Option<Vec<[u8; 32]>>) -> bool {
+    if prior.len() > PRIOR_MAX || dids.as_ref().is_some_and(|d| d.len() > PARKED_DIDS) {
+        return false;
+    }
+    let mut all = parked(h, app);
     all.retain(|(p, _)| *p != prior);
     all.push((prior, dids));
-    h.set_secret(PARKED, &bincode::serialize(&all).expect("parked encode"))
+    all.drain(..all.len().saturating_sub(PARKED_MAX));
+    h.set_secret(&of(PARKED, app), &bincode::serialize(&all).expect("parked encode"))
 }
-/// The earlier builds a LOGIN is using (`Request::Using`): `(build, the wake-up it was marked at)`, in use for
-/// `IN_USE_WAKEUPS` wake-ups after.
+/// The earlier builds a LOGIN is using (`Request::Using`): `(build, the wake-up it was marked at, by which site)`, in
+/// use for `IN_USE_WAKEUPS` wake-ups after — for every site's sweep. At most `IN_USE_MAX` marks a site, the oldest let go.
 pub const IN_USE: &[u8] = b"identity_prior_in_use";
 pub const IN_USE_WAKEUPS: u64 = 10;
-fn in_use<H: Host>(h: &H) -> Vec<String> {
+const IN_USE_MAX: usize = 64;
+type InUseMark = (String, u64, [u8; 32]);
+fn in_use_marks<H: Host>(h: &H) -> Vec<InUseMark> {
     let now = upkeep_wakeups(h);
-    let all: Vec<(String, u64)> = h.get_secret(IN_USE).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    all.into_iter().filter(|(_, at)| now.saturating_sub(*at) < IN_USE_WAKEUPS).map(|(p, _)| p).collect()
+    let all: Vec<InUseMark> = h.get_secret(IN_USE).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    all.into_iter().filter(|(_, at, _)| now.saturating_sub(*at) < IN_USE_WAKEUPS).collect()
 }
-fn mark_in_use<H: Host>(h: &mut H, prior: String) -> bool {
+fn in_use<H: Host>(h: &H) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (p, ..) in in_use_marks(h) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+fn mark_in_use<H: Host>(h: &mut H, app: &[u8; 32], prior: String) -> bool {
+    if prior.len() > PRIOR_MAX {
+        return false;
+    }
     let now = upkeep_wakeups(h);
-    let mut all: Vec<(String, u64)> = h.get_secret(IN_USE).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    all.retain(|(p, at)| *p != prior && now.saturating_sub(*at) < IN_USE_WAKEUPS);
-    all.push((prior, now));
+    let mut all = in_use_marks(h);
+    all.retain(|(p, _, by)| !(*p == prior && by == app));
+    let mine = all.iter().filter(|(.., by)| by == app).count();
+    if mine >= IN_USE_MAX {
+        if let Some(i) = all.iter().position(|(.., by)| by == app) {
+            all.remove(i);
+        }
+    }
+    all.push((prior, now, *app));
     h.set_secret(IN_USE, &bincode::serialize(&all).expect("in-use encode"))
 }
 /// `SESSION ‖ app contract id` → the public key of the member it opened (empty: closed).
@@ -1901,11 +1756,11 @@ fn is_current<H: Host>(h: &H, a: &Member) -> bool {
     current(h, &a.did).is_some_and(|b| b.public() == a.public())
 }
 
-fn tries_key(did: &[u8; 32]) -> Vec<u8> {
-    [TRIES, &did[..]].concat()
+fn tries_key(did: &[u8; 32], away: bool) -> Vec<u8> {
+    [TRIES, &did[..], if away { AWAY } else { b"" }].concat()
 }
-fn tries<H: Host>(h: &H, did: &[u8; 32]) -> u8 {
-    h.get_secret(&tries_key(did)).and_then(|b| b.first().copied()).unwrap_or(0)
+fn tries<H: Host>(h: &H, did: &[u8; 32], away: bool) -> u8 {
+    h.get_secret(&tries_key(did, away)).and_then(|b| b.first().copied()).unwrap_or(0)
 }
 
 fn session_name(app: &[u8; 32]) -> Vec<u8> {
@@ -1921,14 +1776,17 @@ fn session<H: Host>(h: &H, app: &[u8; 32]) -> Option<Member> {
 /// A right PIN takes ONE of ITS ACCOUNT's tries back, never all (audit 10-11), and never another account's (12-24: with
 /// one count for the node, someone with an account here logged in to it between guesses at another's, and never locked).
 /// A person's odd mistype still wears off.
-fn try_back<H: Host>(h: &mut H, did: &[u8; 32]) -> bool {
-    let left = tries(h, did).saturating_sub(1);
-    h.set_secret(&tries_key(did), &[left])
+/// On the home site it is taken back from both counts (`TRIES`); on another from theirs alone.
+fn try_back<H: Host>(h: &mut H, a: &Member, app: &[u8; 32]) -> bool {
+    [true, false].into_iter().filter(|away| *away || a.home == *app).all(|away| {
+        let left = tries(h, &a.did, away).saturating_sub(1);
+        h.set_secret(&tries_key(&a.did, away), &[left])
+    })
 }
 
 /// Open `app`'s session on `a`, and take a try back.
 fn open<H: Host>(h: &mut H, app: &[u8; 32], a: &Member) -> Answer {
-    if !h.set_secret(&session_name(app), &a.public()) || !try_back(h, &a.did) {
+    if !h.set_secret(&session_name(app), &a.public()) || !try_back(h, a, app) {
         return Answer::Refused(Why::NotSaved);
     }
     // (Its epochs' old ranges walked into the index, once — the account's and every space's: `walk_epochs`.)
@@ -1957,11 +1815,11 @@ fn pin_ok(pin: &str) -> bool {
     (6..=64).contains(&pin.chars().count())
 }
 
-/// The member a PIN opens in the account named (`did`), counting a wrong PIN as a try at that account (before the answer
-/// leaves: a crash never gives a free guess). `Err` is the answer to give instead.
+/// The member a PIN opens in the account named (`did`), counting a wrong PIN given on `app` as a try at that account
+/// (`TRIES`; before the answer leaves: a crash never gives a free guess). `Err` is the answer to give instead.
 /// NONE NAMED (the unnamed asks: a page that knows no `ForAccount`): the one account here, or no answer — which of several
 /// a PIN is of is never said.
-fn try_pin<H: Host>(h: &mut H, pin: &str, did: Option<[u8; 32]>) -> Result<Member, Answer> {
+fn try_pin<H: Host>(h: &mut H, app: &[u8; 32], pin: &str, did: Option<[u8; 32]>) -> Result<Member, Answer> {
     let here = accounts(h);
     let did = match (did, &here[..]) {
         (Some(d), _) => d,
@@ -1974,14 +1832,16 @@ fn try_pin<H: Host>(h: &mut H, pin: &str, did: Option<[u8; 32]>) -> Result<Membe
     if !here.contains(&did) {
         return Err(Answer::WrongPin { tries_left: MAX_TRIES });
     }
-    let t = tries(h, &did);
+    let here = current(h, &did);
+    let away = here.as_ref().is_some_and(|a| a.home != *app);
+    let t = tries(h, &did, away);
     if t >= MAX_TRIES {
         return Err(Answer::Locked);
     }
-    match current(h, &did).filter(|a| a.pin == pin_hash(&did, pin)) {
+    match here.filter(|a| a.pin == pin_hash(&did, pin)) {
         Some(a) => Ok(a),
         None => {
-            if !h.set_secret(&tries_key(&did), &[t + 1]) {
+            if !h.set_secret(&tries_key(&did, away), &[t + 1]) {
                 return Err(Answer::Refused(Why::NotSaved));
             }
             Err(if t + 1 >= MAX_TRIES { Answer::Locked } else { Answer::WrongPin { tries_left: MAX_TRIES - t - 1 } })
@@ -1997,6 +1857,21 @@ fn seeds_of(b: &[u8]) -> Option<(Option<[u8; 32]>, Option<[u8; 32]>)> {
         64 => Some((b[32..].try_into().ok(), b[..32].try_into().ok())),
         _ => None,
     }
+}
+
+/// `Provision`'s `data`: the account's seeds (`seeds_of`), and after `names ‖ data` (64 bytes: both given, the same or
+/// not) the account's key log cut to its FIRST EVENT, where the page has it. → `(data, names, proven)`: that event is
+/// the DID (its hash) and names the public half of the names seed (`Member::names_seed`, never rotating), so whoever
+/// brings that seed holds the account.
+type Provided = (Option<[u8; 32]>, Option<[u8; 32]>, bool);
+fn provided(did: &[u8; 32], b: &[u8]) -> Option<Provided> {
+    let Some((seeds, first)) = b.split_at_checked(64).filter(|(_, first)| !first.is_empty()) else {
+        return seeds_of(b).map(|(data, names)| (data, names, false));
+    };
+    let (data, names) = seeds_of(seeds)?;
+    let log = craftworks_idlog_contract::read(did, first)?;
+    let proven = log.events[0].data == SigningKey::from_bytes(&names?).verifying_key().to_bytes();
+    proven.then_some((data, names.filter(|n| Some(*n) != data), true))
 }
 
 /// One request from the web app `app` (the node's attested origin), answered. Pure over the host.
@@ -2017,14 +1892,15 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 return Refused(Why::BadPin);
             }
             // (`names ‖ data` — 64 bytes — after a rotation, K8.7; the one seed before.)
-            let Some((data, names)) = seeds_of(&data) else { return Refused(Why::BadDataKey) };
+            let Some((data, names, proven)) = provided(&did, &data) else { return Refused(Why::BadDataKey) };
             let pin = pin_hash(&did, &pin);
             let public = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
             let existing = member(h, &public);
             // A NEW MEMBER OF AN ACCOUNT ALREADY HERE brings that account's data key (only its words give it), locked or
             // not: anyone else's would open under this account's name with a PIN of their own, and take its tries back.
-            // (Nothing is said of the PIN: another account may have it — 12-24.)
-            if existing.is_none() && h.get_secret(&[ACCOUNT_CHECK, &did[..]].concat()).is_some() && !names.or(data).is_some_and(|d| owns_account(h, &did, &d)) {
+            // (Nothing is said of the PIN: another account may have it — 12-24.) PROVEN by the account's key log, it is the
+            // account's whatever is kept here: what was here under its name without that proof is replaced.
+            if existing.is_none() && !proven && h.get_secret(&[ACCOUNT_CHECK, &did[..]].concat()).is_some() && !names.or(data).is_some_and(|d| owns_account(h, &did, &d)) {
                 return Refused(Why::NotTheAccount);
             }
             let a = match existing {
@@ -2047,8 +1923,8 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             {
                 return Refused(Why::NotSaved);
             }
-            // (Its own key, or its account's words: this account's count starts again.)
-            if !h.set_secret(&tries_key(&a.did), &[0]) {
+            // (Its own key, or its account's words: this account's counts start again.)
+            if ![false, true].into_iter().all(|away| h.set_secret(&tries_key(&a.did, away), &[0])) {
                 return Refused(Why::NotSaved);
             }
             open(h, &app, &a)
@@ -2061,7 +1937,7 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 _ => Refused(Why::NotTheAccount),
             }
         }
-        Request::Unlock { pin } => match try_pin(h, &pin, picked) {
+        Request::Unlock { pin } => match try_pin(h, &app, &pin, picked) {
             Ok(a) => open(h, &app, &a),
             Err(answer) => answer,
         },
@@ -2076,12 +1952,12 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             Some(a) => a.unlocked(),
             None => Refused(Why::NoSession),
         },
-        Request::Handover { pin } => match try_pin(h, &pin, picked) {
+        Request::Handover { pin } => match try_pin(h, &app, &pin, picked) {
             Err(answer) => answer,
             // The right PIN from another app is not a handover: that app never held this member.
             Ok(a) if a.home != app => Refused(Why::NotHome),
             Ok(a) => {
-                if !try_back(h, &a.did) {
+                if !try_back(h, &a, &app) {
                     return Refused(Why::NotSaved);
                 }
                 Handed { seed: a.seed, did: a.did, data: a.data }
@@ -2152,20 +2028,15 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 return Refused(Why::NotHome);
             }
             let m = a.public();
-            let mut n = 0u32;
-            for (num, blob) in escrows {
-                if num < FIRST_GENERATION {
-                    continue;
-                }
-                let Some(secret) = open_with(&enc, &blob).and_then(|s| <[u8; 32]>::try_from(s).ok()) else { continue };
-                if secret_in(h, &m, &None, num).is_none() {
-                    if !hold_epoch(h, &m, None, num, &secret) {
-                        return Refused(Why::NotSaved);
-                    }
-                    n += 1;
-                }
+            // (NONE THERE at a words login — the account's channel lost: opened by this device's own rounds once it is
+            // back, `upkeep_escrows_open`.)
+            if escrows.is_empty() {
+                return if h.set_secret(&of(ESCROWS_WAIT, &m), &[&enc[..], &u64::MAX.to_le_bytes()].concat()) { EscrowsHeld { n: 0 } } else { Refused(Why::NotSaved) };
             }
-            EscrowsHeld { n }
+            match open_escrows(h, &m, &enc, &escrows) {
+                Some((_, n)) => EscrowsHeld { n },
+                None => Refused(Why::NotSaved),
+            }
         }
         // (Answered by the DELEGATE — `account_round::clean_channel`: it holds the groups' leaf check; the identity's
         // crate alone cannot judge it.)
@@ -2228,12 +2099,11 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             }
             ok &= h.set_secret(&[SPACES, &m[..]].concat(), &[]);
             // Its UPKEEP too (audit 10-11: a forgotten member's rounds kept running): out of the members upkeep serves,
-            // its space, witness and keeper mandates cleared.
+            // its space mandate cleared.
             let rest: Vec<[u8; KEY_LEN]> = upkeep_members(h).into_iter().filter(|x| *x != m).collect();
             ok &= h.set_secret(UPKEEP_MEMBERS, &bincode::serialize(&rest).expect("members encode"))
                 && h.set_secret(&of(UPKEEP_MANDATE, &m), &[])
-                && h.set_secret(&[WITNESS_MANDATE, &m[..]].concat(), &[])
-                && h.set_secret(&[KEEPER_MANDATE, &m[..]].concat(), &[]);
+                && h.set_secret(&of(ESCROWS_WAIT, &m), &[]);
             for (g, t) in grants(h, &m) {
                 ok &= h.set_secret(&grant_key(&m, &g, &t), &[]);
             }
@@ -2250,11 +2120,11 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 Refused(Why::NotSaved)
             }
         }
-        Request::HandoverKeys { pin } => match try_pin(h, &pin, picked) {
+        Request::HandoverKeys { pin } => match try_pin(h, &app, &pin, picked) {
             Err(answer) => answer,
             Ok(a) if a.home != app => Refused(Why::NotHome),
             Ok(a) => {
-                if !try_back(h, &a.did) {
+                if !try_back(h, &a, &app) {
                     return Refused(Why::NotSaved);
                 }
                 let m = a.public();
@@ -2267,11 +2137,11 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 HandedKeys { mls: h.get_secret(&[MLS, &m[..]].concat()).filter(|s| !s.is_empty()), epochs }
             }
         },
-        Request::HandoverSpaces { pin } => match try_pin(h, &pin, picked) {
+        Request::HandoverSpaces { pin } => match try_pin(h, &app, &pin, picked) {
             Err(answer) => answer,
             Ok(a) if a.home != app => Refused(Why::NotHome),
             Ok(a) => {
-                if !try_back(h, &a.did) {
+                if !try_back(h, &a, &app) {
                     return Refused(Why::NotSaved);
                 }
                 let m = a.public();
@@ -2375,11 +2245,11 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             }
             a.unlocked()
         }
-        Request::HandoverNames { pin } => match try_pin(h, &pin, picked) {
+        Request::HandoverNames { pin } => match try_pin(h, &app, &pin, picked) {
             Err(answer) => answer,
             Ok(a) if a.home != app => Refused(Why::NotHome),
             Ok(a) => {
-                if !try_back(h, &a.did) {
+                if !try_back(h, &a, &app) {
                     return Refused(Why::NotSaved);
                 }
                 let old: Vec<[u8; 32]> = h.get_secret(&of(DATA_OLD, &a.public())).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
@@ -2447,11 +2317,6 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 return Refused(Why::NotHome);
             }
             let m = a.public();
-            // RETIRED (an empty mandate: the member moved to a newer build): its witness and keeper mandates cleared
-            // too — this build never witnesses or keeps for it again (audit 10-11).
-            if me.is_empty() && spaces.is_empty() && !(h.set_secret(&[WITNESS_MANDATE, &m[..]].concat(), &[]) && h.set_secret(&[KEEPER_MANDATE, &m[..]].concat(), &[])) {
-                return Refused(Why::NotSaved);
-            }
             // A space whose group upkeep moved since keeps upkeep's (newer) group until the page loads it.
             let held = upkeep_mandate(h, &m).map(|(_, s)| s).unwrap_or_default();
             let mut stale = Vec::new();
@@ -2580,90 +2445,38 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             decided_for(h, &m, space)
         }
         Request::UpkeepStatus => upkeep_status(h, session(h, &app).map(|a| a.public()).as_ref()),
-        Request::Accounts => Accounts { dids: accounts(h) },
+        Request::Accounts => Accounts { dids: accounts_for(h, &app) },
         Request::Park { prior, dids } => {
-            if park(h, prior, dids) {
-                Parked { builds: parked(h) }
+            if park(h, &app, prior, dids) {
+                Parked { builds: parked(h, &app) }
             } else {
                 Refused(Why::NotSaved)
             }
         }
-        Request::ParkedAccounts => Parked { builds: parked(h) },
+        Request::ParkedAccounts => Parked { builds: parked(h, &app) },
         Request::Using { prior } => {
-            if mark_in_use(h, prior) {
+            if mark_in_use(h, &app, prior) {
                 InUse { priors: in_use(h) }
             } else {
                 Refused(Why::NotSaved)
             }
         }
         Request::InUseBuilds => InUse { priors: in_use(h) },
+        // The node's own account of its work, for whoever keeps the node: the upkeep site, once
+        // there is one (and a local tool, `serve_bytes`).
+        Request::UpkeepTrace if h.get_secret(UPKEEP_SITE).is_some() && !is_upkeep_site(h, &app) => Refused(Why::NotHome),
         Request::UpkeepTrace => Trace { lines: upkeep_trace_lines(h) },
-        Request::TokenSign { message } => {
+        Request::VouchSign { message } => {
             let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
             if a.home != app {
                 return Refused(Why::NotHome);
             }
-            if !SIGN_DOMAINS.iter().any(|d| message.starts_with(d)) {
-                return Refused(Why::NotAnEntry);
-            }
-            if let Err(w) = token_place(h, &a.public(), &message) {
-                return Refused(w);
+            if !message.starts_with(VOUCH_DOMAIN) {
+                return Refused(Why::NotAVouch);
             }
             Signed { sig: a.key().sign(&message).to_bytes().to_vec() }
         }
-        Request::WitnessSign { chain, seq, entry, at } => {
-            let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
-            if a.home != app {
-                return Refused(Why::NotHome);
-            }
-            if let Err(w) = witnessed(h, &a.public(), &chain, seq, &entry) {
-                return Refused(w);
-            }
-            Signed { sig: a.key().sign(&witness_message(&chain, seq, &entry, at)).to_bytes().to_vec() }
-        }
-        Request::WitnessMandate { mandate } => match keep_mandate(h, app, WITNESS_MANDATE, &bincode::serialize(&mandate).expect("a mandate encodes")) {
-            Ok(()) => WitnessMandated,
-            Err(w) => Refused(w),
-        },
-        Request::HandoverWitnessed { pin } => match try_pin(h, &pin, picked) {
-            Err(answer) => answer,
-            Ok(a) if a.home != app => Refused(Why::NotHome),
-            Ok(a) => {
-                if !try_back(h, &a.did) {
-                    return Refused(Why::NotSaved);
-                }
-                let m = a.public();
-                let places = witnessed_places(h, &m)
-                    .into_iter()
-                    .filter_map(|(c, q)| {
-                        let e: [u8; 32] = h.get_secret(&[WITNESSED, &m[..], &c[..], &q.to_le_bytes()].concat())?.try_into().ok()?;
-                        Some((c, q, e))
-                    })
-                    .collect();
-                HandedWitnessed { places }
-            }
-        },
-        Request::WitnessedKeep { places } => {
-            let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
-            if a.home != app {
-                return Refused(Why::NotHome);
-            }
-            let m = a.public();
-            let mut kept = 0u32;
-            for (c, q, e) in places.into_iter().take(WITNESSED_KEPT) {
-                match witnessed(h, &m[..], &c, q, &e) {
-                    Ok(()) => kept += 1,
-                    // A place this build signed differently stays as it is.
-                    Err(Why::Equivocation) => {}
-                    Err(w) => return Refused(w),
-                }
-            }
-            WitnessedKept { kept }
-        }
-        Request::KeeperMandate { mandate } => match keep_mandate(h, app, KEEPER_MANDATE, &bincode::serialize(&mandate).expect("a mandate encodes")) {
-            Ok(()) => KeeperMandated,
-            Err(w) => Refused(w),
-        },
+        Request::Retired1 | Request::Retired2 | Request::Retired3 | Request::Retired4 | Request::Retired5 => Refused(Why::Unreadable),
         Request::InboxKey => {
             let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
             let Some(data) = a.data else { return Refused(Why::NoDataKey) };
@@ -2981,6 +2794,51 @@ pub fn upkeep_account_tree_said<H: Host>(h: &mut H, m: &[u8; KEY_LEN], said: &st
     upkeep_trace(h, &[format!("account [{}]: {said}", m[..6].iter().map(|b| format!("{b:02x}")).collect::<String>())]);
 }
 
+/// THE WORDS' ENCRYPTION SEED OF A LOGIN THAT FOUND NO ESCROW (`AccountEscrowsOpen` with none: the account's channel
+/// lost), kept until the channel is back and its escrows opened here: `seed ‖ the wake-up they were first opened at`
+/// (`u64::MAX`: not yet). Without it that device got only the generations made after it was placed, and read none of the
+/// account's earlier private data, though it could write (28 Dec 2026). It opens what this device then holds anyway; LET
+/// GO `ESCROWS_FOR` wake-ups after the first opened (a long list comes back in several steps), and at `Forget`.
+const ESCROWS_WAIT: &[u8] = b"identity_account_escrows/";
+pub const ESCROWS_FOR: u64 = 10;
+fn escrows_wait<H: Host>(h: &H, m: &[u8; KEY_LEN]) -> Option<([u8; 32], u64)> {
+    let b = h.get_secret(&of(ESCROWS_WAIT, m)).filter(|b| b.len() == 40)?;
+    Some((b[..32].try_into().ok()?, u64::from_le_bytes(b[32..].try_into().ok()?)))
+}
+pub fn upkeep_escrows_waiting<H: Host>(h: &H, m: &[u8; KEY_LEN]) -> bool {
+    escrows_wait(h, m).is_some()
+}
+/// Whether that seed's time is over: its member's account round runs once more and lets it go.
+pub fn upkeep_escrows_over<H: Host>(h: &H, m: &[u8; KEY_LEN]) -> bool {
+    escrows_wait(h, m).is_some_and(|(_, at)| at != u64::MAX && upkeep_wakeups(h) >= at + ESCROWS_FOR)
+}
+/// The channel's escrows (`g/<n>`) as an account round read them, opened with that seed and held; how many were new.
+pub fn upkeep_escrows_open<H: Host>(h: &mut H, m: &[u8; KEY_LEN], escrows: &[(u64, Vec<u8>)]) -> u32 {
+    let Some((enc, at)) = escrows_wait(h, m) else { return 0 };
+    let Some((opened, n)) = open_escrows(h, m, &enc, escrows) else { return 0 };
+    if upkeep_escrows_over(h, m) {
+        h.set_secret(&of(ESCROWS_WAIT, m), &[]);
+    } else if at == u64::MAX && opened > 0 {
+        h.set_secret(&of(ESCROWS_WAIT, m), &[&enc[..], &upkeep_wakeups(h).to_le_bytes()].concat());
+    }
+    n
+}
+/// Each escrow that opens with `enc`, held: `(how many opened, how many were new here)`; none: not saved.
+fn open_escrows<H: Host>(h: &mut H, m: &[u8; KEY_LEN], enc: &[u8; 32], escrows: &[(u64, Vec<u8>)]) -> Option<(u32, u32)> {
+    let (mut opened, mut n) = (0, 0);
+    for (num, blob) in escrows.iter().filter(|(num, _)| *num >= FIRST_GENERATION) {
+        let Some(secret) = open_with(enc, blob).and_then(|s| <[u8; 32]>::try_from(s).ok()) else { continue };
+        opened += 1;
+        if secret_in(h, m, &None, *num).is_none() {
+            if !hold_epoch(h, m, None, *num, &secret) {
+                return None;
+            }
+            n += 1;
+        }
+    }
+    Some((opened, n))
+}
+
 /// UPKEEP SIGNS a step of the ACCOUNT's CHANNEL with no page open (K8.5: its tree's operations, leaves and escrows):
 /// the account's DATA key — what a page signs the channel with — through the same fork guard as every signing. Only a
 /// tail whose authority is that key.
@@ -3113,7 +2971,7 @@ pub fn serve_bytes<H: Host>(h: &mut H, payload: &[u8], app: Option<[u8; 32]>) ->
     Out::Answer(match (decode_request(payload), app) {
         // THE NODE's DEBUG TRACE to a client with no app origin — a tool on the node's own (local) socket: read-only lines
         // of what the node did (10-30: read without a page, whose opening would itself change what is traced).
-        (Some((id, Request::UpkeepTrace)), None) => encode_answer(id, &serve(h, Request::UpkeepTrace, [0; 32])),
+        (Some((id, Request::UpkeepTrace)), None) => encode_answer(id, &Answer::Trace { lines: upkeep_trace_lines(h) }),
         (Some((id, _)), None) => encode_answer(id, &Answer::Refused(Why::NotAttested)),
         (None, _) => encode_answer(0, &Answer::Refused(Why::Unreadable)),
         (Some((id, Request::Grant { tables })), Some(app)) => match grant(h, id, &tables, app) {

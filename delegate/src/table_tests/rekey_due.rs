@@ -60,6 +60,30 @@ fn a_removals_rows_come_due_once_its_new_salt_is_written() {
     assert_eq!(ids, ["adopted", "public", "under0"]);
 }
 
+/// EACH WRITER's ACTS ITS OWN (`rows_each`): another member's row under the key of the owner's act, naming it as the one
+/// it replaces, is the table's current version (`rows`) and yet takes nothing from the owner's act in the replay.
+#[test]
+fn a_members_row_under_an_acts_key_does_not_stand_in_for_it() {
+    let s0 = [0x10; 32];
+    let ep = [(0, s0)];
+    let (owner, other) = (writer(1), writer(2));
+    let (owner_did, other_did) = ("did:craftec:owner".to_string(), "did:craftec:other".to_string());
+    let mut net = Net::default();
+    catalog(&mut net, &owner, &ep, &["acts"]);
+    catalog(&mut net, &other, &ep, &["acts"]);
+    let feed = |w| Feed::new(w, &table::table_name(&SPACE, "acts"), &blinded("acts"), &ep);
+    let (mut a, mut b) = (feed(&owner), feed(&other));
+    let first = a.put(&mut net, "a1", &serde_json::json!({ "at": 10, "act": "added", "did": "did:craftec:new" }).to_string(), None);
+    b.put(&mut net, "a1", &serde_json::json!({ "at": 11, "act": "none" }).to_string(), Some(first));
+    writers_bag(&mut net, &s0, &[pubkey(&owner), pubkey(&other)]);
+    let roster = vec![(pubkey(&owner), owner_did.clone()), (pubkey(&other), other_did)];
+    let (mut r, first) = Reading::new(&codes(), SPACE, ep.into_iter().collect(), roster.iter().map(|(w, _)| *w).collect(), &["acts", "pub-acts"]);
+    run(&mut r, first, &net);
+    assert_eq!(r.rows("acts")[b"a1".as_slice()].id.0, pubkey(&other), "control: the current version is the other's");
+    assert_eq!(rekey::acts(&r, "acts").len(), 2);
+    assert!(rekey::governance(&r, &roster, &owner_did, 100).roster.contains("did:craftec:new"), "the owner's act stands");
+}
+
 /// THE SALTS THE MERGED GRAPH GIVES (`rekey::canonical`, 12-20): from `salt/0` and each removal's generation, the same
 /// rows whoever computes them — a table holding them is settled; a salt for a number made from another generation (a
 /// node's local view: a removal's first key change before the merge) is written over; a removal whose generation is

@@ -167,13 +167,14 @@ fn asked(sent: &[Io], x: &[u8; 32]) -> usize {
 
 // THE TESTS, a file per subject (`account_tests/`). A helper several of them use is taken in here, so each sees it.
 mod tree_kept;
+mod lost_channel;
 mod page_steps;
 mod node_alone;
 mod own_files;
 mod own_rekey;
 mod rotation;
 mod circles;
-use tree_kept::run;
+use tree_kept::{channel_with_no_operation, run};
 use page_steps::{land, page_decides_account};
 use node_alone::{next_wakeup, tree_from_channel, with_switch};
 use own_files::{own_catalog, own_directory, own_files, own_round, own_row};

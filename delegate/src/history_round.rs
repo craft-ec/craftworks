@@ -783,7 +783,7 @@ fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &
             io.push(crate::work::post(&crate::work::list_address(space), &e, crate::work::Seal::Open(space)));
         } else {
             let address = identity::inbox_address(&to);
-            io.push(Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) });
+            io.push(Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_account::bags::grind(&address, &sealed)]) });
             // (NAMED where the asker reads — its first answer from here, and copied: `owe`, `card_step`.)
             if let Some(x) = io.last().cloned() {
                 owe(h, member, space, &x);

@@ -116,6 +116,38 @@ pub fn content_key(content: &[u8; 32], salt: Option<&[u8; 32]>) -> [u8; 32] {
     }
 }
 
+/// PART `g`'s share of a file's content hash, taken as the parts are read (`content_hash` joins them): a file of more
+/// than one part has parts of 4 MiB, each a whole subtree of the BLAKE3 hash; of one part, the hash itself.
+pub fn part_hash(plan: &Plan, g: u64, plain: &[u8]) -> [u8; 32] {
+    use blake3::hazmat::HasherExt;
+    if plan.gens <= 1 {
+        return *blake3::hash(plain).as_bytes();
+    }
+    blake3::Hasher::new().set_input_offset(plan.range(g).0).update(plain).finalize_non_root()
+}
+/// A file's CONTENT HASH (its bytes' BLAKE3) from every part's `part_hash`, in order. None: not every part.
+pub fn content_hash(plan: &Plan, parts: &[[u8; 32]]) -> Option<[u8; 32]> {
+    use blake3::hazmat::{merge_subtrees_non_root, merge_subtrees_root, Mode};
+    fn split(p: &[[u8; 32]]) -> (&[[u8; 32]], &[[u8; 32]]) {
+        p.split_at(p.len().next_power_of_two() / 2)
+    }
+    fn join(p: &[[u8; 32]]) -> [u8; 32] {
+        if let [one] = p {
+            return *one;
+        }
+        let (l, r) = split(p);
+        merge_subtrees_non_root(&join(l), &join(r), Mode::Hash)
+    }
+    if parts.len() as u64 != plan.gens {
+        return None;
+    }
+    if let [one] = parts {
+        return Some(*one);
+    }
+    let (l, r) = split(parts);
+    Some(*merge_subtrees_root(&join(l), &join(r), Mode::Hash).as_bytes())
+}
+
 fn sub(key: &[u8; 32], what: &str) -> [u8; 32] {
     blake3::derive_key(what, key)
 }
@@ -128,7 +160,7 @@ fn nonce(key: &[u8; 32], what: &[u8]) -> [u8; 24] {
 }
 
 /// A file's ADDRESS KEY: every piece's address comes from it, nothing opens with it (the content keys are other
-/// derivations of the file key) — what the FILES REGISTRY lists so a keeper finds the pieces it cannot read.
+/// derivations of the file key) (it could list a file's pieces to one who cannot read them).
 pub fn address_key(key: &[u8; 32]) -> [u8; 32] {
     sub(key, "craftworks files address")
 }
@@ -136,34 +168,11 @@ pub fn address_key(key: &[u8; 32]) -> [u8; 32] {
 pub fn fragment_address(key: &[u8; 32], g: u64, j: u8) -> [u8; 32] {
     fragment_at(&address_key(key), g, j)
 }
-/// Where fragment `j` of generation `g` lives, from the file's ADDRESS KEY alone (a keeper's).
+/// Where fragment `j` of generation `g` lives, from the file's ADDRESS KEY alone.
 pub fn fragment_at(address_key: &[u8; 32], g: u64, j: u8) -> [u8; 32] {
     let place = [&b"f"[..], &g.to_be_bytes(), &[j]].concat();
     blake3::keyed_hash(address_key, &place).into()
 }
-/// A REGISTERED file's fragments as a keeper reads them from its address key and size alone (`registry_pieces`):
-/// each generation's as uploaded, `k` + [`EXTRA`], generation by generation — `(g, j)` in the one order every list of
-/// them, and every index into one, uses.
-pub fn registered(plan: &Plan) -> impl Iterator<Item = (u64, u8)> + '_ {
-    (0..plan.gens).flat_map(move |g| (0..(plan.k(g) + EXTRA) as u8).map(move |j| (g, j)))
-}
-
-/// FOUND (the files registry's existence rule, owner of it): a registered file of `size` bytes whose fragments at
-/// `missing` (indexes into [`registered`]) did not answer is THERE at the size it was listed with — every generation
-/// still has its `k` (no more than [`EXTRA`] of a generation's missing): rebuildable. A listing nothing serves, or one
-/// claiming more generations than were stored, is not. Monotone (more missing never makes it found again), so a
-/// read may stop at the first `false`. Linear in `missing`, never in the claimed size.
-pub fn found(size: u64, missing: &[usize]) -> bool {
-    let plan = Plan::of(size);
-    let total: u64 = if plan.gens == 0 { 0 } else { (plan.gens - 1) * (GEN + EXTRA) as u64 + (plan.k(plan.gens - 1) + EXTRA) as u64 };
-    let mut m: Vec<u64> = missing.iter().map(|i| *i as u64).filter(|i| *i < total).collect();
-    m.sort_unstable();
-    m.dedup();
-    // Every generation but the last has GEN + EXTRA fragments, so index i is generation i / (GEN + EXTRA).
-    let per = (GEN + EXTRA) as u64;
-    m.chunk_by(|a, b| a / per == b / per).all(|run| run.len() <= EXTRA)
-}
-
 /// Where an index piece (the root too) lives: by its hash, which its parent (the reference, for the root) carries —
 /// two uploads of one file that stored other fragments never meet at one address.
 pub fn hashed_address(key: &[u8; 32], hash: &[u8; 32]) -> [u8; 32] {
@@ -414,6 +423,9 @@ pub fn index_hashed(key: &[u8; 32], plan: &Plan, stored: &[Listed]) -> (Vec<Piec
     (pieces, h)
 }
 
+/// The largest file read or written here: 16 TiB.
+pub const MAX_SIZE: u64 = 1 << 44;
+
 /// A file's ROOT, opened: its plan, and the hashes of the pieces one level down.
 #[derive(Debug, Clone)]
 pub struct Root {
@@ -430,15 +442,26 @@ impl Root {
         }
         let size = u64::from_be_bytes(b[5..13].try_into().unwrap());
         let chunk = u32::from_be_bytes(b[13..17].try_into().unwrap()) as usize;
-        let plan = Plan::of(size);
-        if plan.chunk != chunk {
+        // (A size no file here has: refused before anything is counted from it.)
+        if size > MAX_SIZE {
             return Err(Error::Malformed);
         }
-        Ok(Root {
-            plan,
-            depth: b[17],
-            children: b[18..].chunks(32).map(|c| c.try_into().unwrap()).collect(),
-        })
+        let plan = Plan::of(size);
+        let children: Vec<[u8; 32]> = b[18..].chunks(32).map(|c| c.try_into().unwrap()).collect();
+        // (ITS SHAPE is its size's alone: `index_hashed` makes no other.)
+        if plan.chunk != chunk || Root::shape(&plan) != (b[17], children.len() as u64) {
+            return Err(Error::Malformed);
+        }
+        Ok(Root { plan, depth: b[17], children })
+    }
+    /// The SHAPE a file's index has: `(depth, how many pieces the root lists)`.
+    fn shape(plan: &Plan) -> (u8, u64) {
+        let (mut depth, mut count) = (0u8, plan.gens.div_ceil(GENS_PER_LEAF as u64));
+        while count > FANOUT as u64 {
+            depth += 1;
+            count = count.div_ceil(FANOUT as u64);
+        }
+        (depth, count)
     }
     /// The leaf that lists generation `g`: its number.
     pub fn leaf_of(g: u64) -> u64 {
@@ -453,8 +476,7 @@ impl Root {
     pub fn parent(level: u8, n: u64) -> ((u8, u64), usize) {
         ((level + 1, n / FANOUT as u64), (n % FANOUT as u64) as usize)
     }
-    /// EVERY index piece below the root, `(level, number)`, leaves first — what a keep, a burn or a keeper's listing
-    /// walks (the root itself is the reference's).
+    /// EVERY index piece below the root, `(level, number)`, leaves first — what a burn walks (the root itself is the reference's).
     pub fn index_pieces(&self) -> Vec<(u8, u64)> {
         let mut out = Vec::new();
         let mut count = self.plan.gens.div_ceil(GENS_PER_LEAF as u64).max(1);
@@ -493,12 +515,16 @@ pub fn open_leaf(
 ) -> Result<Vec<Listed>, Error> {
     let b = open_index(key, hash, state)?;
     let first = n * GENS_PER_LEAF as u64;
-    let count = (plan.gens - first).min(GENS_PER_LEAF as u64) as usize;
+    let count = plan.gens.saturating_sub(first).min(GENS_PER_LEAF as u64) as usize;
     let mut out = Vec::with_capacity(count);
     let mut at = 0;
     for _ in 0..count {
         let m = *b.get(at).ok_or(Error::Malformed)? as usize;
         at += 1;
+        // (A part with nothing stored: no writer lists one — `index_hashed` — and a reader would wait on nothing.)
+        if m == 0 {
+            return Err(Error::Malformed);
+        }
         let mut listed = Vec::with_capacity(m);
         for _ in 0..m {
             let e = b.get(at..at + 33).ok_or(Error::Malformed)?;

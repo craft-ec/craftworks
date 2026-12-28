@@ -95,7 +95,7 @@ export async function start(ctx) {
   }
 
   // ANY OPEN BAG by its address (a registry: the epoch's vouches): add an item (with its work), read its items.
-  // A CHAINED list (`wallet::chained`: payments, the witness queue, the files registry) — an epoch's items in bags
+  // A CHAINED list (`bag::chained`) — an epoch's items in bags
   // k = 0, 1, …: DROP into the first with room, read back (over a cap a bag keeps its most-worked items: not kept →
   // the next); READ k = 0.. up to the first with room. `addressOf(epoch, k)` names the list (an address, or its promise).
   // FULL by count or by bytes (`Core.chained_full`: the contract's one rule — a few big items fill a bag by bytes).

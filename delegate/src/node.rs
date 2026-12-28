@@ -50,8 +50,6 @@ pub fn answered<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Vec
     // (A WORK LIST read: its items taken in this run, `work::taken`.)
     let mut io = sec!("work", if state.is_some() && crate::work::is_list(c, &id) { crate::work::arrived(c, &id, state.as_deref()) } else { Vec::new() });
     let reply = Reply::Got { id, state };
-    io.extend(sec!("witness::replied", crate::witness_round::replied(c, &reply)));
-    io.extend(sec!("keeper::replied", crate::keeper_round::replied(c, &reply)));
     io.extend(sec!("account::replied", crate::account_round::replied(c, &reply)));
     io.extend(sec!("upkeep::replied", crate::upkeep::replied(c, reply, now)));
     io.extend(sec!("rekey::run_now", crate::rekey_round::run_now(c)));
@@ -91,10 +89,53 @@ fn arrived<H: Host>(c: &mut H) -> Vec<Io> {
 /// A WAKE-UP: counted; the account's inbox read (and watched, so the node keeps it current); every round's wake-up
 /// step. `(what the rounds asked, what goes out)`.
 pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
+    crate::duty::set_free(false);
     held(c, |c| wakeup_held(c))
 }
+/// …RUN BY A PAGE's REQUEST, OR A NOTIFICATION, WHERE FREENET RUNS NONE (12-28, full 1.0.0 nodes: a newcomer's node, its pages open, had no
+/// wake-up for minutes — freenet skips them while a delegate owes background time, and notifications keep it owing — and
+/// every wait here is counted in wake-ups: the door's backoff, what it holds wanted, a copy's let-go. Two newcomers were
+/// without the space's key after ten minutes). None by the clock for `OVERDUE_MS`: this request, which costs none of that
+/// time, does the whole step, its own work done (`page_asked_deciding`: the chain it began goes on).
+/// And NO PAGE OPEN (the same nodes, their members' pages closed: 25 minutes of skipped wake-ups, a newcomer not let in): a
+/// notification, which freenet charges and never refuses, does the step too — its own operations are counted by the clock
+/// (`duty`), but a read not there or held wanted waits for a wake-up all the same. Once in `OVERDUE_MS` at most, less
+/// often than wake-ups come. `by`: whose run this is, said in the trace.
+///
+/// NEVER ON TOP OF A HEAVY RUN (`ran_ms`: what this one took so far): freenet kills a run at 5 s of computing and loses
+/// all it did — the next light one does it. And NEVER AGAIN AT ONCE AFTER A KILLED TRY: the try is noted first, by
+/// `keep_now` — a write past the run's journal, there whatever becomes of the run.
+pub fn overdue_wakeup<H: Host>(c: &mut H, by: &str, ran_ms: u64, keep_now: impl FnOnce(&mut H, &[u8], &[u8])) -> Option<(Vec<Io>, Vec<Io>)> {
+    let now = crate::door::now_ms();
+    if now == 0 || ran_ms > HEAVY_MS {
+        return None;
+    }
+    // (None kept yet, or a clock gone back: counted from here.)
+    let Some(at) = c.get_secret(WOKEN).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).filter(|at| *at <= now) else {
+        c.set_secret(WOKEN, &now.to_le_bytes());
+        return None;
+    };
+    let tried = c.get_secret(TRIED).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).filter(|t| *t <= now).unwrap_or(0);
+    if now - at.max(tried) < OVERDUE_MS {
+        return None;
+    }
+    keep_now(c, TRIED, &now.to_le_bytes());
+    identity::upkeep_trace(c, &[format!("no wake-up for {} s: {by} does its work", (now - at) / 1000)]);
+    Some(held(c, |c| wakeup_held(c)))
+}
+/// When the last wake-up's step ran, ms.
+const WOKEN: &[u8] = b"node/woken";
+/// When a run began the step in its place, ms: kept before it, never through the journal.
+const TRIED: &[u8] = b"node/woken-tried";
+/// A run that took this long leaves the step to a later one.
+pub const HEAVY_MS: u64 = 500;
+/// (A wake-up comes a minute after the last: one late by half of one is a skipped one.)
+pub const OVERDUE_MS: u64 = 90_000;
 fn wakeup_held<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
-    crate::duty::set_free(false);
+    let at = crate::door::now_ms();
+    if at > 0 {
+        c.set_secret(WOKEN, &at.to_le_bytes());
+    }
     // (What every kind of run spent since the last wake-up, as freenet charges it: `spend`, a build for measuring.)
     #[cfg(feature = "spend")]
     crate::spend::report(c);
@@ -171,12 +212,6 @@ fn wakeup_held<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
         all.extend(crate::history_round::woke(c, now));
         step!("history");
     }
-    // WITNESSING (TOKEN §7a), by the member's mandate, with no page open.
-    all.extend(crate::witness_round::woke(c));
-    step!("witness");
-    // KEEPING (TOKEN §7a): the beacon's challenges answered, by the member's mandate, with no page open.
-    all.extend(crate::keeper_round::woke(c));
-    step!("keeper");
     // THE ACCOUNT's TREE (K8.5): a device added or taken out, with no page of the account open.
     all.extend(crate::account_round::woke(c));
     step!("account");
@@ -191,7 +226,11 @@ fn wakeup_held<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
 /// answer to what a free run sent, `duty::answer_for` — is free: under the run's limit only, what it sends kept as the
 /// chain's.
 fn unprompted<H: Host>(c: &mut H, out: Vec<Io>) -> Vec<Io> {
-    let out = sec!("metered", crate::door::metered(c, out));
+    let mut out = sec!("metered", crate::door::metered(c, out));
+    // (Work carried and nothing out: no answer would come back for it — `door::again`.)
+    if out.is_empty() && !crate::duty::free() {
+        out.extend(crate::door::again(c));
+    }
     crate::duty::sent(c, &out);
     out
 }
@@ -205,6 +244,12 @@ pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(
 fn got_held<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(usize, Vec<Io>, Vec<Io>)> {
     crate::duty::answer_for(c, &id);
     let end = |c: &mut H, out: Vec<Io>| unprompted(c, out);
+    // (THE CALL a run asked for to go on with what it carried, `door::again`: taken up here — its state is no read.)
+    if crate::door::came_again(c, &id) {
+        let io = arrived(c);
+        let out = pump(c, io.clone());
+        return Some((0, io, end(c, out)));
+    }
     // THE DOOR's ASK ANSWERED: kept (its copy, its entry — FOUNDATION §3 R7: an answer's run writes only itself); the
     // rounds driven once no ask is out — every answer taken together, from the door's copies.
     if sec!("door::got", crate::door::got(c, &id, state.as_deref())) {
@@ -235,7 +280,7 @@ fn got_held<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<
         let mut io = landed;
         let mut later = Vec::new();
         for r in taken {
-            // (A RUN's WORK BOUNDED BY ITS WRITES, `door::RUN_WRITES`: past it, an answer HELD is carried — the next call
+            // (A RUN's WORK BOUNDED BY ITS WRITES AND ITS TIME, `door::over`: past it, an answer HELD is carried — the next call
             // answers it from the door's copy.)
             if matches!(r, Reply::Got { state: Some(_), .. }) && crate::door::over(c) {
                 later.push(r);
@@ -249,7 +294,7 @@ fn got_held<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<
         io.extend(arrived(c));
         if !later.is_empty() {
             let k = crate::door::carry(c, &[], &later);
-            identity::upkeep_trace(c, &[format!("door: this run wrote {} keys (bound {}) — {} taken answer(s) carried to the next call ({k} carried)", c.run_writes(), crate::door::RUN_WRITES, later.len())]);
+            identity::upkeep_trace(c, &[format!("door: {} — {} taken answer(s) carried to the next call ({k} carried)", crate::door::over_said(c), later.len())]);
         }
         let out = pump(c, io.clone());
         return Some((n, io, end(c, out)));
@@ -526,4 +571,84 @@ fn carries() -> bool {
         return false;
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testhost::Map;
+
+    /// FREENET SKIPS THE WAKE-UPS (a delegate in debt) while a page asks on: a read answered NOT THERE, its backoff
+    /// counted in them, comes due all the same — a minute and a half on, once, and never beside a wake-up that ran.
+    #[test]
+    fn a_page_asking_does_what_a_skipped_wake_up_would() {
+        const A: [u8; 32] = [1; 32];
+        let t = 1_000_000;
+        let mut h = Map::default();
+        let ask = |h: &mut Map, ms: u64| {
+            crate::door::set_now_ms(ms);
+            page_asked(h);
+            overdue_wakeup(h, "a page's request", 0, |h, k, v| assert!(h.set_secret(k, v))).is_some()
+        };
+        assert!(!ask(&mut h, t), "counted from the first");
+        crate::door::issue(&mut h, vec![Io::Get { id: A, subscribe: false }]);
+        crate::door::got(&mut h, &A, None);
+        assert!(crate::door::not_there_yet(&h, &A));
+        for s in (10..90).step_by(10) {
+            assert!(!ask(&mut h, t + s * 1000), "a wake-up may still come");
+        }
+        assert!(crate::door::not_there_yet(&h, &A));
+        assert!(ask(&mut h, t + OVERDUE_MS), "none came: its step");
+        assert!(!crate::door::not_there_yet(&h, &A), "asked again at the next need");
+        assert!(!ask(&mut h, t + OVERDUE_MS + 10_000), "once");
+        crate::door::set_now_ms(t + OVERDUE_MS + 60_000);
+        wakeup(&mut h);
+        assert!(!ask(&mut h, t + OVERDUE_MS + 120_000), "freenet runs them again: left to it");
+    }
+
+    /// …and NO PAGE OPEN: a node only told of changes (another's, of a contract no round here reads) does it as well.
+    #[test]
+    fn a_notification_does_what_a_skipped_wake_up_would() {
+        const A: [u8; 32] = [1; 32];
+        let t = 1_000_000;
+        let mut h = Map::default();
+        let told = |h: &mut Map, ms: u64, n: u8| {
+            crate::door::set_now_ms(ms);
+            notified(h, [n; 32], b"changed");
+            overdue_wakeup(h, "a notification", 0, |h, k, v| assert!(h.set_secret(k, v))).is_some()
+        };
+        assert!(!told(&mut h, t, 2), "counted from the first");
+        crate::door::issue(&mut h, vec![Io::Get { id: A, subscribe: false }]);
+        crate::door::got(&mut h, &A, None);
+        assert!(!told(&mut h, t + 60_000, 3));
+        assert!(crate::door::not_there_yet(&h, &A), "changes alone never ask it again");
+        assert!(told(&mut h, t + OVERDUE_MS, 4), "none came: its step");
+        assert!(!crate::door::not_there_yet(&h, &A));
+        assert!(!told(&mut h, t + OVERDUE_MS + 10_000, 5), "once");
+    }
+
+    /// A HEAVY RUN leaves the step to the next light one; a run KILLED in the step (all it wrote gone but the note kept
+    /// past its journal) is not followed by another try before a wake-up's time has passed again.
+    #[test]
+    fn a_heavy_run_leaves_the_step_and_a_killed_one_is_not_tried_again_at_once() {
+        let t = 1_000_000;
+        let keep = |h: &mut Map, k: &[u8], v: &[u8]| assert!(h.set_secret(k, v));
+        let mut h = Map::default();
+        crate::door::set_now_ms(t);
+        assert!(overdue_wakeup(&mut h, "a page's request", 0, keep).is_none());
+        let late = t + OVERDUE_MS;
+        crate::door::set_now_ms(late);
+        assert!(overdue_wakeup(&mut h, "a page's request", HEAVY_MS + 1, keep).is_none(), "a heavy one leaves it");
+        // (Killed: a run on a copy, only what was kept past its journal left.)
+        let mut kept = Vec::new();
+        let mut run = h.clone();
+        assert!(overdue_wakeup(&mut run, "a page's request", HEAVY_MS, |_, k, v| kept.push((k.to_vec(), v.to_vec()))).is_some(), "the next light one does it");
+        for (k, v) in kept {
+            h.set_secret(&k, &v);
+        }
+        crate::door::set_now_ms(late + 1000);
+        assert!(overdue_wakeup(&mut h, "a page's request", 0, keep).is_none(), "killed: not at once again");
+        crate::door::set_now_ms(late + OVERDUE_MS);
+        assert!(overdue_wakeup(&mut h, "a page's request", 0, keep).is_some(), "but again");
+    }
 }

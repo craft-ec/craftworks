@@ -103,8 +103,8 @@ export async function start(ctx) {
     return [b];
   }
 
-  // Where to give, for one below an item's level — or that nobody can yet, while levels are not offered.
-  const toGive = () => (kinds.LEVELS_OPEN ? h("a", { href: "#/wallet/contribute", textContent: "Contribute (Wallet)" }) : h("p", { className: "note", textContent: "PRO and VIP are not available yet." }));
+  // What one below an item's level is told: levels are not offered yet.
+  const toGive = () => h("p", { className: "note", textContent: "PRO and VIP are not available yet." });
 
   async function show(ref, { outside = null, app = null, back = null, discover = false, item = null, shown = false, list = null } = {}) {
     outside ??= await items.outsideOf(ref); // (its space's public side, where this person is not in it)
@@ -230,20 +230,6 @@ export async function start(ctx) {
     } else {
       host = h("div", {}, written(it));
       page.append(cards.card(it, { href: null, body: host, actions: [bar], by: true }));
-    }
-    // ITS EDITIONS (TOKEN §1c): bought and sold here; the author makes them (`editions`, null when none to show).
-    // In an APP's FRAME: a SYSTEM SHEET the host draws (money moves there — never in an app's frame; FOUNDATION §3).
-    // (Shown where it has editions, and to its author — who makes them there — as the page's own section is.)
-    const nEds = Array.isArray(it.meta?.editions) ? it.meta.editions.length : 0;
-    const eds = ctx.system
-      ? null
-      : await (await ctx.require("editions")).section(it, { changed: redraw }).catch(e => (ctx.log("editions", { what: e.message ?? String(e) }), null));
-    if (eds) page.append(eds);
-    if (ctx.system && (nEds || it.by === (await (await ctx.require("space")).me()))) {
-      const b = h("button", { type: "button", textContent: nEds ? `Editions (${nEds})` : "Editions…", onclick: () => ctx.system("editions", { ref: it.ref, outside }).then(redraw, e => ctx.failed("editions", e)) });
-      // (None yet: its author's to make, from the ⋯ menu. Once there are some, a button on the page.)
-      if (nEds) page.append(h("p", {}, Object.assign(b, { className: "cw-btn" })));
-      else bundleAt.after(b);
     }
     // ITS COMMENTS: the one thread.
     if (parts.comments) {

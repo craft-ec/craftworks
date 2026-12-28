@@ -56,6 +56,10 @@ pub fn heard<H: Host>(h: &mut H) {
         h.set_secret(ASKED, &[]);
     }
 }
+/// Whether a page spoke within `ms` (this request not counted yet: `heard` comes after).
+pub(crate) fn spoke_within<H: Host>(h: &H, ms: u64) -> bool {
+    since(h, PAGE).is_some_and(|x| x <= ms)
+}
 pub(crate) fn here<H: Host>(h: &H) -> bool {
     since(h, PAGE).is_some() && since(h, ASKED).is_none_or(|ms| ms < ANSWER)
 }
@@ -63,7 +67,18 @@ pub(crate) fn here<H: Host>(h: &H) -> bool {
 /// run) or it was silent since, or, at a wake-up (`woke`), that it is to say whether it is still there. Told anything
 /// past its own request, it answers (it gets the reads, or says it is here): from then its silence counts.
 pub fn tells<H: Host>(h: &mut H, was: &[[u8; 32]], woke: bool) -> Option<Vec<[u8; 32]>> {
-    let wanted = identity::upkeep_first(h);
+    let mut wanted = identity::upkeep_first(h);
+    if woke {
+        let n = wanted.len();
+        for id in late(h) {
+            if !wanted.contains(&id) {
+                wanted.push(id);
+            }
+        }
+        if wanted.len() != n {
+            identity::upkeep_set_first(h, &wanted);
+        }
+    }
     let new = wanted.iter().any(|id| !was.contains(id));
     let silent = since(h, PAGE).filter(|_| since(h, ASKED).is_none());
     let ask = silent.is_some_and(|ms| (new && ms >= HEARD_EVERY) || (ms >= QUIET && !wanted.is_empty()) || (woke && ms >= HERE));
@@ -77,8 +92,10 @@ pub fn tells<H: Host>(h: &mut H, was: &[[u8; 32]], woke: bool) -> Option<Vec<[u8
 const LOST: &[u8] = b"first/lost";
 const LOST_MOST: u8 = 2;
 /// THE PAGE SAYS A CONTRACT IS THERE: read here, if the node holds it (`held`) — a page's word is not the node's copy,
-/// and a read of what it lacks waits on the network. Not held: the page gets it again, `LOST_MOST` times; then the
-/// network is asked here, once (a node that keeps no copy for its page: its answer is all there is).
+/// and a read of what it lacks waits on the network. Not held: the page gets it again at once, `LOST_MOST` times, then
+/// once a wake-up (`late`) — never read from the network here while a page is (12-28, the publishing node: 15 and 38 s
+/// of an open page unanswered; this read is one that can do it, forced on private nodes: 60 to 75 s each). The page gone, what
+/// waits is let out as any other (`sends`).
 pub fn there<H: Host>(h: &mut H, id: &[u8; 32], held: bool) -> Option<Io> {
     let was: Vec<([u8; 32], u8)> = h.get_secret(LOST).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
     let mut lost = was.clone();
@@ -86,8 +103,9 @@ pub fn there<H: Host>(h: &mut H, id: &[u8; 32], held: bool) -> Option<Io> {
     lost.retain(|(x, _)| x != id && crate::door::waits(h, x));
     let waits = crate::door::waits(h, id);
     let again = !held && waits && n < LOST_MOST;
-    if again {
-        lost.push((*id, n + 1));
+    let later = !held && waits && !again && here(h);
+    if again || later {
+        lost.push((*id, if again { n + 1 } else { n }));
     }
     if lost != was {
         h.set_secret(LOST, &if lost.is_empty() { Vec::new() } else { bincode::serialize(&lost).expect("a list encodes") });
@@ -103,7 +121,7 @@ pub fn there<H: Host>(h: &mut H, id: &[u8; 32], held: bool) -> Option<Io> {
         }
         return None;
     }
-    if !waits {
+    if !waits || later {
         return None;
     }
     let mut a = away(h);
@@ -112,6 +130,12 @@ pub fn there<H: Host>(h: &mut H, id: &[u8; 32], held: bool) -> Option<Io> {
     put_away(h, &a);
     h.set_secret(WAITING, &crate::door::now_ms().to_le_bytes());
     Some(Io::Get { id: *id, subscribe: false })
+}
+/// Said there `LOST_MOST` times, not on the node, and still waited for: the page's again at the next wake-up.
+fn late<H: Host>(h: &H) -> Vec<[u8; 32]> {
+    let lost: Vec<([u8; 32], u8)> = h.get_secret(LOST).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let out = away(h); // (read here already: the page gone when it was let out)
+    lost.into_iter().filter(|(id, n)| *n >= LOST_MOST && crate::door::waits(h, id) && !out.iter().any(|(x, _)| x == id)).map(|(id, _)| id).collect()
 }
 type Away = Vec<([u8; 32], bool)>;
 fn away<H: Host>(h: &H) -> Away {
@@ -128,6 +152,9 @@ pub fn sends<H: Host>(h: &mut H, io: Vec<Io>, local: impl Fn(&H, &[u8; 32]) -> b
     let page = here(h);
     let was = identity::upkeep_first(h);
     let mut first = was.clone();
+    if !page {
+        first.extend(late(h).into_iter().filter(|id| !was.contains(id)));
+    }
     let mut out = Vec::new();
     let mut far: Vec<[u8; 32]> = Vec::new();
     for mut x in io {
@@ -197,6 +224,11 @@ pub enum Next {
 pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> Next {
     if let Some(ms) = since(h, WAITING) {
         h.set_secret(WAITING, &[]);
+        // (EACH LONG ONE SAID: which, how long, and why here — no page heard for so long.)
+        if ms >= ANSWER {
+            let quiet = since(h, PAGE).map_or("no page yet".to_string(), |ms| format!("the last page heard {} s ago", ms / 1000));
+            identity::upkeep_trace(h, &[format!("first: read {} from the network itself, {ms} ms; {quiet}", identity::hex(&id[..4]))]);
+        }
         if ms >= ANSWER && since(h, PAGE).is_some_and(|ms| ms < LATELY) {
             h.set_secret(ASKED, &[]);
         }
@@ -366,9 +398,36 @@ mod tests {
             assert_eq!(there(&mut h, &A, false), None);
             assert_eq!(identity::upkeep_first(&h), vec![A], "got again");
         }
-        assert_eq!(there(&mut h, &A, false), Some(Io::Get { id: A, subscribe: false }));
+        // Still not: never the network with a page here — the page's again at each wake-up, not before.
+        for _ in 0..3 {
+            identity::upkeep_set_first(&mut h, &[]);
+            assert_eq!(there(&mut h, &A, false), None);
+            assert!(sends(&mut h, Vec::new(), none).is_empty() && identity::upkeep_first(&h).is_empty());
+            assert_eq!(tells(&mut h, &[], false), None);
+            assert_eq!(tells(&mut h, &[], true), Some(vec![A]), "asked again");
+        }
         assert_eq!(there(&mut h, &A, true), Some(get(A)), "held: read, followed");
         assert_eq!(there(&mut h, &B, false), None, "nobody waits for it");
+    }
+
+    /// …and the page gone meanwhile: let out by the next run, once.
+    #[test]
+    fn what_a_page_could_not_bring_is_read_here_once_it_is_gone() {
+        let mut h = Map::default();
+        crate::door::set_now_ms(1_000_000);
+        heard(&mut h);
+        let io = asked(&mut h, &[A]);
+        sends(&mut h, io, none);
+        for _ in 0..=LOST_MOST {
+            identity::upkeep_set_first(&mut h, &[]);
+            assert_eq!(there(&mut h, &A, false), None);
+        }
+        assert!(sends(&mut h, Vec::new(), none).is_empty(), "a page here: not sent");
+        crate::door::set_now_ms(1_000_000 + HERE);
+        assert!(tells(&mut h, &[], true).is_some());
+        crate::door::set_now_ms(1_000_000 + HERE + ANSWER);
+        assert_eq!(sends(&mut h, Vec::new(), none), vec![Io::Get { id: A, subscribe: false }]);
+        assert!(sends(&mut h, Vec::new(), none).is_empty(), "once");
     }
 
     /// What the node keeps: read where it is held; one let go is got back by the page, an open one or the next.
