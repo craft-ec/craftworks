@@ -856,7 +856,7 @@ export async function start(ctx) {
       if (said.kind === "get-failed" && !putBack) {
         const back = await fromCopy();
         if (back === null) {
-          st = { s: "unknown" };
+          st = { s: "unknown", copy: true };
           return undecided("its copy still being put back");
         }
         if (back) {
@@ -1972,6 +1972,7 @@ export async function start(ctx) {
           // UNANSWERED (the node silent past the read's wait): followed, and asked again by the door on its one backoff
           // (`node.contract`: an unanswered read is UNKNOWN, never "not there") — said; its listed feeds open as it lands.
           ctx.log("writer catalog", { what: `${who} not answered: asked again by the door until it answers` });
+          silent.set(o, c);
           absentCatalog(c);
           return;
         }
@@ -2005,6 +2006,7 @@ export async function start(ctx) {
       };
       // (Its catalog followed once per writer.)
       const onChangeOf = new Set();
+      const silent = new Map(); // writer → its catalog, unanswered as it was gathered: what a write waits for (`othersRead`)
       const sealedCatalogs = new Set(); // writers whose catalog read unreadable: gathered again when keys arrive (R3)
       const found = new Set();
       // DEPARTED writers' feeds, capped where they stood when they left (a space's).
@@ -2126,12 +2128,37 @@ export async function start(ctx) {
         const more = merged_.length > limit || ok.some(({ p }) => p.next);
         return { rows: out, next: more && out.length ? out.at(-1).key : null, gone };
       };
-      // A row's current version (to write the next one over it): held, or — a lazy table — read by its one key.
-      const currentId = async key => {
-        const held = rows.find(r => r.key === key);
-        if (held || !t.lazy) return held?.id;
-        return (await page({ lo: key, hi: `${key}\u0000`, limit: 1 })).rows.find(r => r.key === key)?.id;
+      // WHAT A WRITE of each of `keys` NAMES as the version it replaces (`feed::names`): the row's current one — the one
+      // shown, or the DELETION that stands (12-28: what was written after another device's deletion named nothing, and the
+      // deletion won) — held, or, a lazy table, read by its one key from every writer's feed.
+      const namedBy = async keys => {
+        const out = new Map();
+        const from = feeds => {
+          const gone = [];
+          for (const r of [...mergedRows(feeds, admitRule, gone), ...gone]) {
+            const stored = feeds.find(([w]) => hexOf(w) === me.owner)?.[1].find(([k]) => dec.decode(k) === r.key)?.[1];
+            out.set(r.key, feed.names(bytes(me.owner), r.id, stored));
+          }
+        };
+        const want = new Set(keys);
+        from(all.map(f => [bytes(f.owner), f.raw().filter(([k]) => want.has(dec.decode(k)))]));
+        if (t.lazy)
+          for (const key of keys.filter(k => !out.has(k))) {
+            const pages = all.filter(f => !f.absent && f.page).map(async f => [bytes(f.owner), (await f.page({ lo: key, hi: `${key}\u0000`, after: "", reverse: true, limit: 1 })).rows]);
+            from((await Promise.all(pages.map(p => within(ctx.optional("storage: a row to write over", p, () => null), WAIT.ask)))).filter(Boolean));
+          }
+        return out;
       };
+      // THIS ACCOUNT's OTHER DEVICES READ (its own tables), before a write: the version it goes over may be theirs, still
+      // being read or put back (`copies`) — written without it, it starts a shorter chain, and the older one wins when it
+      // comes (12-28). WAIT.ask at most: one nobody answers for, as it is; one whose COPY here is not back yet, nothing is
+      // written over (its read says so).
+      const othersRead = async () => {
+        await gathering;
+        for (const [o, c] of silent) if ((await c.decided()).s !== "unknown") (silent.delete(o), await gather(o));
+        await Promise.all(all.map(f => f.decided?.()));
+      };
+      const copyNotBack = () => [...silent.values(), ...all].some(f => f.state?.copy);
       // `rows`: `[[key, value]]` (a null value deletes) — many rows in as few steps as the tail takes (`putRows`).
       const writeRows = async (rows, user = !!navigator.userActivation?.isActive) => {
         // (K8.3: no fresh MLS group read before a write — the table's newest key is checked below, its own only.)
@@ -2143,12 +2170,13 @@ export async function start(ctx) {
         said?.tell?.("Asking your node for the key to lock it with");
         const versions = [];
         try {
-          // THIS ACCOUNT's OTHER DEVICES READ FIRST (its own tables): the version this one replaces may be theirs, still
-          // being read or put back (`copies`) — written without it, it starts a shorter chain, and the older one wins when
-          // it comes (12-28). A device's feed nobody answers for: WAIT.ask at most, then as it is.
-          if (sp.kind === "account") await within(ctx.optional("storage: this account's other devices read", gathering, () => null), WAIT.ask);
+          if (sp.kind === "account") {
+            await within(ctx.optional("storage: this account's other devices read", othersRead(), () => null), WAIT.ask);
+            if (copyNotBack()) throw new Fault("not-yet", `${name}: not saved, another device's part of it still being put back`, { message: `${name}: not saved — part of it was lost from the network and is still being put back; try again in a minute`, d: { app: name } });
+          }
           await ctx.background("storage: sealNewest", sealOwn(hexOf(me.id), me));
-          for (const [key, value] of rows) versions.push([key, value, await currentId(key)]);
+          const names = await namedBy(rows.map(([key]) => key));
+          for (const [key, value] of rows) versions.push([key, value, names.get(key)]);
         } catch (e) {
           said?.refused(e);
           throw e;

@@ -360,6 +360,13 @@ t.onState(fn)
   owner's key the higher). A version naming a predecessor replaced something: it counts it (`unseen_counts`), whatever
   is no longer in view. Test `a_version_whose_predecessor_is_not_stored_outranks_a_first_version` (control: two first
   versions by id; negative control: the rule before reads n 0).
+- **A WRITER GOING OVER ITS OWN VERSION NAMES WHAT THAT ONE NAMED (12-28, `craftworks_feed::names`, every page's write).**
+  The version it goes over is dropped as the new one is stored, so naming it cut the chain there: with one row edited twice
+  running on device A and twice running on device B, B's second version counted 2, as A's, and A's older text came back
+  where A's key is the higher (private nodes, 0.2.160: every second write). Named so, a writer's next version stands where
+  its last one stood. A row DELETED elsewhere: the deletion is named. Before a write on an account's table its other
+  devices' feeds are read (`othersRead`). Test `what_was_written_last_is_shown_however_often_each_device_wrote` (control:
+  one's own dropped version named). NOT in the node's own writes (`delegate/src/write.rs`), a login build's change.
 - **ONE READ STATE, one mark (10-24).** What a read gives carries this state — `ctx.stated(value, state)` — and a read
   made of parts takes the LEAST decided of theirs (`ctx.least`: any `unknown` → `unknown`). Rooms, items, Discover's
   lists and an app's frame (across the host) pass it on; a failed part keeps its state (`ctx.total`), never a plain empty

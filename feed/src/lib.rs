@@ -475,4 +475,60 @@ mod js {
         }
         Ok(out)
     }
+
+    /// WHAT A WRITE NAMES (`names`): `current`, the version it goes over, and its value as that writer's feed stores it.
+    #[wasm_bindgen]
+    pub fn names(writer: &[u8], current: &str, stored: Option<Vec<u8>>) -> Result<String, JsValue> {
+        Ok(id_hex(super::names(&key32(writer)?, id_of(current)?, stored.as_deref())))
+    }
+}
+
+/// WHAT A NEW VERSION BY `me` NAMES as the one it replaces, `current` being the row's now (a delete too). Another writer's:
+/// that one. ITS OWN: what its own named — a feed keeps ONE value per key, so the version it replaces is stored nowhere
+/// once it is written, and naming it cut the chain there. (12-28, private nodes, every second try of five: one device had
+/// written a row twice, another edited it — a chain of 3, shown — and edited it again: its version named the one it had
+/// just dropped, a chain of 2, no longer than the first device's, whose OLDER text came back by the higher id.) Named so,
+/// a writer's next version stands exactly where its last one stood.
+/// `stored`: `current` as its writer's feed stores it.
+pub fn names(me: &[u8; 32], current: Id, stored: Option<&[u8]>) -> Id {
+    if current.0 != *me {
+        return current;
+    }
+    stored.and_then(open).filter(|v| v.id == current).and_then(|v| v.after).unwrap_or(current)
+}
+
+#[cfg(test)]
+mod names_tests {
+    use super::*;
+
+    const A: [u8; 32] = [0xA; 32];
+    const B: [u8; 32] = [0xB; 32];
+
+    /// Two devices edit one row, each several times running, by turns: what is shown is always what was written last,
+    /// whichever device has the higher id. `named`: how a write names what it replaces.
+    fn last_written_is_shown(named: impl Fn(&[u8; 32], Id, Option<&[u8]>) -> Id) -> bool {
+        let mut feeds: [([u8; 32], BTreeMap<Vec<u8>, Vec<u8>>, u64); 2] = [(A, BTreeMap::new(), 0), (B, BTreeMap::new(), 0)];
+        let mut all = true;
+        for (n, w) in [0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0].into_iter().enumerate() {
+            let best = |feeds: &[([u8; 32], BTreeMap<Vec<u8>, Vec<u8>>, u64); 2]| {
+                ranked(&[(A, &feeds[0].1), (B, &feeds[1].1)]).remove(&b"n"[..]).map(|vs| vs[0].clone())
+            };
+            let now = best(&feeds);
+            let (me, rows, seq) = &mut feeds[w];
+            *seq += 1;
+            let after = now.map(|v| named(me, v.id, rows.get(&b"n"[..]).map(|b| &b[..])));
+            // (The fifth is a delete: a version too, and what is written after it is shown.)
+            let value = (n != 4).then(|| format!("{n}").into_bytes());
+            rows.insert(b"n".to_vec(), envelope((*me, *seq), after, value.as_deref()));
+            all &= best(&feeds).is_some_and(|v| v.value == value);
+        }
+        all
+    }
+
+    #[test]
+    fn what_was_written_last_is_shown_however_often_each_device_wrote() {
+        assert!(last_written_is_shown(names));
+        // THE CONTROL: naming one's own dropped version — an older one of the other device comes back.
+        assert!(!last_written_is_shown(|_, current, _| current));
+    }
 }
