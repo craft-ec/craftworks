@@ -44,23 +44,23 @@ export async function start(ctx) {
       let follow = false;
       // TELEMETRY: this page's state in each space (the HEARTBEAT, hourly), and what it sees of the other members.
       const seen = [];
-      // WHERE EACH SPACE STANDS, two at a time and before the slower work (12-28, live v493: 68 to 364 s from a login to the
+      // WHERE EACH SPACE STANDS, one after another at once and before the slower work (12-28, live v493: 68 to 364 s from a login to the
       // last space's word — one space after another, each behind `idle`, which on a page just opened never comes: its 30 s
       // cap, every space). The node is asked here (`selfState`: its round for the space, in the request), so on a device
-      // just logged in this is also what gets each space its keys. Not waited for longer than what is unread is.
+      // just logged in this is also what gets each space its keys. (One at a time: a round's cost grows faster than its space's
+      // members, and freenet gives a run 5 s.) Not waited for longer than what is unread is.
       // (NOT PLACED is left to the loop below: a space this account was put out of is said removed there, never "not held".)
       const lifecycle = await ctx.require("lifecycle");
       const inOrder = [...servers.filter(s => s.id === ctx.space), ...servers.filter(s => s.id !== ctx.space)];
       const stands = (sp, self) => !self.why && self.placed != null && lifecycle.become("group", sp.id, !self.placed ? "not-held" : self.u?.length ? "unreadable" : "held", { e: self.e, u: self.u });
-      const left = [...inOrder];
-      const lane = async () => {
-        for (let sp; (sp = left.shift()); ) {
-          const self = await conversation.selfState(sp).catch(e => ({ s: sp.id.slice(0, 6), why: String(e?.message ?? e).slice(0, 80) }));
-          if (self.placed) stands(sp, self);
+      const standing = async () => {
+        for (const sp of inOrder) {
+          // (One not answered in 5 s waits on the network: the next is asked beside it.)
+          await node.within(conversation.selfState(sp).then(self => self.placed && stands(sp, self), () => null), 5000);
         }
       };
       await node.idle(undefined, 5000);
-      const asked = ctx.optional("upkeep: where each space stands", Promise.all([lane(), lane()]), () => null);
+      const asked = ctx.optional("upkeep: where each space stands", standing(), () => null);
       await node.within(asked, 20000);
       // (WHAT IS UNREAD FIRST: it is what the person waits for, and both read the same spaces — side by side, each kept
       // the other from ever finding the node idle, 12-25. Bounded: a page whose places never answer is upkept still.)
