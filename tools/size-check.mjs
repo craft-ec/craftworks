@@ -2,7 +2,7 @@
 // THE SIZE CHECK (owner 12-28: a newcomer must be able to follow the code): one subject a file, one job a function.
 //   node tools/size-check.mjs            what is over the limits and not on the list, or has grown on it — exit 1
 //   node tools/size-check.mjs --goals    how the code stands against the goals (nothing fails)
-//   node tools/size-check.mjs --shrink   the list brought down to what the code is now; it never adds and never raises
+//   node tools/size-check.mjs --shrink   the list brought down to what the code is now; it never adds and never raises (a function moved is followed)
 //
 // THE GOALS: a function under 50 lines, a file around 500. THE LIMITS, which fail: a function over 100, a file over
 // 1,000. What was over them when the check began is in tools/size-list.json, each with its length then: that list only
@@ -106,10 +106,14 @@ export function judge(all, list) {
   return bad;
 }
 
-/** The list brought down to the code: what is under the limit, or gone, is off it; what is shorter has its new length. */
+/** The list brought down to the code: what is under the limit, or gone, is off it; what is shorter has its new length. A
+ *  function MOVED to another file (gone from its own, there under its name, no longer than it was) stays listed there. */
 export function shrink(all, list) {
-  const out = {};
-  for (const kind of ["file", "fn"]) out[kind] = Object.fromEntries(Object.entries(list[kind] ?? {}).filter(([k]) => all[kind][k] > LIMIT[kind]).map(([k, was]) => [k, Math.min(was, all[kind][k])]));
+  const out = { file: {}, fn: {} }, name = k => k.slice(k.indexOf(" ") + 1);
+  for (const kind of ["file", "fn"]) for (const [k, was] of Object.entries(list[kind] ?? {})) {
+    const now = kind === "file" || k in all.fn ? k : Object.keys(all.fn).find(m => name(m) === name(k) && !(m in list.fn) && all.fn[m] > LIMIT.fn && all.fn[m] <= was * SLACK);
+    if (all[kind][now] > LIMIT[kind]) out[kind][now] = Math.min(was, all[kind][now]);
+  }
   return out;
 }
 

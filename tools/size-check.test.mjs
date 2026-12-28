@@ -30,3 +30,8 @@ test("the list only shrinks", () => {
   const list = { file: { "a.rs": 2000, "b.rs": 1500, "c.rs": 1200, "gone.rs": 1100 }, fn: {} };
   assert.deepEqual(shrink({ file: { "a.rs": 1800, "b.rs": 1550, "c.rs": 900, "new.rs": 3000 }, fn: {} }, list), { file: { "a.rs": 1800, "b.rs": 1500 }, fn: {} });
 });
+
+test("a long function that moved stays listed where it went, and one grown on the way does not", () => {
+  const list = { file: {}, fn: { "a.rs walk": 300, "a.rs pump": 200 } };
+  assert.deepEqual(shrink({ file: {}, fn: { "b.rs walk": 300, "b.rs pump": 260 } }, list), { file: {}, fn: { "b.rs walk": 300 } });
+});

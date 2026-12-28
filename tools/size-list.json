@@ -236,6 +236,8 @@
   "sdk/craftworks-sdk/engine/src/lib.rs start_commit": 166,
   "sdk/craftworks-sdk/engine/src/lib.rs step_inner": 128,
   "sdk/craftworks-sdk/engine/src/read.rs attempt": 104,
+  "sdk/craftworks-sdk/page-io/src/inbound.rs inbound": 265,
+  "sdk/craftworks-sdk/page-io/src/outbound.rs pump": 166,
   "sdk/craftworks-sdk/page-io/src/opening.rs step": 119,
   "sdk/craftworks-sdk/page/src/answers.rs answer": 243,
   "sdk/craftworks-sdk/page/src/effects.rs carry_out": 115,
