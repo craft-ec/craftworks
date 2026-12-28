@@ -394,11 +394,11 @@ mod entry {
                 (crate::spend::kind(&inbound), clock_us())
             };
             let was = identity::upkeep_first(&Ctx(ctx));
-            let woke = matches!(inbound, InboundDelegateMsg::WakeupFired { .. });
+            let mut woke = matches!(inbound, InboundDelegateMsg::WakeupFired { .. });
             // (A TOOL's request, no page's: what it is answered reaches no page, so none is told or asked there — its
             // silence would count from a question it never got.)
             let tool = matches!(inbound, InboundDelegateMsg::ApplicationMessage(_)) && !matches!(origin, Some(MessageOrigin::WebApp(_)));
-            let mut out = run(ctx, origin, inbound);
+            let mut out = run(ctx, origin, inbound, &mut woke);
             // (NEW READS FOR THE PAGE, said in the run that wants them: its page has them with the answer, `first`.)
             // (Or the page asked whether it is still there.)
             let told = if tool { None } else { crate::first::tells(&mut Ctx(ctx), &was, woke) };
@@ -447,7 +447,7 @@ mod entry {
         }
     }
 
-    fn run(ctx: &mut DelegateCtx, origin: Option<MessageOrigin>, inbound: InboundDelegateMsg) -> Result<Vec<OutboundDelegateMsg>, DelegateError> {
+    fn run(ctx: &mut DelegateCtx, origin: Option<MessageOrigin>, inbound: InboundDelegateMsg, woke: &mut bool) -> Result<Vec<OutboundDelegateMsg>, DelegateError> {
         {
             match inbound {
                 InboundDelegateMsg::ApplicationMessage(m) => {
@@ -484,6 +484,12 @@ mod entry {
                                 if let Some(crate::upkeep::Io::Get { id, subscribe }) = crate::first::there(&mut c, &id, held) {
                                     sent.extend(read(id, subscribe));
                                 }
+                            }
+                            // (FREENET RUNS NO WAKE-UP: its step here, `node::overdue_wakeup`.)
+                            if let Some((io, out)) = crate::node::overdue_wakeup(&mut c) {
+                                *woke = true;
+                                traced(&mut c, "a wake-up's step, a page asked".into(), &io);
+                                sent.extend(send(&mut c, out));
                             }
                             // A `Decide` ANSWERED AFTER ITS ROUND (G2c 3b, `node::decided_answer`): what this request
                             // decided, and what it waits for the page to get.
