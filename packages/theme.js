@@ -133,6 +133,9 @@ const FACES = ["#5b4bd6", "#1b66c4", "#0b7a75", "#1d7544", "#7d6000", "#9a5200",
 // LIGHT OR DARK: as the system is, or as this person chose (`data-look` on the root: "light" or "dark"; Settings,
 // Appearance). What is dark is written once, for both.
 const night = (at, vars) => `@media (prefers-color-scheme: dark) { ${at}:not([data-look="light"]) { ${vars} } }\n    ${at}[data-look="dark"] { ${vars} }`;
+// WHAT PEOPLE CAN RELY ON (who reads what, what can be lost, what is not promised): the page every short note links to.
+const RELY_ON = "https://github.com/craft-ec/craftworks/blob/main/docs/PRIVACY-AND-RELIABILITY.md";
+
 export async function start(ctx) {
   const style = document.createElement("style");
   style.dataset.theme = "craftworks";
@@ -661,5 +664,5 @@ export async function start(ctx) {
   const state = (text, { failed = false, act = null, icon: pic = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, pic ? h("span", { className: "round" }, blank(pic)) : null, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, field, make, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask };
+  return { h, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, field, make, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask, RELY_ON };
 }
