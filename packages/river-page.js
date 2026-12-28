@@ -9,6 +9,33 @@
 export async function start(ctx) {
   const [theme, river, roomUI, person] = await Promise.all(["theme", "river", "room", "person"].map(n => ctx.require(n)));
   const { h } = theme;
+  document.head.append(h("style", { textContent: `@layer apps {
+    .river { height: 100%; box-sizing: border-box; overflow-y: auto; padding: var(--cw-space-4); display: grid; align-content: start; gap: var(--cw-space-4); }
+    .river p { margin: 0; }
+    .river-list { display: grid; gap: var(--cw-space-3); }
+    .river-room { display: flex; flex-wrap: wrap; gap: var(--cw-space-3); align-items: flex-start; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3); }
+    .river-room .what > a { color: inherit; font-weight: 700; text-decoration: none; }
+    .river-room .what > a:hover { text-decoration: underline; }
+    .river-room .what { flex: 1 1 220px; min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+    .river-room .what p { color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .river-room .what .bad { color: var(--cw-danger); }
+    .river-room .link { flex: 1 1 100%; display: flex; gap: var(--cw-space-3); align-items: flex-start; margin-top: var(--cw-space-2); cursor: pointer; }
+    .river-room .link span { display: grid; gap: 2px; min-width: 0; }
+    .river-room .link b { font-size: var(--cw-text-sm); }
+    .river-room .link small { color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .river-room .acts { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); }
+    .river details { color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .river pre { white-space: pre-wrap; max-height: 40vh; overflow: auto; }
+    .river .said { font-size: var(--cw-text-sm); color: var(--cw-muted); padding: 0; }
+    .river .said.wrong, .river-add .said { color: var(--cw-danger); }
+    .river .up { display: none; }
+    dialog.river-add { border: 0; border-radius: var(--cw-radius); padding: var(--cw-space-4); width: min(520px, calc(100vw - 32px)); box-shadow: var(--cw-shadow-lg); }
+    dialog.river-add textarea.key { font-family: var(--cw-font-mono); font-size: var(--cw-text-xs); }
+    .river-people button { padding: 0 4px; }
+    .river-away { margin: 0; padding: var(--cw-space-2) var(--cw-space-4); font-size: var(--cw-text-sm); color: var(--cw-muted); }
+    dialog.river-add .row { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
+    @media (max-width: 760px) { .river .up { display: block; } }
+  }` }));
   const STATE = {
     looking: "Looking for the room…",
     missing: "Not found on the network right now. Craftworks keeps looking.",
@@ -20,13 +47,79 @@ export async function start(ctx) {
     if (r.state !== "here") return STATE[r.state];
     return [r.private ? "Private" : "Public", r.members && people(r.members), r.messages != null && `${r.messages} message${r.messages === 1 ? "" : "s"}`, r.bytes && theme.size(r.bytes)].filter(Boolean).join(" · ");
   }
+  // A DIALOG that does one thing: made when asked for, gone when closed.
+  function dialog(box, { title, sub, parts, go, submit, cancel = "Cancel" }) {
+    const wrong = h("p", { className: "said", role: "alert", hidden: true });
+    const btn = go && h("button", { type: "submit", className: "cw-btn primary", textContent: go });
+    const d = h("dialog", { className: "river-add" });
+    const form = theme.make({ title, sub, parts, go: btn ?? "", cancel: () => d.close(), said: wrong, submit: async () => {
+      if (!btn) return;
+      wrong.hidden = true;
+      btn.disabled = true;
+      await submit().then(() => d.close(), e => ((wrong.textContent = ctx.say(e)), (wrong.hidden = false)));
+      btn.disabled = false;
+    } });
+    if (cancel !== "Cancel") form.querySelector(".foot > button:last-child").textContent = cancel;
+    d.append(form);
+    d.onclose = () => d.remove();
+    d.onclick = e => void (e.target === d && d.close());
+    box.append(d);
+    d.showModal();
+    return d;
+  }
+  const line = (value = "", max = 100) => h("input", { type: "text", autocomplete: "off", maxLength: max, value });
+  function create(box) {
+    const [name, nick, closed] = [line(), line("", 50), h("input", { type: "checkbox", className: "cw-switch" })];
+    dialog(box, {
+      title: "Create a River room",
+      sub: "People join it with an invite from you, in Craftworks or in River.",
+      parts: [theme.field("Name of the room", name), theme.field("Your name in this room", nick, "Everyone in the room sees it. It is not linked to your Craftworks account."), theme.field("Private room", closed, "Only its members can read it. In a public room, anyone who knows its address can. You can't change this later.")],
+      go: "Create the room",
+      submit: async () => (location.hash = hrefOf({ owner: await river.create({ name: name.value, nick: nick.value, private: closed.checked }) })),
+    });
+    name.focus();
+  }
+  async function invites(box, r, name) {
+    const { link } = await river.invite(r.owner);
+    const guests = await river.guests(r.owner);
+    const text = h("textarea", { className: "key", rows: 4, readOnly: true, value: link });
+    const copy = h("button", { type: "button", className: "cw-btn", textContent: "Copy the invite" });
+    copy.onclick = () => theme.copy(link).then(() => (copy.textContent = "Copied"));
+    const who = h("select", {}, ...guests.map((g, i) => h("option", { value: String(i), textContent: `${g.name} (${g.where})` })));
+    const note = line("", 500);
+    dialog(box, {
+      title: `Invite someone to ${name}`,
+      sub: "Anyone who has this invite can join, so give it only to the person you mean. They paste it in Craftworks under River rooms, or open it in River.",
+      parts: [theme.field("Invite", text), h("div", { className: "row" }, copy), ...(guests.length ? [theme.field("Or send one privately to", who, "People in your other River rooms."), theme.field("A few words with it", note)] : [])],
+      go: guests.length ? "Send privately" : null,
+      cancel: "Close",
+      submit: () => river.sendInvite(r.owner, guests[+who.value], note.value),
+    });
+  }
+  function settings(box, source) {
+    const a = source.about();
+    const number = value => h("input", { type: "number", min: 1, value });
+    const [name, words, members, messages, size] = [line(a.name ?? ""), h("textarea", { rows: 3, value: a.description ?? "" }), number(a.members), number(a.messages), number(a.size)];
+    dialog(box, {
+      title: "Room settings",
+      parts: [theme.field("Name of the room", name), theme.field("Description", words), theme.field("Most members", members), theme.field("Messages kept", messages, "River keeps this many of the newest. Older ones disappear for everyone."), theme.field("Longest message", size, "In bytes: about one for each letter.")],
+      go: "Save",
+      // (Only what was changed: another of the owner's devices may have set the rest.)
+      submit: async () => {
+        const now = { name: name.value.trim(), description: words.value.trim(), members: +members.value, messages: +messages.value, size: +size.value };
+        const some = Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== (a[k] ?? "")));
+        if (Object.keys(some).length) await source.set(some);
+      },
+    });
+  }
+
   // (`invite`: a room and a direct message in it that brought an invite, `room/message`: the dialog opens with it.)
   function show(box, { back, invite = "" }) {
     const said = h("p", { className: "said", role: "status", hidden: true });
     const say = (t, wrong = false) => ((said.textContent = t), (said.hidden = !t), said.classList.toggle("wrong", wrong));
     const failed = e => say(ctx.say(e), true);
     // ADD ONE: an invite, or the text River's own app gives for a room one is in ("Export identity").
-    const text = h("textarea", { rows: 5, spellcheck: false, autocomplete: "off" });
+    const text = h("textarea", { className: "key", rows: 5, spellcheck: false, autocomplete: "off" });
     const name = h("input", { type: "text", autocomplete: "off", maxLength: 50 });
     const named = theme.field("Your name in this room", name, "Everyone in the room sees it. It is not linked to your Craftworks account.");
     named.hidden = true;
@@ -110,33 +203,9 @@ export async function start(ctx) {
         link);
     };
     box.replaceChildren(
-      h("style", { textContent: `@layer apps {
-        .river { height: 100%; box-sizing: border-box; overflow-y: auto; padding: var(--cw-space-4); display: grid; align-content: start; gap: var(--cw-space-4); }
-        .river p { margin: 0; }
-        .river-list { display: grid; gap: var(--cw-space-3); }
-        .river-room { display: flex; flex-wrap: wrap; gap: var(--cw-space-3); align-items: flex-start; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3); }
-        .river-room .what > a { color: inherit; font-weight: 700; text-decoration: none; }
-        .river-room .what > a:hover { text-decoration: underline; }
-        .river-room .what { flex: 1 1 220px; min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
-        .river-room .what p { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-        .river-room .what .bad { color: var(--cw-danger); }
-        .river-room .link { flex: 1 1 100%; display: flex; gap: var(--cw-space-3); align-items: flex-start; margin-top: var(--cw-space-2); cursor: pointer; }
-        .river-room .link span { display: grid; gap: 2px; min-width: 0; }
-        .river-room .link b { font-size: var(--cw-text-sm); }
-        .river-room .link small { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-        .river-room .acts { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); }
-        .river details { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-        .river pre { white-space: pre-wrap; max-height: 40vh; overflow: auto; }
-        .river .said { font-size: var(--cw-text-sm); color: var(--cw-muted); padding: 0; }
-        .river .said.wrong, .river-add .said { color: var(--cw-danger); }
-        .river .up { display: none; }
-        dialog.river-add { border: 0; border-radius: var(--cw-radius); padding: var(--cw-space-4); width: min(520px, calc(100vw - 32px)); box-shadow: var(--cw-shadow-lg); }
-        dialog.river-add textarea { font-family: var(--cw-font-mono); font-size: var(--cw-text-xs); }
-        @media (max-width: 760px) { .river .up { display: block; } }
-      }` }),
       h("div", { className: "river" },
         h("div", { className: "up" }, h("a", { className: "cw-back", href: "#/chat", onclick: e => (e.preventDefault(), back()) }, theme.icon("back"), "Chat")),
-        theme.head("River rooms", { sub: "River is Freenet's group chat. Rooms you add here are backed up with your account.", acts: [h("button", { type: "button", className: "cw-btn primary", onclick: add }, theme.icon("plus"), "Add a River room")] }),
+        theme.head("River rooms", { sub: "River is Freenet's group chat. Rooms you add here are backed up with your account.", acts: [h("button", { type: "button", className: "cw-btn", onclick: () => create(box) }, "Create a room"), h("button", { type: "button", className: "cw-btn primary", onclick: add }, theme.icon("plus"), "Add a River room")] }),
         said, list, licence, dialog),
     );
     const view = ctx.view(list, {
@@ -170,12 +239,20 @@ export async function start(ctx) {
     if (!source) return none("This room is not among your River rooms."), null;
     await ctx.optional("river-page: a room", source.settled, () => null);
     if (!source.found()) return source.close(), none("The room was not found on the network just now. Craftworks keeps looking."), null;
-    const name = r.name ?? "A River room";
     const alone = m => (location.hash = `${hrefOf(r)}/${m}`);
-    const one = p => h("li", {}, theme.face(p.name, p.did ?? p.id, { size: 24 }),
+    const nameNow = () => source.about?.().name ?? r.name ?? "A River room";
+    const name = r.name ?? "A River room";
+    const gone = p => async btn => {
+      const key = !source.isPrivate() ? "" : source.mine() ? " The room gets a new key, so they can't read what is written from now on." : " They can still read new messages until the room's owner is online and its key changes.";
+      if (!(await theme.ask(btn, { text: `Remove ${p.name} from ${nameNow()}? Whoever they invited is removed too. Their messages disappear, and they can't come back as the same member.${key}`, ok: "Remove" }))) return;
+      btn.disabled = true;
+      await source.out(p.id).catch(e => ((btn.disabled = false), theme.ask(btn, { text: `Not removed: ${ctx.say(e)}`, ok: "OK" })));
+    };
+    const one = p => h("li", { className: "river-people" }, theme.face(p.name, p.did ?? p.id, { size: 24 }),
       p.did ? h("span", { className: "n", title: `${p.nick} in River`, style: "cursor: pointer", onclick: e => person.open(e.currentTarget, p.did, {}) }, ...theme.named(p.name)) : h("span", { className: "n", textContent: p.name }),
       h("span", { className: "r", textContent: [p.did && p.nick, p.owner && "Owner", p.me && "you"].filter(Boolean).join(", ") }),
-      p.me || member ? null : h("button", { type: "button", className: "cw-flat", title: `Message ${p.name} privately`, ariaLabel: `Message ${p.name} privately`, onclick: () => alone(p.id) }, theme.icon("comment")));
+      p.me || member ? null : h("button", { type: "button", className: "cw-flat", title: `Message ${p.name} privately`, ariaLabel: `Message ${p.name} privately`, onclick: () => alone(p.id) }, theme.icon("comment")),
+      p.mayRemove && !member ? h("button", { type: "button", className: "cw-flat", title: `Remove ${p.name}`, ariaLabel: `Remove ${p.name}`, onclick: e => gone(p)(e.currentTarget) }, theme.icon("close")) : null);
     if (member) {
       const title = h("span", {}, source.name(member), h("small", { textContent: ` · ${name} · River`, title: "Direct messages in a room of River, Freenet's group chat: only the two of you can read them" }));
       const both = () => people?.replaceChildren(...source.people().map(one));
@@ -185,7 +262,7 @@ export async function start(ctx) {
     }
     // (Let go for silence while the key changed: they come back by their own word, which the room sees.)
     const again = h("button", { type: "button", className: "cw-btn", textContent: "Come back in" });
-    const away = h("p", { hidden: true, style: "margin: 0; padding: var(--cw-space-2) var(--cw-space-4); font-size: var(--cw-text-sm); color: var(--cw-muted)" }, "The room let you go because you had not written for a while, and its key has changed since. ", again);
+    const away = h("p", { className: "river-away", hidden: true }, "The room let you go because you had not written for a while, and its key has changed since. ", again);
     again.onclick = async () => {
       again.disabled = true;
       await source.back().catch(e => away.append(` ${ctx.say(e)}`));
@@ -198,8 +275,24 @@ export async function start(ctx) {
     who();
     source.onChange(who);
     const title = h("span", {}, name, h("small", { textContent: r.private ? " · River, private" : " · River", title: r.private ? "A private room of River, Freenet's group chat: only its members can read it" : "A room of River, Freenet's group chat" }));
-    const shown = await roomUI.show(box, { id: `river:${r.owner}`, kind: "group" }, title, { back, source: Object.assign(source, { alone }) });
-    box.querySelector(".cw-room > h2").after(away);
+    // (On one of a member's messages, what can be done with them: a phone has no list of the members beside the room.)
+    const more = m => {
+      const p = m.by !== source.me && source.people().find(p => p.id === m.by);
+      return p ? [{ label: "Message privately", run: () => alone(p.id) }, ...(p.mayRemove ? [{ label: "Remove from the room", danger: true, run: gone(p) }] : [])] : [];
+    };
+    const shown = await roomUI.show(box, { id: `river:${r.owner}`, kind: "group" }, title, { back, source: Object.assign(source, { more }) });
+    const head = box.querySelector(".cw-room > h2");
+    head.after(away);
+    const act = (label, icon, run) => h("button", { type: "button", className: "cw-flat", title: label, ariaLabel: label, onclick: e => Promise.resolve(run()).catch(x => theme.ask(e.target, { text: ctx.say(x), ok: "OK" })) }, theme.icon(icon));
+    const acts = h("span", { className: "acts" }, act("Invite someone", "plus", () => invites(box, r, nameNow())), source.mine() ? act("Room settings", "settings", () => settings(box, source)) : null);
+    head.prepend(acts);
+    const named = () => {
+      const a = source.about();
+      if (a.name) title.firstChild.textContent = a.name;
+      title.title = a.description ?? "";
+    };
+    named();
+    source.onChange(named);
     return shown;
   }
   return { show, room };

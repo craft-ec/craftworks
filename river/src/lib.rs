@@ -15,6 +15,7 @@ use std::collections::HashMap;
 
 pub mod direct;
 pub mod link;
+pub mod run;
 pub mod talk;
 
 /// River's author key and the name of its room pointer, as its `FREENET.md` publishes them.
@@ -209,8 +210,18 @@ mod page {
     }
     /// What this member's own record in the room lacks: `[its id, the delta]`, or nothing.
     #[wasm_bindgen]
-    pub fn mend(token: &str, state: &[u8], nick: &str) -> Result<Option<js_sys::Array>, JsError> {
-        Ok(plain(crate::talk::mend(token, state, nick))?.map(|(id, delta)| [JsValue::from(id), js_sys::Uint8Array::from(&delta[..]).into()].into_iter().collect()))
+    pub fn mend(token: &str, state: &[u8], nick: &str, now_ms: u64) -> Result<Option<js_sys::Array>, JsError> {
+        Ok(plain(crate::talk::mend(token, state, nick, now_ms))?.map(|(id, delta)| [JsValue::from(id), js_sys::Uint8Array::from(&delta[..]).into()].into_iter().collect()))
+    }
+    /// `[the owner's identity token, the room's state]`.
+    #[wasm_bindgen]
+    pub fn create(seed: &[u8], name: &str, nick: &str, private: bool, now_ms: u64) -> Result<js_sys::Array, JsError> {
+        let (token, state) = plain(crate::run::create(seed, name, nick, private, now_ms))?;
+        Ok([JsValue::from(token), js_sys::Uint8Array::from(&state[..]).into()].into_iter().collect())
+    }
+    #[wasm_bindgen]
+    pub fn invite_new(token: &str, state: &[u8], seed: &[u8]) -> Result<String, JsError> {
+        plain(crate::run::invite(token, state, seed))
     }
     /// `opened`: the ids whose words the page has already.
     #[wasm_bindgen]

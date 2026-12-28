@@ -12,6 +12,7 @@ use river_core::invitation::{invitation_text_from_paste, Invitation};
 use river_core::mention::{contains_mention_of, member_id_to_hex, member_id_to_short, render_plaintext, resolve_typed_mentions};
 use river_core::pq_kem::published_kem_public_key;
 use river_core::room_state::content::{DecodedContent, EVENT_TYPE_JOIN};
+use river_core::room_state::dm_body::DirectMessageBody;
 use river_core::room_state::identity::IdentityExport;
 use river_core::room_state::member::{AuthorizedMember, Member, MemberId, MembersDelta};
 use river_core::room_state::member_info::{AuthorizedMemberInfo, MemberInfo, PLACEHOLDER_NICKNAME};
@@ -85,7 +86,7 @@ fn sealed(s: &ChatRoomStateV1, secrets: &HashMap<u32, [u8; 32]>, content: RoomMe
     Ok(RoomMessageBody::private(*content_type, *content_version, ciphertext, nonce, v))
 }
 
-/// THE ROOM READ (`ref`: how a mention names them, `@[name](rv:ref)`): `{ private, max, here, keyed, people: [{ id, ref, name, owner, vk }], messages: [{ id, by, name, at, kind, body, re, quote,
+/// THE ROOM READ (`ref`: how a mention names them, `@[name](rv:ref)`): `{ private, about, here, keyed, people: [{ id, ref, name, owner, vk }], messages: [{ id, by, name, at, kind, body, re, quote,
 /// edited, me, reactions: { emoji: [id] } }] }`, the oldest first. `kind`: "message", "joined", or "other" (what a newer
 /// River writes and this one does not know), or "sealed" (under a key this member does not hold). `here`: the room lists this
 /// member now; `keyed`: they can write (they hold its newest key, where it has one). `kem`: a direct message can reach them.
@@ -142,13 +143,13 @@ pub fn read(token: &str, state: &[u8]) -> Result<Value, String> {
             })
         })
         .collect();
-    let one = |id: MemberId, vk: &VerifyingKey| json!({ "id": member_id_to_hex(id), "ref": member_id_to_short(id), "name": named(&names, id), "owner": id == owner, "kem": s.member_info.kem_public_key_of(id).is_some(), "vk": hex::encode(vk.as_bytes()) });
+    let one = |id: MemberId, vk: &VerifyingKey| json!({ "id": member_id_to_hex(id), "ref": member_id_to_short(id), "name": named(&names, id), "owner": id == owner, "mayRemove": crate::run::may_remove(&s, me, owner, id), "kem": s.member_info.kem_public_key_of(id).is_some(), "vk": hex::encode(vk.as_bytes()) });
     let mut people = vec![one(owner, &e.room_owner)];
     // (An invite's own key is nobody: River's clients leave it out too.)
     people.extend(s.members.members.iter().map(|m| (m.member.id(), &m.member.member_vk)).filter(|(id, _)| *id == me || is_somebody(&s, *id)).map(|(id, vk)| one(id, vk)));
     let here = me == owner || s.members.members.iter().any(|m| m.member.id() == me);
     let keyed = !private || secrets.contains_key(&s.secrets.current_version);
-    Ok(json!({ "me": member_id_to_hex(me), "private": private, "here": here, "keyed": keyed, "max": s.configuration.configuration.max_message_size, "people": people, "messages": messages }))
+    Ok(json!({ "me": member_id_to_hex(me), "private": private, "here": here, "keyed": keyed, "about": crate::run::about(&e, &s), "people": people, "messages": messages }))
 }
 
 /// THE TIME of what is written now: never before the newest message here (its writer's clock may run ahead), but one far
@@ -163,7 +164,7 @@ fn when(s: &ChatRoomStateV1, now_ms: u64) -> Result<SignedTime, String> {
 /// THIS MEMBER's OWN RECORD in the room, where it is missing (or `missing`: they are, and come back) or lacks something: the
 /// public half of the key that brings them a private room's next key and direct messages, or their name, once they hold the
 /// room's newest key — until then a word stands for it, since somebody removed still opens what is under an older one.
-fn record(e: &IdentityExport, s: &ChatRoomStateV1, nick: &str, missing: bool) -> Option<AuthorizedMemberInfo> {
+pub(super) fn record(e: &IdentityExport, s: &ChatRoomStateV1, nick: &str, missing: bool) -> Option<AuthorizedMemberInfo> {
     let sk = &e.signing_key;
     let id = MemberId::from(&sk.verifying_key());
     let held = s.member_info.canonical(id);
@@ -185,7 +186,7 @@ fn record(e: &IdentityExport, s: &ChatRoomStateV1, nick: &str, missing: bool) ->
 }
 /// WHO WRITES, where the room has let them go (a member with no message among its newest is dropped, and comes back with
 /// their next): their membership, whoever invited them that is missing too, and their record.
-fn membership(e: &IdentityExport, s: &ChatRoomStateV1, nick: &str) -> (Option<MembersDelta>, Option<Vec<AuthorizedMemberInfo>>) {
+pub(super) fn membership(e: &IdentityExport, s: &ChatRoomStateV1, nick: &str) -> (Option<MembersDelta>, Option<Vec<AuthorizedMemberInfo>>) {
     let vk = e.signing_key.verifying_key();
     let here: HashSet<MemberId> = s.members.members.iter().map(|m| m.member.id()).collect();
     let missing = vk != e.room_owner && !here.contains(&MemberId::from(&vk));
@@ -198,15 +199,16 @@ fn bytes(d: &ChatRoomStateV1Delta) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 /// THEIR RECORD PUT RIGHT with nothing written, where the room keeps them for it: any change of a room lets go whoever has
-/// nothing recent in it, so one it would drop is left alone until they write.
-pub fn mend(token: &str, state: &[u8], nick: &str) -> Result<Option<(String, Vec<u8>)>, String> {
+/// nothing recent in it, so one it would drop is left alone until they write. Right already, and the room theirs: the keys
+/// others in it lack (`run::keys`).
+pub fn mend(token: &str, state: &[u8], nick: &str, now_ms: u64) -> Result<Option<(String, Vec<u8>)>, String> {
     use freenet_scaffold::ComposableState;
     let e = IdentityExport::from_armored_string(token.trim())?;
     let s = state_of(state)?;
     let id = MemberId::from(&e.signing_key.verifying_key());
     let owner = e.signing_key.verifying_key() == e.room_owner;
     let listed = |s: &ChatRoomStateV1| owner || s.members.members.iter().any(|m| m.member.id() == id);
-    let Some(r) = listed(&s).then(|| record(&e, &s, nick, false)).flatten() else { return Ok(None) };
+    let Some(r) = listed(&s).then(|| record(&e, &s, nick, false)).flatten() else { return crate::run::keys(&e, &s, now_ms)?.map(|(id, d)| Ok((id, bytes(&d)?))).transpose() };
     let said = format!("me:{}:{}", member_id_to_hex(id), r.member_info.version);
     let delta = ChatRoomStateV1Delta { member_info: Some(vec![r]), ..Default::default() };
     let mut after = s.clone();
@@ -215,17 +217,25 @@ pub fn mend(token: &str, state: &[u8], nick: &str) -> Result<Option<(String, Vec
 }
 
 /// WHAT IS WRITTEN: `{ do: "say", body, re? } | { do: "edit", id, body } | { do: "delete", id } | { do: "react", id, emoji,
-/// on } | { do: "join" }`, or to one member: `{ do: "direct", to, body } | { do: "forget", id }` → the id of what is new (as
+/// on } | { do: "join" }`, or to one member: `{ do: "direct", to, body, invite? } | { do: "forget", id }` → the id of what is new (as
 /// `took` looks for it) and the delta for the room.
 pub fn write(token: &str, state: &[u8], nick: &str, now_ms: u64, what: &str) -> Result<(String, Vec<u8>), String> {
     let e = IdentityExport::from_armored_string(token.trim())?;
     let mut s = state_of(state)?;
+    let w: Value = serde_json::from_str(what).map_err(|e| e.to_string())?;
+    // (What runs the room: `run`.)
+    if let Some((id, d)) = match w["do"].as_str() {
+        Some("out") => Some(crate::run::out(&e, &s, nick, now_ms, w["id"].as_str().unwrap_or_default())?),
+        Some("set") => Some(crate::run::set(&e, &s, &w)?),
+        _ => None,
+    } {
+        return Ok((id, bytes(&d)?));
+    }
     let secrets = super::secrets(&e, &s);
     let (members, member_info) = membership(&e, &s, nick);
     open(&mut s, &secrets);
     s.recent_messages.rebuild_actions_state();
     let me = MemberId::from(&e.signing_key.verifying_key());
-    let w: Value = serde_json::from_str(what).map_err(|e| e.to_string())?;
     let names = names(&s, &secrets);
     let field = |k: &str| w[k].as_str().unwrap_or_default().to_string();
     // ("@Ann" as typed is Ann, where one person here has that name.)
@@ -241,7 +251,13 @@ pub fn write(token: &str, state: &[u8], nick: &str, now_ms: u64, what: &str) -> 
     };
     let mine = |m: &AuthorizedMessageV1| (m.message.author == me).then_some(m.id()).ok_or("Only its author can change a message.");
     let direct = match w["do"].as_str() {
-        Some("direct") => Some(crate::direct::send(&e, &s, now_ms, &field("to"), body(field("body")))?),
+        Some("direct") => {
+            let words = match w["invite"].as_str() {
+                Some(code) => crate::run::carried(code, &field("body"))?,
+                None => DirectMessageBody::Text { text: body(field("body")) },
+            };
+            Some(crate::direct::send(&e, &s, now_ms, &field("to"), words)?)
+        }
         Some("forget") => Some(crate::direct::forget(&e, &s, &field("id"))?),
         _ => None,
     };
@@ -280,7 +296,7 @@ pub fn took(before: &[u8], after: &[u8], id: &str) -> Result<(), String> {
     let is_in = if let Some(r) = id.strip_prefix("me:") {
         s.member_info.member_info.iter().any(|i| format!("{}:{}", member_id_to_hex(i.member_info.member_id), i.member_info.version) == r)
     } else if id.contains(':') {
-        crate::direct::is_in(&s, id)
+        crate::run::is_in(&s, id).unwrap_or_else(|| crate::direct::is_in(&s, id))
     } else {
         let has = message_id(id)?;
         s.recent_messages.messages.iter().any(|m| m.id() == has)

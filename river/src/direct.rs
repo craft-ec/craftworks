@@ -44,7 +44,7 @@ pub fn read(token: &str, state: &[u8], opened: &[String]) -> Result<Value, Strin
     Ok(all.iter().map(one).collect::<Vec<_>>().into())
 }
 
-pub fn send(e: &IdentityExport, s: &ChatRoomStateV1, now_ms: u64, to: &str, body: String) -> Result<(String, DirectMessagesDelta), String> {
+pub fn send(e: &IdentityExport, s: &ChatRoomStateV1, now_ms: u64, to: &str, body: DirectMessageBody) -> Result<(String, DirectMessagesDelta), String> {
     let members = s.members.members.iter().map(|m| m.member.member_vk).chain([e.room_owner]);
     let vk = members.into_iter().find(|vk| member_id_to_hex(vk.into()) == to).ok_or("They are not in the room any more, so a message cannot reach them.")?;
     let key = s.member_info.kem_public_key_of((&vk).into()).ok_or("River needs a newer version on their side before they can get direct messages. They get it by opening the room in River again.")?;
@@ -53,7 +53,7 @@ pub fn send(e: &IdentityExport, s: &ChatRoomStateV1, now_ms: u64, to: &str, body
     let last = s.direct_messages.messages.iter().filter(|m| [m.message.sender, m.message.recipient] == [me, (&vk).into()] || [m.message.recipient, m.message.sender] == [me, (&vk).into()]).map(|m| m.message.timestamp).max();
     let now = now_ms / 1000;
     let at = last.map_or(now, |t| now.max(t.saturating_add(1)).min(now + 30));
-    let m = compose_direct_message(&e.signing_key, &vk, Some(key), &e.room_owner, at, now, &encode_body(&DirectMessageBody::Text { text: body })?)
+    let m = compose_direct_message(&e.signing_key, &vk, Some(key), &e.room_owner, at, now, &encode_body(&body)?)
         .map_err(|e| if e.contains("exceeds") || e.contains("too large") { "Too long for a direct message.".to_string() } else { e })?;
     Ok((id_of(m.purge_token()), DirectMessagesDelta { new_messages: vec![m], advanced_purges: vec![] }))
 }
