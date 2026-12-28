@@ -619,7 +619,9 @@ dependencies = [
  "bincode",
  "blake3",
  "contract-keys",
+ "craftec-register-contract",
  "craftworks-data",
+ "ed25519-dalek",
  "freenet-stdlib 0.12.1",
  "serde",
 ]

@@ -34,7 +34,7 @@ fn made(n: u16) -> (Id, Vec<u8>) {
 fn hand(h: &mut Node, list: &str, rank: u8, add: bool, ns: &[u16]) {
     let ids = ns.iter().map(|n| made(*n).0).collect();
     loop {
-        let Answer::Wanted { ids: want } = serve(h, Request::Hand { list: list.into(), rank, add, ids: if add { ns.iter().map(|n| made(*n).0).collect() } else { Vec::clone(&ids) } }) else { panic!("handed") };
+        let Answer::Wanted { ids: want } = serve(h, Request::Hand { list: list.into(), rank, add, root: None, ids: if add { ns.iter().map(|n| made(*n).0).collect() } else { Vec::clone(&ids) } }) else { panic!("handed") };
         if want.is_empty() {
             return;
         }
@@ -54,14 +54,15 @@ fn run(h: &mut Node, mins: u64, net: &HashMap<Id, Vec<u8>>) -> Vec<(Id, Vec<u8>)
     for _ in 0..mins {
         h.now += 60_000;
         let mut todo = std::collections::VecDeque::from(woke(h, false));
-        assert!(todo.iter().filter(|i| !matches!(i, Io::Follow(_))).count() <= 4, "more than freenet takes of one run");
+        assert!(todo.iter().filter(|i| matches!(i, Io::Get(_))).count() <= 4, "more than freenet takes of one run");
+        assert!(todo.iter().filter(|i| matches!(i, Io::Put { .. })).count() <= 10, "more than freenet takes of one run");
         while let Some(io) = todo.pop_front() {
             match io {
                 Io::Get(id) => {
                     if let Some(s) = net.get(&id) {
                         h.here.insert(id, s.clone());
                     }
-                    todo.extend(answered(h, &id, Some(net.contains_key(&id))));
+                    todo.extend(answered(h, &id, if net.contains_key(&id) { Said::There } else { Said::Nowhere }));
                 }
                 Io::Put { code, params, state } => {
                     let id = contract_keys::instance(&contract_keys::code_hash(&code), &params);
@@ -70,7 +71,7 @@ fn run(h: &mut Node, mins: u64, net: &HashMap<Id, Vec<u8>>) -> Vec<(Id, Vec<u8>)
                         h.here.insert(id, state.clone());
                     }
                     out.push((id, state));
-                    todo.extend(answered(h, &id, None));
+                    todo.extend(answered(h, &id, Said::Put(true)));
                 }
                 Io::Follow(_) => {}
             }
@@ -128,6 +129,61 @@ fn a_shorter_one_never_replaces_the_copy() {
     let put = run(&mut h, 30, &HashMap::new());
     assert_eq!(put, vec![(made(1).0, vec![1; 100])], "put once an hour at most");
 }
+/// A DEVICE BACK AFTER ALL WAS LOST finds another's OLDER copy on the network: its own newer one is put at the next look.
+#[test]
+fn found_older_than_the_copy_the_copy_is_put_soon() {
+    let mut h = node(&[1]);
+    hand(&mut h, "a/heads", 1, false, &[1]);
+    run(&mut h, 6, &HashMap::new());
+    h.here.clear();
+    let older = HashMap::from([(made(1).0, vec![7; 10])]);
+    assert_eq!(run(&mut h, 15, &older), vec![(made(1).0, vec![1; 100])]);
+    assert_eq!(h.here[&made(1).0], vec![1; 100]);
+}
+/// A PUT THE NODE REFUSES (what it needs beside it not there yet) is put again, minutes later and not an hour.
+#[test]
+fn a_put_refused_is_put_again() {
+    let mut h = node(&[1]);
+    hand(&mut h, "a/catalogs", 0, false, &[1]);
+    run(&mut h, 6, &HashMap::new());
+    h.here.clear();
+    let mut mins = 0;
+    while run(&mut h, 1, &HashMap::new()).is_empty() {
+        mins += 1;
+        assert!(mins < 40);
+    }
+    h.here.clear();
+    let again = run(&mut h, 20, &HashMap::new());
+    assert_eq!(again, vec![(made(1).0, vec![1; 100])], "and once taken, not again");
+}
+/// A CONTRACT THAT SHRINKS (a River room: someone removed, a message deleted): the copy put once; shorter still after that
+/// merge, it is what stands, and the copy follows it. Refused: the copy stays.
+#[test]
+fn one_that_shrinks_is_followed_once_merged() {
+    let mut h = node(&[1]);
+    hand(&mut h, "a/river", 2, false, &[1]);
+    run(&mut h, 6, &HashMap::new());
+    let id = made(1).0;
+    h.here.insert(id, vec![7; 60]);
+    let puts = |h: &mut Node, mins: u64, taken: bool| {
+        let mut n = 0;
+        for _ in 0..mins {
+            h.now += 60_000;
+            for io in woke(h, false) {
+                if let Io::Put { .. } = io {
+                    n += 1;
+                    answered(h, &id, Said::Put(taken));
+                }
+            }
+        }
+        n
+    };
+    assert_eq!(puts(&mut h, 30, false), 1);
+    assert_eq!(load(&h).all[&id].len, 100, "refused: the copy stays");
+    assert_eq!(puts(&mut h, 60, true), 1);
+    assert_eq!(load(&h).all[&id].len, 60, "merged and shorter: followed");
+    assert_eq!(puts(&mut h, 180, true), 0, "and not put again");
+}
 /// In no list any more (its table deleted, or moved to a new key): its copy goes, and it is never put back.
 #[test]
 fn what_its_owner_let_go_is_not_put_back() {
@@ -150,12 +206,12 @@ fn full_the_least_needed_give_way() {
     }
     hand(&mut h, "a/t/x", 3, false, &ns[..50]);
     run(&mut h, 60, &HashMap::new());
-    assert_eq!(status(&mut h).1, 40, "forty of one MiB");
+    assert_eq!(status(&mut h).1, 20, "twenty of two MiB");
     hand(&mut h, "a/catalogs", 0, false, &ns[50..]);
     run(&mut h, 60, &HashMap::new());
     let x = load(&h);
     assert!(ns[50..].iter().all(|n| x.all[&made(*n).0].n > 0), "every one of rank 0 copied");
-    assert_eq!(status(&mut h).1, 40);
+    assert_eq!(status(&mut h).1, 20);
 }
 /// Nothing but the contract itself is taken for it; an added list keeps what it had; the rest of the bounds.
 #[test]
@@ -191,4 +247,79 @@ fn followed_once_and_idle_writes_nothing() {
     assert_eq!(index(&h), was);
     started(&mut h);
     assert_eq!(follows(&mut h).len(), 240, "followed again after a start");
+}
+
+#[test]
+fn a_table_a_page_finds_gone_is_handed_to_it_blocks_first() {
+    let ns: Vec<u16> = (1..=40).collect();
+    let mut h = node(&ns);
+    let table: String = made(1).0.iter().map(|b| format!("{b:02x}")).collect();
+    hand(&mut h, "me/heads", 1, false, &[1]);
+    hand(&mut h, &format!("me/t/{table}"), 3, false, &ns[1..]);
+    run(&mut h, 40, &HashMap::new());
+    assert_eq!(status(&mut h).1, 40, "all copied");
+    h.here.clear();
+    let id = made(1).0;
+    let (mut got, mut after) = (Vec::new(), None);
+    loop {
+        let Answer::Back { had, puts, next } = serve(&mut h, Request::Back { id, after }) else { panic!("its copies") };
+        assert!(had && puts.len() <= 32);
+        got.extend(puts);
+        let Some(n) = next else { break };
+        after = Some(n);
+    }
+    assert_eq!(got.iter().map(|p| p.id).collect::<std::collections::BTreeSet<_>>().len(), 40);
+    assert_eq!((got.len(), got.last().expect("some").id), (40, id), "each once, the head last");
+    assert!(got.iter().all(|p| contract_keys::instance(&p.code, &p.params) == p.id && !p.state.is_empty()));
+    assert_eq!(serve(&mut h, Request::Back { id: made(99).0, after: None }), Answer::Back { had: false, puts: Vec::new(), next: None }, "new, not lost");
+}
+
+/// A HEAD IS COPIED WITH ITS TREE: a flush seen on the node before its blocks are handed leaves the older head AND the
+/// blocks it names; handed, both move, and the older blocks go.
+#[test]
+fn a_head_is_never_copied_ahead_of_its_tree() {
+    use craftworks_data::{Open, Step};
+    use ed25519_dalek::{Signer, SigningKey};
+    let key = SigningKey::from_bytes(&[5; 32]);
+    let mut o = Open::new(CODE, &key.verifying_key().to_bytes(), "notes");
+    o.public = true;
+    let sign = |o: &Open, seq: u64, hash: [u8; 32]| key.sign(&craftec_register_contract::wire::Params::parse(&o.params).expect("its params").signed_message(false, seq, &hash)).to_bytes();
+    let flush = |o: &mut Open, v: &str| {
+        let (seq, hash) = o.prepare_row(b"n0", v.as_bytes()).expect("a row");
+        o.commit(sign(o, seq, hash)).expect("its step");
+        let Ok(Step::Ready(f)) = o.flush() else { panic!("flushes") };
+        o.commit(sign(o, f.seq, f.hash)).expect("the flush");
+        o.state()
+    };
+    let head = contract_keys::instance(&contract_keys::code_hash(CODE), &o.params);
+    let tree = tree_of(&head);
+    let mut h = node(&[1, 2, 3, 4]);
+    let one = flush(&mut o, "one");
+    h.here.insert(head, one.clone());
+    let params = o.params.clone();
+    let root = |st: &[u8]| craftworks_data::tail_state_root(&params, st);
+    let hand_tree = |h: &mut Node, st: &[u8], ns: &[u16]| {
+        let r = Request::Hand { list: format!("me{tree}"), rank: 3, add: false, ids: ns.iter().map(|n| made(*n).0).collect(), root: root(st) };
+        serve(h, r);
+        for n in ns {
+            serve(h, Request::Made { id: made(*n).0, code: contract_keys::code_hash(CODE), params: made(*n).1 });
+        }
+        serve(h, Request::Code { code: CODE.to_vec() });
+    };
+    serve(&mut h, Request::Hand { list: "me/heads".into(), rank: 1, add: false, ids: vec![head], root: None });
+    serve(&mut h, Request::Made { id: head, code: contract_keys::code_hash(CODE), params: o.params.clone() });
+    hand_tree(&mut h, &one, &[1, 2]);
+    run(&mut h, 8, &HashMap::new());
+    let copy = |h: &Node| load(h).all[&head].clone();
+    assert_eq!((status(&mut h).1, copy(&h).root), (3, root(&one)));
+    let two = flush(&mut o, "two");
+    assert_ne!(root(&one), root(&two));
+    h.here.insert(head, two.clone());
+    run(&mut h, 12, &HashMap::new());
+    assert_eq!(copy(&h).root, root(&one), "its tree not handed: the older one stays, whole");
+    hand_tree(&mut h, &two, &[3, 4]);
+    assert_eq!(load(&h).all.len(), 5, "both trees, until the head's copy moves");
+    run(&mut h, 4, &HashMap::new());
+    assert_eq!(copy(&h).root, root(&two));
+    assert_eq!((load(&h).all.len(), status(&mut h).1), (3, 3), "and the older tree let go");
 }

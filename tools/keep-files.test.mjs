@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 const KEEP = process.env.KEEP_JS ? pathToFileURL(process.env.KEEP_JS).href : new URL("../packages/keep.js", import.meta.url).href;
 const KEEP_JS_GIVEN = !!process.env.KEEP_JS; // (the old one's claims fail here for want of a bag: not what is tested)
 const { start } = await import(KEEP);
+globalThis.addEventListener ??= () => {}; // (the page's)
 const ids = (tag, n) => Array.from({ length: n }, (_, i) => `${tag}${i}`);
 
 // The node's lists (`identity::Request::Keep`): one handed empty is dropped.
@@ -25,7 +26,7 @@ async function page(n, { files = [], played = [], records = {}, build = "b1", se
   const tables = { keep: table(keep), kept: table(new Map(played.map(r => [`w/${r}`, "{}"]))) };
   const mods = {
     copies: { build: "c1", hand: async name => (n.copied?.push(name), true), look: async () => null },
-    storage: { table: async t => tables[t], own: async () => [], others: async () => [], namedByOthers: async () => [], describe: async () => {}, describeSpaces: async () => {} },
+    storage: { table: async t => tables[t], own: async () => [], others: async () => [], namedByOthers: async () => [], siblings: async () => [], describe: async () => {}, describeSpaces: async () => {} },
     space: { account: strict(async () => ({ idBytes: "me", self })), mine: strict(async () => []) },
     files: { rows: async () => files, keep: async (_sp, row) => (read.push(row.id), { id: row.id, at: Date.now(), gens: 1, whole: 1, ids: ids(row.id, 26) }) },
     node: { hex: x => x, didBytes: x => x, glue: { CraftworksCore: { id_bytes: a => a } } },
