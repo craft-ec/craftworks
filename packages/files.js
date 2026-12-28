@@ -374,9 +374,7 @@ export async function start(ctx) {
             });
             return got[slot];
           };
-          // Every index piece below the root, `[level, n]` (what keep and `pieces` walk).
-          const indexPieces = JSON.parse(glue.file_index_pieces(root.plan.size, root.depth));
-          return { key, depth: root.depth, plan: root.plan, listed: leafOf, rootHash: ref.root, indexHash, indexPieces };
+          return { key, depth: root.depth, plan: root.plan, listed: leafOf, rootHash: ref.root, indexHash };
     });
   }
 
@@ -478,72 +476,6 @@ export async function start(ctx) {
   // (RE-KEYING a row — a space's, or this person's own — is its NODE's alone: `rekey_round` / `recode`, G2c 3e and 4a
   // unit d. `recode` and its burn were here before.)
 
-  // (Asked by nothing since 12-28, when keeping files on everyone's node by itself ended: for a person who CHOOSES to keep
-  // one — owner 12-28, as a torrent's seeder.)
-  // KEEP a file (phase 4, Lifecycle): every piece — its root, its index, each generation's listed fragments — asked,
-  // and put again as it is stored (a burned piece never: it stays burned). HEALTH per generation: WHOLE (every listed
-  // fragment there), DEGRADED (at least the k it decodes from), DAMAGED (fewer). `{ id, at, pieces, missing, gens,
-  // whole, degraded, damaged, put }`.
-  async function keep(sp, row) {
-    const t0 = performance.now();
-    const ref = { key: row.key, root: row.root, name: `${row.id.slice(0, 8)}…`, ...(row.b ? { b: row.b } : {}) };
-    const f = await open(ref);
-    const out = { id: row.id, at: Date.now(), pieces: 0, missing: 0, gens: f.plan.gens, whole: 0, degraded: 0, damaged: 0, put: 0, ids: [] };
-    // READ, not re-put: a piece that answers is left as it is (re-putting every piece read flooded the node until its
-    // own reads failed — measured 2026-10-06: 256 of 433 unanswered while re-putting, 5 when only reading). Only what
-    // does not answer is made again (a fragment, through its generation's rebuild).
-    const one = async (what, a, b, idHex) => {
-      out.pieces += 1;
-      out.ids.push(idHex);
-      const st = await fetchState(idHex, `keeping ${ref.name}`, { raw: true });
-      if (!st || st[0] !== 2) return (out.missing += 1), false;
-      return true;
-    };
-    await one("root", 0, 0, core.file_root_id(f.key, f.rootHash), f.rootHash);
-    for (const [level, n] of f.indexPieces) {
-      const h = await f.indexHash(level, n);
-      await one("index", level, n, core.file_index_id(f.key, h), h);
-    }
-    // Each generation: its listed fragments read and put again; a DEGRADED one (some missing, 16 still there) REPAIRED —
-    // rebuilt from any 16 and its missing fragments made again (a fragment is deterministic: the same bytes, address and
-    // hash as the index lists) and put. Measured 2026-10-06: 14% of a video's fragments unanswered a day after upload as
-    // read then; later passes showed most of those were gets unanswered under load, not pieces gone. Put-again
-    // alone never brings a lost one back. Several generations at a time (the gets are capped in `fetchState`).
-    const burn = row.b ? bytes(row.b) : new Uint8Array(32);
-    out.repaired = 0;
-    const gen = async g => {
-      const listed = await f.listed(g);
-      const got = await Promise.all(listed.map(([j]) => one("fragment", g, j, core.file_fragment_id(f.key, g, j))));
-      const there = got.filter(Boolean).length;
-      const k = Math.min(GEN, f.plan.chunks - g * GEN);
-      out[there === listed.length ? "whole" : there >= k ? "degraded" : "damaged"] += 1;
-      if (there === listed.length) return;
-      // Fewer than 16 answered HERE is not "lost": this read ran among keep's own puts (measured 2026-10-06: a pass
-      // counted generations damaged whose pieces a plain read then found). The rebuild races every fragment itself and
-      // fails cleanly when it truly cannot; a fragment made again that was there is the same bytes.
-      const plain = await ctx.optional("files: generation", generation(ref, f, g), () => null);
-      if (!plain) return;
-      const lost = listed.filter((_, n) => !got[n]);
-      const made = await Promise.all(lost.map(([j]) => putOne(core.file_mint(f.key, f.plan.size, g, plain, j, burn), `repairing ${ref.name}`)));
-      out.repaired += made.filter(Boolean).length;
-    };
-    let next = 0;
-    await Promise.all(Array.from({ length: Math.min(GENS_IN_FLIGHT, f.plan.gens) }, async () => { while (next < f.plan.gens) await gen(next++); }));
-    out.ms = Math.round(performance.now() - t0);
-    ctx.log("kept", { what: `file ${ref.name}: ${out.pieces} piece(s) — ${out.whole}/${out.gens} generation(s) whole${out.degraded ? `, ${out.degraded} degraded` : ""}${out.damaged ? `, ${out.damaged} DAMAGED` : ""}; ${out.missing} unanswered, ${out.repaired} made again`, ms: out.ms });
-    return out;
-  }
-
-  // A file's PIECES as a keeper holds them — its root, its index, every generation's listed fragments — `[id hex,
-  // size]` (a fragment's size its plan's chunk; the root's and index's not counted). Reads only its index, as a read does.
-  async function pieces(sp, row) {
-    const f = await open({ key: row.key, root: row.root, name: `${row.id.slice(0, 8)}…`, ...(row.b ? { b: row.b } : {}) });
-    const out = [[core.file_root_id(f.key, f.rootHash), 0]];
-    for (const [level, n] of f.indexPieces) out.push([core.file_index_id(f.key, await f.indexHash(level, n)), 0]);
-    for (let g = 0; g < f.plan.gens; g++) for (const [j] of await f.listed(g)) out.push([core.file_fragment_id(f.key, g, j), f.plan.chunk]);
-    return out;
-  }
-
   // A BYTE RANGE of a file (a video played by range): the chunks it covers, each read alone (a seek reads only what it
   // lands in), the last few kept.
   // Each kept with whether it was asked URGENT: an urgent ask of one first asked in the background (a prefetch, waiting
@@ -619,5 +551,5 @@ export async function start(ctx) {
   }
   // Told when the uploads change (a page's or another device's): what shows them redraws then, never on a timer.
   const onUploads = async fn => (await storage.table("uploads")).onChange(fn);
-  return { keep, pieces, put, uploads, onUploads, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), salt, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
+  return { put, uploads, onUploads, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), salt, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
 }

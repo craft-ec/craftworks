@@ -1,4 +1,4 @@
-//! A ROUND OF READS across calls (the witness and keeper rounds': each step a message out and an answer in): one
+//! A ROUND OF READS across calls (the account round's: each step a message out and an answer in): one
 //! member's round, what it read so far (a contract's state; empty: read, not there), what it waits on, the wake-up it
 //! started at — kept in the secrets under the round's name. One at a time per round; one `upkeep::stuck` since it began is
 //! dropped (the next starts afresh).
@@ -80,18 +80,6 @@ pub fn busy<H: Host>(h: &H, name: &[u8]) -> bool {
 /// begins one (G2c sim, 11-28: nothing else did — its inputs unchanged, the account round never ran again).
 pub fn stalled<H: Host>(h: &H, name: &[u8]) -> bool {
     index(h, name).is_some_and(|r| crate::upkeep::stuck(h, r.started, r.started_ms, &|id| r.waiting.contains(id)))
-}
-/// Whether a round is kept waiting on NO read (paused by its step: work left for a later call, `witness_statement`).
-pub fn paused<H: Host>(h: &H, name: &[u8]) -> bool {
-    index(h, name).is_some_and(|r| r.waiting.is_empty())
-}
-/// The NEXT MEMBER in turn (after the last one this round served, `last`) among `all`: remembered.
-pub fn next<H: Host>(h: &mut H, last: &[u8], all: &[[u8; 32]]) -> Option<[u8; 32]> {
-    let was = h.get_secret(last).and_then(|b| <[u8; 32]>::try_from(b).ok());
-    let after = was.and_then(|l| all.iter().position(|m| *m == l)).map_or(0, |i| i + 1);
-    let m = *all.get(after % all.len().max(1))?;
-    h.set_secret(last, &m);
-    Some(m)
 }
 /// An ANSWER taken in: the round when it waits on nothing more (driven on), `None` otherwise (kept, or not its own).
 /// Only the index is read and rewritten, and the one state written.

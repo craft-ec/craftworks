@@ -10,7 +10,6 @@
 //   await directory.card(did)                 // { did, handle, inbox, … }, or null
 //   await directory.publish({ handle })       // this person's handle
 //   await directory.setContributions(list)    // this person's contributions, PUBLIC on their card (rewards §5a)
-//   await directory.setPay({ scan, spend })   // this person's wallet pay keys on their card (TOKEN §7f); card(did).pay
 //   await directory.levelOf(did)              // their level now, from their card: { id, name } ("free"|"pro"|"vip")
 //   await directory.vouchedOf(did)            // "vouched" | "wide" | null: the mark beside their name (`reputation`)
 //   await directory.handle(did)               // their handle, or null (each card read once per page)
@@ -89,15 +88,6 @@ export async function start(ctx) {
       inbox: rows.find(r => r.key === "inbox")?.value ?? null,
       // Their MEMBER for groups (BeeKEM: written by its node — `account_round::own_member` — read by `members`): `{ cred, leaf }` as JSON, or null.
       beekem: rows.find(r => r.key === "beekem")?.value ?? null,
-      // Their wallet's PAY KEYS (TOKEN §7f: what a private payment to them is derived from) — { scan, spend } hex, or null.
-      pay: (() => {
-        try {
-          const p = JSON.parse(rows.find(r => r.key === "pay")?.value ?? "null");
-          return p && /^[0-9a-f]{64}$/.test(p.scan) && /^[0-9a-f]{64}$/.test(p.spend) ? { scan: p.scan, spend: p.spend } : null;
-        } catch {
-          return null;
-        }
-      })(),
       // Their CONTRIBUTIONS (rewards §5a, PUBLIC — owner 10-07): [{ at, amount, days }], what their level is made of.
       contrib: (() => {
         try {
@@ -173,13 +163,6 @@ export async function start(ctx) {
   }
 
   // THIS person's CONTRIBUTIONS on their card (PUBLIC: anyone computes their level from them — `usage.levelFrom`).
-  // This person's wallet PAY KEYS on their card (TOKEN §7f: the only wallet fact tied to the DID).
-  async function setPay(keys) {
-    const sp = await space.account.strict();
-    if (!sp?.shared) throw new Error("this node does not hold the account's data key");
-    const t = await storage.publicTail(CARD, sp.shared);
-    await t.put("pay", JSON.stringify({ scan: keys.scan, spend: keys.spend }));
-  }
   async function setContributions(list) {
     const sp = await space.account.strict();
     if (!sp?.shared) throw new Error("this node does not hold the account's data key");
@@ -413,5 +396,5 @@ export async function start(ctx) {
     return cards.filter(c => c && (!handle || c.handle === handle)).map(c => c.did);
   }
 
-  return { credTable, named, card: ctx.total("directory.card", () => null, card), publish, setContributions, setPay, levelOf, vouchedOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesWhy, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
+  return { credTable, named, card: ctx.total("directory.card", () => null, card), publish, setContributions, levelOf, vouchedOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesWhy, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
 }

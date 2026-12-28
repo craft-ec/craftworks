@@ -1,5 +1,8 @@
 # Rewards: paid demand
 
+> NOT IN THE TREE since 12-28 (owner: "remove all proof of storage and token code from the release. we'll create separate
+> token system later on"). The code it describes is in git, last at 03c8a850; kept here for the design.
+
 Owner, 2026-10-07: CONTRIBUTION, not subscription — anyone gives any amount (a donation), whenever they like, and it
 is shared among the people whose content they used and the people whose machines carry it, by what THEY used that
 month. Nothing is paid out of thin air: every reward is someone's contribution. (First written 2026-10-06 as a
