@@ -354,6 +354,7 @@ export async function start(ctx) {
       if (one) one.title.name = "title";
       drawFields();
       el.replaceChildren(
+        h("p", { className: "s", textContent: kinds.FADES }),
         h("div", { className: `cols${one ? "" : " wide"}` },
           h("div", { className: "main" },
             one ? h("section", {}, field("Title", one.title), field("Description", body)) : several(),
@@ -362,7 +363,6 @@ export async function start(ctx) {
           ),
           one ? preview(one) : null,
         ),
-        h("p", { className: "s", textContent: kinds.FADES }),
         h("div", { className: "foot" }, said, go, h("button", { type: "button", className: "cw-btn big", textContent: "Cancel", onclick: () => (letGo(), onCancel ? onCancel() : pick()) }), seen),
       );
     }
