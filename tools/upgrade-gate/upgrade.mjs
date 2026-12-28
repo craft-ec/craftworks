@@ -13,7 +13,7 @@ let SID = null;
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
 // EVERY PAGE's WHOLE TRACE kept (<OUT>/upgrade-trace/<port>-<n>.trace), as the probes keep theirs: a failure READ, never
 // re-run (10-31, gate 2: B's login retired nothing, and nothing said where its walk was).
-const { SITE, traced, traceDir, CROSS_DEVICE_MS } = await import(new URL("../release-probes/trace.mjs", import.meta.url));
+const { SITE, traced, traceDir, CROSS_DEVICE_MS, askLogin } = await import(new URL("../release-probes/trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -63,6 +63,7 @@ async function register(u, pin, handle) {
   const hasAccount = () => u.ev(async () => typeof app?.require === "function" && !!(await (await app.require("space")).account())).catch(() => false);
   const submit = async () => {
     await u.ev(() => (window.__upRegistering = true)).catch(() => null);
+    await askLogin(u); // (since 12-27 a page opens no login by itself)
     await dlg.locator("[data-tab=register]").click();
     await dlg.locator("[data-panel=register] input[name=pin]").fill(pin);
     await dlg.locator("[data-panel=register] input[name=again]").fill(pin);
@@ -139,7 +140,7 @@ const sp = `const sp = (await (await app.require("space")).mine()).find(s => s.i
 const logout = async u => {
   await u.f.locator("body").evaluate(() => (location.hash = "#/settings"));
   await u.p.waitForTimeout(8000);
-  await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+  await u.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
   await u.p.waitForTimeout(10000);
   await u.ctx.close();
 };
@@ -178,8 +179,8 @@ async function loginBoth(st, label, tag, retireMs = 300000) {
   for (const [n, u, pin, did] of [["A", KA, st.pins.a, st.aDid], ["B", KB, st.pins.b, st.bDid]]) {
     // (LOGGED IN decided by auth, once it has started — 10-31, k86-mls: the button looked for before auth started missed a
     // session an earlier run left in a build registered again.)
-    if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out" }).count())) {
-      await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+    if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out", exact: true }).count())) {
+      await u.f.getByRole("button", { name: "Log out", exact: true }).first().click({ force: true });
       await u.p.waitForTimeout(10000);
       await u.p.goto("about:blank");
       await u.p.goto(site(u.port) + "#/settings");
