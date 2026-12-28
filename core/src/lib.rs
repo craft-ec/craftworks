@@ -419,6 +419,13 @@ impl Core {
         self.made.remove(id).map(|(code, _)| craftworks_copies::Request::Code { code })
     }
 
+    /// ANOTHER APP's CONTRACT PUT as it is (a River room: `packages/river.js`), under the code its GET brought: `(id, frames)`.
+    pub fn frames_put_as(&mut self, code: &[u8], params: &[u8], state: &[u8]) -> Result<(String, Vec<Vec<u8>>), String> {
+        let (name, c, st) = wire::puts::contract(code, params, state);
+        let s = self.stream();
+        Ok((name, wire::frame_put(c, st, s)?))
+    }
+
     /// The state the node last sent for `id`.
     pub fn got(&self, id: &[u8; 32]) -> Option<&[u8]> {
         self.got.get(id).map(Vec::as_slice)
@@ -2340,6 +2347,15 @@ mod js {
         pub fn copies_told(&mut self, id: &[u8]) -> Result<(), JsValue> {
             self.0.made.remove(&b32(id)?);
             Ok(())
+        }
+        /// The code a contract asked whole was brought with (`frames_get_whole`), taken: or null.
+        pub fn made_code(&mut self, id: &[u8]) -> Result<Option<Vec<u8>>, JsValue> {
+            Ok(self.0.made.remove(&b32(id)?).map(|m| m.0))
+        }
+        /// `[id base58, frames]` of a PUT of another app's contract as it is.
+        pub fn frames_put_as(&mut self, code: &[u8], params: &[u8], state: &[u8]) -> Result<js_sys::Array, JsValue> {
+            let (id, f) = self.0.frames_put_as(code, params, state).map_err(err)?;
+            Ok([JsValue::from(id), JsValue::from(frames(f))].into_iter().collect())
         }
         pub fn frames_copies_clear(&mut self, build: &str) -> Result<js_sys::Array, JsValue> {
             self.copies(build, craftworks_copies::Request::Clear)

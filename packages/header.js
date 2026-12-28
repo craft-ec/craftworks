@@ -452,7 +452,7 @@ export function mount(ctx, el) {
   // data kept on the network); VIDEO STUDIO (renditions still to make); MEMBERS (every space's keys kept to its list).
   ctx.background("header: async", (async () => {
     const node = await ctx.require("node");
-    for (const name of ["activity", "upkeep", "members", "file-keys", "keep", "video-studio"]) {
+    for (const name of ["activity", "upkeep", "members", "file-keys", "keep", "river", "video-studio"]) {
       await node.idle();
       await ctx.background("header: ctx.require", ctx.require(name));
     }

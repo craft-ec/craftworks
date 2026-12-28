@@ -1,0 +1,192 @@
+//! RIVER, for the page: what an identity token, a room's state and River's version pointer say (`packages/river.js`).
+//!
+//! WHAT RUNS IS RIVER's OWN: its types and its key handling (`river-core`), its pointer check (`freenet-migrate`). NOTHING
+//! HERE WRITES A ROOM: a room is moved to a new version by that version's own contract, run by the page — this package may
+//! be older than the room, and encoding a room again would drop what it does not know (12-28, River's last five versions:
+//! two of the five new rooms, encoded again by the code before them, were refused by the contract).
+
+use ed25519_dalek::VerifyingKey;
+use freenet_migrate::pointer::{pointer_contract_id, pointer_params, PointerRecord};
+use river_core::ecies::unseal_bytes_with_secrets;
+use river_core::migration::{contract_key_for_code_hash, LEGACY_ROOM_CONTRACT_CODE_HASHES};
+use river_core::room_state::{identity::IdentityExport, member::MemberId, ChatRoomParametersV1, ChatRoomStateV1};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+/// River's author key and the name of its room pointer, as its `FREENET.md` publishes them.
+const AUTHOR: &str = "9Ebskq4y7NvJpTQTrF1FAxU8g6bR4Rhe4TRikXba55EJ";
+const POINTER: &[u8] = b"river.room-contract";
+/// The newest version this package knows: never one below it, whatever a pointer read late says.
+const KNOWN: (u32, &str) = (21, "8c0379f77b65ea796445da4df0ff628d226c86f962ff8a374582b7a7d5d09bf7");
+/// The owner of River's official room: a room everybody's client reads, so the current program can be had from it.
+const OFFICIAL: &str = "4uNUKFzZQCnzo4K2ecZ16cMsYEEfoaRS35z6exEsbvm4";
+
+fn b32(s: &str) -> Result<[u8; 32], String> {
+    hex::decode(s).ok().and_then(|b| b.try_into().ok()).ok_or_else(|| "not 32 bytes of hex".into())
+}
+fn key(b: &[u8; 32]) -> Result<VerifyingKey, String> {
+    VerifyingKey::from_bytes(b).map_err(|_| "not a River key".into())
+}
+fn key58(s: &str) -> Result<VerifyingKey, String> {
+    key(&bs58::decode(s).into_vec().ok().and_then(|b| b.try_into().ok()).ok_or("not a key")?)
+}
+fn state_of(b: &[u8]) -> Result<ChatRoomStateV1, String> {
+    ciborium::de::from_reader(b).map_err(|e| e.to_string())
+}
+/// (A name is somebody else's text: one line of it, of a length a list can show.)
+fn line(s: &str) -> String {
+    let one = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>();
+    one.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect()
+}
+
+/// AN IDENTITY TOKEN (River's "Export identity", `riverctl identity export`): whose room, which member, and the token as
+/// it is kept. River's own reading of it checks the key against its membership, and each signature of the chain.
+pub fn identity(token: &str) -> Result<Value, String> {
+    let e = IdentityExport::from_armored_string(token.trim())?;
+    let me = MemberId::from(&e.signing_key.verifying_key());
+    let owner = e.room_owner == e.signing_key.verifying_key();
+    // (Its chain ends at the owner: River's check passes over a member whose inviter the token does not name.)
+    if !owner {
+        let (mut at, top) = (e.authorized_member.member.invited_by, MemberId::from(&e.room_owner));
+        for _ in 0..=e.invite_chain.len() {
+            if at == top {
+                break;
+            }
+            at = e.invite_chain.iter().find(|m| m.member.id() == at).ok_or("this identity does not say who invited it")?.member.invited_by;
+        }
+        if at != top {
+            return Err("this identity does not lead to the room's owner".into());
+        }
+    }
+    let nick = e.self_nickname.clone().or_else(|| e.member_info.as_ref().and_then(|i| i.member_info.preferred_nickname.as_public_bytes().map(|b| String::from_utf8_lossy(b).into_owned())));
+    Ok(json!({
+        "owner": hex::encode(e.room_owner.as_bytes()),
+        "me": me.to_string(),
+        "mine": owner,
+        "name": e.room_name.as_deref().map(line).filter(|s| !s.is_empty()),
+        "nick": nick.as_deref().map(line).filter(|s| !s.is_empty()),
+        // (AS IT CAME: written again here, what a newer River put in it would be lost.)
+        "token": token.trim(),
+    }))
+}
+
+/// WHERE RIVER SAYS ITS VERSION: the pointer contract's address.
+pub fn pointer() -> Result<String, String> {
+    let id = pointer_contract_id(&key58(AUTHOR)?, POINTER).map_err(|e| e.to_string())?;
+    Ok(hex::encode(id.as_bytes()))
+}
+/// WHAT THE POINTER SAYS, its signature checked: `{ version, code }`, never below `KNOWN`; `None` in `code`: withdrawn.
+pub fn pointed(state: Option<&[u8]>) -> Result<Value, String> {
+    let known = json!({ "version": KNOWN.0, "code": KNOWN.1 });
+    let Some(state) = state else { return Ok(known) };
+    let author = key58(AUTHOR)?;
+    let p = PointerRecord::decode(state).map_err(|e| e.to_string())?;
+    p.verify(&pointer_params(&author, POINTER).map_err(|e| e.to_string())?, &author).map_err(|e| e.to_string())?;
+    if p.version <= KNOWN.0 {
+        return Ok(known);
+    }
+    Ok(json!({ "version": p.version, "code": (!p.is_tombstone()).then(|| hex::encode(p.code_hash)) }))
+}
+
+/// A ROOM's contract under a version of River's program.
+pub fn room(owner: &str, code: &str) -> Result<String, String> {
+    Ok(hex::encode(contract_key_for_code_hash(&key(&b32(owner)?)?, &b32(code)?).id().as_bytes()))
+}
+pub fn params(owner: &str) -> Result<Vec<u8>, String> {
+    let mut b = Vec::new();
+    ciborium::ser::into_writer(&ChatRoomParametersV1 { owner: key(&b32(owner)?)? }, &mut b).map_err(|e| e.to_string())?;
+    Ok(b)
+}
+/// Every version this package knows, the newest first: where a room that slept through some of them is looked for.
+pub fn versions() -> Vec<String> {
+    let mut v = vec![KNOWN.1.to_string()];
+    v.extend(LEGACY_ROOM_CONTRACT_CODE_HASHES.iter().rev().map(hex::encode).filter(|h| h != KNOWN.1));
+    v
+}
+pub fn official() -> Result<String, String> {
+    Ok(hex::encode(key58(OFFICIAL)?.as_bytes()))
+}
+/// River's licence, as the app shows it.
+pub fn licence() -> String {
+    [include_str!("../LGPL-3.0.txt"), include_str!("../GPL-3.0.txt")].join("\n\n")
+}
+pub fn code_hash(code: &[u8]) -> String {
+    blake3::hash(code).to_hex().to_string()
+}
+
+/// A ROOM AS ITS MEMBER SEES IT: its name (opened, where it is private), how many people and messages, whether this
+/// member was banned (`out`).
+pub fn look(token: &str, state: &[u8]) -> Result<Value, String> {
+    let e = IdentityExport::from_armored_string(token.trim())?;
+    let s = state_of(state)?;
+    let me = MemberId::from(&e.signing_key.verifying_key());
+    let owner = MemberId::from(&e.room_owner);
+    let mut secrets: HashMap<u32, [u8; 32]> = e.invitation_secrets.clone();
+    secrets.extend(river_core::pq_secrets::secrets_for_member(&e.signing_key, &e.room_owner, &s.secrets));
+    let c = &s.configuration.configuration;
+    let open = |b| unseal_bytes_with_secrets(b, &secrets).ok().map(|b| line(&String::from_utf8_lossy(&b))).filter(|s| !s.is_empty());
+    let nick = s.member_info.member_info.iter().find(|i| i.member_info.member_id == me).and_then(|i| open(&i.member_info.preferred_nickname));
+    Ok(json!({
+        "name": open(&c.display.name),
+        "nick": nick,
+        "private": c.privacy_mode == river_core::room_state::privacy::PrivacyMode::Private,
+        "members": s.members.members.len() + 1,
+        "messages": s.recent_messages.messages.len(),
+        "out": me != owner && s.bans.0.iter().any(|b| b.ban.banned_user == me),
+        "bytes": state.len(),
+    }))
+}
+
+#[cfg(target_arch = "wasm32")]
+mod page {
+    use wasm_bindgen::prelude::*;
+    fn json(r: Result<serde_json::Value, String>) -> Result<String, JsError> {
+        r.map(|v| v.to_string()).map_err(|e| JsError::new(&e))
+    }
+    fn plain<T>(r: Result<T, String>) -> Result<T, JsError> {
+        r.map_err(|e| JsError::new(&e))
+    }
+    #[wasm_bindgen]
+    pub fn identity(token: &str) -> Result<String, JsError> {
+        json(super::identity(token))
+    }
+    #[wasm_bindgen]
+    pub fn pointer() -> Result<String, JsError> {
+        plain(super::pointer())
+    }
+    #[wasm_bindgen]
+    pub fn pointed(state: Option<Vec<u8>>) -> Result<String, JsError> {
+        json(super::pointed(state.as_deref()))
+    }
+    #[wasm_bindgen]
+    pub fn room(owner: &str, code: &str) -> Result<String, JsError> {
+        plain(super::room(owner, code))
+    }
+    #[wasm_bindgen]
+    pub fn params(owner: &str) -> Result<Vec<u8>, JsError> {
+        plain(super::params(owner))
+    }
+    #[wasm_bindgen]
+    pub fn versions() -> Vec<String> {
+        super::versions()
+    }
+    #[wasm_bindgen]
+    pub fn official() -> Result<String, JsError> {
+        plain(super::official())
+    }
+    #[wasm_bindgen]
+    pub fn licence() -> String {
+        super::licence()
+    }
+    #[wasm_bindgen]
+    pub fn code_hash(code: &[u8]) -> String {
+        super::code_hash(code)
+    }
+    #[wasm_bindgen]
+    pub fn look(token: &str, state: &[u8]) -> Result<String, JsError> {
+        json(super::look(token, state))
+    }
+}
+
+#[cfg(test)]
+mod tests;

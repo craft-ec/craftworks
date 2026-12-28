@@ -1,7 +1,7 @@
 [workspace]
 members = ["core", "identity", "publish", "account", "feed", "gov", "data", "delegate", "copies", "files", "standing", "wallet", "beacon-step", "reputation", "rules", "groups", "vendor/beekem-0.5.0", "doc"]
 # This repo's own contracts: each its own workspace and lockfile (the wasm hash is part of every instance's key).
-exclude = ["contracts-src", "sdk"]
+exclude = ["contracts-src", "sdk", "river"]
 resolver = "2"
 
 # THE SDK, in this repo (sdk/: copied 10-09 from craftworks-sdk f079914, freenet-prolly 17d67d8, freenet-contracts

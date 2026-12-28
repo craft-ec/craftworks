@@ -1,0 +1,33 @@
+[package]
+name = "craftworks-river"
+version = "0.1.0"
+edition = "2021"
+license = "LGPL-3.0-only"
+publish = false
+description = "RIVER (Freenet's group chat) for the page: what an identity token, a room's state and River's version pointer say. River's own code (`river-core`, LGPL-3.0-only), kept in this one package: see NOTICE.md."
+
+# Own workspace: own lockfile, so River's dependencies move nothing in the login build.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+river-core = { version = "=0.7.0", features = ["pq-kem", "migration"] }
+freenet-migrate = "0.8"
+ed25519-dalek = "2"
+ciborium = "0.2"
+blake3 = "1"
+bs58 = "0.5"
+hex = "0.4"
+serde_json = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.128"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

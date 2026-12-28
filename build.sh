@@ -54,7 +54,11 @@ wasm-bindgen --target no-modules --out-name craftworks_beacon_step --out-dir pac
 wasm-opt -O3 --enable-bulk-memory-opt --enable-bulk-memory packages/build/craftworks_beacon_step_bg.wasm -o packages/build/craftworks_beacon_step_bg.opt.wasm
 mv packages/build/craftworks_beacon_step_bg.opt.wasm packages/build/craftworks_beacon_step_bg.wasm
 
-for name in craftworks_core craftworks_groups craftworks_feed craftworks_doc; do
+# RIVER (river/: its own workspace and lockfile — what it needs moves nothing in the login build; LGPL-3.0, a file alone).
+(cd river && CARGO_TARGET_DIR="$target/river" cargo build -q --release --locked --target wasm32-unknown-unknown)
+wasm-bindgen --target web --out-name craftworks_river --out-dir packages/build "$target/river/wasm32-unknown-unknown/release/craftworks_river.wasm"
+
+for name in craftworks_core craftworks_groups craftworks_feed craftworks_doc craftworks_river; do
   # Optimised for size (binaryen, the same flags freenet-contracts uses): every page load fetches these.
   wasm-opt -Os --enable-bulk-memory-opt --enable-bulk-memory "packages/build/${name}_bg.wasm" -o "packages/build/${name}_bg.opt.wasm"
   [ -s "packages/build/${name}_bg.opt.wasm" ] || { echo "wasm-opt wrote nothing for $name" >&2; exit 1; }

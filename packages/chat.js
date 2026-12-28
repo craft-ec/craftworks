@@ -95,6 +95,7 @@ export async function mount(ctx, el) {
     where.menu([
       { label: "Messages", icon: "comment", href: "#/chat", role: "home", on: !ctx.space && !ctx.sub },
       { label: "Find spaces", href: "#/discover/chat", role: "find" },
+      { label: "River rooms", icon: "people", href: "#/chat/river", on: !ctx.space && ctx.sub === "river" },
       ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}`, on: !ctx.space && ctx.sub === c.id, count: c.unread })),
       { label: "New conversation", run: start, role: "add" },
       ...(server && ctx.space ? list().map(c => ({ label: c.name, icon: c.item?.meta?.group ? "lock" : "hash", href: `#/s/${server.id}/chat/${c.id.split("/").pop()}`, on: channel?.id === c.id, count: activity.unread(c.id), role: "here" })) : []),
@@ -354,6 +355,18 @@ export async function mount(ctx, el) {
     const list = await conversation.list();
     accepted ??= conversation.accept().catch(e => ctx.log("conversation", { what: ctx.say(e) })).then(() => ((inboxRead = true), el.isConnected && !ctx.space && draw().then(() => openAt())));
     const openAt = async (l = list) => {
+      // RIVER's ROOMS (Freenet's other group chat), kept with the account: a page of their own.
+      if (ctx.sub === "river") {
+        showOpen(true);
+        if (riverOpen) return;
+        shown?.close();
+        shownConv = null;
+        people.replaceChildren();
+        shown = riverOpen = (await ctx.require("river-page")).show(roomEl, { back });
+        return;
+      }
+      riverOpen?.close();
+      riverOpen = null;
       const sp = (ctx.sub && (await conversation.list()).find(c => c.id === ctx.sub)) || null;
       showOpen(!!sp);
       if (!sp) return shownConv ? null : roomEl.replaceChildren(theme.h("div", { className: "empty" }, theme.h("p", { textContent: l.length ? "Pick a conversation, or start one." : "No conversations yet." }), theme.h("button", { type: "button", className: "cw-btn primary", textContent: "New conversation", onclick: start })));
@@ -370,6 +383,7 @@ export async function mount(ctx, el) {
     personalDraw = draw;
     await openAt();
   }
+  let riverOpen = null;
   let shownConv = null, personalDraw = null, personalView = null;
   // A NEW conversation: one person (direct) or several (a group), each listed and told.
   let who = null; // (the one people picker: `person.pick`)
