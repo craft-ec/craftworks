@@ -54,6 +54,8 @@ async function register(u, pin, handle) {
     await u.p.waitForTimeout(25000);
   }
   const dlg = u.f.locator(".auth-dialog");
+  // (A visitor is told in the page now, and logs in from its button — 12-27, v487.)
+  if (!(await dlg.first().waitFor({ timeout: 8000 }).then(() => true, () => false))) await u.f.locator(".cw-login-page button").first().click();
   // THE PAGE MAY RELOAD UNDER THE REGISTRATION (12-09, gate 3 with OLD=v459: the identity build registered, register-wasm
   // loaded, the page reloaded — the dialog filled before it was gone, nothing submitted, and the harness waited out its
   // 300 s for an account that was never asked for). A mark in the app frame's window before each submission: the mark
