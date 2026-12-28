@@ -1,5 +1,5 @@
 // VOUCH, a capability: an account's public VOUCHES (docs/REPUTATION.md §8) — "I vouch for B" or its withdrawal — each a
-// SIGNED ITEM (`reputation::item`: signed by this node, the account's device, through the identity's `TokenSign`)
+// SIGNED ITEM (`reputation::item`: signed by this node, the account's device, through the identity's `VouchSign`)
 // stored as the row for B in the account's public tail `vouches`, which only the account writes: what stands is what is
 // there. Dated by the voucher's own clock (unix seconds): a claim, used only to tell the newer of two statements by the
 // same person — no shared clock, so nobody has to be online for a vouch to be made. And B's LIST (`index.pointAbout`,
@@ -52,7 +52,7 @@ export async function start(ctx) {
   async function sign(to, on, at) {
     const me = await auth.check.strict();
     const toBytes = glue.did_bytes(to);
-    const a = await auth.identity.tokenSign(Core.vouch_message(me.didBytes, toBytes, at, on));
+    const a = await auth.identity.vouchSign(Core.vouch_message(me.didBytes, toBytes, at, on));
     if (!a?.signed) throw new Error(`this node did not sign (${a?.refused ?? "no answer"})`);
     const creds = await membership.credentials();
     for (let round = 0; round < 4; round++) {
