@@ -60,6 +60,7 @@ const CLOCK_HOMES = {
   "doc-editor.js": 2, "sheet-grid.js": 1, "slide-deck.js": 1, // typing in progress; an undo step's grouping
   "now-playing.js": 5, // what plays: its place between two tellings, how often a place is told or kept
   "usage.js": 1, // a view's clock (time on the page)
+  "river.js": 1, // a message dated ahead of now is not counted as new until its time: its writer sets the date
   "apphost.js": 1, // a gesture's credit: one action's writes, 2 minutes at most (CREDIT_WRITES)
   "video-studio.js": 4, // an encode lease: quiet for LEASE_QUIET, another device takes it; progress said every 5 s
 };
