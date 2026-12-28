@@ -4,7 +4,8 @@
 //   const v = (await ctx.require("river-page")).show(box, { back })   // `v.close()` when another is shown
 //   const v = await page.room(box, id, { back, people })   // one room, read and written in (`room`, with River's messages);
 //                                                          // `id`: its owner's key, or the start of it; `people`: where its
-//                                                          // members are listed
+//                                                          // members are listed; `room/member`: the direct messages
+//                                                          // with one of them
 export async function start(ctx) {
   const [theme, river, roomUI, person] = await Promise.all(["theme", "river", "room", "person"].map(n => ctx.require(n)));
   const { h } = theme;
@@ -13,12 +14,14 @@ export async function start(ctx) {
     missing: "Not found on the network right now. Craftworks keeps looking.",
     waiting: "River has a new version. The room moves to it as soon as River's new program can be read.",
   };
+  const hrefOf = r => `#/chat/river/${r.owner.slice(0, 16)}`;
   const people = n => `${n} ${n === 1 ? "person" : "people"}`;
   function facts(r) {
     if (r.state !== "here") return STATE[r.state];
     return [r.private ? "Private" : "Public", r.members && people(r.members), r.messages != null && `${r.messages} message${r.messages === 1 ? "" : "s"}`, r.bytes && theme.size(r.bytes)].filter(Boolean).join(" · ");
   }
-  function show(box, { back }) {
+  // (`invite`: a room and a direct message in it that brought an invite, `room/message`: the dialog opens with it.)
+  function show(box, { back, invite = "" }) {
     const said = h("p", { className: "said", role: "status", hidden: true });
     const say = (t, wrong = false) => ((said.textContent = t), (said.hidden = !t), said.classList.toggle("wrong", wrong));
     const failed = e => say(ctx.say(e), true);
@@ -50,7 +53,7 @@ export async function start(ctx) {
           const joins = await river.isInvite(text.value);
           const owner = await (joins ? river.join(text.value, name.value) : river.add(text.value));
           dialog.close();
-          if (joins) location.hash = `#/chat/river/${owner.slice(0, 16)}`;
+          if (joins) location.hash = hrefOf({ owner });
         } catch (e) {
           wrong.textContent = ctx.say(e);
           wrong.hidden = false;
@@ -98,12 +101,12 @@ export async function start(ctx) {
       return h("article", { className: "river-room" },
         theme.face(name, r.owner, { size: 40, square: true }),
         h("div", { className: "what" },
-          r.private === false ? h("a", { href: `#/chat/river/${r.owner.slice(0, 16)}`, textContent: name }) : h("b", { textContent: name }),
+          h("a", { href: hrefOf(r), textContent: name }),
           h("p", { textContent: [r.mine ? "You own it" : null, r.nick ? `You are ${r.nick}` : null].filter(Boolean).join(" · ") }),
           h("p", { textContent: facts(r) }),
           r.out ? h("p", { className: "bad", textContent: "You were removed from this room." }) : null,
           h("p", { textContent: r.copied ? "Your identity is with your account, and this device keeps a copy of the room." : "Your identity is with your account. The room is not copied on this device yet." })),
-        h("div", { className: "acts" }, r.private === false ? h("a", { className: "cw-btn primary", href: `#/chat/river/${r.owner.slice(0, 16)}`, textContent: r.unread ? `Open (${r.unread} new)` : "Open" }) : null, save, out),
+        h("div", { className: "acts" }, h("a", { className: "cw-btn primary", href: hrefOf(r), textContent: r.unread ? `Open (${r.unread} new)` : "Open" }), save, out),
         link);
     };
     box.replaceChildren(
@@ -143,24 +146,61 @@ export async function start(ctx) {
     });
     const off = river.onChange(() => view.refresh());
     ctx.background("river-page: the rooms looked at", river.look());
+    if (invite) ctx.background("river-page: an invite from a direct message", (async () => {
+      const [id, message] = invite.split("/");
+      const r = (await river.rooms()).find(x => x.owner.startsWith(id));
+      const code = r && (await river.inviteIn(r.owner, `direct:${message}`));
+      if (!code) return say("That invite is not in the room any more.", true);
+      add();
+      text.value = code;
+      await text.oninput();
+      name.value = r.nick ?? "";
+      name.focus();
+    })());
     return { close: () => (off(), view.stop()) };
   }
-  // ONE ROOM.
-  async function room(box, id, { back, people }) {
-    box.replaceChildren(theme.loading("Looking for the room…"));
+  // ONE ROOM, or the direct messages with one of its members.
+  async function room(box, at, { back, people }) {
+    const [id, member] = at.split("/");
+    box.replaceChildren(theme.loading(member ? "Loading messages…" : "Looking for the room…"));
     const r = (await river.rooms()).find(x => x.owner.startsWith(id));
-    const source = r && r.private !== true ? await river.talk(r.owner) : null;
     const none = text => box.replaceChildren(h("div", { className: "empty" }, h("p", { textContent: text }), h("a", { className: "cw-btn", href: "#/chat/river", textContent: "River rooms" })));
     if (!r) return none("This room is not among your River rooms."), null;
-    if (!source) return none("Private River rooms can't be read here yet."), null;
+    const source = await (member ? river.direct(r.owner, member) : river.talk(r.owner));
+    if (!source) return none("This room is not among your River rooms."), null;
     await ctx.optional("river-page: a room", source.settled, () => null);
     if (!source.found()) return source.close(), none("The room was not found on the network just now. Craftworks keeps looking."), null;
-    const who = () =>
-      people?.replaceChildren(...source.people().map(p => h("li", {}, theme.face(p.name, p.did ?? p.id, { size: 24 }), p.did ? h("span", { className: "n", title: `${p.nick} in River`, style: "cursor: pointer", onclick: e => person.open(e.currentTarget, p.did, {}) }, ...theme.named(p.name)) : h("span", { className: "n", textContent: p.name }), h("span", { className: "r", textContent: [p.did && p.nick, p.owner && "Owner", p.me && "you"].filter(Boolean).join(", ") }))));
+    const name = r.name ?? "A River room";
+    const alone = m => (location.hash = `${hrefOf(r)}/${m}`);
+    const one = p => h("li", {}, theme.face(p.name, p.did ?? p.id, { size: 24 }),
+      p.did ? h("span", { className: "n", title: `${p.nick} in River`, style: "cursor: pointer", onclick: e => person.open(e.currentTarget, p.did, {}) }, ...theme.named(p.name)) : h("span", { className: "n", textContent: p.name }),
+      h("span", { className: "r", textContent: [p.did && p.nick, p.owner && "Owner", p.me && "you"].filter(Boolean).join(", ") }),
+      p.me || member ? null : h("button", { type: "button", className: "cw-flat", title: `Message ${p.name} privately`, ariaLabel: `Message ${p.name} privately`, onclick: () => alone(p.id) }, theme.icon("comment")));
+    if (member) {
+      const title = h("span", {}, source.name(member), h("small", { textContent: ` · ${name} · River`, title: "Direct messages in a room of River, Freenet's group chat: only the two of you can read them" }));
+      const both = () => people?.replaceChildren(...source.people().map(one));
+      both();
+      source.onChange(both);
+      return roomUI.show(box, { id: `river:${r.owner}:${member}`, kind: "direct" }, title, { back: () => (location.hash = hrefOf(r)), source });
+    }
+    // (Let go for silence while the key changed: they come back by their own word, which the room sees.)
+    const again = h("button", { type: "button", className: "cw-btn", textContent: "Come back in" });
+    const away = h("p", { hidden: true, style: "margin: 0; padding: var(--cw-space-2) var(--cw-space-4); font-size: var(--cw-text-sm); color: var(--cw-muted)" }, "The room let you go because you had not written for a while, and its key has changed since. ", again);
+    again.onclick = async () => {
+      again.disabled = true;
+      await source.back().catch(e => away.append(` ${ctx.say(e)}`));
+      again.disabled = false;
+    };
+    const who = () => {
+      people?.replaceChildren(...source.people().map(one));
+      away.hidden = !source.away();
+    };
     who();
     source.onChange(who);
-    const title = h("span", {}, r.name ?? "A River room", h("small", { textContent: " · River", title: "A room of River, Freenet's group chat" }));
-    return roomUI.show(box, { id: `river:${r.owner}`, kind: "group" }, title, { back, source });
+    const title = h("span", {}, name, h("small", { textContent: r.private ? " · River, private" : " · River", title: r.private ? "A private room of River, Freenet's group chat: only its members can read it" : "A room of River, Freenet's group chat" }));
+    const shown = await roomUI.show(box, { id: `river:${r.owner}`, kind: "group" }, title, { back, source: Object.assign(source, { alone }) });
+    box.querySelector(".cw-room > h2").after(away);
+    return shown;
   }
   return { show, room };
 }

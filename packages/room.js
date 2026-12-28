@@ -10,7 +10,8 @@
 //   const r = await room.show(el, conversation, "# general")   // renders into `el`
 //   r.close()                                                 // stops following it
 // A room that is not of a space (`river`) brings its own messages and people — `show(el, { id, kind: "group" }, title, { source })`,
-// `source` as `river.talk` gives it: no files, and a person's card only where they linked their account (`source.did`).
+// `source` as `river.talk` gives it: no files, and a person's card only where they linked their account (`source.did`); `plain`:
+// words alone, with no answer, reaction or change to a message. A message's `act`: a button under it ({ label, run }).
 export async function start(ctx) {
   const [directory, space, attachments, markdown, mdEditor] = await Promise.all(["directory", "space", "attachments", "markdown", "md-editor"].map(n => ctx.require(n)));
   // The emoji offered: the react signal's (`signals`: one list for messages and every kind).
@@ -67,6 +68,7 @@ export async function start(ctx) {
       font-size: var(--cw-text-sm); color: var(--cw-fg); }
     .cw-room .msg .chips button.mine { border-color: var(--cw-accent); background: color-mix(in srgb, var(--cw-accent) 15%, var(--cw-surface)); }
     .cw-room .msg .editing { width: 100%; box-sizing: border-box; }
+    .cw-room .msg .act { display: block; margin-top: var(--cw-space-1); }
     .cw-room .empty { color: var(--cw-muted); text-align: center; margin: auto; padding: var(--cw-space-5); }
     .cw-room .said { color: var(--cw-danger); font-size: var(--cw-text-sm); padding: 0 var(--cw-space-4); margin: 0; }
     .cw-room .compose { position: relative; padding: var(--cw-space-2) var(--cw-space-4) var(--cw-space-3); }
@@ -234,21 +236,23 @@ export async function start(ctx) {
             ),
           ),
         );
+      if (m.act) li.append(el("button", { type: "button", className: "cw-btn act", textContent: m.act.label, onclick: m.act.run }));
       if (m.kind === "system" || m.closed) return li;
       const tools = el("div", { className: "tools" });
       // A TAP on the message (not on a link or a button in it) opens its tools — a touch screen has no hover.
       li.addEventListener("click", e => !e.target.closest("button, a, input, textarea, video, audio, .who") && tools.classList.toggle("open"));
       const pick = el("div", { className: "pick", hidden: true }, ...EMOJI.map(emoji => el("button", { type: "button", textContent: emoji, onclick: () => room.react(m.id, emoji, !(m.reactions?.[emoji] ?? []).includes(me)).catch(fail("Not reacted")) })));
-      tools.append(
+      if (!source?.plain) tools.append(
         el("button", { type: "button", textContent: "Reply", onclick: () => ((replyTo = m), drawReplying(), ed.focus()) }),
         el("button", { type: "button", textContent: "React", onclick: () => ((pick.hidden = !pick.hidden), tools.classList.toggle("open", !pick.hidden)) }),
         pick,
       );
-      if (m.by === me) tools.append(el("button", { type: "button", textContent: "Edit", onclick: () => ((editing = m.id), draw()) }));
+      if (m.by !== me && source?.alone) tools.append(el("button", { type: "button", textContent: "Message privately", onclick: () => source.alone(m.by) }));
+      if (m.by === me && !source?.plain) tools.append(el("button", { type: "button", textContent: "Edit", onclick: () => ((editing = m.id), draw()) }));
       // Hidden for you only (`moderation`: the one check); its author removes it; a moderator hides it for everyone.
       if (m.by !== me && !source) tools.append(el("button", { type: "button", textContent: "Hide", onclick: async () => await (await ctx.require("moderation")).lists().then(l => l.hide({ by: m.by, id: m.id })).catch(fail("Not hidden")) }));
       if (room.mayRemove(m)) tools.append(el("button", { type: "button", className: "danger", textContent: m.by === me ? "Delete" : "Remove", onclick: () => room.remove(m.id).catch(fail("Not removed")) }));
-      li.append(tools);
+      if (tools.childElementCount) li.append(tools);
       return li;
     }
 
@@ -374,7 +378,7 @@ export async function start(ctx) {
     const gate = () => {
       const ok = room.mayPost();
       sendBtn.hidden = !ok;
-      ed.disable(!ok, ok ? placeholder : ({ admins: "Only admins post here", owner: "Only the owner posts here", nobody: "Nobody posts here", private: "Writing in private River rooms comes later", out: "You were removed from this room", gone: "This room was removed from your account", looking: "Looking for the room…" }[room.postingRule()] ?? "You may not post here"));
+      ed.disable(!ok, ok ? placeholder : ({ admins: "Only admins post here", owner: "Only the owner posts here", nobody: "Nobody posts here", key: "The room has a new key. You get it once its owner is online.", left: "They are not in the room any more", nokey: "They can't get direct messages until they open the room in River again", out: "You were removed from this room", gone: "This room was removed from your account", looking: "Looking for the room…" }[room.postingRule()] ?? "You may not post here"));
       mayPostNow = ok;
     };
     gate();

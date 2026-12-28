@@ -126,3 +126,102 @@ fn a_link_is_one_keys_word_for_one_account_in_one_room() {
     assert!(!ok(&hex_of(&o), &hex_of(&sk(2)), me, sig), "another key");
     assert!(!ok(&hex_of(&o), vk, me, "00"));
 }
+
+/// A PRIVATE room, its owner's record in it, at its first key.
+fn private_room(o: &SigningKey) -> Vec<u8> {
+    use river_core::room_state::privacy::{PrivacyMode, RoomDisplayMetadata};
+    let c = Configuration {
+        owner_member_id: (&o.verifying_key()).into(),
+        privacy_mode: PrivacyMode::Private,
+        display: RoomDisplayMetadata { name: river_core::ecies::seal_bytes(b"Den", &[7; 32], 0), description: None },
+        ..Default::default()
+    };
+    let info = river_core::room_state::member_info::MemberInfo { member_id: (&o.verifying_key()).into(), version: 0, preferred_nickname: river_core::ecies::seal_bytes(b"Olga", &[7; 32], 0), deputies: vec![], kem_public_key: river_core::pq_kem::published_kem_public_key(o) };
+    let mut s = ChatRoomStateV1 { configuration: AuthorizedConfigurationV1::new(c, o), ..Default::default() };
+    s.member_info.member_info.push(river_core::room_state::member_info::AuthorizedMemberInfo::new_with_member_key(info, o));
+    rotated(o, &bytes(&s), 0, [7; 32], &[])
+}
+/// As its owner's River changes the room's key, for all but `without`.
+fn rotated(o: &SigningKey, state: &[u8], version: u32, key: [u8; 32], without: &[&SigningKey]) -> Vec<u8> {
+    use river_core::room_state::privacy::RoomCipherSpec;
+    use river_core::room_state::secret::{AuthorizedSecretVersionRecord, SecretVersionRecordV1, SecretsDelta};
+    let s = state_of(state).unwrap();
+    let d = river_core::pq_secrets::owner_distribution(o, &s, Some((version, &key)), &without.iter().map(|k| (&k.verifying_key()).into()).collect());
+    let record = SecretVersionRecordV1 { version, cipher_spec: RoomCipherSpec::Aes256Gcm, created_at: river_core::SignedTime::new(NOW / 1000, 0).unwrap() };
+    let secrets = SecretsDelta { current_version: Some(version), new_versions: vec![AuthorizedSecretVersionRecord::new(record, o)], new_encrypted_secrets: vec![], new_member_key_wraps: d.wraps, new_encrypted_secrets_v2: d.blobs };
+    apply(o, state, &bytes(&ChatRoomStateV1Delta { secrets: Some(secrets), ..Default::default() }))
+}
+fn invited(o: &SigningKey, guest: &SigningKey, room_secrets: Vec<(u32, [u8; 32])>) -> String {
+    Invitation { room: o.verifying_key(), invitee_signing_key: guest.clone(), invitee: let_in(o, o, guest), room_secrets }.to_encoded_string().unwrap()
+}
+fn has(state: &[u8], words: &str) -> bool {
+    state.windows(words.len()).any(|w| w == words.as_bytes())
+}
+
+/// Joined, talked in, its key changed without somebody: nothing of it in the open, and each reads what was for them.
+#[test]
+fn a_private_room_is_talked_in_and_outlives_its_key() {
+    let o = sk(1);
+    let own = owners(&o);
+    let (hello, s) = done(&o, &own, &private_room(&o), "Olga", NOW, json!({ "do": "say", "body": "secret hello" }));
+    assert!(accept(&invited(&o, &sk(2), vec![]), &[9; 32], "Ann", &s).is_err());
+    let ann = accept(&invited(&o, &sk(2), vec![(0, [7; 32])]), &[9; 32], "Annabel", &s).unwrap();
+    assert_eq!(IdentityExport::from_armored_string(&ann).unwrap().room_name.as_deref(), Some("Den"));
+    let (_, s) = done(&o, &ann, &s, "Annabel", NOW + 1, json!({ "do": "join" }));
+    let (said, s) = done(&o, &ann, &s, "Annabel", NOW + 2, json!({ "do": "say", "body": "hidden answer @olga", "re": hello }));
+    let (_, s) = done(&o, &ann, &s, "Annabel", NOW + 3, json!({ "do": "edit", "id": said, "body": "hidden change" }));
+    let (_, s) = done(&o, &own, &s, "Olga", NOW + 4, json!({ "do": "react", "id": said, "emoji": "👍", "on": true }));
+    let bob = accept(&invited(&o, &sk(3), vec![(0, [7; 32])]), &[8; 32], "Bob", &s).unwrap();
+    let (_, s) = done(&o, &bob, &s, "Bob", NOW + 5, json!({ "do": "say", "body": "bob was here" }));
+    for w in ["secret hello", "hidden answer", "hidden change", "Annabel", "Olga", "👍"] {
+        assert!(!has(&s, w), "{w} in the open");
+    }
+    let r = read(&own, &s).unwrap();
+    let m = &r["messages"][2];
+    assert_eq!((&m["name"], &m["body"], &m["quote"]["body"], &m["edited"], &m["reactions"]["👍"]), (&json!("Annabel"), &json!("hidden change"), &json!("secret hello"), &json!(true), &json!([r["me"]])));
+    assert_eq!((&r["keyed"], r["people"].as_array().unwrap().len()), (&json!(true), 3));
+
+    // The key changed, not given to Bob: what is written now he cannot read, nor write.
+    let s = rotated(&o, &s, 1, [5; 32], &[&SigningKey::from_bytes(&[8; 32])]);
+    let (_, s) = done(&o, &ann, &s, "Annabel", NOW + 6, json!({ "do": "say", "body": "after the change" }));
+    let last = |t: &str| read(t, &s).unwrap()["messages"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last(&own)["body"], "after the change");
+    assert_eq!(read(&ann, &s).unwrap()["messages"][0]["body"], "secret hello", "what came before the change");
+    assert_eq!((&last(&bob)["kind"], &last(&bob)["body"], &read(&bob, &s).unwrap()["keyed"]), (&json!("sealed"), &json!(null), &json!(false)));
+    assert!(write(&bob, &s, "Bob", NOW + 7, r#"{"do":"say","body":"x"}"#).unwrap_err().contains("new key"));
+
+    // Joined with an invite from before the change: a stand-in for the name, then the name once the owner gave the key.
+    let cy = accept(&invited(&o, &sk(4), vec![(0, [7; 32])]), &[6; 32], "Cyril", &s).unwrap();
+    let (_, s) = done(&o, &cy, &s, "Cyril", NOW + 8, json!({ "do": "join" }));
+    assert_eq!((look(&cy, &s).unwrap()["nick"].clone(), read(&cy, &s).unwrap()["keyed"].clone()), (json!(null), json!(false)));
+    assert!(mend(&cy, &s, "Cyril").unwrap().is_none());
+    let s = rotated(&o, &s, 1, [5; 32], &[&SigningKey::from_bytes(&[8; 32])]);
+    let (id, d) = mend(&cy, &s, "Cyril").unwrap().unwrap();
+    let after = apply(&o, &s, &d);
+    took(&s, &after, &id).unwrap();
+    assert_eq!((look(&cy, &after).unwrap()["nick"].clone(), read(&cy, &after).unwrap()["keyed"].clone()), (json!("Cyril"), json!(true)));
+    assert!(mend(&cy, &after, "Cyril").unwrap().is_none(), "once");
+}
+/// One member to another: opened by the receiver alone, taken out by them alone; an invite in one is found.
+#[test]
+fn a_direct_message_is_for_one() {
+    let o = sk(1);
+    let own = owners(&o);
+    let (_, s) = done(&o, &own, &room(&o), "Olga", NOW, json!({ "do": "say", "body": "hello" }));
+    let ann = accept(&invited(&o, &sk(2), vec![]), &[9; 32], "Ann", &s).unwrap();
+    let (_, s) = done(&o, &ann, &s, "Ann", NOW + 1, json!({ "do": "join" }));
+    let (me, her) = (read(&own, &s).unwrap()["me"].clone(), read(&ann, &s).unwrap()["me"].clone());
+    let (one, s) = done(&o, &own, &s, "Olga", NOW + 2, json!({ "do": "direct", "to": her, "body": "psst" }));
+    let (two, s) = done(&o, &ann, &s, "Ann", NOW + 3, json!({ "do": "direct", "to": me, "body": "yes?" }));
+    assert!(!has(&s, "psst") && one.starts_with("direct:"));
+    let list = |t: &str, had: &[String]| crate::direct::read(t, &s, had).unwrap();
+    let (a, b) = (list(&ann, &[]), list(&own, &[]));
+    assert_eq!((&a[0]["id"], &a[0]["body"], &a[0]["mine"], &a[0]["with"], &a[0]["name"]), (&json!(one), &json!("psst"), &json!(false), &me, &json!("Olga")));
+    assert_eq!((&b[0]["body"], &b[0]["mine"], &b[1]["body"], &b[1]["id"]), (&json!(null), &json!(true), &json!("yes?"), &json!(two)), "one's own is not opened");
+    assert_eq!(list(&ann, &[one.clone()])[0]["body"], json!(null), "not opened twice");
+    assert!(write(&own, &s, "Olga", NOW + 4, &json!({ "do": "direct", "to": me, "body": "x" }).to_string()).is_err(), "to oneself");
+    assert!(write(&own, &s, "Olga", NOW + 4, &json!({ "do": "direct", "to": her, "body": "x".repeat(40000) }).to_string()).unwrap_err().contains("Too long"));
+    assert!(write(&own, &s, "Olga", NOW + 4, &json!({ "do": "forget", "id": one }).to_string()).is_err(), "only its receiver takes it out");
+    let (gone, s) = done(&o, &ann, &s, "Ann", NOW + 5, json!({ "do": "forget", "id": one }));
+    assert_eq!((gone.starts_with("forgotten:"), crate::direct::read(&own, &s, &[]).unwrap().as_array().unwrap().len()), (true, 1));
+}
