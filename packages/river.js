@@ -305,7 +305,8 @@ export async function start(ctx) {
     } catch (e) {
       throw bad(e?.message ?? String(e));
     }
-    await save({ ...it, at: Date.now() });
+    // (`made`: a key only this account ever held — an invite's own, brought here in an identity, its sender has too.)
+    await save({ ...it, at: Date.now(), made: true });
     changed();
     try {
       await again();
