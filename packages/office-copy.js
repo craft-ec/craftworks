@@ -5,6 +5,7 @@
 //   const copies = await ctx.require("office-copy");
 //   copies.formats(kind)                       // [{ id, label }]: "doc" docx, md · "sheet" xlsx, csv · "deck" pptx
 //   await copies.make(kind, id, title, value)  // → { name, blob }, for `ctx.save(name, blob)`
+//   await copies.paper(kind, value)            // → { html, css }, for `ctx.print(title, html, css)`: all of it, on pages
 //
 // THE PURE PARTS (tested: tools/office-copy.test.mjs) take plain models: a document's lines `[{ block, runs: [{ text,
 // marks }] }]`, a sheet's cells `[{ r, c, input, value, look }]`, a deck's `{ slides, look }`; each gives a ZIP's parts,
@@ -173,6 +174,50 @@ export function pptx({ slides, look }) {
   ];
 }
 
+// ── PAPER ── (HTML of its own for the printer: every slide, every row that holds something; nothing of the screen's)
+export const PAPER = {
+  doc: `@page { margin: 2cm; } body { font: 11pt/1.5 Georgia, "Times New Roman", serif; } h1 { font-size: 20pt; } h2 { font-size: 15pt; } h3 { font-size: 12.5pt; } h1, h2, h3 { line-height: 1.25; margin: 1em 0 .3em; break-after: avoid; } p { margin: 0 0 .5em; min-height: 1em; white-space: pre-wrap; } ul, ol { margin: 0 0 .5em; padding-left: 2em; } li { white-space: pre-wrap; } blockquote { margin: 0 0 .5em; padding-left: 1em; border-left: 3px solid #ccc; white-space: pre-wrap; } code { font: .9em monospace; } a { color: inherit; }`,
+  sheet: `@page { margin: 1.5cm; } body { font: 10pt/1.35 Arial, sans-serif; } table { border-collapse: collapse; } td { border: 1px solid #bbb; padding: 3px 6px; min-width: 2em; height: 1.35em; vertical-align: top; } td.n { text-align: right; } tr { break-inside: avoid; }`,
+  deck: `@page { size: 960px 540px; margin: 0; } body { font: 27px/1.45 Arial, sans-serif; print-color-adjust: exact; -webkit-print-color-adjust: exact; } section { width: 960px; height: 540px; box-sizing: border-box; padding: 32px 77px; overflow: hidden; break-after: page; break-inside: avoid; } section:last-child { break-after: auto; } h1 { font-size: 50px; line-height: 1.15; margin: 0 0 22px; } section.mid { display: grid; align-content: center; text-align: center; } section.mid h1 { font-size: 61px; } section.section h1 { border-bottom: 4px solid; padding-bottom: 10px; } section p { margin: 0; white-space: pre-wrap; } section.title p { opacity: .7; } section ul { margin: 0; padding-left: 1.2em; }`,
+};
+export function docPaper(lines) {
+  const run = ({ text, marks: m }) => {
+    let t = x(text);
+    for (const [k, tag] of [["code", "code"], ["bold", "b"], ["italic", "i"], ["underline", "u"], ["strike", "s"]]) if (m[k]) t = `<${tag}>${t}</${tag}>`;
+    return /^(https?:\/\/|mailto:)/i.test(m.link ?? "") ? `<a href="${x(m.link)}">${t}</a>` : t;
+  };
+  let out = "";
+  let list = ""; // the list open now
+  for (const { block, runs } of lines) {
+    const is = block === "ul" || block === "ol" ? block : "";
+    if (is !== list) (out += `${list && `</${list}>`}${is && `<${is}>`}`), (list = is);
+    const tag = is ? "li" : { h1: "h1", h2: "h2", h3: "h3", quote: "blockquote" }[block] ?? "p";
+    out += `<${tag}>${runs.map(run).join("")}</${tag}>`;
+  }
+  return out + (list && `</${list}>`);
+}
+export function sheetPaper(cells, shown) {
+  const full = cells.filter(c => c.input !== "");
+  const [h, w] = [Math.max(0, ...full.map(c => c.r + 1)), Math.max(0, ...full.map(c => c.c + 1))];
+  const at = new Map(full.map(c => [`${c.r}:${c.c}`, c]));
+  const td = c => {
+    if (!c) return "<td></td>";
+    const { b, i, al, n } = c.look ?? {};
+    const style = [b && "font-weight:700", i && "font-style:italic", ["left", "center", "right"].includes(al) && `text-align:${al}`].filter(Boolean).join(";");
+    return `<td${typeof c.value === "number" ? ` class="n"` : ""}${style && ` style="${style}"`}>${x(shown(c.value, n))}</td>`;
+  };
+  return `<table>${Array.from({ length: h }, (_, r) => `<tr>${Array.from({ length: w }, (_, c) => td(at.get(`${r}:${c}`))).join("")}</tr>`).join("")}</table>`;
+}
+export function deckPaper({ slides, look }) {
+  const slide = s => {
+    const layout = ["title", "section", "blank"].includes(s.layout) ? s.layout : "content";
+    const points = String(s.body ?? "").split("\n").filter(Boolean);
+    const inside = layout === "blank" ? "" : `<h1 style="border-color:${look.accent}">${x(s.title)}</h1>${layout === "content" ? `<ul>${points.map(p => `<li>${x(p)}</li>`).join("")}</ul>` : `<p>${x(s.body)}</p>`}`;
+    return `<section class="${layout}${layout === "title" || layout === "section" ? " mid" : ""}" style="background:${look.bg};color:${look.fg}">${inside}</section>`;
+  };
+  return slides.map(slide).join("");
+}
+
 export async function start(ctx) {
   // (Each editor's own reading of what it holds: one implementation, here as on the screen.)
   const cellsOf = async ({ cells }) => {
@@ -189,11 +234,16 @@ export async function start(ctx) {
       return at ? [{ ...at, input: String(cells[`c:${key}`] ?? ""), value: evaluate(cells, key), look: parse(cells[`f:${key}`]) }] : [];
     });
   };
+  const docOf = async ({ text, marks }) => {
+    const { linesOf, blockOf, runsOf } = await ctx.require("doc-editor");
+    return linesOf(text).map(l => ({ block: blockOf(marks, l, text), runs: runsOf(text, marks, l) }));
+  };
+  const deckOf = async ({ cells }) => {
+    const { slidesOf, lookOf } = await ctx.require("slide-deck");
+    return { slides: slidesOf(cells), look: lookOf(cells) };
+  };
   const MAKE = {
-    docx: async ({ text, marks }) => {
-      const { linesOf, blockOf, runsOf } = await ctx.require("doc-editor");
-      return docx(linesOf(text).map(l => ({ block: blockOf(marks, l, text), runs: runsOf(text, marks, l) })));
-    },
+    docx: async value => docx(await docOf(value)),
     md: async value => `${(await ctx.require("doc-editor")).toMarkdown(value)}\n`,
     xlsx: async value => xlsx(await cellsOf(value)),
     // (Its first bytes say it is UTF-8: Excel reads it as the computer's old alphabet otherwise.)
@@ -201,10 +251,7 @@ export async function start(ctx) {
       const { csvCell } = await ctx.require("form-fields");
       return `\ufeff${csv(await cellsOf(value), csvCell)}`;
     },
-    pptx: async ({ cells }) => {
-      const { slidesOf, lookOf } = await ctx.require("slide-deck");
-      return pptx({ slides: slidesOf(cells), look: lookOf(cells) });
-    },
+    pptx: async value => pptx(await deckOf(value)),
   };
   async function make(kind, id, title, value) {
     if (!FORMATS[kind]?.some(([f]) => f === id)) throw new Error(`no such copy of a ${kind}: ${id}`);
@@ -212,5 +259,11 @@ export async function start(ctx) {
     const bytes = typeof made === "string" ? made : (await ctx.require("zip")).pack(made);
     return { name: `${title}.${id}`, blob: new Blob([bytes], { type: TYPES[id] }) };
   }
-  return { formats: kind => (FORMATS[kind] ?? []).map(([id, label]) => ({ id, label })), make };
+  const DRAW = {
+    doc: async value => docPaper(await docOf(value)),
+    sheet: async value => sheetPaper(await cellsOf(value), (await ctx.require("sheet-grid")).shown),
+    deck: async value => deckPaper(await deckOf(value)),
+  };
+  const paper = async (kind, value) => ({ html: await DRAW[kind](value), css: PAPER[kind] });
+  return { paper, formats: kind => (FORMATS[kind] ?? []).map(([id, label]) => ({ id, label })), make };
 }

@@ -102,16 +102,26 @@ export async function open(ctx, el, spec) {
     // would be an empty file: said instead.
     let arrived = first?.ready === true;
     const copies = await ctx.require("office-copy");
-    async function saveCopy(id) {
+    async function taken(use) {
       said.textContent = "";
       if (!arrived) return void (said.textContent = `This ${noun} is still arriving. Try again in a moment.`);
       try {
-        const { name: file, blob } = await copies.make(kind, id, shell.name() || `Untitled ${noun}`, ed.value());
-        await ctx.save(file, blob);
+        await use(shell.name() || `Untitled ${noun}`, ed.value());
       } catch (e) {
         await fail(e);
       }
     }
+    const saveCopy = id =>
+      taken(async (title, value) => {
+        const { name: file, blob } = await copies.make(kind, id, title, value);
+        await ctx.save(file, blob);
+      });
+    // PRINTED the same way: all of it, on pages of its own (the screen shows one slide, and a sheet's empty rows).
+    const onPaper = () =>
+      taken(async (title, value) => {
+        const { html, css } = await copies.paper(kind, value);
+        await ctx.print(title, html, css);
+      });
     shell = (await ctx.require("office-shell")).create({
       app: { name, icon, home: at.base },
       title: it.title || `Untitled ${noun}`,
@@ -121,6 +131,7 @@ export async function open(ctx, el, spec) {
       menus: { ...ed.menus, File: copies.formats(kind).map(({ id, label }) => ({ label: `Download as ${label}`, run: () => ctx.background("office-app: a copy", saveCopy(id)) })) },
       tools: ed.tools,
       edit: { undo: ed.undo, redo: ed.redo },
+      onPrint: () => ctx.background("office-app: printing", onPaper()),
       canvas: ed.canvas,
     });
     shell.status(first?.ready === false ? "Opening its first change…" : first?.mayEdit ? "saved" : "View only");

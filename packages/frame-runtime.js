@@ -91,6 +91,8 @@ export const SOURCE = `
       copy: text => call("copy", String(text)),
       // A FILE for the person to keep: the host's too (a frame may start no download).
       save: (name, blob) => call("save", String(name), blob),
+      // PRINTED: plain HTML and its look, by the host (a frame may not print).
+      print: (title, html, css) => call("print", String(title), String(html), String(css || "")),
       // A SYSTEM PAGE (an app's settings in a space): drawn by the host in the app's place.
       system: (page, opts) => call("system", page, opts),
       // THE ADDRESS of what is open already (a new item saved: its own, for a reload or a link): changed, the app kept.

@@ -15,6 +15,8 @@ export function install(ctx, { handled, stateOf, theme }) {
   // A FILE SAVED to the person's device (`theme.save`): the same two ways — a frame may start no download (12-28: Form's
   // CSV, a caption's file, a file in Drive or in a post: each pressed, and nothing came).
   ctx.save ??= async (name, blob) => (await require("theme")).save(name, blob);
+  // PRINTED (`theme.print`): the same two ways (a frame's own `print()` is ignored by the browser).
+  ctx.print ??= async (title, html, css) => (await require("theme")).print(title, html, css);
   // ONE READ STATE on what a read gives (FOUNDATION §2: unknown, absent, present, unreadable — `failed` for a read that
   // failed): `ctx.stated(value, state)` marks it (an object or a list, not enumerable), `ctx.least(states)` combines the
   // states of the parts a read is made of — the LEAST decided: any unknown → unknown (still arriving), else any

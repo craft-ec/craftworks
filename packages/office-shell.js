@@ -62,11 +62,10 @@ export async function start(ctx) {
         .os .tools > * { flex: none; }
         .os .tools button, .os .tools select { min-width: 40px; min-height: 40px; }
       }
-      @media print { .os .top, .os .menus, .os .tools { display: none; } .os { border: 0; background: none; } }
   }`;
   document.head.append(css);
 
-  function create({ app = { name: "", icon: "", home: "#/" }, title = "", readOnly = false, onRename = null, actions = null, menus = {}, tools = [], edit = {}, file = null, canvas }) {
+  function create({ app = { name: "", icon: "", home: "#/" }, title = "", readOnly = false, onRename = null, actions = null, menus = {}, tools = [], edit = {}, file = null, onPrint = null, canvas }) {
     const state = h("span", { className: "state" });
     const name = h("input", { className: "name", value: title, readOnly: readOnly || !onRename, ariaLabel: "Document name", spellcheck: false });
     let named = title;
@@ -94,8 +93,7 @@ export async function start(ctx) {
           { label: "New", run: () => (location.hash = `${app.home}/new`) },
           { label: "Open…", run: () => (location.hash = app.home) },
         ]),
-        "-",
-        { label: "Print", run: () => print(), keys: "Ctrl+P" },
+        ...(onPrint ? ["-", { label: "Print", run: onPrint, keys: "Ctrl+P" }] : []),
       ],
       Edit: [
         { label: "Undo", run: () => edit.undo?.(), keys: "Ctrl+Z", edits: true, on: () => !!edit.undo },
@@ -155,7 +153,7 @@ export async function start(ctx) {
     const setTools = groups =>
       toolBar.replaceChildren(
         ...(edit.undo ? [tool("undo", "Undo (Ctrl+Z)", () => edit.undo()), tool("redo", "Redo (Ctrl+Y)", () => edit.redo?.())] : []),
-        tool("print", "Print (Ctrl+P)", () => print()),
+        ...(onPrint ? [tool("print", "Print (Ctrl+P)", onPrint)] : []),
         zoomSel,
         ...groups.flatMap(g => [sep(), ...g]),
       );
@@ -164,7 +162,9 @@ export async function start(ctx) {
     // THE APP's KEYS for the shell's own: undo, redo (in the canvas, or anywhere in the shell but a field).
     const el = h("div", { className: `os${readOnly ? " ro" : ""}` }, h("div", { className: "top" }, h("a", { className: "icon", href: app.home, title: `Back to ${app.name}`, ariaLabel: `Back to ${app.name}` }, theme.appIcon({ route: ctx.route, icon: app.icon }, 34)), h("div", { className: "who" }, h("div", { className: "line" }, name, state), menuBar), h("div", { className: "acts" }, actions)), toolBar, body);
     el.addEventListener("keydown", e => {
-      if (!(e.metaKey || e.ctrlKey) || readOnly) return;
+      if (!(e.metaKey || e.ctrlKey)) return;
+      if (onPrint && e.key.toLowerCase() === "p" && !e.shiftKey && !e.altKey) return void (e.preventDefault(), onPrint());
+      if (readOnly) return;
       if (/^(INPUT|SELECT)$/.test(document.activeElement?.tagName ?? "")) return;
       const k = e.key.toLowerCase();
       if (k === "z" && !e.shiftKey && edit.undo) (e.preventDefault(), edit.undo());

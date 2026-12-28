@@ -521,6 +521,12 @@ export async function start(ctx) {
         (await ctx.require("theme")).save(String(name), blob);
         return true;
       },
+      // PRINTED (`ctx.print`): on a page of its own, which runs nothing of the app's and reaches nothing (`theme.print`).
+      print: async (title, html, css) => {
+        gesture("printing");
+        (await ctx.require("theme")).print(String(title), String(html), String(css));
+        return true;
+      },
       // A SYSTEM PAGE the host draws in the app's place: its SETTINGS in a space (`where.settings`, the same page an
       // app in the page shows) — the frame hidden while the address stays there.
       system: async (page, { kind, yours, ref, outside = null, q = "", playlist = false } = {}) => {

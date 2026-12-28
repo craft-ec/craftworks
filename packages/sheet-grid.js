@@ -396,5 +396,5 @@ export async function start(ctx) {
       readOnly: on => ((readOnly = on), (fxIn.readOnly = on)),
     };
   }
-  return { create, evaluate, parseRef };
+  return { create, evaluate, parseRef, shown };
 }

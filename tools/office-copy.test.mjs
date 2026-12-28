@@ -64,3 +64,21 @@ test("a presentation as PowerPoint: its slides in order, those deleted left out,
 test("nothing in it yet: a file all the same", async () => {
   for (const [kind, id, value] of [["doc", "docx", { text: "", marks: [] }], ["sheet", "xlsx", { cells: {} }], ["sheet", "csv", { cells: {} }], ["deck", "pptx", { cells: {} }]]) assert.ok(await open(kind, id, value));
 });
+
+test("on paper: a document's lists closed, what a person typed never markup", async () => {
+  const { html } = await copies.paper("doc", DOC);
+  assert.match(html, /<h1>Plan &amp; &lt;more&gt;<\/h1>/);
+  assert.match(html, /<b>bold<\/b>.*<i>italic<\/i>.*<a href="https:\/\/example.com\/\?a=1&amp;b=2">a link<\/a>/);
+  assert.match(html, /<ol><li>one<\/li><li>two<\/li><\/ol>.*<blockquote>said<\/blockquote>.*<ul><li>x<\/li><\/ul>.*<ol><li>again<\/li><\/ol>$/);
+  const bad = await copies.paper("doc", { text: "x", marks: [{ start: 0, end: 1, name: "link", value: "javascript:alert(1)" }] });
+  assert.doesNotMatch(bad.html, /javascript/);
+});
+
+test("on paper: a sheet's rows that hold something, as shown; every slide of a deck", async () => {
+  const s = await copies.paper("sheet", { cells: { "c:A1": "0.5", "f:A1": '{"n":"pct","b":true}', "c:B2": "=A1*4", "c:A2": "<b>" } });
+  assert.equal(s.html, `<table><tr><td class="n" style="font-weight:700">50%</td><td></td></tr><tr><td>&lt;b&gt;</td><td class="n">2</td></tr></table>`);
+  const d = await copies.paper("deck", { cells: { "s:a:pos": 1, "s:a:layout": "title", "s:a:title": "Hi <i>", "s:a:body": "there", "s:b:pos": 2, "s:b:title": "Two", "s:b:body": "x\ny", "s:b:notes": "secret", "s:c:pos": 3, "s:c:layout": '"><script>' } });
+  assert.equal(d.html.match(/<section /g).length, 3);
+  assert.match(d.html, /Hi &lt;i&gt;<\/h1><p>there<\/p>.*<li>x<\/li><li>y<\/li>/);
+  assert.doesNotMatch(d.html, /secret|script/);
+});

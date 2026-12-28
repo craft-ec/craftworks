@@ -2,7 +2,7 @@
 // document, a spreadsheet and a presentation as a person does and downloads each at once, what was typed last in it; a
 // file in Drive, one linked in a post and a form's answers come too. The short notes on what can be lost are there, and
 // their link opens the page about it.
-//   node k147-keep-a-copy.mjs <fresh>          (SHOTS=<dir>: pictures)
+//   node k148-keep-a-copy.mjs <fresh>          (SHOTS=<dir>: pictures)
 import { readFile } from "node:fs/promises";
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 import { SITE, traced, traceDir, pageReady, register } from "./trace.mjs";
@@ -16,6 +16,10 @@ const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const fails = [];
 const check = (what, ok, got) => (say(ok ? "PASS" : "FAIL", what, ok ? "" : String(JSON.stringify(got)).slice(0, 700)), ok || fails.push(what));
 const context = await b.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: SHOTS ? 2 : 1, acceptDownloads: true });
+// (What the printer is given: the page that prints says so, headless too.)
+const printed = [];
+await context.exposeBinding("cwPrinted", (_, what) => void printed.push(what));
+await context.addInitScript(() => addEventListener("beforeprint", () => cwPrinted(`${document.title}|${document.body.innerText}`)));
 const p = await context.newPage();
 await traced(p, "17691", TRACE);
 p.on("pageerror", e => check("no error on the page", false, e.message));
@@ -45,6 +49,12 @@ const menu = async label => {
   await (await where(".os .menus > div > button:text-is('File')")).click();
   await (await where(`.os .drop button:has-text("${label}")`)).click();
 };
+async function prints(what, press, want) {
+  printed.length = 0;
+  await press();
+  for (const end = Date.now() + 10000; !printed.length && Date.now() < end; ) await p.waitForTimeout(100);
+  check(`${what} is printed, all of it`, printed.length === 1 && want.test(printed[0]), printed);
+}
 const part = async (got, name) => (got && (await (await zip.open(new Blob([got.bytes]))).text(name))) ?? "";
 const made = async (route, title) => {
   await go(`#/${route}/new`);
@@ -54,7 +64,7 @@ const made = async (route, title) => {
 };
 try {
   // (Someone logged in on this node already: as good.)
-  if (!(await ev(async () => !!(await (await app.require("auth")).check())).catch(() => false))) await register(u, `${fresh}-k147`, { say });
+  if (!(await ev(async () => !!(await (await app.require("auth")).check())).catch(() => false))) await register(u, `${fresh}-k148`, { say });
 
   await made("docs", "Trip: plan/2");
   const text = await where(".de .page");
@@ -65,6 +75,9 @@ try {
   check("... with what was typed last", (await part(got, "word/document.xml")).includes("Bring the tent and the map"), got?.bytes.length);
   got = await taken("a document as Markdown", () => menu("Markdown"));
   check("... its text", got?.bytes.toString().trim() === "Bring the tent and the map", got?.bytes.toString());
+  await prints("a document", () => menu("Print"), /^Trip: plan\/2\|\s*Bring the tent and the map\s*$/);
+  await (await where(".de .page")).click();
+  await prints("a document, by Ctrl+P,", () => p.keyboard.press("Control+p"), /Bring the tent/);
   await (await where(".os .menus > div > button:text-is('File')")).click();
   await shot("file-menu");
   await p.keyboard.press("Escape");
@@ -83,6 +96,7 @@ try {
   check("... its numbers, and the cell still being typed", /<v>12<\/v>/.test(cells) && /<f>A1\*2<\/f><v>24<\/v>/.test(cells) && /r="B3"[^>]*><v>7</.test(cells), cells);
   got = await taken("a spreadsheet as CSV", () => menu("CSV"));
   check("... its values", got?.bytes.toString() === "\ufeff12,\r\n24,\r\n,7\r\n", got?.bytes.toString());
+  await prints("a spreadsheet", async () => (await where(".os .tools button[title^='Print']")).click(), /^Costs\|12\s+24\s+7\s*$/);
 
   await made("slides", "Talk");
   await (await where(".os .tools button[title='New slide']")).click();
@@ -93,6 +107,7 @@ try {
   got = await taken("a presentation as PowerPoint", () => menu("PowerPoint"));
   check("... its slide", (await part(got, "ppt/slides/slide1.xml")).includes("Why we sail"), null);
   check("... and what was typed last, its notes", (await part(got, "ppt/notesSlides/notesSlide1.xml")).includes("Start slowly"), null);
+  await prints("a presentation", () => menu("Print"), /^Talk\|\s*Why we sail\s*$/);
 
   // THE NOTE under one's own list, and its link.
   await go("#/docs");
