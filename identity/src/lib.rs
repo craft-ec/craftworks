@@ -1208,9 +1208,12 @@ pub const MEMBER: &[u8] = b"identity_member/";
 /// `PIN ‖ DID` → the public key of the member the account's PIN opens here (empty: none). ONE for each account: the PIN
 /// it was given LAST (12-24: a PIN is set anew because someone may know the old one). Found by the account, never by a PIN.
 pub const PIN: &[u8] = b"identity_pin/";
-/// `TRIES ‖ DID` → wrong PINs in a row for that account on this node (one byte). Each account its own: a member's own
+/// `TRIES ‖ DID` → wrong PINs in a row for that account on this node, given on its member's home site; `TRIES ‖ DID ‖
+/// AWAY` → those given on every other site together (one byte each): a mistake, or a guess, on another site never shuts
+/// a person out of the site their account is at home on, and going from site to site buys no more tries. Each account its own: a member's own
 /// right PIN never buys a guess at another's, and guesses at one never lock another out.
 pub const TRIES: &[u8] = b"identity_tries";
+const AWAY: &[u8] = b"/away";
 /// The ACCOUNTS held here (DIDs, each once): kept as each is provisioned — registered, moved in, a device joined.
 pub const ACCOUNTS: &[u8] = b"identity_accounts";
 pub fn accounts<H: Host>(h: &H) -> Vec<[u8; 32]> {
@@ -1753,11 +1756,11 @@ fn is_current<H: Host>(h: &H, a: &Member) -> bool {
     current(h, &a.did).is_some_and(|b| b.public() == a.public())
 }
 
-fn tries_key(did: &[u8; 32]) -> Vec<u8> {
-    [TRIES, &did[..]].concat()
+fn tries_key(did: &[u8; 32], away: bool) -> Vec<u8> {
+    [TRIES, &did[..], if away { AWAY } else { b"" }].concat()
 }
-fn tries<H: Host>(h: &H, did: &[u8; 32]) -> u8 {
-    h.get_secret(&tries_key(did)).and_then(|b| b.first().copied()).unwrap_or(0)
+fn tries<H: Host>(h: &H, did: &[u8; 32], away: bool) -> u8 {
+    h.get_secret(&tries_key(did, away)).and_then(|b| b.first().copied()).unwrap_or(0)
 }
 
 fn session_name(app: &[u8; 32]) -> Vec<u8> {
@@ -1773,14 +1776,17 @@ fn session<H: Host>(h: &H, app: &[u8; 32]) -> Option<Member> {
 /// A right PIN takes ONE of ITS ACCOUNT's tries back, never all (audit 10-11), and never another account's (12-24: with
 /// one count for the node, someone with an account here logged in to it between guesses at another's, and never locked).
 /// A person's odd mistype still wears off.
-fn try_back<H: Host>(h: &mut H, did: &[u8; 32]) -> bool {
-    let left = tries(h, did).saturating_sub(1);
-    h.set_secret(&tries_key(did), &[left])
+/// On the home site it is taken back from both counts (`TRIES`); on another from theirs alone.
+fn try_back<H: Host>(h: &mut H, a: &Member, app: &[u8; 32]) -> bool {
+    [true, false].into_iter().filter(|away| *away || a.home == *app).all(|away| {
+        let left = tries(h, &a.did, away).saturating_sub(1);
+        h.set_secret(&tries_key(&a.did, away), &[left])
+    })
 }
 
 /// Open `app`'s session on `a`, and take a try back.
 fn open<H: Host>(h: &mut H, app: &[u8; 32], a: &Member) -> Answer {
-    if !h.set_secret(&session_name(app), &a.public()) || !try_back(h, &a.did) {
+    if !h.set_secret(&session_name(app), &a.public()) || !try_back(h, a, app) {
         return Answer::Refused(Why::NotSaved);
     }
     // (Its epochs' old ranges walked into the index, once — the account's and every space's: `walk_epochs`.)
@@ -1809,11 +1815,11 @@ fn pin_ok(pin: &str) -> bool {
     (6..=64).contains(&pin.chars().count())
 }
 
-/// The member a PIN opens in the account named (`did`), counting a wrong PIN as a try at that account (before the answer
-/// leaves: a crash never gives a free guess). `Err` is the answer to give instead.
+/// The member a PIN opens in the account named (`did`), counting a wrong PIN given on `app` as a try at that account
+/// (`TRIES`; before the answer leaves: a crash never gives a free guess). `Err` is the answer to give instead.
 /// NONE NAMED (the unnamed asks: a page that knows no `ForAccount`): the one account here, or no answer — which of several
 /// a PIN is of is never said.
-fn try_pin<H: Host>(h: &mut H, pin: &str, did: Option<[u8; 32]>) -> Result<Member, Answer> {
+fn try_pin<H: Host>(h: &mut H, app: &[u8; 32], pin: &str, did: Option<[u8; 32]>) -> Result<Member, Answer> {
     let here = accounts(h);
     let did = match (did, &here[..]) {
         (Some(d), _) => d,
@@ -1826,14 +1832,16 @@ fn try_pin<H: Host>(h: &mut H, pin: &str, did: Option<[u8; 32]>) -> Result<Membe
     if !here.contains(&did) {
         return Err(Answer::WrongPin { tries_left: MAX_TRIES });
     }
-    let t = tries(h, &did);
+    let here = current(h, &did);
+    let away = here.as_ref().is_some_and(|a| a.home != *app);
+    let t = tries(h, &did, away);
     if t >= MAX_TRIES {
         return Err(Answer::Locked);
     }
-    match current(h, &did).filter(|a| a.pin == pin_hash(&did, pin)) {
+    match here.filter(|a| a.pin == pin_hash(&did, pin)) {
         Some(a) => Ok(a),
         None => {
-            if !h.set_secret(&tries_key(&did), &[t + 1]) {
+            if !h.set_secret(&tries_key(&did, away), &[t + 1]) {
                 return Err(Answer::Refused(Why::NotSaved));
             }
             Err(if t + 1 >= MAX_TRIES { Answer::Locked } else { Answer::WrongPin { tries_left: MAX_TRIES - t - 1 } })
@@ -1899,8 +1907,8 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             {
                 return Refused(Why::NotSaved);
             }
-            // (Its own key, or its account's words: this account's count starts again.)
-            if !h.set_secret(&tries_key(&a.did), &[0]) {
+            // (Its own key, or its account's words: this account's counts start again.)
+            if ![false, true].into_iter().all(|away| h.set_secret(&tries_key(&a.did, away), &[0])) {
                 return Refused(Why::NotSaved);
             }
             open(h, &app, &a)
@@ -1913,7 +1921,7 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 _ => Refused(Why::NotTheAccount),
             }
         }
-        Request::Unlock { pin } => match try_pin(h, &pin, picked) {
+        Request::Unlock { pin } => match try_pin(h, &app, &pin, picked) {
             Ok(a) => open(h, &app, &a),
             Err(answer) => answer,
         },
@@ -1928,12 +1936,12 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             Some(a) => a.unlocked(),
             None => Refused(Why::NoSession),
         },
-        Request::Handover { pin } => match try_pin(h, &pin, picked) {
+        Request::Handover { pin } => match try_pin(h, &app, &pin, picked) {
             Err(answer) => answer,
             // The right PIN from another app is not a handover: that app never held this member.
             Ok(a) if a.home != app => Refused(Why::NotHome),
             Ok(a) => {
-                if !try_back(h, &a.did) {
+                if !try_back(h, &a, &app) {
                     return Refused(Why::NotSaved);
                 }
                 Handed { seed: a.seed, did: a.did, data: a.data }
@@ -2096,11 +2104,11 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 Refused(Why::NotSaved)
             }
         }
-        Request::HandoverKeys { pin } => match try_pin(h, &pin, picked) {
+        Request::HandoverKeys { pin } => match try_pin(h, &app, &pin, picked) {
             Err(answer) => answer,
             Ok(a) if a.home != app => Refused(Why::NotHome),
             Ok(a) => {
-                if !try_back(h, &a.did) {
+                if !try_back(h, &a, &app) {
                     return Refused(Why::NotSaved);
                 }
                 let m = a.public();
@@ -2113,11 +2121,11 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 HandedKeys { mls: h.get_secret(&[MLS, &m[..]].concat()).filter(|s| !s.is_empty()), epochs }
             }
         },
-        Request::HandoverSpaces { pin } => match try_pin(h, &pin, picked) {
+        Request::HandoverSpaces { pin } => match try_pin(h, &app, &pin, picked) {
             Err(answer) => answer,
             Ok(a) if a.home != app => Refused(Why::NotHome),
             Ok(a) => {
-                if !try_back(h, &a.did) {
+                if !try_back(h, &a, &app) {
                     return Refused(Why::NotSaved);
                 }
                 let m = a.public();
@@ -2221,11 +2229,11 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             }
             a.unlocked()
         }
-        Request::HandoverNames { pin } => match try_pin(h, &pin, picked) {
+        Request::HandoverNames { pin } => match try_pin(h, &app, &pin, picked) {
             Err(answer) => answer,
             Ok(a) if a.home != app => Refused(Why::NotHome),
             Ok(a) => {
-                if !try_back(h, &a.did) {
+                if !try_back(h, &a, &app) {
                     return Refused(Why::NotSaved);
                 }
                 let old: Vec<[u8; 32]> = h.get_secret(&of(DATA_OLD, &a.public())).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();

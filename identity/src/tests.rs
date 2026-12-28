@@ -1576,3 +1576,27 @@ fn what_a_site_has_kept_is_bounded() {
     assert_eq!(priors.len(), IN_USE_MAX + 1);
     assert!(priors.contains(&"mine".to_string()), "another site's mark stays");
 }
+
+/// WRONG PINS ON ANOTHER SITE never lock an account on its home site; every other site shares one count. CONTROL: five
+/// at home lock it there. The account's words start both again.
+#[test]
+fn wrong_pins_elsewhere_do_not_lock_the_home_site() {
+    let mut m = provisioned(APP);
+    let third = [0x77; 32];
+    for (n, app) in [OTHER, third, OTHER, third].into_iter().enumerate() {
+        assert_eq!(unlock(&mut m, "000000", app), Answer::WrongPin { tries_left: MAX_TRIES - 1 - n as u8 }, "one count for them all");
+    }
+    assert_eq!(unlock(&mut m, "000000", OTHER), Answer::Locked);
+    assert_eq!(unlock(&mut m, ALICE_PIN, third), Answer::Locked, "locked on every other site");
+    assert_eq!(unlock(&mut m, "000000", APP), Answer::WrongPin { tries_left: MAX_TRIES - 1 }, "at home: its own count");
+    assert_eq!(unlock(&mut m, ALICE_PIN, APP), alice());
+    // A right PIN at home takes one of theirs back too, no more.
+    assert_eq!(unlock(&mut m, "000000", OTHER), Answer::Locked);
+    for _ in 0..MAX_TRIES {
+        let _ = unlock(&mut m, "000000", APP);
+    }
+    assert_eq!(unlock(&mut m, ALICE_PIN, APP), Answer::Locked, "control: five at home lock it there");
+    assert_eq!(provision(&mut m, [0x31; 32], ALICE_DID, "555555", APP), opened([0x31; 32], ALICE_DID));
+    assert_eq!(unlock(&mut m, "000000", APP), Answer::WrongPin { tries_left: MAX_TRIES - 1 });
+    assert_eq!(unlock(&mut m, "000000", OTHER), Answer::WrongPin { tries_left: MAX_TRIES - 1 });
+}
