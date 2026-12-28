@@ -265,6 +265,22 @@ fn places_given_out_stay_taken_over_a_restart() {
         assert!(freenet.len() <= 256, "{} followed after start {s}", freenet.len());
     }
 }
+/// STALE PLACES are said, and given back by a registration: what waited is followed, the copies are as they were.
+#[test]
+fn places_gone_stale_are_said_and_given_back() {
+    let ns: Vec<u16> = (0..500).collect();
+    let mut h = node(&ns);
+    let places = |h: &mut Node| { let Answer::Status { waiting, stale, copies, .. } = serve(h, SITE, Request::Status) else { panic!("a status") }; (waiting, stale, copies) };
+    hand(&mut h, "a/heads", 1, false, &ns[..224]);
+    follows(&mut h, 60);
+    assert_eq!(places(&mut h), (0, 0, 224), "none waits, none stale");
+    hand(&mut h, "a/heads", 1, false, &ns[200..424]);
+    assert!(follows(&mut h, 60).is_empty());
+    assert_eq!(places(&mut h), (200, 200, 224));
+    assert_eq!(serve(&mut h, SITE, Request::Registered), Answer::Taken { code: false });
+    assert_eq!(follows(&mut h, 60).len(), 224);
+    assert_eq!(places(&mut h), (0, 0, 224));
+}
 /// A CATALOG MADE LATER FINDS A PLACE, whatever bags and heads there are before it.
 #[test]
 fn a_later_catalog_is_followed_past_many_bags_and_heads() {

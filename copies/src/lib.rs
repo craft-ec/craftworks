@@ -49,6 +49,9 @@ pub enum Request {
     Back { id: Id, after: Option<Id> },
     /// Every list whose name begins so, let go: a space left (what others wrote in it is under its name).
     LetGo { under: Vec<String> },
+    /// The page has just REGISTERED this build on the node: freenet ended every follow of it when it was unregistered, and
+    /// keeps its store. No place is taken any more; what is to be followed is followed anew.
+    Registered,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
@@ -56,8 +59,9 @@ pub enum Answer {
     Wanted { ids: Vec<Id> },
     /// `Made`: taken; `code`: whether its code is wanted (`Code`).
     Taken { code: bool },
-    /// `full`: known, no room for a copy. `back`: put back since ever. `missing`: not on this node now.
-    Status { known: u32, copies: u32, bytes: u64, full: u32, missing: u32, back: u64 },
+    /// `full`: known, no room for a copy. `back`: put back since ever. `missing`: not on this node now. `waiting`: to be
+    /// followed, no place for it; `stale`: places taken by what is in no list any more (`Registered` frees them).
+    Status { known: u32, copies: u32, bytes: u64, full: u32, missing: u32, back: u64, waiting: u32, stale: u32 },
     Refused,
     /// `had`: there is a copy of it. `next`: what to ask `after` for the rest.
     Back { had: bool, puts: Vec<Put>, next: Option<Id> },
@@ -313,9 +317,16 @@ pub fn serve<H: Host>(h: &mut H, site: &str, r: Request) -> Answer {
             settle(h, &mut x);
             Answer::Taken { code: false }
         }
+        Request::Registered => {
+            x.follows.clear();
+            x.all.values_mut().for_each(|e| e.followed = false);
+            Answer::Taken { code: false }
+        }
         Request::Status => {
             let n = |f: &dyn Fn(&Entry) -> bool| x.all.values().filter(|e| f(e)).count() as u32;
-            Answer::Status { known: x.all.len() as u32, copies: n(&|e| e.n > 0), bytes: x.bytes(), full: n(&|e| e.n == 0 && e.code.is_some() && !e.missing), missing: n(&|e| e.missing), back: x.back }
+            Answer::Status { known: x.all.len() as u32, copies: n(&|e| e.n > 0), bytes: x.bytes(), full: n(&|e| e.n == 0 && e.code.is_some() && !e.missing), missing: n(&|e| e.missing), back: x.back,
+                waiting: x.all.values().filter(|e| wants_follow(e) && !room(&x, e.rank)).count() as u32,
+                stale: x.follows.iter().filter(|i| x.all.get(*i).is_none_or(|e| e.rank > RANK_FOLLOWED)).count() as u32 }
         }
     };
     save(h, &x, &was);
@@ -512,8 +523,15 @@ fn look<H: Host>(h: &mut H, x: &mut Index, now: u64, most: usize, io: &mut Vec<I
     // (The end reached: the next look is a new one.)
     x.at = last.filter(|l| x.all.range((std::ops::Bound::Excluded(*l), std::ops::Bound::Unbounded)).next().is_some());
 }
+fn wants_follow(e: &Entry) -> bool {
+    !e.followed && !e.missing && e.n > 0 && e.rank <= RANK_FOLLOWED
+}
+/// Whether there is a place to follow one of `rank`.
+fn room(x: &Index, rank: u8) -> bool {
+    x.follows.len() < FOLLOWS_OF[rank as usize]
+}
 fn follow<H: Host>(h: &H, x: &mut Index, io: &mut Vec<Io>) {
-    let mut of: Vec<(u8, Id)> = x.all.iter().filter(|(_, e)| !e.followed && !e.missing && e.n > 0 && e.rank <= RANK_FOLLOWED).map(|(i, e)| (e.rank, *i)).collect();
+    let mut of: Vec<(u8, Id)> = x.all.iter().filter(|(_, e)| wants_follow(e)).map(|(i, e)| (e.rank, *i)).collect();
     of.sort();
     let mut n = 0;
     for (rank, id) in of {
@@ -522,7 +540,7 @@ fn follow<H: Host>(h: &H, x: &mut Index, io: &mut Vec<Io>) {
         }
         // (No place for one of its rank; gone since it was looked at: a follow of it is an asking of the network, counted
         // with those.)
-        if !x.follows.contains(&id) && x.follows.len() >= FOLLOWS_OF[rank as usize] || h.held(&id).is_none() {
+        if !x.follows.contains(&id) && !room(x, rank) || h.held(&id).is_none() {
             continue;
         }
         x.all.get_mut(&id).expect("there").followed = true;

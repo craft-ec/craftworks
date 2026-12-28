@@ -40,12 +40,14 @@ export async function start(ctx) {
   // REGISTERED on a node that lacks it, once a page; the builds before it told to let go, then unregistered (each would go
   // on putting back what it last held).
   let ready = null;
-  const registered = () =>
+  const registered = (again = false) =>
     (ready ??= (async () => {
-      if (await isHere()) return;
+      if (!again && (await isHere())) return;
       const reg = await ask(core.frames_register_prior(build, await ctx.require("copies-wasm")), s => (s.kind === "registered" && String(s.delegate).includes(keyOf(build))) || s.kind === "refused", "registering the copies delegate", 180000);
       if (reg.kind !== "registered") throw new Error(`the node refused the copies delegate: ${reg.said}`);
       here = Promise.resolve(true);
+      // (FREENET ENDED what this build followed when it was unregistered, and kept its copies: told, it follows anew.)
+      await to(build, core.frames_copies_registered(build), "the copies delegate to follow anew");
       ctx.log("copies", { what: "the copies delegate registered on this node" });
       for (const b of earlier) if (await to(b, core.frames_copies_clear(b), "an earlier copies delegate to let go")) ctx.background("copies: an earlier build unregistered", ask(core.frames_unregister_prior(b), s => s.kind !== "partial", "unregistering an earlier copies delegate", 30000));
     })().catch(e => {
@@ -121,6 +123,20 @@ export async function start(ctx) {
     const p = a?.puts.at(-1);
     return p ? bytes(p.state) : null;
   }
+  // PLACES GIVEN BACK. Freenet follows 256 contracts for a delegate and ends none of them (freenet-core #5600) but by
+  // unregistering it; the copies stay on the node. So once something waits for a place and STALE of them are held for what
+  // is in no list any more, this build is unregistered and registered again.
+  const STALE = 24;
+  async function look() {
+    await registered();
+    const s = await to(build, core.frames_copies_status(build), "what is copied");
+    if (!s?.waiting || s.stale < STALE) return s;
+    ctx.log("copies", { what: `${s.waiting} contract(s) wait to be followed, ${s.stale} followed are in no list any more: registered again` });
+    await ask(core.frames_unregister_prior(build), x => x.kind !== "partial", "the copies delegate unregistered", 30000);
+    ready = here = null;
+    await registered(true);
+    return s;
+  }
   async function gone(under) {
     if (!(await isHere())) return true; // (nothing is held here)
     const { self } = await (await ctx.require("space")).account.strict();
@@ -132,6 +148,6 @@ export async function start(ctx) {
     letGo: under => inTurn(() => gone(under)),
     copy,
     hand: (name, rank, ids, { add = false, root } = {}) => inTurn(() => handed(name, rank, ids, add, root ?? undefined)),
-    look: () => inTurn(async () => (await registered(), to(build, core.frames_copies_status(build), "what is copied"))),
+    look: () => inTurn(look),
   };
 }
