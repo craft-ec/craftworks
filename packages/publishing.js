@@ -21,9 +21,13 @@
 // Uploading is most of it; what a stage before it skipped, the bar passes over.
 const STAGES = [
   [/^reading/, "Reading the file", 0, 0.03],
-  [/^(poster|scrub)/, "Getting it ready", 0.03, 0.06],
-  [/^keeping/, "Uploading the original", 0.06, 0.4],
+  [/^poster/, "Getting it ready", 0.03, 0.04],
+  [/^preparing/, "Getting it ready", 0.04, 0.08],
+  [/^scrub/, "Getting it ready", 0.08, 0.1],
+  [/^keeping/, "Uploading the original", 0.1, 0.4],
   [/^encoding/, "Making it ready to stream", 0.4, 0.65],
+  // (A video copied, nothing made before it is posted: its upload is all there is.)
+  [/^storing the video/, "Uploading", 0.1, 0.95],
   [/^storing/, "Uploading", 0.65, 0.95],
   [/^uploading/, "Uploading", 0.05, 0.95],
 ];
@@ -55,7 +59,7 @@ export async function start(ctx) {
     const up = j.replace ? { space: j.place.place, public: j.place.public } : j.outside ? { space: null, public: true } : await items.uploadPlace({ board: j.space?.id ?? null, audience: j.audience });
     const opts = { space: up.space, public: up.public, app: j.app ?? j.domain, keepOriginal: j.keepOriginal, onProgress };
     // (A book was opened in its app's frame — a stranger's PDF is never read in this page: here its bytes are put.)
-    if (j.book) return { ...(await files.put(j.file, { space: up.space, public: up.public, app: opts.app, onProgress: e => onProgress({ stage: "uploading", p: e.done / Math.max(1, e.size) }) })), name: j.file.name, ...j.book };
+    if (j.book) return { ...(await files.put(j.file, { space: up.space, public: up.public, app: opts.app, onProgress: e => e.phase !== "reading" && onProgress({ stage: "uploading", p: e.done / Math.max(1, e.size) }) })), name: j.file.name, ...j.book };
     const maker = makerOf(j.domain);
     if (maker === AV) return (await ctx.require("video-studio")).make(j.file, opts);
     if (maker === "image-studio") return (await ctx.require("image-studio")).make(j.file, opts);
