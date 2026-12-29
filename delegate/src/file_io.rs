@@ -349,6 +349,10 @@ pub struct FileWrite {
     pending: Vec<[u8; 32]>,
 }
 
+/// Bytes of pieces one run mints at most (8 of 256 KiB, each coded over a part of 4 MiB); the answers' runs mint the rest.
+/// (29 Dec, a private node: a part's 24 in the run that decoded it ran past freenet's 5 s, and all that run did was lost.)
+const MINT_BYTES_A_RUN: usize = 2 << 20;
+
 impl FileWrite {
     /// A file of `size` bytes stored under `key`, its pieces named by `burn` (a public file's: zero).
     pub fn new(slot: &[u8], key: [u8; 32], burn: [u8; 32], size: u64) -> FileWrite {
@@ -407,9 +411,12 @@ impl FileWrite {
         let WritePhase::Putting { g, mut out, ok, mut next } = self.phase.clone() else { return Vec::new() };
         let plan = self.plan();
         let mut io = Vec::new();
+        let limit = limit.min((MINT_BYTES_A_RUN / plan.chunk).max(1));
+        let key = self.key;
+        let mut minter = None;
         while io.len() < limit {
             let files::StoreNext::Mint(j) = files::store_next(&plan, g, ok.len(), next, out.len()) else { break };
-            let p = files::mint(&self.key, &plan, g, plain, j);
+            let p = minter.get_or_insert_with(|| files::Minter::new(&key, &plan, g, plain)).piece(j);
             let (id, x) = self.put_io(piece_hash, &p);
             out.push((id, j, p.hash()));
             next = j as usize + 1;

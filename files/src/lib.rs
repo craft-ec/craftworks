@@ -265,7 +265,22 @@ pub fn encode(key: &[u8; 32], plan: &Plan, g: u64, plain: &[u8], extra: usize) -
 }
 /// One more fragment `j` of generation `g` (minted: a slow or refused one replaced), from its chunks' ciphertext.
 pub fn mint(key: &[u8; 32], plan: &Plan, g: u64, plain: &[u8], j: u8) -> Piece {
-    fragment(key, plan, g, j, &seal_generation(key, plan, g, plain))
+    Minter::new(key, plan, g, plain).piece(j)
+}
+/// Several of one generation: its chunks sealed once (`mint` seals them all for each piece).
+pub struct Minter<'a> {
+    key: &'a [u8; 32],
+    plan: &'a Plan,
+    g: u64,
+    symbols: Vec<Vec<u8>>,
+}
+impl<'a> Minter<'a> {
+    pub fn new(key: &'a [u8; 32], plan: &'a Plan, g: u64, plain: &[u8]) -> Minter<'a> {
+        Minter { key, plan, g, symbols: seal_generation(key, plan, g, plain) }
+    }
+    pub fn piece(&self, j: u8) -> Piece {
+        fragment(self.key, self.plan, self.g, j, &self.symbols)
+    }
 }
 fn seal_generation(key: &[u8; 32], plan: &Plan, g: u64, plain: &[u8]) -> Vec<Vec<u8>> {
     let k = plan.k(g);
