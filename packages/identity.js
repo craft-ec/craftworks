@@ -660,10 +660,13 @@ export async function start(ctx) {
     // `fn({ old, fresh })`, called while the words change, both in hand; an error stops the change.
     onWordsChanged: f => wordsChanged.push(f),
     // A new member on this node: its key minted here and the account's data key, handed to the delegate once, never
-    // kept by the page.
-    provision: async (seed, did, pin, data) => {
+    // kept by the page. (`also()`: what its member is to keep, asked right behind the login and once more as it is
+    // answered — a node may take the first before the session is there. Kept so even if the page is closed then.)
+    provision: async (seed, did, pin, data, also = () => {}) => {
       const first = data?.length ? await firstEvent(did) : new Uint8Array(0);
-      return changing(null, call(() => core.frames_provision(seed, did, pin, data, first), "adding this node", undefined, { once: true }));
+      const asked = changing(null, call(() => core.frames_provision(seed, did, pin, data, first), "adding this node", undefined, { once: true }));
+      also();
+      return asked.then(r => (r.unlocked && also(), r));
     },
     // (`did`: the account picked — the PIN is that account's, or a wrong one.)
     unlock: (pin, did) => changing(null, call(() => core.frames_unlock(pin, node.didBytes(did)), "unlocking with the PIN", undefined, { once: true })),
