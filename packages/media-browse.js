@@ -441,8 +441,8 @@ export async function start(ctx) {
     };
 
     // ---- THE HOME
-    const latest = list => [...list].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
-    const viewed = list => [...list].sort((a, b) => (b.counts?.view ?? 0) - (a.counts?.view ?? 0) || (b.at ?? 0) - (a.at ?? 0));
+    const latest = list => [...list].sort(kinds.newer);
+    const viewed = list => [...list].sort((a, b) => (b.counts?.view ?? 0) - (a.counts?.view ?? 0) || kinds.newer(a, b));
     const most = gs => [...gs].sort((a, b) => b.views - a.views || b.items.length - a.items.length || b.at - a.at);
     const of = kind => lib.items.filter(i => i.kind === kind);
     function home() {
@@ -603,7 +603,7 @@ export async function start(ctx) {
       const [key, wide] = [M.keyOf(n), video];
       const own = lib.find("genre", n)?.items ?? [];
       const listed = later.get(`genre ${key}`)?.got ?? [];
-      const its = [...new Map([...own, ...listed].map(i => [i.ref, i])).values()].sort((a, b) => b.at - a.at);
+      const its = [...new Map([...own, ...listed].map(i => [i.ref, i])).values()].sort(kinds.newer);
       const cards = mixed(its, whose);
       return cards.length > 2 || (cards.length && !later.get(`genre ${key}`)?.got) ? row(`genre ${key}`, n[0], cards, { href: at.href(M.pathOf("genre", ...n)), wide }) : null;
     }
@@ -617,7 +617,7 @@ export async function start(ctx) {
       const of_ = kind => latest([...new Map(parts.filter(p => p.kind === kind).flatMap(p => p.items).map(i => [i.ref, i])).values()]);
       // YOUR SPACES: a row each where there is enough for one, the last written to first; the others share one.
       const own = parts.filter(p => p.kind === "space").map(p => ({ ...p, cards: cardsOf(latest(p.items)) }));
-      const full = own.filter(p => p.cards.length >= 3).sort((a, b) => b.items[0].at - a.items[0].at);
+      const full = own.filter(p => p.cards.length >= 3).sort((a, b) => kinds.newer(a.items[0], b.items[0]));
       spacesShown = [...spacesShown.filter(id => full.some(p => p.id === id)), ...full.map(p => p.id).filter(id => !spacesShown.includes(id))].slice(0, 5);
       const spaces = spacesShown.map(id => full.find(p => p.id === id)).map(p => row(`space ${p.id}`, p.name ?? "A space", p.cards, { href: `#/s/${p.id}/${app}`, ...wide }));
       const others = own.filter(p => !spacesShown.includes(p.id)).flatMap(p => p.items);

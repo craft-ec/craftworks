@@ -19,7 +19,7 @@
 const PAGE = 20;
 const STALL = 5;
 export async function start(ctx) {
-  const { h, icon } = await ctx.require("theme");
+  const [{ h, icon }, { dated, newer }] = await Promise.all([ctx.require("theme"), ctx.require("kinds")]);
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
@@ -74,8 +74,8 @@ export async function start(ctx) {
         st.more = !!list.state?.more;
         st.arriving = !!list.state?.arriving;
         if (on) on.hidden = !list.length && st.sort === "new" && !st.kind && !st.more && !st.arriving && (list.state?.s ?? "present") !== "unknown";
-        const key = { time: p => p.at, votes: p => p.score ?? 0, comments: p => p.comments ?? 0, views: p => p.counts?.view ?? 0 }[st.reorder];
-        const out = key ? [...list].sort((a, b) => (st.desc ? key(b) - key(a) : key(a) - key(b)) || b.at - a.at) : [...list];
+        const key = { time: p => dated(p.at), votes: p => p.score ?? 0, comments: p => p.comments ?? 0, views: p => p.counts?.view ?? 0 }[st.reorder];
+        const out = key ? [...list].sort((a, b) => (st.desc ? key(b) - key(a) : key(a) - key(b)) || newer(a, b)) : [...list];
         return list.state ? ctx.stated(out, { ...list.state, page: st.count }) : out;
       },
       // THE NEXT PAGE — on a click, or as the end comes into view. (While some of this page is still arriving

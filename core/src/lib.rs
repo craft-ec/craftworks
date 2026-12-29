@@ -119,7 +119,7 @@ fn copies_json(m: &[u8]) -> Value {
     let a = match a {
         A::Wanted { ids } => json!({ "wanted": ids.iter().map(|i| hex(i)).collect::<Vec<_>>() }),
         A::Taken { code } => json!({ "taken": true, "code": code }),
-        A::Status { known, copies, bytes, full, missing, back } => json!({ "known": known, "copies": copies, "bytes": bytes, "full": full, "missing": missing, "back": back }),
+        A::Status { known, copies, bytes, full, missing, back, waiting, stale } => json!({ "known": known, "copies": copies, "bytes": bytes, "full": full, "missing": missing, "back": back, "waiting": waiting, "stale": stale }),
         A::Refused => json!({ "refused": "Refused" }),
         A::Back { had, puts, next } => json!({ "had": had, "next": next.map(|n| hex(&n)), "puts": puts.iter().map(|p| json!({ "code": hex(&p.code), "params": hex(&p.params), "state": hex(&p.state) })).collect::<Vec<_>>() }),
     };
@@ -2280,6 +2280,10 @@ mod js {
         pub fn frames_copies_hand(&mut self, build: &str, list: &str, rank: u8, add: bool, ids: &[u8], root: Option<String>) -> Result<js_sys::Array, JsValue> {
             let ids = ids.chunks_exact(32).map(|b| b.try_into().expect("32")).collect();
             self.copies(build, craftworks_copies::Request::Hand { list: list.into(), rank, add, ids, root: root.map(|r| bytes32("root", &r)).transpose().map_err(err)? })
+        }
+        /// Every list whose name begins as one of `under` (one a line) let go.
+        pub fn frames_copies_let_go(&mut self, build: &str, under: &str) -> Result<js_sys::Array, JsValue> {
+            self.copies(build, craftworks_copies::Request::LetGo { under: under.lines().map(String::from).collect() })
         }
         pub fn frames_copies_made(&mut self, build: &str, id: &[u8]) -> Result<Option<js_sys::Array>, JsValue> {
             let r = self.0.copies_made(&b32(id)?);

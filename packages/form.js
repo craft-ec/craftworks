@@ -453,7 +453,7 @@ export async function mount(ctx, el) {
     }
     const seen = new Set();
     all = all.filter(f => f.kind === "form" && !seen.has(f.ref) && seen.add(f.ref));
-    if (!at.saved) all.sort((a, b) => b.at - a.at);
+    if (!at.saved) all.sort((await ctx.require("kinds")).newer);
     const none = at.saved ? "Nothing saved." : at.who === "discover" ? "No public forms yet." : at.who === "space" || (at.who === "mine" && !at.others && !at.shared) ? "No forms yet." : "No forms.";
     const make = all.length || at.saved ? null : root.querySelector(".cw-head > a.cw-btn.primary")?.cloneNode(true);
     list.replaceChildren(

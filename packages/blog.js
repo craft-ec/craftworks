@@ -373,7 +373,7 @@ export async function mount(ctx, el) {
     // ITS ACTIONS (`actions`: votes, share, save … edit, delete) and ITS COMMENTS (`comments`: the one thread).
     let threadAt = null;
     const actionsCap = await ctx.require("actions");
-    col.append(actionsCap.bar(it, {
+    const bar = actionsCap.bar(it, {
       outside,
       vote: true,
       open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }),
@@ -383,7 +383,8 @@ export async function mount(ctx, el) {
       edit: it.by === me && !it.private ? () => (location.hash = `${home}/edit/${it.ref}`) : null,
       // Shared as the ARTICLE it is read as here (this page's own address), not its Board page.
       link: () => `${ctx.site ?? `${location.origin}${location.pathname}`}${pageOf(it)}`,
-    }));
+    });
+    col.append(bar);
     // THE ONES BEFORE AND AFTER IT in its blog: put in once its blog is read (the article never waits for them).
     const beside = h("nav", { className: "beside", ariaLabel: "More from this blog" });
     if (press.isArticle(it) && !it.private)
@@ -394,7 +395,8 @@ export async function mount(ctx, el) {
       }));
     const thread = await (await ctx.require("comments")).create({ item: it, outside, app: "blog" });
     const head = h("h3", { textContent: "Comments" });
-    thread.onCount?.(n => (head.textContent = n ? `${n} Comment${n === 1 ? "" : "s"}` : "Comments"));
+    // (The row's count, votes and reactions with them, as on an item's page.)
+    thread.onCount?.(n => ((head.textContent = n ? `${n} Comment${n === 1 ? "" : "s"}` : "Comments"), bar.again(n)));
     threadAt = h("div", { className: "thread" }, head, thread.el);
     col.append(beside, threadAt);
     // (Its blog's top, small: read from Discover too, it says whose it is and leads there.)

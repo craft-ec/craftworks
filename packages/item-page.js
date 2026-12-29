@@ -239,10 +239,9 @@ export async function start(ctx) {
       const label = n => `${n} Comment${n === 1 ? "" : "s"}`;
       thread.onCount?.(n => {
         head.textContent = n ? label(n) : "Comments";
-        // The row's count is the thread's: the very comments drawn.
-        it.comments = n;
-        const b = bar.querySelector("button.count");
-        if (b) (b.querySelector("span").textContent = String(n)), (b.querySelector(".w").textContent = ` Comment${n === 1 ? "" : "s"}`);
+        // The row's count is the thread's: the very comments drawn. Its votes and reactions are read again with them (they
+        // come from the same people, often after the page is drawn).
+        bar.again(n);
       });
       threadAt = h("div", { className: "thread" }, head, thread.el);
       page.append(threadAt);

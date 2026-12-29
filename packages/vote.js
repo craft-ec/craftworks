@@ -412,7 +412,7 @@ export async function mount(ctx, el) {
     }
     const seen = new Set();
     polls = polls.filter(p => (p.kind === "poll" || at.saved) && !seen.has(p.ref) && seen.add(p.ref));
-    if (!at.saved) polls.sort((a, b) => b.at - a.at);
+    if (!at.saved) polls.sort((await ctx.require("kinds")).newer);
     const parts = [
       head(at.who === "person" ? "Their polls" : mine ? "Your polls" : at.title, { sub: at.discover ? "Public polls" : null, acts: mine && polls.length ? [made("New poll", "new-poll")] : [] }),
       polls.length ? section(null, polls.map(p => (p.kind === "proposal" ? savedProposal(p) : pollCard(p, at)))) : theme.state(mine ? "You have asked nothing yet." : "No polls.", { icon: "vote", act: mine ? made("New poll", "new-poll") : null }),
