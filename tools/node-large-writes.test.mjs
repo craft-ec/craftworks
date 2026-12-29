@@ -3,7 +3,7 @@
 // 144 pieces at once; the refusals went to the first questions waiting, the refused writes were waited on for 60 s.
 //   node --test tools/node-large-writes.test.mjs
 // `NODE_JS`: another copy of the file (the negative control: 442a19e2's — the first two tests fail).
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -24,36 +24,44 @@ globalThis.performance ??= { now: () => Date.now() };
 const RUN = 4;
 const QUEUE = 64;
 const LARGE = 64 * 1024;
-let running = 0;
-let queue = [];
 let most = 0;
 let refusals = 0;
 const order = [];
+const silent = new Set(); // written, and never answered
+// (Each connection its own 4 and its own queue, as the node counts them.)
+const socks = [];
 globalThis.WebSocket = class {
   constructor() {
+    this.running = 0;
+    this.queue = [];
+    socks.push(this);
     setTimeout(() => this.onopen?.(), 0);
   }
   say(o) {
     this.onmessage?.({ data: new TextEncoder().encode(JSON.stringify(o)).buffer });
   }
   run(id) {
-    running += 1;
+    this.running += 1;
+    if (silent.has(id)) return;
     setTimeout(() => {
-      running -= 1;
+      this.running -= 1;
       order.push(id);
-      if (queue.length) this.run(queue.shift());
+      if (this.queue.length) this.run(this.queue.shift());
       this.say({ kind: "put", key: id });
     }, 1);
   }
   send(f) {
     const id = f.id;
     if (f.byteLength <= LARGE) return void setTimeout(() => (order.push(id), this.say({ kind: "put", key: id })), 0);
-    if (running < RUN) this.run(id);
-    else if (queue.length < QUEUE) queue.push(id);
+    if (this.running < RUN) this.run(id);
+    else if (this.queue.length < QUEUE) this.queue.push(id);
     else (refusals += 1), setTimeout(() => this.say({ kind: "refused" }), 0);
-    most = Math.max(most, running + queue.length);
+    most = Math.max(most, socks.reduce((n, s) => n + s.running + s.queue.length, 0));
   }
-  close() {}
+  close() {
+    this.closed = true;
+    this.onclose?.();
+  }
 };
 const glue = {
   default: async () => {},
@@ -107,7 +115,7 @@ test("a small write is never held", async () => {
   order.length = 0;
   const all = pieces("c", 144);
   assert.equal(await put("small", 500), "put");
-  assert.ok(order.indexOf("small") <= 8, `after ${order.indexOf("small")} pieces`);
+  assert.ok(order.indexOf("small") <= 3 * 8, `after ${order.indexOf("small")} pieces`);
   await Promise.all(all);
 });
 
@@ -129,3 +137,26 @@ test("the journal's writes (`last`): two at a time, and a save made meanwhile go
 });
 
 test("a save waits longer than the node waits for a silent peer (15 s and 60 s)", () => assert.ok(node.WAIT.save > 80000));
+
+test("four silent ones hold the main connection: the next goes over a side one, two of those at most", async () => {
+  const names = Array.from({ length: 11 }, (_, i) => `s${i}`);
+  names.forEach(n => silent.add(n));
+  const stuck = names.map(n => put(n, 90000));
+  assert.equal(await put("through", 90000), "put");
+  assert.equal(socks.filter(s => !s.closed).length, 3);
+  assert.deepEqual([...new Set(await Promise.all(stuck))], ["transient"]);
+});
+
+test("a side connection that closes: what was asked on it goes on over the main one", async () => {
+  silent.clear();
+  const first = Array.from({ length: 4 }, (_, i) => (silent.add(`h${i}`), put(`h${i}`, 90000)));
+  silent.add("moved");
+  const moved = put("moved", 90000);
+  await new Promise(r => setTimeout(r, 20));
+  silent.delete("moved");
+  socks[0].running = 0; // (the main one has room)
+  socks.filter(s => s !== socks[0] && !s.closed).forEach(s => s.close());
+  assert.equal(await moved, "put");
+  await Promise.all(first);
+});
+after(() => socks.slice(1).forEach(s => s.close()));

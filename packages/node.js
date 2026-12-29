@@ -32,20 +32,21 @@ export async function start(ctx) {
   const listeners = [];
   let ws = null;
   let up = null; // a promise: the socket open now
-  const onmessage = ev => {
+  // (An answer is one of what was asked on ITS connection, `side`: a refusal names nobody.)
+  const heard = (side = null) => ev => {
     const said = JSON.parse(core.take(new Uint8Array(ev.data)));
     if (said.kind === "partial") return;
-    const i = waiters.findIndex(w => w.match(said));
+    const i = waiters.findIndex(w => w.side === side && w.match(said));
     if (said.kind === "refused") noteRefused(said.said, i >= 0 ? waiters[i].what : "(no question waiting for it)");
     if (i >= 0) waiters.splice(i, 1)[0].resolve(said);
     else if (listeners.length) for (const f of listeners) f(said);
     else ctx.log("node said", { what: JSON.stringify(said).slice(0, 160) });
   };
-  const open = () =>
+  const open = (side = null) =>
     new Promise((resolve, reject) => {
       const s = new WebSocket(url);
       s.binaryType = "arraybuffer";
-      s.onmessage = onmessage;
+      s.onmessage = heard(side);
       s.onopen = () => resolve(s);
       s.onerror = () => reject(new Error(`could not connect to ${url}`));
     });
@@ -66,7 +67,7 @@ export async function start(ctx) {
             // each question waited out its whole deadline, audit 10-13). A get, a put of a signed state, an update:
             // each the same again.
             let again = 0;
-            for (const w of waiters) for (const f of w.frames ?? []) (ws.send(f), (again += 1));
+            for (const w of waiters) if (!w.side) for (const f of w.frames ?? []) (ws.send(f), (again += 1));
             if (again) ctx.log("connected", { what: `${again} frame(s) asked on the lost connection sent again` });
             dispatchEvent(new CustomEvent("craftworks:node-back"));
             return ws;
@@ -75,6 +76,52 @@ export async function start(ctx) {
       })();
     };
   }
+  // SIDE CONNECTIONS, for large writes alone (12-29): freenet since 0.2.180 runs 4 of ONE connection's at a time and does not
+  // even store the fifth until one is over, up to 75 s where another node is silent (24 at once, one node silent: on this node
+  // after 77 s, over several connections at once). So a large write goes where fewest are in hand, and where each has 4, one
+  // more connection is opened: SIDES beside the main one, no more — that bound is there so that one app does not take the
+  // node from the others. Closed after a minute without any. One that closes or does not open: its writes go on the main one.
+  const SIDES = 2;
+  const RUNS = 4;
+  const main = { busy: 0 };
+  const sides = [];
+  const leave = side => {
+    const i = sides.indexOf(side);
+    if (i < 0) return;
+    sides.splice(i, 1);
+    clearTimeout(side.idle);
+    for (const w of waiters) if (w.side === side) (w.side = null), sendOn(w);
+    if (side.ws) side.ws.close();
+  };
+  function openSide() {
+    const side = { busy: 0, ws: null, up: null, idle: null };
+    side.up = open(side).then(s => ((side.ws = s), (s.onclose = () => leave(side)), s));
+    ctx.background("node: a side connection", ctx.optional("node: a side connection", side.up, () => leave(side)));
+    sides.push(side);
+    return side;
+  }
+  const leastBusy = () => {
+    const best = sides.reduce((a, b) => (b.busy < a.busy ? b : a), main);
+    return best.busy >= RUNS && sides.length < SIDES ? openSide() : best;
+  };
+  // A large write sent where fewest are in hand: `f(side)`, null the main connection.
+  async function onLeastBusy(f) {
+    const at = leastBusy();
+    at.busy += 1;
+    clearTimeout(at.idle);
+    try {
+      return await f(at === main ? null : at);
+    } finally {
+      at.busy -= 1;
+      if (sides.includes(at) && !at.busy) at.idle = setTimeout(() => leave(at), 60000);
+    }
+  }
+  // (A question's frames, on its connection as it is when it opens: moved to the main one meanwhile, `leave` sent them there.)
+  const sendOn = w => {
+    const side = w.side;
+    const on = (side ? side.up : up).then(s => { if (w.side === side) for (const f of w.frames) s.send(f); });
+    ctx.optional("node: sent", on, () => null);
+  };
   const listen = f => listeners.push(f);
   ws = await open();
   watch(ws);
@@ -148,9 +195,9 @@ export async function start(ctx) {
     refused: Object.fromEntries([...refused].sort((a, b) => b[1] - a[1]).slice(0, 8)),
     open: inFlight().slice(0, 3).map(w => ({ what: label(w.what), ms: w.ms })),
   });
-  const asked = (frames, match, what, ms, signal) =>
+  const asked = (frames, match, what, ms, signal, side = null) =>
     new Promise((resolve, reject) => {
-      const w = { match, what, frames, at: performance.now(), resolve: v => (clearTimeout(t), answered(performance.now() - w.at), note(what, performance.now() - w.at), resolve(v)) };
+      const w = { match, what, frames, side, at: performance.now(), resolve: v => (clearTimeout(t), answered(performance.now() - w.at), note(what, performance.now() - w.at), resolve(v)) };
       // Timed out: no longer waited for — taken off the list (left on it, it would match a late answer meant for
       // another, and count as in flight for ever: `idle` would never come).
       const t = setTimeout(() => {
@@ -167,9 +214,7 @@ export async function start(ctx) {
         if (i >= 0) waiters.splice(i, 1);
         reject(new Fault("cancelled", what, { message: `${what}: no longer wanted` }));
       });
-      up.then(s => {
-        for (const f of frames) s.send(f);
-      });
+      sendOn(w);
     });
 
   // GETS AT ONCE, capped — ONE limit for every get any package makes (files' pieces, tables' blocks): racing asks many
@@ -235,11 +280,12 @@ export async function start(ctx) {
   const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false, last = false, own = null } = {}) => {
     let sent = null;
     const out = new Promise(r => (sent = r));
-    const send = () => (sent(), asked(frames, match, what, ms, signal));
+    const send = side => (sent(), asked(frames, match, what, ms, signal, side));
     const goOn = answer => (own ? goneOn(own, what, out, answer) : answer);
     if (frames.reduce((n, f) => n + (f.byteLength ?? 0), 0) <= LARGE) return goOn(send());
     large += 1;
-    return goOn(last ? lastSlot(() => largeSlot(send)) : largeSlot(send, { urgent: !bulk }));
+    const placed = () => onLeastBusy(send);
+    return goOn(last ? lastSlot(() => largeSlot(placed)) : largeSlot(placed, { urgent: !bulk }));
   };
 
   // GONE ON WITH BEFORE ITS ANSWER (`own`: the contract a PUT makes, hex; 12-29): the node holds a write in milliseconds and
