@@ -93,7 +93,7 @@ freenet 1.0.0 runs four at a time. A photo's 26 pieces stood behind the page's o
 tables. So what nobody waits for goes last (`blocks.put` `last`, `bulk`): the journals, `uploads`, `unsent`, the copies of a
 tree's earlier versions, a keep's puts, and a quiet flush, unless a save waits behind it: then it moves up (`hurry`). An upload on
 such a node can still take minutes, since its own pieces wait for the silent neighbour. Measured by
-`tools/release-probes/k168-upload-speed.mjs`.
+`tools/release-probes/k169-upload-speed.mjs`.
 
 ### A table's waiting rows, full by bytes (12-25)
 
