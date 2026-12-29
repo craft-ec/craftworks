@@ -370,9 +370,11 @@ export const start = async ctx => our => {
     // INTO THE QUEUE. Said again (`again`), only the rows nothing newer was written over since: never an older value over
     // a newer one.
     let count = 0;
+    const hurry = []; // (what a flush when quiet still has to send: ahead, once a save waits behind it)
     const newest = new Map(); // row key → the last save asked of it
     function enqueue(rows, user, plain, said = begin(user, plain)) {
       const n = ++count;
+      hurry.splice(0).forEach(up => up());
       for (const [k] of rows) newest.set(k, n);
       const again = () => {
         const still = rows.map((_, i) => i).filter(i => newest.get(rows[i][0]) === n);
@@ -653,7 +655,7 @@ export const start = async ctx => our => {
     function whenQuiet() {
       clearTimeout(quiet);
       quiet = setTimeout(() => {
-        if (core.tail_pending(id) > 0) queue = ctx.background("storage: queue", queue).then(() => core.tail_pending(id) > 0 && flush()).catch(e => ctx.failed("flush failed", e, `${app}: ${e?.message ?? e}`));
+        if (core.tail_pending(id) > 0) queue = ctx.background("storage: queue", queue).then(() => core.tail_pending(id) > 0 && flush(true)).catch(e => ctx.failed("flush failed", e, `${app}: ${e?.message ?? e}`));
       }, QUIET_MS + Math.random() * QUIET_MS); // spread: tables quiet together do not flush together
     }
     // ONE STEP of this tail, the one way a tail moves: the prepared step signed by the identity delegate, sent (the
@@ -871,7 +873,7 @@ export const start = async ctx => our => {
           if (p) puts.push(p);
           else if (core.tail_root(id) === root) out.unmade += 1;
         });
-        await blocks.put(puts, `keeping ${app}`);
+        await blocks.put(puts, `keeping ${app}`, { bulk: true });
         out.put += puts.length;
       }
       const said = await (queue = ctx.background("storage: queue", queue).then(() => ask(core.tail_keep_state(id), x => (x.kind === "put" && x.key === name) || x.kind === "refused", `keeping ${app}`, WAIT.save)));
@@ -884,7 +886,8 @@ export const start = async ctx => our => {
     // FLUSH: the tree's new blocks PUT first (a tail must never name a root whose blocks are not there), then the step
     // naming the new root, signed like any write.
     // A TREE STEP (a flush, a replace): its blocks loaded and put, then the step — prepared again whole on a fork.
-    async function treeStep(make, doing) {
+    // `quietly`: nobody waits for it: behind what a person waits for, with a file's pieces, until a save of this table does (`hurry`).
+    async function treeStep(make, doing, quietly = false) {
       let made = null;
       await signed(async () => {
         for (let round = 0; round < 16; round++) {
@@ -894,7 +897,7 @@ export const start = async ctx => our => {
             continue;
           }
           try {
-            await blocks.put(f.puts, app, { last, quiet: ownList, own: !isJournal });
+            await blocks.put(f.puts, app, { last, quiet: ownList, own: !isJournal, bulk: quietly && !behind, moved: up => hurry.push(up) });
           } catch (e) {
             core.tail_reset(id);
             await read(wait, { again: true });
@@ -906,13 +909,14 @@ export const start = async ctx => our => {
       }, doing);
       return made;
     }
-    async function flush() {
+    async function flush(quietly = false) {
       sealedBelow("not flushed");
       telling?.("Filing what was saved before it");
       const t0 = performance.now();
       // ITS HISTORY: the root this flush replaces, and the log as it is BEFORE it (a flush drops the log).
       let was, prior;
-      const f = await treeStep(() => ((was = core.tail_root(id)), (prior = core.tail_root_log(id)), core.tail_flush(id)), "flushing");
+      const f = await treeStep(() => ((was = core.tail_root(id)), (prior = core.tail_root_log(id)), core.tail_flush(id)), "flushing", quietly);
+      hurry.length = 0;
       dispatchEvent(new CustomEvent("craftworks:flushed")); // (`keep`: its tree copied with its head)
       ctx.log("flushed", { what: `${app}: ${f.puts.length} tree block(s) put, the tail emptied (seq ${f.seq})`, ms: Math.round(performance.now() - t0) });
       // …then the replaced root LOGGED (its history: kept for the retention — every row as it was then reads back).

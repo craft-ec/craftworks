@@ -111,6 +111,18 @@ test("a table made during an upload goes ahead of the pieces not sent yet", asyn
   await Promise.all(all);
 });
 
+test("a table filed when quiet waits among an upload's pieces, and goes ahead once a save waits for it (`moved`)", async () => {
+  order.length = 0;
+  const all = pieces("q", 100);
+  let up;
+  const filed = put("filed", 90000, { bulk: true, moved: f => (up = f) });
+  await new Promise(r => setTimeout(r, 0));
+  up();
+  assert.equal(await filed, "put");
+  assert.ok(order.indexOf("filed") < 40, `after ${order.indexOf("filed")} pieces`);
+  await Promise.all(all);
+});
+
 test("a small write is never held", async () => {
   order.length = 0;
   const all = pieces("c", 144);

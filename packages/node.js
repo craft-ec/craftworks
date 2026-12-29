@@ -294,7 +294,7 @@ export async function start(ctx) {
   const LARGE_AT_ONCE = RUNS * (1 + SIDES) + 1;
   const largeSlot = places("large write", () => (bounded ? LARGE_AT_ONCE : 32), () => (bounded ? LARGE_AT_ONCE - 3 : 24));
   const lastSlot = places("write nobody waits for", () => (bounded ? 2 : 8), () => (bounded ? 2 : 8));
-  const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false, last = false, own = null, quiet = false } = {}) => {
+  const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false, last = false, own = null, quiet = false, moved = null } = {}) => {
     let sent = null;
     const out = new Promise(r => (sent = r));
     const send = side => (sent(), asked(frames, match, what, ms, signal, side));
@@ -309,7 +309,7 @@ export async function start(ctx) {
         give(a);
         return Promise.race([Promise.allSettled([a]), freed]);
       };
-      ctx.background("node: a large write", last ? lastSlot(() => largeSlot(placed)) : largeSlot(placed, { urgent: !bulk }));
+      ctx.background("node: a large write", last ? lastSlot(() => largeSlot(placed)) : largeSlot(placed, { urgent: !bulk, moved }));
     });
     return goOn(answer);
   };
