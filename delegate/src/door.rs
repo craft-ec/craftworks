@@ -23,6 +23,7 @@ use craftworks_identity::{self as identity, Host};
 use serde::{Deserialize, Serialize};
 
 mod refollow;
+pub mod unpublished;
 pub use refollow::{refollow, started};
 
 /// Operations a WAKE-UP (~60 s): two wake-ups inside one of freenet's minutes still spend under its 300.
@@ -634,6 +635,14 @@ pub fn queued<H: Host>(h: &H) -> usize {
 /// `duty::room`: a PUT counts there too — its answer is a run freenet charges): every entry's last step (`node::*`).
 /// What goes out now; the rest queued in order for the next runs — a free one (a page's request) takes it at once.
 pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
+    let out = metered_(h, out);
+    let out = unpublished::leaves(h, out);
+    // (Natively each entry is a call of its own, as below.)
+    #[cfg(not(target_family = "wasm"))]
+    unpublished::new_call();
+    out
+}
+fn metered_<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     // (Natively — the tests' scheduler — each entry call is its own instance: one message a run.)
     #[cfg(not(target_family = "wasm"))]
     INSTANCE_OPS.with(|s| s.set(0));
@@ -816,7 +825,7 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
     let copies = crate::versioned::asks(h);
     // (…but a DECISION's copy — an asker's listing its ask names, `versioned::want_element_decides` — is a round's input.)
     low(copies.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }).filter(|id| !crate::versioned::decides(h, id)).collect::<Vec<_>>());
-    let mut io: Vec<Io> = carried.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(release_puts(h)).chain(copies).chain(io).collect();
+    let mut io: Vec<Io> = carried.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(release_puts(h)).chain(unpublished::again(h)).chain(copies).chain(io).collect();
     let mut out = Vec::new();
     let mut bounded = false;
     for _ in 0..pumps() {

@@ -1060,7 +1060,7 @@ pub(crate) fn marked_now<H: Host>(h: &H) -> Marked {
 }
 /// A round RUNNING (not `stuck`): left to go on.
 fn running<H: Host>(h: &H) -> bool {
-    round(h).is_some_and(|r| !stuck(h, r.moved, r.moved_ms, &|id| r.reading.wants(id)))
+    round(h).is_some_and(|r| !stuck(h, r.moved, r.moved_ms, &|id| r.reading.wants(id) || matches!(&r.step, Step::Keys { waiting, .. } if waiting.contains(id))))
 }
 /// A ROUND STUCK — every round of the node's (this one, the re-key's, the reads'), one rule (R3): its reads ASKED and
 /// unanswered — not moved for `STUCK` wake-ups since it last moved or its latest read went out, or for `STUCK_MS` of
@@ -1069,7 +1069,7 @@ fn running<H: Host>(h: &H) -> bool {
 /// wake-up count when it last moved; `moved_ms`: the node's time then; `waits`: the reads it waits on.
 pub fn stuck<H: Host>(h: &H, moved: u64, moved_ms: u64, waits: &dyn Fn(&[u8; 32]) -> bool) -> bool {
     let (behind, asked) = crate::door::waited(h, waits);
-    if behind {
+    if behind || crate::door::unpublished::holds_up(h, waits) {
         return false;
     }
     let now = identity::upkeep_now_ms(h);

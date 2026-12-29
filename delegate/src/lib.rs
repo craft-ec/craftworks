@@ -583,6 +583,11 @@ mod entry {
                 InboundDelegateMsg::PutContractResponse(r) => {
                     let mut c = Ctx(ctx);
                     let (id, ok): ([u8; 32], bool) = (*r.contract_id, r.result.is_ok());
+                    // (STORED HERE, NOT PUBLISHED — freenet's words, `contract.rs` `publish_delegate_put`: put again later.)
+                    if r.result.as_ref().is_err_and(|e| e.contains("not published")) {
+                        let (_, out) = crate::node::put_unpublished(&mut c, id);
+                        return Ok(send(&mut c, out));
+                    }
                     let (io, out) = crate::node::put(&mut c, id, ok);
                     // (An answer that moved nothing — a burned piece's, a write nobody waits on: its run writes nothing,
                     // not even its line — the journal's one write would be the trace's alone, FOUNDATION §3 R7.)

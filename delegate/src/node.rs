@@ -450,8 +450,23 @@ fn written_out<H: Host>(c: &mut H, id: &[u8; 32], ok: bool) -> Vec<Io> {
 pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     held(c, |c| put_held(c, id, ok))
 }
+/// A PUT freenet stored on this node and would not publish (`door::unpublished`): put again by the door, the rounds not
+/// told — or, past its tries, a write refused.
+pub fn put_unpublished<H: Host>(c: &mut H, id: [u8; 32]) -> (Vec<Io>, Vec<Io>) {
+    if !crate::door::unpublished::refused(c, &id) {
+        return put(c, id, false);
+    }
+    held(c, |c| {
+        crate::duty::answer_for(c, &id);
+        let out = pump(c, Vec::new());
+        (Vec::new(), unprompted(c, out))
+    })
+}
 fn put_held<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     crate::duty::answer_for(c, &id);
+    if ok {
+        crate::door::unpublished::taken(c, &id);
+    }
     let now = clock_now(c);
     crate::door::written(c, &id);
     crate::door::made_put(c, &id, ok);
