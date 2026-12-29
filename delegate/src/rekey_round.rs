@@ -1546,7 +1546,7 @@ fn next_wipe<H: Host>(h: &mut H, c: &Held, mut r: Round) -> Vec<Io> {
             r.wiped.push(up.id.clone());
             let Some((key, root)) = rows.iter().find(|k| k.id == up.id && !k.public()).and_then(|k| Some((field(k, "key")?, field(k, "root")?))) else { continue };
             // (Another row still on the old key: its pieces are that file's too.)
-            if rows.iter().any(|k| field(k, "key") == Some(up.key)) || !here.contains(&(up.id.clone(), key)) {
+            if rows.iter().any(|k| field(k, "key") == Some(up.key)) || !here.iter().any(|x| x.0 == up.id && x.1 == key) {
                 continue;
             }
             let at: [u8; 32] = *blake3::hash(&[up.key, key, root].concat()).as_bytes();

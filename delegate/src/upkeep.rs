@@ -859,6 +859,14 @@ pub fn pass_now<H: Host>(h: &mut H) -> Vec<Io> {
     // k68 on a96c5da, fx: C's ask opened 15 s after its join, the space's round there still running — nothing ran
     // until w9's wake-up made it give way.)
     let Some((member, space)) = resumes(h, &r, &dirty) else { return Vec::new() };
+    // (THE SAME SPACE's ROUND BEGUN AGAIN AND AGAIN, a time apart that grows: in a space of a long history, four nodes
+    // answering each other's asks move its work list every few seconds, and each move began the round's reading afresh — it
+    // never ended while they went on. 28 and 29 Dec 2026, private nodes: a newcomer's keys after 35 restarts (127 s;
+    // with 2: 42 s), first saves 3 to 6 minutes after four moves. The mark stays: the round there reads to its end and
+    // the marked run then, or this one is set aside by the first call past the time.)
+    if r.space == space && !gave_way(h).contains(&space) && !may_restart(h, &member, &space, crate::door::now_ms()) {
+        return Vec::new();
+    }
     identity::upkeep_trace(h, &[format!("resumed [{}]: an input it waits on came — the round there set aside, run now", hex(&space[..6]))]);
     mark(h, std::iter::once((r.member, r.space)).chain(r.rest.iter().map(|s| (r.member, *s))).collect());
     // (…and THE PASS SET ASIDE CARRIED WHOLE: every member it had not served yet, its spaces this pass covered, marked
@@ -869,6 +877,50 @@ pub fn pass_now<H: Host>(h: &mut H) -> Vec<Io> {
     mark(h, unserved(h, &r.member));
     keep(h, None);
     pass_from(h, Some((member, space)))
+}
+/// The last space whose running round was set aside for its own mark: `(member, space, when, how many in a row)`.
+const RESTARTED: &[u8] = b"identity_upkeep/restarted";
+type Restarted = ([u8; 32], [u8; 32], u64, u32);
+/// In a row: none of these ms went by without one.
+const RESTART_ROW_MS: u64 = 60_000;
+/// A restart `now`, `last` the one before: `(allowed, how many in a row with it)`. The first two at once — an arrival
+/// continues a running round in its run —, then 2, 4, 8, 16 s after the one before.
+fn restart_after(last: Option<(u64, u32)>, now: u64) -> (bool, u32) {
+    match last {
+        Some((at, n)) if now >= at && now - at < RESTART_ROW_MS => (n < 2 || now - at >= 1_000 << (n - 1).min(4), n + 1),
+        _ => (true, 1),
+    }
+}
+fn may_restart<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], now: u64) -> bool {
+    // (No clock: as it was.)
+    if now == 0 {
+        return true;
+    }
+    let last: Option<Restarted> = h.get_secret(RESTARTED).and_then(|b| bincode::deserialize(&b).ok());
+    let (yes, n) = restart_after(last.filter(|l| l.0 == *member && l.1 == *space).map(|l| (l.2, l.3)), now);
+    if yes {
+        h.set_secret(RESTARTED, &bincode::serialize(&(*member, *space, now, n)).expect("numbers encode"));
+    }
+    yes
+}
+#[cfg(test)]
+mod restart_tests {
+    /// A list that moves every second: the round is begun again further and further apart, and at once after a quiet minute.
+    #[test]
+    fn a_round_is_begun_again_ever_further_apart() {
+        let (mut last, mut at) = (None, Vec::new());
+        for now in (1_000..=61_000).step_by(1_000) {
+            let (yes, n) = super::restart_after(last, now);
+            if yes {
+                last = Some((now, n));
+                at.push(now / 1_000);
+            }
+        }
+        assert_eq!(at, [1, 2, 4, 8, 16, 32, 48], "never more than 16 s held");
+        assert!(super::restart_after(Some((48_000, 7)), 109_000).0, "quiet for a minute: at once");
+        assert_eq!(super::restart_after(Some((48_000, 7)), 109_000).1, 1);
+        assert!(super::restart_after(Some((48_000, 7)), 5_000).0, "a clock gone back: at once");
+    }
 }
 /// The (member, space)s the pass now running has not served yet — besides `running`'s own round: each member not in
 /// `PASS_DONE`, its spaces the pass covers (`PASS_ONLY`, or all in a whole pass).

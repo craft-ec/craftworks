@@ -34,6 +34,8 @@ let kind = "update";
 // ANOTHER WRITER's step taken in this one's place, pushed to this page before its own is answered (once).
 let rival = false;
 let heard = () => {};
+// THE NODE SILENT at the next step: no answer at all (once).
+let silent = false;
 let opened = null; // the last table opened: its id
 const core = new Proxy(
   {
@@ -58,6 +60,7 @@ const node = {
   glue: new Proxy({ CraftworksCore: { id_name: () => "name", flush_at: () => FLUSH_AT, flush_due: n => n >= FLUSH_AT } }, { get: (o, k) => (k === "then" ? undefined : o[k] ?? (() => undefined)) }),
   ask: async (frames, match) => {
     did.push(`sent ${frames[0]}`);
+    if (silent) throw ((silent = false), new Error("no answer from the node in 60 s"));
     if (rival) heard({ kind: "tail", id: opened, tail: { rows: [], seq } }), (rival = false);
     const said = refusals > 0 ? (refusals--, REFUSED(code)) : { kind: kind === "put" ? "put" : "updated", key: "name", summary: "00" };
     assert.ok(match(said));
@@ -133,6 +136,16 @@ test("another refusal, or a table's first PUT: refused at once, as before", asyn
     assert.ok(r.e, label);
     assert.match(r.did, /^signed, sent step \d+$/);
   }
+});
+
+// (Control: 45ae63c4's storage.js: the page went on as if the step were taken, and the next write was refused as well.)
+test("a step the node never answers: the write fails, and what the page holds is dropped and read again", async () => {
+  await storage.log("g", "owner1").then(t => t.settled);
+  silent = true;
+  const r = await put("g", 0);
+  assert.match(String(r.e?.message), /no answer from the node/);
+  assert.match(r.did, /^signed, sent step \d+$/, "never sent twice by itself");
+  assert.equal(resets, 1);
 });
 
 // Two writers of one tail at the same step (two devices): the other's kept, and pushed here before this one's answer. The

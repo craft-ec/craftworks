@@ -510,3 +510,22 @@ fn a_rekey_done_by_another_member_on_the_work_list_is_skipped() {
     assert_eq!(skipped.len(), 0, "every row another member re-keyed: skipped");
     assert_eq!(control.len(), 4, "control: every row re-keyed again");
 }
+
+/// A DONE STANDS FOR A WHILE, THE ROW DECIDES: a row still due ten minutes after its done was first read here is re-keyed
+/// here, with the same pieces; before that it is skipped.
+#[test]
+fn a_row_still_due_long_after_its_done_is_rekeyed_here() {
+    let others = vec![craftworks_account::did(&[0x51; 32])];
+    crate::duty::NO_CAP.with(|f| f.set(true));
+    let pieces = rekey_pieces(4, &others).4;
+    let dones: std::collections::BTreeSet<[u8; 32]> = LIST_POSTS.with(|l| l.borrow().iter().filter(|x| x.0 == "done").map(|x| x.1).collect());
+    LIST_SEEN.with(|l| *l.borrow_mut() = Some((dones.clone(), dones)));
+    let early = rekey_pieces(4, &others).4;
+    WAKES.with(|x| x.set(crate::rekey_round::CLOSED_FOR_MS / 60_000 + 3));
+    let late = rekey_pieces(4, &others).4;
+    WAKES.with(|x| x.set(10));
+    LIST_SEEN.with(|l| *l.borrow_mut() = None);
+    crate::duty::NO_CAP.with(|f| f.set(false));
+    assert!(early.is_empty(), "skipped while the row may be on its way: {early:?}");
+    assert_eq!(late, pieces, "still due: re-keyed here, the same pieces");
+}

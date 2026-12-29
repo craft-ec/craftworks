@@ -1129,7 +1129,17 @@ export async function start(ctx) {
         const ok = k === "put" ? "put" : "updated";
         const send = () => ask(frames, x => (x.kind === ok && x.key === name) || x.kind === "refused", `${doing} ${app}`, 60000);
         telling?.("Sending it, and waiting for your node to say it is kept");
-        let said = await send();
+        let said;
+        try {
+          said = await send();
+        } catch (e) {
+          // NO ANSWER: landed or not, nobody knows — this page holds the step as taken, and built on it the next write was
+          // refused as well, only the third going through (28 Dec, private nodes). What the network has is read again, and
+          // the next write is built on that; this one is said to have failed.
+          core.tail_reset(id);
+          await ctx.optional("storage: read again after a write with no answer", read(wait, { again: true }), () => null);
+          throw e;
+        }
         // A TABLE THE NODE MADE A MOMENT AGO (a new space's `files`, made with its salt): a node with no peer connected
         // refuses a client's UPDATE of what only its delegate put ("not hosted"), until this page has carried it
         // (`identity.carryForNode`, freenet #6409). So: carried now, and THE SAME SIGNED STEP sent again — never dropped,
