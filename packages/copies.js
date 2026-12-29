@@ -37,8 +37,7 @@ export async function start(ctx) {
       here = null;
       throw e;
     }));
-  // REGISTERED on a node that lacks it, once a page; the builds before it told to let go, then unregistered (each would go
-  // on putting back what it last held).
+  // REGISTERED on a node that lacks it, once a page.
   let ready = null;
   const registered = () =>
     (ready ??= (async () => {
@@ -47,11 +46,27 @@ export async function start(ctx) {
       if (reg.kind !== "registered") throw new Error(`the node refused the copies delegate: ${reg.said}`);
       here = Promise.resolve(true);
       ctx.log("copies", { what: "the copies delegate registered on this node" });
-      for (const b of earlier) if (await to(b, core.frames_copies_clear(b), "an earlier copies delegate to let go")) ctx.background("copies: an earlier build unregistered", ask(core.frames_unregister_prior(b), s => s.kind !== "partial", "unregistering an earlier copies delegate", 30000));
     })().catch(e => {
       ready = null;
       throw e;
     }));
+
+  // THE BUILDS BEFORE IT told to let go, then unregistered: each would go on putting back what it last held, tables let go
+  // since too. By EVERY page once, as soon as this build has been handed what is to be copied (`look`) — not by the one that
+  // registered it alone: that page closed, or an answer that never came, and no later one ever told them (12-29, a live
+  // node: v496's build still copying beside v501's at v507). Not there: "missing", at once.
+  let tries = 3;
+  let ending = null;
+  const endEarlier = () =>
+    (ending ??= (async () => {
+      const left = [];
+      for (const b of earlier) {
+        const a = await ctx.optional("copies: an earlier build to let go", to(b, core.frames_copies_clear(b), "an earlier copies delegate to let go"), () => false);
+        if (a === false) left.push(b);
+        else if (a) await ctx.optional("copies: an earlier build unregistered", ask(core.frames_unregister_prior(b), s => s.kind !== "partial", "unregistering an earlier copies delegate", 30000), () => null);
+      }
+      if (left.length && --tries > 0) (earlier.splice(0, earlier.length, ...left), (ending = null)); // (The next look's.)
+    })());
 
   // HOW ONE IS MADE, told: false — this node has it not (asked again when its list is next handed).
   async function tell(id) {
@@ -132,6 +147,12 @@ export async function start(ctx) {
     letGo: under => inTurn(() => gone(under)),
     copy,
     hand: (name, rank, ids, { add = false, root } = {}) => inTurn(() => handed(name, rank, ids, add, root ?? undefined)),
-    look: () => inTurn(async () => (await registered(), to(build, core.frames_copies_status(build), "what is copied"))),
+    look: () =>
+      inTurn(async () => {
+        await registered();
+        const st = await to(build, core.frames_copies_status(build), "what is copied");
+        if (st?.known) ctx.background("copies: the earlier builds ended", endEarlier());
+        return st;
+      }),
   };
 }
