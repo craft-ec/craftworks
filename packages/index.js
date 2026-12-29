@@ -284,6 +284,14 @@ export async function start(ctx) {
     const [y, mo] = m.split("-").map(Number);
     return new Date(Date.UTC(y, mo - 1 - n, 1)).toISOString().slice(0, 7);
   };
+  // THE FIRST MONTH there can be a list of: nothing here was made before it. (12-29: a list with few in it was looked for
+  // in 24 months, most of them from before there was a Craftworks, each a search of the whole network for nothing.)
+  const FIRST_MONTH = "2026-09";
+  // How many months the lists go back, this one among them; at most 24.
+  const monthsKept = () => {
+    const [[y, m], [fy, fm]] = [monthOf(), FIRST_MONTH].map(x => x.split("-").map(Number));
+    return Math.min(24, Math.max(1, (y - fy) * 12 + m - fm + 1));
+  };
   const discoverBag = (domain, month) => `discover:${domain}:${month}`;
   // …CONTINUED when it is full (`chained`): a bag holds 1,024 pointers and past that keeps those with the most work,
   // whoever wrote them, so a month with more lost some of everybody's. Its first bag is at the address it always had (a
@@ -297,7 +305,7 @@ export async function start(ctx) {
     const out = [];
     const d = new Date();
     d.setUTCDate(1);
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < monthsKept(); i++) {
       out.push(d.toISOString().slice(0, 7));
       if (d.getTime() <= since) break;
       d.setUTCMonth(d.getUTCMonth() - 1);
@@ -421,5 +429,5 @@ export async function start(ctx) {
   const reports = await ctx.require("health");
   reports.whose(() => space.account());
   const health = reports.report;
-  return { bag, addressOf: refAddress, inboxId, spaceBags, pointersId: async ref => Core.bag_id(bagCode, await refAddress(ref)), onChange, send, isFrom, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, about: ctx.total("index.about", () => ({ from: [], tally: [], more: false }), about), pointAbout, tallied, markOn, tallyAbout: item => Core.tally_about(item), pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
+  return { bag, addressOf: refAddress, inboxId, spaceBags, pointersId: async ref => Core.bag_id(bagCode, await refAddress(ref)), onChange, send, isFrom, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, about: ctx.total("index.about", () => ({ from: [], tally: [], more: false }), about), pointAbout, tallied, markOn, tallyAbout: item => Core.tally_about(item), pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthsKept, monthBefore, monthsSince, OPEN };
 }

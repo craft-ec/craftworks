@@ -66,7 +66,9 @@ export async function start(ctx) {
     hrefOf: it => items.pageOf(it.ref, it.kind),
     // WHO AND WHERE, in one line: "Ana in Makers#30fe18 · 2 hours ago".
     said: it => [directory.nameEl(it.by), it.board ? ` in ${space.shown(it.board)}` : "", ` · ${theme.when(it.at)}`],
-    newest: (src, of, n) => items.feed.strict(src, { kinds: of, sort: "new", count: n }),
+    // (No widget shows votes or comments: those who gave them are not read. 12-29, a visitor's Home on a new node still
+    // waited after 4 minutes, reading the cards and posts of everyone who ever answered what it listed.)
+    newest: (src, of, n) => items.feed.strict(src, { kinds: of, sort: "new", count: n, withVotes: false }),
   };
   // (In the order the browser shows them.)
   const WIDGETS = { ...toDo(k), ...latest(k), ...written(k), ...added(k), ...starting(k) };
