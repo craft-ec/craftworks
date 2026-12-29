@@ -60,6 +60,11 @@ export async function start(ctx) {
   // pieces unanswered: its posts were listed when an ask gave up, after 30 s.)
   const waiting = new Map(); // member (hex) → the settles of the open races it belongs to
   const came = id => [...(waiting.get(id) ?? [])].forEach(f => f());
+  // LATE, FOR THIS NODE: three times what its last blocks took (half of them), from 0.4 s to WAIT.hint. On a fast one a
+  // silent block's group is asked before the page it is on counts as late; on a slow one a block merely on its way is not
+  // asked for ten times over.
+  const taken = []; // ms, the last 16
+  const lateAfter = () => (taken.length < 4 ? WAIT.hint : Math.min(WAIT.hint, Math.max(400, 3 * [...taken].sort((x, y) => x - y)[taken.length >> 1])));
   function raceOnce(tail, b, what, afresh) {
     let group = [];
     // NAMED: a group holds it — perhaps with nothing of it left to ask (every member held here already: owner 10-07,
@@ -129,9 +134,11 @@ export async function start(ctx) {
           });
       };
       for (const g of group) (waiting.get(g) ?? waiting.set(g, new Set()).get(g)).add(settle);
-      const late = setTimeout(askGroup, WAIT.hint);
+      const late = setTimeout(askGroup, lateAfter());
+      const t0 = performance.now();
       get(b, what, afresh, { urgent: true, wanted: () => !done }).then(a => {
         open--;
+        if (a.kind !== "get-failed" && a.kind !== "tail-unreadable" && taken.push(performance.now() - t0) > 16) taken.shift();
         if (a.kind === "get-failed" && !a.waited) absent = true;
         if (done) return repair();
         // REFUSED: the node sent bytes that are not this block (the core says why) — a miss, never a win: its group

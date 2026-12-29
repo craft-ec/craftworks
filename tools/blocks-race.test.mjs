@@ -8,7 +8,7 @@ import { start } from "../packages/blocks.js";
 const HINT = 40;
 const [TAIL, B, GROUP] = ["aa".repeat(32), "b0".repeat(32), ["c1", "c2", "c3", "c4"].map(x => x.repeat(32))];
 // `answers`: contract → ms until it comes, or "missing" (answered not there, at once), or "silent". Any two of a group rebuild.
-async function page(answers) {
+async function page(answers, hint = HINT) {
   const asked = [];
   const came = new Set();
   const get = (id, what, { urgent = false, wanted }) => {
@@ -20,7 +20,7 @@ async function page(answers) {
   };
   // (As the core does: a block's group is those of it not held yet, the block itself left out.)
   const core = { tail_group: (_, b) => GROUP.filter(g => g !== b && !came.has(g)), tail_rebuild: b => came.has(b) || GROUP.filter(g => came.has(g)).length >= 2, tail_keep_put: () => null };
-  const mods = { fault: { Fault: Error }, node: { core, ask: null, get, WAIT: { hint: HINT }, bytes: x => x } };
+  const mods = { fault: { Fault: Error }, node: { core, ask: null, get, WAIT: { hint }, bytes: x => x } };
   const blocks = await start({ require: async n => mods[n], log() {}, background: (_, p) => p });
   const t0 = performance.now();
   return { asked, read: (b = B) => blocks.fetch(TAIL, [b], "t"), took: () => performance.now() - t0, end: () => blocks.races()[0].end, ends: () => blocks.races().map(r => r.end) };
@@ -82,4 +82,17 @@ test("others' answers that were simply first do not make a tree one that needs i
   const n = p.asked.length;
   await p.read("b7".repeat(32));
   assert.equal(p.asked.length, n + 1);
+});
+test("what is late goes by how long this node takes: soon on a fast one, WAIT.hint on a slow one", async () => {
+  const some = ["d1", "d2", "d3", "d4"].map(x => x.repeat(32));
+  const after = async ms => {
+    const p = await page({ ...Object.fromEntries(some.map(b => [b, ms])), [GROUP[0]]: 5, [GROUP[1]]: 5 }, 1000);
+    for (const b of some) await p.read(b);
+    const t = p.took();
+    await p.read();
+    return p.took() - t;
+  };
+  const [fast, slow] = await Promise.all([after(5), after(400)]);
+  assert.ok(fast >= 390 && fast < 700, `fast: ${Math.round(fast)} ms`);
+  assert.ok(slow >= 990, `slow: ${Math.round(slow)} ms`);
 });
