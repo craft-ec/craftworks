@@ -22,7 +22,7 @@ async function page(answers) {
   const mods = { fault: { Fault: Error }, node: { core, ask: null, get, WAIT: { hint: HINT }, bytes: x => x } };
   const blocks = await start({ require: async n => mods[n], log() {}, background: (_, p) => p });
   const t0 = performance.now();
-  return { asked, read: () => blocks.fetch(TAIL, [B], "t"), took: () => performance.now() - t0, end: () => blocks.races()[0].end };
+  return { asked, read: (b = B) => blocks.fetch(TAIL, [b], "t"), took: () => performance.now() - t0, end: () => blocks.races()[0].end, ends: () => blocks.races().map(r => r.end) };
 }
 
 test("a block that comes is asked for alone, and first", async () => {
@@ -50,4 +50,11 @@ test("one answered not there: its group at once", async () => {
 test("lost, with too little of its group: said", async () => {
   const p = await page({ [B]: "missing", [GROUP[0]]: 1, [GROUP[1]]: "missing", [GROUP[2]]: "missing", [GROUP[3]]: "missing" });
   await assert.rejects(p.read(), /not on the network/);
+});
+test("a tree with a lost block on each level waits for the first alone", async () => {
+  const p = await page({ [GROUP[0]]: 1, [GROUP[1]]: 1 });
+  const levels = ["b1", "b2", "b3"].map(x => x.repeat(32));
+  for (const b of levels) await p.read(b);
+  assert.ok(p.took() < HINT * 2, `${Math.round(p.took())} ms`);
+  assert.deepEqual(p.ends(), ["rebuilt", "rebuilt", "rebuilt"]);
 });

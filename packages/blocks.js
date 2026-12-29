@@ -45,6 +45,10 @@ export async function start(ctx) {
   // One block, raced against its group. Resolves "direct" or "rebuilt"; rejects when neither can happen.
   // ONE RACE per table and block at a time: a walk that wants a block already raced for joins that race (a table's
   // update walks its tree again while the first walk still waits — never a second race for the same block).
+  // (A TREE THAT NEEDED A GROUP ONCE does not wait again: the ids of a level are known only when the one above is read, so
+  // a tree with a lost block on each level would wait WAIT.hint for every one of them, one after another — and so would a
+  // save, which reads its tree first. From the first block rebuilt on, that tree's groups are asked at once.)
+  const mended = new Set(); // tail
   const racing = new Map(); // `${tail}/${b}` → Promise
   function race(tail, b, what, afresh) {
     const k = `${tail}/${b}`;
@@ -90,6 +94,7 @@ export async function start(ctx) {
         if (held) {
           done = true;
           rec.end = "rebuilt";
+          mended.add(tail);
           repair();
           resolve("rebuilt");
         } else if (open === 0) {
@@ -139,6 +144,7 @@ export async function start(ctx) {
           settle();
         }
       });
+      if (mended.has(tail)) askGroup();
     });
   }
 
