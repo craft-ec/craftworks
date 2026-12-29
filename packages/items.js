@@ -484,12 +484,12 @@ export async function start(ctx) {
           await from.remove(id);
         },
         // THIS PERSON's ROWS ABOUT something (a comment, a caption, a vote), public and private: `{ key, about, private,
-        // files, kind }` — and those MOVED between the two as they stand, under their own keys.
+        // files, kind, at }` — and those MOVED between the two as they stand, under their own keys.
         said: async () => {
           await Promise.all([privReady, pub.settled]);
           await priv.settled;
           await Promise.all([pub.ownAll?.(), priv.ownAll?.()]);
-          return [pub, priv].flatMap(r => r.own().map(x => ({ key: x.key, value: x.value, about: rowAbout(x.value), private: r === priv })).filter(x => x.about).map(({ value, ...x }) => ({ ...x, kind: JSON.parse(value).kind, files: JSON.parse(value).files ?? [] })));
+          return [pub, priv].flatMap(r => r.own().map(x => ({ key: x.key, value: x.value, about: rowAbout(x.value), private: r === priv })).filter(x => x.about).map(({ value, ...x }) => ({ ...x, kind: JSON.parse(value).kind, files: JSON.parse(value).files ?? [], at: JSON.parse(value).at ?? null })));
         },
         moveSaid: async (keys, on) => {
           await privReady;
@@ -2298,5 +2298,7 @@ export async function start(ctx) {
     },
     // THE RANKING (a feed's sort), the one: what `list` orders by — for a list made of several (`tag`'s).
     rank: (list, sort = "new", by = null) => [...list].sort(sorter(sort, by)),
+    // THE FILES of this person's own comments kept in their profile (`uploaded`: on people's items, their own too).
+    saidFiles: async () => (await (await profileRoom(await me())).said()).filter(x => x.kind === "comment").flatMap(x => (x.files ?? []).map(ref => ({ ref, at: x.at }))),
     yoursWhole, room: roomOf, route, placeOf, homeIdOf, uploadPlace, setAudienceHere: listing(setAudienceHere), mayWriteOn: ctx.total("items.mayWriteOn", () => false, mayWriteOn), pageOf, linkOf, refOf, appOf, list: ctx.total("items.list", () => [], list), feed: ctx.total("items.feed", () => [], feed), front: ctx.total("items.front", () => [], front), get: ctx.total("items.get", () => null, get), setFiles: listing(setFiles), attach, attached: ctx.total("items.attached", () => [], attached), history, publicIn: ctx.total("items.publicIn", () => [], publicIn), inPlaces: ctx.total("items.inPlaces", () => [], inPlaces), following, thread: ctx.total("items.thread", () => [], threadShown), lookFor, vote, remove: async ref => { const out = await remove(ref); noteYours(ref, true); return out; }, boards: ctx.total("items.boards", () => [], boards), boardOf: ctx.total("items.boardOf", () => null, boardOf), spaceIdOf, publicSpaces: ctx.total("items.publicSpaces", () => [], publicSpaces), publicSpace: ctx.total("items.publicSpace", () => null, publicSpace), outsideOf: ctx.total("items.outsideOf", () => null, outsideOf), syncPublic, settleSaid, settleAll, refsAbout, signal, view, used, tagsOf, normalTags, isNsfw, nsfwShown, visible: (list, where = {}) => shownOf(list, where), onChange: f => changed.push(f) };
 }

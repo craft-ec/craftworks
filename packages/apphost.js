@@ -278,7 +278,7 @@ export async function start(ctx) {
   // THE TRUST CORE stays here (the node, the keys, the tables, the identity, the spaces and their items): a frame gets
   // it only as proxies, each call checked. EVERYTHING ELSE — UI, pure libraries, an app's own logic — is loaded into the
   // frame by its hash (as a phone's frameworks into an app's process), its own requires resolved the same way there.
-  const HOST = new Set(["node", "storage", "identity", "auth", "keys", "access", "index", "files", "membership", "conversation", "space", "items", "roles", "directory", "lifecycle", "activity", "usage", "upkeep", "edge", "drafts", "installed", "yours", "catalog", "apphost", "places", "login", "blocks", "account", "ordering", "vote-tally", "person", "keep", "video-studio", "moderation", "wiki-pages", "blog-press", "app-settings", "share", "codoc", "publishing", "now-playing", "requests", "bulk", "send-panel"]);
+  const HOST = new Set(["node", "storage", "identity", "auth", "keys", "access", "index", "files", "membership", "conversation", "space", "items", "roles", "directory", "lifecycle", "activity", "usage", "upkeep", "edge", "drafts", "installed", "yours", "catalog", "apphost", "places", "login", "blocks", "account", "ordering", "vote-tally", "person", "keep", "video-studio", "moderation", "wiki-pages", "blog-press", "app-settings", "share", "codoc", "publishing", "now-playing", "requests", "bulk", "send-panel", "drive-store", "uploaded", "insert-panel"]);
   const FRAME_LOCAL = { has: name => !HOST.has(name) };
   const { SOURCE: RUNTIME_CTX } = await ctx.require("frame-runtime");
   // (`bytes`: a module given as it is — a probe's — in place of a package by name.)
@@ -424,11 +424,13 @@ export async function start(ctx) {
       // (12-25: the public catalogs, `catalog`: the names of one, and which of these items are under a name.)
       "names", "check", "known",
       // (12-27: what people ask for, `requests`: whether it is asked for or here already, one by its reference.)
-      "same", "one"]);
+      "same", "one",
+      // (12-29: a Drive's folders, and the Drives one may pick from, `drive-store`.)
+      "folders", "drives"]);
     // THE WRITES (the person's gesture): every call an app's frame makes that is not a READ is named here — the build's
     // frame rules (`tools/app-check.mjs`) fail a call on neither list, so a read is never refused for want of a name
     // (10-30: \`share.groups\`, \`editions.section\` were). The gate itself: anything not a READ.
-    const WRITES_DECLARED = new Set(["appPage", "playAll", "rename", "approve", "publish", "saveDraft", "setFront", "create", "mark", "set", "splice", "cancelJoin", "joinLevel", "joinOpen", "adopt", "put", "attach", "comment", "editItem", "remove", "signal", "submit", "vote", "watched", "session", "open", "openMention", "moveTo", "track", "trackItem", "make", "createPoll", "setOpen", "copyToMine", "propose", "begin", "retry", "forget", "play", "toggle", "step", "seek", "enqueue", "ask", "withdraw", "notThis", "setAudience", "edit", "seen"]);
+    const WRITES_DECLARED = new Set(["appPage", "playAll", "rename", "approve", "publish", "saveDraft", "setFront", "create", "mark", "set", "splice", "cancelJoin", "joinLevel", "joinOpen", "adopt", "put", "attach", "comment", "editItem", "remove", "signal", "submit", "vote", "watched", "session", "open", "openMention", "moveTo", "track", "trackItem", "make", "createPoll", "setOpen", "copyToMine", "propose", "begin", "retry", "forget", "play", "toggle", "step", "seek", "enqueue", "ask", "withdraw", "notThis", "setAudience", "edit", "seen", "add", "note", "upload", "mkdir", "move"]);
     void WRITES_DECLARED;
     const WRITES = { test: name => !READS.has(name) };
     // The files this frame READ through its door (by their root), and the calls that read one.
@@ -529,7 +531,7 @@ export async function start(ctx) {
       },
       // A SYSTEM PAGE the host draws in the app's place: its SETTINGS in a space (`where.settings`, the same page an
       // app in the page shows) — the frame hidden while the address stays there.
-      system: async (page, { kind, yours, ref, outside = null, q = "", saved = true, item = "", by = null, url = "", text = "" } = {}) => {
+      system: async (page, { kind, yours, ref, outside = null, saved = true, item = "", by = null, url = "", text = "" } = {}) => {
         // WHAT PEOPLE CAN RELY ON (`theme.relyOn`): that one address, in a tab of its own.
         if (page === "rely-on") return gesture("opening a page"), window.open((await ctx.require("theme")).RELY_ON, "_blank", "noopener"), true;
         // A LINK OUT of this app, pressed in the frame: the page asks, showing the whole address (`links.sheet`) — the frame
@@ -555,13 +557,6 @@ export async function start(ctx) {
         if (page === "link-name") {
           gesture("asking a site's name");
           return (await ctx.require("links")).nameOf(String(url));
-        }
-        // ONE OF YOURS, PICKED (the editor's Insert): a sheet of the host's — the search the page's editor uses
-        // (`md-editor.findYours`); the app is given the one chosen, never the list.
-        if (page === "pick-item") {
-          const K = await ctx.require("kinds");
-          const finder = await ctx.require("md-editor");
-          return pickSheet(`Insert one of yours into ${app}`, async text => (await finder.findYours(text, 12)).map(it => ({ label: `${K.of(it.kind)?.label ?? it.kind}: ${it.title || String(it.body ?? "").slice(0, 40) || "untitled"}`, value: { ref: it.ref, title: it.title ?? "" } })), String(q ?? ""));
         }
         // A BUNDLE of yours to add an item to (an item page's "Add to a bundle"), or a new one with it: added here, by the
         // person's choice in the sheet; the app is given its name (null: cancelled).

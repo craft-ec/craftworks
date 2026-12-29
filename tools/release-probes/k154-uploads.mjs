@@ -1,0 +1,159 @@
+// EVERY UPLOAD IN DRIVE, AND PUT AGAIN WHERE ONE WRITES (`uploaded`, `drive-store`, `insert-panel`): A (fx) sends a picture
+// in a chat, a note, a space's post, a public post and a comment; Drive lists each once. In a new public post, ＋ Insert
+// gives them back: one already public at once, a private one only after the question, neither sent again; a visitor (fy)
+// sees both. 📎 From Drive in Chat takes one too. One sent in a chat is taken off Drive and stays off.
+//   node k154-uploads.mjs <fresh>          (SHOTS=<dir>: pictures;  PICS=<dir>: six .jpg to use, else drawn)
+import { readFileSync, readdirSync } from "node:fs";
+import { SITE, pageReady, register, until } from "./trace.mjs";
+const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
+const [fresh = Date.now()] = process.argv.slice(2);
+const { SHOTS, PICS } = process.env;
+const t0 = Date.now();
+const say = (...a) => console.log(`${((Date.now() - t0) / 1000).toFixed(0)}s`, ...a);
+const fails = [];
+const check = (what, ok, got) => (say(ok ? "PASS" : "FAIL", what, ok ? "" : String(JSON.stringify(got)).slice(0, 900)), ok || fails.push(what), ok);
+const stop = e => (console.log("CRASH", e.stack), process.exit(1));
+process.on("uncaughtException", stop), process.on("unhandledRejection", stop);
+// (The browser's own headless: with `executablePath` a frame drew at half its size at two pixels a point, 12-29.)
+const b = await chromium.launch(SHOTS ? {} : { executablePath: process.env.CHROME });
+async function open(port, at, vp = { width: 1280, height: 860 }, more = {}) {
+  const p = await (await b.newContext({ viewport: vp, deviceScaleFactor: SHOTS ? 2 : 1, ...more })).newPage();
+  p.on("pageerror", e => check("no error on the page", false, e.message));
+  p.on("console", m => /not granted|refused/i.test(m.text()) && check("nothing refused to an app", false, m.text().slice(0, 300)));
+  const page = () => p.frames().find(x => x !== p.mainFrame() && x.url() !== "about:srcdoc");
+  const u = { p, f: p.frameLocator("#app"), ev: (fn, arg) => page().evaluate(fn, arg) };
+  u.load = async at => (await p.goto("about:blank"), await p.goto(`http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}${Date.now()}${at}`), await pageReady(p));
+  u.go = async h => (await u.ev(h => void (location.hash = h), h), await p.waitForTimeout(500));
+  // What shows, in the page or an app's frame.
+  u.see = (sel, ms = 30000) => until(sel, async () => { for (const f of p.frames().slice(1)) { const l = f.locator(sel).first(); if (await l.isVisible().catch(() => false)) return l; } return null; }, ms, { every: 200 });
+  u.press = async (sel, ms) => (await u.see(sel, ms)).click();
+  u.shot = async n => SHOTS && (await p.waitForTimeout(700), await p.screenshot({ path: `${SHOTS}/${n}.png` }));
+  await u.load(at);
+  return u;
+}
+const A = await open(17691, "#/chat");
+if (!(await A.ev(async () => !!(await (await app.require("space")).account())))) await register(A, `p${fresh}`, { called: "alice", say });
+// SIX PICTURES, no two runs' alike (each upload is known by what is in it).
+const NAMES = ["harbour-at-dusk", "pine-ridge", "desert-road", "snow-field", "red-boathouse", "tea-garden"];
+const pics = {};
+for (const [i, n] of NAMES.entries()) {
+  const from = PICS && readdirSync(PICS).includes(`${n}.jpg`) ? readFileSync(`${PICS}/${n}.jpg`).toString("base64") : await A.ev(i => { const c = Object.assign(document.createElement("canvas"), { width: 640, height: 480 }); const x = c.getContext("2d"); x.fillStyle = `hsl(${i * 60} 70% 50%)`; x.fillRect(0, 0, 640, 480); return c.toDataURL("image/jpeg").split(",")[1]; }, i);
+  pics[n] = { name: `${n}-${fresh}.jpg`, mimeType: "image/jpeg", buffer: Buffer.concat([Buffer.from(from, "base64"), Buffer.from(`${n}${fresh}`)]) };
+}
+if (PICS) for (const n of NAMES) pics[n].name = `${n}.jpg`;
+const name = n => pics[n].name;
+const drive = (sp = null) => A.ev(async sp => { const s = sp && (await (await app.require("space")).mine()).find(x => x.id === sp); return (await (await app.require("drive-store")).list(s || null)).map(r => ({ n: r.ref.name, h: r.ref.h ?? r.ref.root ?? r.ref.inline?.slice(-40), where: r.where ?? null, pub: r.pub, at: r.at })); }, sp);
+const start = Date.now();
+const mine = async () => (await drive()).filter(r => r.at > start - 5000);
+
+// ONE: a picture sent in each place.
+const sid = await A.ev(async () => (await (await app.require("space")).create("server", "Walkers")).id);
+await A.go(`#/s/${sid}/chat`);
+await until("the composer", () => A.f.locator('.cw-room .compose .rich[contenteditable=true]').count(), 60000);
+await A.f.locator(".cw-room .compose input[type=file]").first().setInputFiles(pics["harbour-at-dusk"]);
+await until("the chat's picture up", async () => /KB|MB/.test(await A.f.locator(".cw-room .compose .cw-att-chip").innerText().catch(() => "")), 40000);
+await A.f.locator(".cw-room .compose .rich").click();
+await A.p.keyboard.type("Look at this");
+await A.p.keyboard.press("Enter");
+const made = async (n, app_, o) => A.ev(async ([app_, sid, pub, n, b64]) => { const f = new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], n, { type: "image/jpeg" }); const sp = sid ? (await (await app.require("space")).mine()).find(s => s.id === sid) : null; return (await app.require("image-studio")).make(f, { space: sp, app: app_, public: pub }); }, [app_, o.sid ?? null, !!o.pub, name(n), pics[n].buffer.toString("base64")]);
+const refs = [await made("pine-ridge", "note", {}), await made("desert-road", "board", { sid }), await made("snow-field", "board", { pub: true }), await made("red-boathouse", "board", { pub: true })];
+await A.ev(async ([sid, r1, r2, r3, r4]) => {
+  const it = await app.require("items");
+  await it.submit({ title: "Weekend walk", body: "note", kind: "note", files: [r1], audience: "private" });
+  await it.submit({ board: sid, title: "The desert road", body: "x", kind: "post", files: [r2], audience: "members" });
+  const p = await it.submit({ title: "First snow", body: "x", kind: "post", files: [r3], audience: "public" });
+  await it.comment(p, p, "a comment", { files: [r4] });
+}, [sid, ...refs]);
+say("a picture in a chat, a note, a space's post, a public post, a comment");
+// (Asked as Drive asks. A comment's or an earlier message's own is looked for a minute after the last look at most.)
+const first = NAMES.slice(0, 5).map(name);
+const all = await until("every upload in Drive", async () => { const l = await mine(); return first.every(n => l.some(r => r.n === n)) && l; }, 75000).catch(() => null);
+check("Drive has all five", !!all, all ?? (await mine()));
+check("each once", (all ?? []).length === 5, all);
+check("the chat's says where it was sent", all?.find(r => r.n === first[0])?.where === "Sent in Chat", all);
+
+// TWO: ＋ Insert in a public post.
+const tileOf = n => `dialog.cw-insert .up[title="${name(n)}"]`;
+const insert = async () => (await A.press("form.cw-pub button.insert, form.cw-pub .insert button"), await A.see("dialog.cw-insert"));
+await A.go("#/board/submit");
+await (await A.see("form.cw-pub input[name=title], form.cw-pub input.title, form.cw-pub input[type=text], form.cw-pub input:not([type])")).fill("Two good days out");
+const rich = await A.see("form.cw-pub .rich[contenteditable=true]");
+await rich.click();
+await A.p.keyboard.type("Snow, then the ridge. ");
+await insert();
+await A.see(tileOf("snow-field"));
+await A.shot("insert");
+await A.press(tileOf("snow-field"));
+const inText = async () => rich.evaluate(e => [...e.querySelectorAll("img")].map(i => i.naturalWidth > 0));
+check("a public one goes in at once", !!(await until("in the text", async () => (await inText()).length === 1, 15000).catch(() => null)), await rich.innerHTML());
+await insert();
+await A.press(tileOf("pine-ridge"));
+const asked = await A.see(".cw-ask", 8000).catch(() => null);
+check("a private one is asked about", /private now/.test((await asked?.innerText()) ?? ""), null);
+await A.shot("insert-private");
+await A.press(".cw-ask button:has-text('Insert anyway')");
+check("…and goes in on a yes", !!(await until("in the text", async () => (await inText()).length === 2, 30000).catch(() => null)), await rich.innerHTML());
+await insert();
+await A.press(tileOf("snow-field"));
+check("the same one a second time", !!(await until("in the text", async () => (await inText()).length === 3, 15000).catch(() => null)), await rich.innerHTML());
+await A.shot("inserted");
+await A.press("form.cw-pub button.primary, form.cw-pub button[type=submit]");
+const post = await until("published", () => A.ev(async start => { const items = await app.require("items"); const it = (await items.feed({ yours: true }, { kinds: ["post"], sort: "new", window: "all" })).find(x => x.title === "Two good days out" && x.at > start); return it && { ref: it.ref, link: items.linkOf(it.ref, "post"), files: it.files.map(f => [f.name, f.h ?? f.root, f.root ?? null]) }; }, start), 60000);
+check("two files on it, one of them put in twice", post.files.length === 2, post);
+check("the public one was not sent again", post.files.some(f => f[2] === (refs[2].root ?? null) && f[0] === name("snow-field")), [post, refs[2].root]);
+const after = (await mine()).map(r => r.n);
+check("Drive has each once still", after.length === 5 && new Set(after).size === 5, after);
+
+// THREE: a visitor on another node sees both.
+const V = await open(17692, post.link.slice(post.link.indexOf("#")));
+const seen = await until("the visitor's pictures", async () => { for (const f of V.p.frames().slice(1)) { const n = await f.evaluate(() => [...document.querySelectorAll("img")].filter(i => i.naturalWidth > 100).length).catch(() => 0); if (n >= 2) return n; } return 0; }, 45000).catch(() => 0);
+check("a visitor sees both pictures", seen >= 2, seen);
+await V.shot("visitor");
+await V.p.context().close();
+
+// FOUR: 📎 From Drive in Chat; a file sent from this device through the panel.
+await A.go(`#/s/${sid}/chat`);
+await until("the composer", () => A.f.locator('.cw-room .compose .rich[contenteditable=true]').count(), 60000);
+await A.press('.cw-room .compose .cw-att-pick button.clip');
+await A.press('.cw-att-menu:not([hidden]) button:text-is("From Drive")');
+await A.press(tileOf("red-boathouse"));
+check("From Drive in Chat attaches one", !!(await until("attached", async () => (await A.f.locator(".cw-room .compose .cw-att-chip").innerText().catch(() => "")).includes(name("red-boathouse")), 30000).catch(() => null)));
+await A.go("#/board/submit");
+await insert();
+await (await A.see("dialog.cw-insert")).locator("input[type=file]").setInputFiles(pics["tea-garden"]);
+await A.press(".cw-pub-dialog button.primary, dialog[open] form.cw-pub button.primary, dialog[open] button:has-text('Publish')", 20000).catch(e => say("no form over the editor:", e.message));
+check("one from this device goes in", !!(await until("in Drive", async () => (await mine()).filter(r => r.n === name("tea-garden")).length === 1, 60000).catch(() => null)), await mine());
+
+// FIVE: what they wrote, by word and by link.
+await A.go("#/board");
+await A.go("#/board/submit");
+await insert();
+await A.press('dialog.cw-insert .tabs button:has-text("What you wrote")');
+await A.see('dialog.cw-insert .rows button:has-text("Two good days out")');
+await A.shot("insert-wrote");
+await (await A.see("dialog.cw-insert input[type=search]")).fill(post.link);
+check("a link finds its one item", !!(await until("found", async () => (await A.f.locator("dialog.cw-insert .rows button").count()) === 1, 15000).catch(() => null)));
+await A.press("dialog.cw-insert .rows button");
+check("…and it goes in the text", !!(await until("in the text", async () => (await (await A.see("form.cw-pub .rich")).innerText()).includes("Two good days out") || (await (await A.see("form.cw-pub .rich")).innerHTML()).includes("item:"), 15000).catch(() => null)));
+
+// SIX: off Drive, and off it stays.
+await A.go("#/drive/f/Images");
+await A.see(`text=${name("harbour-at-dusk")}`);
+await A.shot("drive");
+await A.press(`:is(.cw-card, article):has-text("${name("harbour-at-dusk")}") button:has-text("Remove from Drive")`);
+await A.press(".cw-ask button:has-text('Remove')");
+const gone = async () => !(await mine()).some(r => r.n === name("harbour-at-dusk"));
+check("taken off Drive", !!(await until("gone", gone, 15000).catch(() => null)), await mine());
+await A.load("#/drive");
+await mine();
+await A.p.waitForTimeout(6000);
+check("…and still off it after a reload", await gone(), await mine());
+await A.p.context().close();
+if (SHOTS) {
+  const M = await open(17691, "#/board/submit", { width: 390, height: 844 }, { isMobile: true, hasTouch: true });
+  await M.press("form.cw-pub button.insert, form.cw-pub .insert button");
+  await M.see("dialog.cw-insert .up img");
+  await M.shot("insert-phone");
+}
+console.log(fails.length ? `RESULT FAIL (${fails.length})` : "RESULT PASS");
+process.exit(fails.length ? 1 : 0);

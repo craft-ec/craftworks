@@ -6,14 +6,14 @@
 // reads its files — and nobody else.
 //
 //   const att = await ctx.require("attachments");
-//   const pick = att.picker({ space, public, audience })   // audience: () => the item's (`items.uploadPlace` decides
+//   const pick = att.picker({ space, public, audience, open })   // audience: () => the item's (`items.uploadPlace` decides
 //                                                // where its uploads go); else space + public as given
 //                                                // { el, files(): [ref], busy(): bool, clear(), onChange(fn),
-//                                                //   addFiles([File]), preset([ref]), onReady(fn(ref, File|null)) }
+//                                                //   addFiles([File]), take(ref), preset([ref]), onReady(fn(ref, File|null)) }
 //                                                // public: a boolean, or a function asked when each file is picked
 //   host.append(att.show(item.files))            // nothing for none
 export async function start(ctx) {
-  const [files, drive, spaces, kinds] = await Promise.all(["files", "drive-store", "space", "kinds"].map(n => ctx.require(n)));
+  const [files, drive, kinds] = await Promise.all(["files", "drive-store", "kinds"].map(n => ctx.require(n)));
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
@@ -36,19 +36,6 @@ export async function start(ctx) {
     .cw-att-file { position: relative; display: block; }
     .cw-att-file input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
     .cw-att-menu button:hover { background: var(--cw-hover); }
-    .cw-att-drive { border: 0; border-radius: var(--cw-radius); padding: var(--cw-space-4); width: min(520px, calc(100vw - 32px)); box-shadow: var(--cw-shadow-lg);
-      background: var(--cw-surface); color: var(--cw-fg); }
-    .cw-att-drive h3 { margin: 0 0 var(--cw-space-2); font-size: 1rem; }
-    .cw-att-drive .who { margin: 0 0 var(--cw-space-2); color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .cw-att-drive select { font: inherit; padding: 4px 8px; border-radius: var(--cw-radius-sm); margin-bottom: var(--cw-space-2); max-width: 100%; }
-    .cw-att-drive ul { list-style: none; margin: 0 0 var(--cw-space-3); padding: 0; max-height: 60vh; overflow: auto; display: grid; gap: 4px; }
-    .cw-att-drive li { display: flex; align-items: center; gap: var(--cw-space-2); padding: 6px; border-radius: var(--cw-radius-sm); cursor: pointer; }
-    .cw-att-drive li:hover { background: var(--cw-hover); }
-    .cw-att-drive li img { width: 40px; height: 40px; object-fit: cover; border-radius: 4px; }
-    .cw-att-drive li .ic { width: 40px; text-align: center; font-size: var(--cw-text-xl); }
-    .cw-att-drive li .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .cw-att-drive li .s { color: var(--cw-muted); font-size: var(--cw-text-xs); }
-    .cw-att-drive > button { font: inherit; border: 1px solid var(--cw-line); background: none; color: var(--cw-fg); border-radius: var(--cw-radius-sm); padding: 4px 12px; cursor: pointer; }
     .cw-att-full { border: 0; padding: 0; background: transparent; max-width: 96vw; max-height: 96vh; }
     .cw-att-full::backdrop { background: rgba(0, 0, 0, .8); }
     .cw-att-full img, .cw-att-full video { max-width: 96vw; max-height: 92vh; display: block; }
@@ -96,7 +83,7 @@ export async function start(ctx) {
   }
   // A placed menu follows nothing: closed when the page scrolls under it.
   addEventListener("scroll", e => document.querySelectorAll(".cw-att-menu, .cw-reacts .pick").forEach(m => m.style.position === "fixed" && !m.hidden && !m.contains(e.target) && (m.hidden = true)), true);
-  function picker({ space = null, public: pub = false, audience = null, from = null, media = false, publish = false } = {}) {
+  function picker({ space = null, public: pub = false, audience = null, open: willOpen = null, from = null, media = false, publish = false } = {}) {
     // WHERE AN UPLOAD GOES: the item's audience given (`audience()`, the picker's value) — where the item will live, the
     // one rule (`items.uploadPlace`: a whole space's item in it, a narrower one your own first); else as named.
     const uploadAt = async () => (audience ? (await ctx.require("items")).uploadPlace({ board: space && space.kind !== "account" ? space.id : null, audience: audience() }) : { space, public: typeof pub === "function" ? !!pub() : pub });
@@ -114,40 +101,19 @@ export async function start(ctx) {
     const items = []; // { file, ref, busy, error, chip }
     const changed = [];
     const tell = () => changed.forEach(f => f());
+    const sent = []; // sent, not listed in Drive yet: listed together once none is on its way (one write for them all)
     const readied = []; // told each file once it is ready: (ref, the File it came from, or null from Drive)
     const told = (ref, file) => readied.forEach(f => f(ref, file));
-    // FROM DRIVE: yours, or ANY space's you are in (chosen at the top), each file attached as its reference (ready at
-    // once): the item's readers read it — as a file forwarded.
-    // `media`: only images, videos and audio (the editor's 🖼). WHO READS IT is said: a file taken from Drive is
-    // adopted into this item's space, readable by exactly the item's readers.
-    async function fromDrive({ media = false } = {}) {
-      const all = await drive.drives();
-      const choose = h("select", { ariaLabel: "Drive" }, h("option", { value: "", textContent: "Your Drive" }), ...all.map(s => h("option", { value: s.id, textContent: `${spaces.shown(s)} Drive` })));
-      if (space && all.some(s => s.id === space.id)) choose.value = space.id;
-      const d = h("dialog", { className: "cw-att-drive" });
-      const listEl = h("ul", {});
-      const drawList = async () => {
-        const sp = all.find(s => s.id === choose.value) ?? null;
-        listEl.replaceChildren(h("li", { textContent: "Loading…" }));
-        const rows = (await ctx.optional("attachments: drive.list", drive.list(sp), () => [])).filter(r => !media || !!kinds.mediaOf(r.ref));
-        listEl.replaceChildren(
-          ...(rows.length
-            ? rows.map(r => {
-                const src = r.ref.preview ?? (isImage(r.ref) && r.ref.inline ? `data:${r.ref.type};base64,${r.ref.inline}` : null);
-                return h("li", { onclick: () => (take(r.ref), d.close()) }, src ? h("img", { src, alt: "" }) : h("span", { className: "ic" }, icon(/^video\//.test(r.ref.type) ? "play" : /^image\//.test(r.ref.type) ? "image" : "file")), h("span", { className: "n", textContent: r.ref.name }), h("span", { className: "s", textContent: `${sizeOf(r.ref.size)} · ${r.folder}` }));
-              })
-            : [h("li", { textContent: "Nothing in this Drive yet." })]),
-        );
-      };
-      choose.onchange = drawList;
-      const pubNow = typeof pub === "function" ? !!pub() : pub;
-      const who = h("p", { className: "who", textContent: pubNow ? "Attached here, it is PUBLIC: anyone who reads this can open it." : space ? `Attached here, it is read by ${spaces.shown(space)}'s members — whoever reads this.` : "Attached here, it is read by whoever reads this." });
-      d.append(h("h3", { textContent: media ? "Media from Drive" : "Attach from Drive" }), choose, who, listEl, h("button", { type: "button", textContent: "Close", onclick: () => d.close() }));
-      drawList();
-      d.addEventListener("click", e => e.target === d && d.close());
-      d.addEventListener("close", () => d.remove());
-      document.body.append(d);
-      d.showModal();
+    // WHETHER ANYONE READS what this goes in, as it is chosen now (`open()`: once published, where a draft is kept private).
+    const publicNow = () => (willOpen ? !!willOpen() : audience ? audience() === "public" : typeof pub === "function" ? !!pub() : !!pub);
+    const placeNow = () => (space && space.kind !== "account" ? space : null);
+    // FROM DRIVE (`insert-panel`): one of this person's uploads, or of a space's Drive, attached as its reference (ready at
+    // once, nothing sent again): the item's readers read it. Or a file from this device, dropped there.
+    async function fromDrive() {
+      const at = placeNow();
+      const got = await (await ctx.require("insert-panel")).open({ attach: true, isPublic: publicNow(), place: at && { id: at.id, name: at.name } });
+      if (got?.files) got.files.forEach(f => add(f));
+      if (got?.ref) take(got.ref);
     }
     // A file from ANOTHER space's Drive is adopted where an upload would go (`uploadAt`: the item's place, or yours for
     // a narrower audience — `submit` puts it where the item goes): who reads it is who reads the item.
@@ -157,7 +123,8 @@ export async function start(ctx) {
         .then(ready, e => ctx.failed("attachments", e, `${ref.name}: ${e.message ?? e}`));
     }
     function ready(ref, { quiet = false } = {}) {
-      if (items.some(i => i.ref && (i.ref.root ?? i.ref.inline) === (ref.root ?? ref.inline))) return;
+      // (On it already: put in the text again, attached once.)
+      if (items.some(i => i.ref && (i.ref.root ?? i.ref.inline) === (ref.root ?? ref.inline))) return void (quiet || told(ref, null));
       const it = { file: null, ref, busy: false, error: null };
       it.chip = h("span", { className: "cw-att-chip" }, h("span", { className: "n", textContent: ref.name, title: ref.name }), h("span", { className: "p", textContent: sizeOf(ref.size) }), h("button", { type: "button", title: "Remove", textContent: "✕", onclick: () => (items.splice(items.indexOf(it), 1), it.chip.remove(), tell()) }));
       chips.append(it.chip);
@@ -197,6 +164,7 @@ export async function start(ctx) {
           ? await (await ctx.require(m.maker)).make(file, opts)
           : await drive.upload(file, { space: at.space, from, public: opts.public, onProgress: e => (pct.textContent = e.phase === "reading" ? "reading…" : `${Math.round((100 * e.done) / e.size)}%`) });
         it.ref = { ...ref, name: file.name };
+        sent.push(it.ref);
         pct.textContent = sizeOf(file.size);
         told(it.ref, file);
       })()
@@ -206,7 +174,11 @@ export async function start(ctx) {
           pct.textContent = "not sent";
           it.chip.title = it.error;
         })
-        .finally(() => ((it.busy = false), tell()));
+        .finally(() => {
+          it.busy = false;
+          tell();
+          if (sent.length && !items.some(i => i.busy)) ctx.background("attachments: listed in Drive", drive.note(sent.splice(0), { app: from?.app ?? null, space: placeNow()?.id ?? null }));
+        });
     }
     return {
       el,
@@ -219,8 +191,9 @@ export async function start(ctx) {
       // told when each file is ready.
       addFiles: list => list.forEach(add),
       fromDrive,
+      take,
       // Where what is attached goes: the space, and whether it is public now (a new item made from the editor goes there).
-      where: () => ({ space, public: typeof pub === "function" ? !!pub() : pub }),
+      where: () => ({ space, public: publicNow() }),
       preset: refs => (refs ?? []).forEach(r => ready(r, { quiet: true })),
       onReady: f => readied.push(f),
     };

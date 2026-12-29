@@ -438,6 +438,8 @@ export async function start(ctx) {
     mentions: () => now().mentions.map(shown),
     markAllRead,
     looked: () => looked,
+    // THE FILES THIS PERSON SENT, in the messages and comments held here (`uploaded`): [{ ref, at, app, space }].
+    sent: () => [...watched.values()].flatMap(w => (w.room?.list() ?? []).filter(m => m.by === me?.id && m.files?.length && (w.kind === "chat" || m.kind === "comment")).flatMap(m => m.files.map(ref => ({ ref, at: m.at, app: m.kind === "comment" ? "comment" : w.kind, space: w.scope ?? null })))),
     ready: () => !me || (scanned && !looking),
     unread,
     // PERSONAL only (direct and group conversations): a space's channels count in that space (`of`), never here.

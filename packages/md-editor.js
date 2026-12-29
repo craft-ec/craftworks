@@ -3,10 +3,10 @@
 // - RICH: what is written shows as it will read — the toolbar formats the selection (heading, bold, italic, strike,
 //   superscript, hidden, code, link, quote, lists, a task list, a table, a divider), media shows as itself.
 // - MARKDOWN: the text as it is kept (rich text shows it as it reads). Switching carries the text across (the person's choice is kept).
-// ＋ INSERT, the one menu: UPLOAD an image, a video, an audio or a book — from this device or Drive (the attachments
-// picker's: sent with its progress; from Drive, taken into the item's space) — shown where the cursor was, kept as
-// `![name](file:KEY)`; a NEW post or note (the one composer); or any item FOUND (yours, saved, or by its reference),
-// kept as `![title](item:REF)`. 📎 attaches any file below. The item keeps the files (`files()`): who reads it reads them.
+// ＋ INSERT (`insert-panel`): one of this person's uploads — a file already there, its reference given, or one from this
+// device, sent with its progress — shown where the cursor was, kept as `![name](file:KEY)`; or any item (what they wrote or
+// saved, one by its link, a new post or note), kept as `![title](item:REF)`. 📎 attaches any file below. The item keeps the
+// files (`files()`): who reads it reads them.
 // COMPACT (a chat line): the toolbar behind "Aa", Enter sends (`onSubmit`), Shift+Enter a new line. MENTIONS, in every
 // composer alike: after "@", people to pick (`suggest(q)` → [{ did, shown }]; by default `person.mentionable`), each
 // written `[@name#abc123](person:DID)` — drawn by `markdown` as a link to their card.
@@ -14,7 +14,7 @@
 //   const ed = (await ctx.require("md-editor")).create({ value, placeholder, pick, compact, onSubmit, suggest, insert })   // `insert: false`: no ＋ Insert
 //   form.append(ed.el)   ed.value()   ed.set(md)   ed.files()   ed.busy()   ed.focus()   ed.clear()   ed.disable(bool)
 export async function start(ctx) {
-  const [markdown, kinds, attachments] = await Promise.all([ctx.require("markdown"), ctx.require("kinds"), ctx.require("attachments")]);
+  const [markdown, kinds] = await Promise.all([ctx.require("markdown"), ctx.require("kinds")]);
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
@@ -178,94 +178,48 @@ export async function start(ctx) {
 
   // A TOOL's button (the text's selection kept).
   const btn = (label, title, fn) => h("button", { type: "button", textContent: label, title, onmousedown: e => e.preventDefault(), onclick: e => (e.preventDefault(), fn()) });
-  // ＋ INSERT, for any editor of this kind of text (this one, Blog's writer in `doc-editor`): its button and menu, in one
-  // element. `put(md, { file, alt } | { item, title })`: what was chosen, as Markdown (a file once it is sent: `pick`'s);
-  // `opening()`: the menu about to open (the editor keeps its cursor).
+  // ＋ INSERT, for any editor of this kind of text (this one, Blog's writer in `doc-editor`): its button — what it opens is
+  // the one panel (`insert-panel`: this person's uploads, what they wrote or saved, a file from this device, something new),
+  // drawn by the page. `put(md, { file, alt } | { item, title })`: what was chosen, as Markdown (a file once it is there:
+  // `pick`'s); `opening()`: the panel about to open (the editor keeps its cursor).
   function inserter({ pick = null, put, opening = () => {} }) {
-    // MEDIA: a file picked here goes inline once sent (and one attached with 📎 that is media, too).
-    const inlineNext = new Set();
-    // A file picked here goes inline once sent.
-    const pickedInline = fs => {
-      for (const f of fs) inlineNext.add(f);
-      pick?.addFiles?.(fs);
-    };
-    // UPLOAD (Insert's first part): an image, a video, an audio or a book from this device — each kind its own line
-    // (`attachments.fileButton`: a label the browser opens the chooser from), published as its kind and placed where
-    // the caret is — or one from Drive.
-    const uploads = pick
-      ? [
-          h("div", { className: "s", style: "margin:4px 8px 0", textContent: "Upload — placed here" }),
-          ...kinds.media().map(m => attachments.fileButton(`${m.icon} ${m.label}`, { accept: m.accept, onFiles: pickedInline, after: () => (insertMenu.hidden = true) })),
-          h("button", { type: "button", textContent: "From Drive", onclick: e => (e.preventDefault(), (insertMenu.hidden = true), pick?.fromDrive?.({ media: true })) }),
-        ]
-      : [];
-    pick?.onReady?.((ref, file) => {
+    // A FILE picked here goes inline once it is there (and one attached with 📎 that is media, too); any other file is
+    // attached below the text.
+    pick?.onReady?.(ref => {
       if (!ref || !isMedia(ref)) return;
-      if (file && !inlineNext.has(file) && !kinds.mediaOf(file.type)) return;
-      inlineNext.delete(file);
       const alt = String(ref.name ?? "").replace(/[\[\]\n]/g, " ");
-      const md = `![${alt}](file:${markdown.keyOf(ref)})`;
-      put(md, { file: markdown.keyOf(ref), alt });
+      put(`![${alt}](file:${markdown.keyOf(ref)})`, { file: markdown.keyOf(ref), alt });
     });
-    // INSERT ANY ITEM (a post, a note, a file, a video…): one of this person's or one they SAVED — the newest, or
-    // found by its title — or any by its reference (what Share copies). It shows where it is written (`cards.embed`), read as its reader may.
-    const find = h("input", { type: "search", placeholder: "Find yours by title, or paste a reference", style: "width:18em;margin:4px 8px" });
-    const found = h("div", {});
-    // NEW: an item of any kind made in the one composer (`publisher.dialog`) where this text goes, then put here.
-    const makeNew = async domain => {
-      insertMenu.hidden = true;
+    // ANY ITEM (a post, a note, a video…): shown where it is written (`cards.embed`), read as its reader may.
+    const putItem = (ref, title) => put(`![${String(title ?? "").replace(/[\[\]\n]/g, " ")}](item:${ref})`, { item: ref, title });
+    // NEW: an item made in the one composer (`publisher.dialog`) where this text goes, then put here.
+    async function makeNew(domain) {
       const w = pick?.where?.() ?? { space: null, public: false };
       const sp = w.space && w.space.kind !== "account" ? w.space : null;
-      const done = await (await ctx.require("publisher")).dialog(null, { domain, space: sp, initial: w.public ? "public" : sp ? "members" : "private" }).catch(e => (ctx.log("insert", { what: e.message }), null));
+      const done = await (await ctx.require("publisher")).dialog(null, { domain, space: sp, initial: w.public ? "public" : sp ? "members" : "private" });
       // Untitled (a note): named by its kind.
-      if (done?.item) putItem(done.item, done.title || (kinds.media().find(m => m.domain === domain)?.label ?? kinds.of(kinds.inDomain(domain)[0])?.label));
-    };
-    // NEW (what is written, not uploaded: a post, a note) — an upload is Upload's.
-    const newRow = h(
-      "div",
-      { style: "display:flex;flex-wrap:wrap;gap:4px;margin:4px 8px" },
-      h("span", { className: "s", textContent: "New:" }),
-      ...kinds.written().map(d => btn(kinds.of(kinds.inDomain(d)[0]).label, `A new ${kinds.of(kinds.inDomain(d)[0]).label.toLowerCase()}, put here`, () => makeNew(d))),
-    );
-    // INSERT, the one menu: Upload · New · Find (yours, saved, or by reference).
-    const insertMenu = h("span", { className: "cw-att-menu", hidden: true }, ...uploads, newRow, find, found);
-    const putItem = (ref, title) => {
-      insertMenu.hidden = true;
-      find.value = "";
-      put(`![${String(title ?? "").replace(/[\[\]\n]/g, " ")}](item:${ref})`, { item: ref, title });
-    };
-    // Only the NEWEST lookup draws (the list loading on opening must not draw over what was typed since).
-    let asked = 0;
-    const listFound = async () => {
-      const n = ++asked;
-      const items = await ctx.require("items");
-      const q = find.value.trim();
-      // A REFERENCE or a shared LINK (`items.refOf`): the item read first (as this person may), so it is named — or said
-      // not to be readable.
-      const named = items.refOf(q);
-      if (named) {
-        const it = await items.get(named);
-        if (n !== asked) return;
-        return found.replaceChildren(it ? btn(`${kinds.of(it.kind)?.label ?? it.kind}: ${it.title || (it.body ?? "").slice(0, 40) || "untitled"}`, "Insert it", () => putItem(it.ref, it.title)) : h("span", { className: "s", textContent: "That item is not there, or not yours to read." }));
+      if (done?.item) putItem(done.item, done.title || kinds.of(kinds.inDomain(domain)[0])?.label);
+    }
+    let open = false;
+    async function run() {
+      if (open) return;
+      open = true;
+      opening();
+      try {
+        const w = pick?.where?.() ?? { space: null, public: false };
+        const place = w.space && w.space.kind !== "account" ? { id: w.space.id, name: w.space.name } : null;
+        const got = await (await ctx.require("insert-panel")).open({ files: !!pick, isPublic: !!w.public, place, make: kinds.written() });
+        if (got?.files) pick.addFiles(got.files);
+        else if (got?.ref) pick.take(got.ref);
+        else if (got?.item) putItem(got.item, got.title);
+        else if (got?.make) await makeNew(got.make);
+      } catch (e) {
+        ctx.failed("insert", e, e.message);
+      } finally {
+        open = false;
       }
-      // In an APP's FRAME: yours are found in the HOST's picker — the app gets the one chosen, never the list.
-      if (ctx.system) {
-        if (n !== asked) return;
-        return found.replaceChildren(btn("Find among yours…", "Pick one of your items or what you saved", async () => {
-          const picked = await ctx.system("pick-item", { q }).catch(e => (found.replaceChildren(h("p", { className: "said", textContent: ctx.say(e) })), null));
-          if (picked?.ref) putItem(picked.ref, picked.title);
-        }));
-      }
-      const list = await findYours(q);
-      if (n !== asked) return;
-      found.replaceChildren(...(list.length ? list.map(it => btn(`${kinds.of(it.kind)?.label ?? it.kind}: ${it.title || (it.body ?? "").slice(0, 40) || "untitled"}`, "Insert it", () => putItem(it.ref, it.title))) : [h("span", { className: "s", textContent: q ? "None found." : "Nothing of yours yet." })]));
-    };
-    find.oninput = () => listFound();
-    find.onkeydown = e => e.key === "Escape" && (insertMenu.hidden = true);
-    const insertGroup = h("span", { className: "cw-att-pick" }, btn("＋ Insert", "Insert: upload an image, a video, an audio or a book; a new post or note; or any item — yours, or by its reference", () => (opening(), (insertMenu.hidden = !insertMenu.hidden), insertMenu.hidden || (attachments.fitMenu(insertMenu), listFound(), find.focus()))), insertMenu);
-    // (It closes on a click anywhere outside it and its button.)
-    document.addEventListener("pointerdown", e => insertGroup.isConnected && !insertMenu.hidden && !insertGroup.contains(e.target) && (insertMenu.hidden = true));
-    return insertGroup;
+    }
+    return h("span", { className: "cw-att-pick" }, btn("＋ Insert", "Insert an upload, something you wrote or saved, or a file from this device", run));
   }
   function create({ name = "body", value = "", placeholder = "", pick = null, label = "", compact = false, onSubmit = null, suggest = null, bare = false, insert = true } = {}) {
     let mode = savedMode();
@@ -447,7 +401,7 @@ export async function start(ctx) {
       ["rule", "Divider", both(() => exec("insertHorizontalRule"), () => insertText("\n---\n"))],
     ];
 
-    // ＋ INSERT: the one menu (`inserter`, below), its choice put where the cursor was.
+    // ＋ INSERT (`inserter`): its choice put where the cursor was.
     const insertGroup = inserter({ pick, opening: () => mode === "rich" && keep(), put: (md, x) => (mode !== "rich" ? insertText(md) : insertRich(x.item ? itemChip(x.item, x.title) : mediaChip(md, x.file, x.alt))) });
     const modeBtn = h("button", { type: "button", className: "mode", onclick: e => (e.preventDefault(), setMode(mode === "rich" ? "markdown" : "rich")) });
     // FILES attached below (📎: any file, listed under what is written — not placed in it; on a chat line beside Aa).
@@ -572,21 +526,5 @@ export async function start(ctx) {
       },
     };
   }
-  // YOURS, FOUND (the Insert menu's search): what you saved, then your own items of every kind, by title — the one
-  // search, the page's editor's and the host's picker's for an app in its frame (`apphost` "pick-item").
-  let mine = null;
-  async function findYours(q = "", n = 8) {
-    const items = await ctx.require("items");
-    mine ??= (async () => {
-      const [own, saved] = await Promise.all([
-        items.list({ by: (await (await ctx.require("space")).account()).id }, "new", kinds.all().filter(k => k !== "request"), { window: "all" }),
-        items.feed({ saved: true }, { kinds: kinds.all().filter(k => k !== "request") }),
-      ]);
-      const seen = new Set();
-      return [...saved, ...own].filter(it => !seen.has(it.ref) && seen.add(it.ref));
-    })().catch(e => ((mine = null), Promise.reject(e)));
-    q = String(q ?? "").trim().toLowerCase();
-    return (await mine).filter(it => !q || (it.title ?? "").toLowerCase().includes(q)).slice(0, n);
-  }
-  return { create, inserter, toMd, findYours };
+  return { create, inserter, toMd };
 }
