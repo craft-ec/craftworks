@@ -223,14 +223,14 @@ export async function start(ctx) {
         li.append(el("div", { className: "quote" }, theme.icon("reply"), q ? ` ${nameOf(q.by)}: ${markdown.plain(q.body)}` : m.quote ? ` ${m.quote.name}: ${markdown.plain(m.quote.body)}` : " a message not shown"));
       }
       const did = m.by && didOf(m.by);
-      const card = e => did && person.then(p => p.open(e.currentTarget, did, source ? {} : { space: conversation }));
+      const card = e => source?.card ? source.card(m.by, e.currentTarget) : did && person.then(p => p.open(e.currentTarget, did, source ? {} : { space: conversation }));
       if (first && m.by && !(source && m.kind === "system")) {
         const mark = faceOf(m.by);
         mark.classList.add("face");
         mark.onclick = card;
         li.prepend(mark);
       }
-      if (first && !(source && m.kind === "system")) li.append(el("div", {}, el("span", { className: did ? "who" : "who unlinked", title: source ? `${source.nick(m.by)} in River` : (m.by ?? ""), onclick: card }, ...(did ? theme.named(nameOf(m.by)) : [nameOf(m.by)])), ...[source?.mark?.(m)].filter(Boolean), theme.time(m.at, hourOf)));
+      if (first && !(source && m.kind === "system")) li.append(el("div", {}, el("span", { className: did || source?.card ? "who" : "who unlinked", title: source ? `${source.nick(m.by)} in River` : (m.by ?? ""), onclick: card }, ...(did ? theme.named(nameOf(m.by)) : [nameOf(m.by)])), ...[source?.mark?.(m)].filter(Boolean), theme.time(m.at, hourOf)));
       if (editing === m.id) {
         // EDITING: the same editor, its text and files; Enter saves, Escape leaves it as it was.
         const epick = source ? null : attachments.picker({ space: conversation.scope ?? null, from: { app: "chat" }, media: true });
@@ -358,6 +358,8 @@ export async function start(ctx) {
     };
     for (const e of ["wheel", "touchmove", "pointerdown", "keydown"]) box.addEventListener(e, moved, { passive: true });
     // (Moved by the person, never by the room growing under them; a scrollbar held, or a flick, goes on a while.)
+    // (Made lower or higher, by what stands above it or a phone's keyboard: the newest stays in sight.)
+    new ResizeObserver(() => atEnd && (msgs.scrollTop = msgs.scrollHeight)).observe(msgs);
     msgs.addEventListener("scroll", () => moving && (atEnd = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 40));
     function drawReplying() {
       replying.hidden = !replyTo;

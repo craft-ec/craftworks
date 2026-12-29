@@ -29,12 +29,6 @@ export async function mount(ctx, el) {
       .dc .chans button .cw-badge { margin-left: auto; }
       .dc .room { min-width: 0; min-height: 0; margin: 0; background: var(--cw-bg); overflow: hidden; }
       .dc .people h3 { font-size: var(--cw-text-sm); font-weight: 600; color: var(--cw-muted); margin: 2px var(--cw-space-2) var(--cw-space-2); }
-      .dc .people ul { margin: 0; padding: 0; }
-      .dc .people li { list-style: none; padding: 5px var(--cw-space-2); display: flex; align-items: center; gap: var(--cw-space-2); }
-      .dc .people li .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .dc .people li .r { color: var(--cw-muted); font-size: var(--cw-text-xs); }
-      .dc .people li.who { cursor: pointer; border-radius: var(--cw-radius-sm); }
-      .dc .people li.who:hover { background: var(--cw-hover); }
       .dc .chans .ch { display: flex; align-items: center; }
       .dc .chans .ch > button:first-child { flex: 1; min-width: 0; }
       .dc .empty { color: var(--cw-muted); text-align: center; margin: 0; padding: var(--cw-space-5); }
@@ -58,7 +52,7 @@ export async function mount(ctx, el) {
     <div class="dc">
       <aside class="side"><h2>—</h2><div class="chans"></div><p class="said" hidden></p></aside>
       <section class="room"></section>
-      <aside class="people"><h3>Members</h3><ul></ul></aside>
+      <aside class="people"><h3>Members</h3><div class="list"></div></aside>
       <dialog class="start"><form method="dialog"><b>New conversation</b><p class="hint">Choose one person, or several for a group.</p><div class="who"></div>
         <label class="group" hidden>Group name <input name="group" autocomplete="off"></label>
         <div class="row"><button value="cancel" formnovalidate>Cancel</button><button value="ok">Start</button></div></form></dialog>
@@ -68,7 +62,7 @@ export async function mount(ctx, el) {
   const $ = s => el.querySelector(s);
   // A click outside a question (on its backdrop) cancels it, as Esc does.
   $(".ask").addEventListener("click", e => e.target === e.currentTarget && e.currentTarget.close("cancel"));
-  const sideName = $(".side h2"), chans = $(".chans"), roomEl = $(".room"), people = $(".people ul"), said = $(".said");
+  const sideName = $(".side h2"), chans = $(".chans"), roomEl = $(".room"), people = $(".people .list"), said = $(".said");
   // (A phone shows one pane: what is open, or the list — `open` on the layout.)
   const dc = $(".dc");
   const showOpen = on => dc.classList.toggle("open", !!on);
@@ -260,21 +254,11 @@ export async function mount(ctx, el) {
     const dids = s.kind === "direct" ? [...new Set([account.id, s.with, ...listed].filter(Boolean))] : listed;
     if (server !== s) return;
     if (!dids.length) return people.replaceChildren();
-    const draw = names =>
-      people.replaceChildren(
-        ...dids.map((d, i) => {
-          const li = Object.assign(document.createElement("li"), { title: d, className: "who", onclick: e => person.open(e.currentTarget, d, { space: s }) });
-          const role = rs?.role(d) ?? "member";
-          li.append(
-            theme.face(directory.shown(d, names[i]), d, { size: 28 }),
-            theme.h("span", { className: "n" }, ...theme.named(directory.shown(d, names[i])), d === account.id ? " (you)" : ""),
-            Object.assign(document.createElement("span"), { className: "r", textContent: role === "member" ? "" : role }),
-          );
-          return li;
-        }),
-      );
-    draw([]);
-    draw(await Promise.all(dids.map(d => directory.handle(d))));
+    const ml = await ctx.require("members-list");
+    if (server !== s) return;
+    const l = ml.list();
+    l.fill(dids.map(d => ({ ...ml.account(d, s), you: d === account.id })));
+    people.replaceChildren(l.el);
   }
 
   async function openChannel(c) {

@@ -7,7 +7,7 @@
 //                                                          // members are listed; `room/member`: the direct messages
 //                                                          // with one of them
 export async function start(ctx) {
-  const [theme, river, roomUI, person] = await Promise.all(["theme", "river", "room", "person"].map(n => ctx.require(n)));
+  const [theme, river, roomUI, person, markdown] = await Promise.all(["theme", "river", "room", "person", "markdown"].map(n => ctx.require(n)));
   const { h } = theme;
   document.head.append(h("style", { textContent: `@layer apps {
     .river { height: 100%; box-sizing: border-box; overflow-y: auto; padding: var(--cw-space-4); display: grid; align-content: start; gap: var(--cw-space-4); }
@@ -33,10 +33,12 @@ export async function start(ctx) {
     dialog.river-add { border: 0; border-radius: var(--cw-radius); padding: var(--cw-space-4); width: min(520px, calc(100vw - 32px)); box-shadow: var(--cw-shadow-lg); }
     dialog.river-add textarea.key { font-family: var(--cw-font-mono); font-size: var(--cw-text-xs); }
     dialog.river-add .qr svg { display: block; width: min(100%, 360px); margin: 0 auto; background: #fff; fill: #000; border-radius: var(--cw-radius-sm); }
-    .river-seek input { flex: 1; min-width: 0; width: 100%; }
     .river-like { color: var(--cw-danger); padding: 0 4px; }
-    .river-people button { padding: 0 4px; }
-    @media (hover: hover) { .river-people:not(:hover, :focus-within) button:not(.own) { position: absolute; opacity: 0; pointer-events: none; } }
+    .river-about { display: flex; gap: var(--cw-space-2); align-items: end; padding: var(--cw-space-2) var(--cw-space-4); border-bottom: 1px solid var(--cw-line); color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .river-about[hidden] { display: none; }
+    .river-about .words { flex: 1; min-width: 0; max-height: 3em; overflow: hidden; }
+    .river-about.whole .words { max-height: 40vh; overflow-y: auto; }
+    .river-more { border: 0; background: none; padding: 0; color: var(--cw-accent); font: inherit; font-weight: 600; cursor: pointer; }
     .river-away.see:not([hidden]) { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; justify-content: space-between; }
     .river-find { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
     .river-find input { flex: 1 1 240px; }
@@ -390,38 +392,40 @@ export async function start(ctx) {
       if (!p?.like) return null;
       const whose = p.like === "owner" ? "the owner's" : "a deputy's";
       const text = p.me ? `Your name here looks the same as ${whose}, so others see a warning beside it.` : p.owner || p.deputy ? `This is ${p.owner ? "the owner" : "a deputy"}, but the name looks the same as ${whose}.` : `This is not ${p.like === "owner" ? "the owner of this room" : "a deputy"}. The name only looks the same as ${whose}.`;
-      return Object.assign(tool(text, "alert", btn => theme.ask(btn, { text, ok: "OK" })), { className: "cw-flat own river-like" });
+      return Object.assign(tool(text, "alert", btn => theme.ask(btn, { text, ok: "OK" })), { className: "cw-flat river-like" });
     };
-    const one = p => h("li", { className: "river-people" }, theme.face(p.name, p.did ?? p.id, { size: 24 }),
-      p.did ? h("span", { className: "n", title: `${p.nick} in River`, style: "cursor: pointer", onclick: e => person.open(e.currentTarget, p.did, {}) }, ...theme.named(p.name)) : h("span", { className: "n", textContent: p.name }),
-      h("span", { className: "r", textContent: [p.did && p.nick, p.owner ? "Owner" : p.deputy ? "Deputy" : p.newcomer && "New", p.me && "you"].filter(Boolean).join(", ") }),
-      ...[alike(p)].filter(Boolean),
-      ...(member ? [] : p.me ? [Object.assign(tool("Change your name here", "edit", () => rename(p)), { className: "cw-flat own" })] : [
-        p.did && tool(`Message ${p.name} in Craftworks`, "send", inCraftworks(p)),
-        p.mayAccept && Object.assign(tool(`Accept ${p.name} as a member`, "check", accept(p)), { className: "cw-flat own" }),
-        !p.newcomer && !outside() && tool(p.did ? `Message ${p.name} privately in River` : `Message ${p.name} privately`, "comment", () => alone(p.id)),
-        mayName(p) && tool(p.named ? `${p.name} is your deputy: take that back` : `Make ${p.name} a deputy`, "shield", deputy(p)),
-        p.mayRemove && tool(`Remove ${p.name}`, "close", gone(p)),
-      ].filter(Boolean)));
-    // THE MEMBERS, beside the room: with a search from ten on, which stays as it is while they change.
-    const seek = h("input", { type: "search", placeholder: "Search members", ariaLabel: "Search members", autocomplete: "off", oninput: () => list() });
-    const top = h("li", { className: "river-seek" }, seek);
-    const list = () => {
-      if (!people) return;
-      const [all, t] = [source.people(), seek.value.trim().toLowerCase()];
-      const rows = all.filter(p => [p.name, p.nick, p.ref].some(n => n?.toLowerCase().includes(t))).map(one);
-      if (all.length < 10 && !t) return people.replaceChildren(...rows);
-      if (top.parentNode !== people) people.replaceChildren(top);
-      while (top.nextSibling) top.nextSibling.remove();
-      people.append(...(rows.length ? rows : [h("li", { className: "r", textContent: "Nobody by that name here." })]));
+    // ONE OF THEM, on asking: the card everybody has (`person`), with what can be done with them here.
+    const doable = p => member || !p ? [] : p.me ? [{ label: "Change your name", leaves: true, run: () => rename(p) }] : [
+      p.mayAccept && { label: "Accept as a member", run: accept(p) },
+      !p.newcomer && !outside() && { label: p.did ? "Message in River" : "Message privately", leaves: true, run: () => alone(p.id) },
+      mayName(p) && { label: p.named ? "No longer a deputy" : "Make a deputy", run: deputy(p) },
+      p.mayRemove && { label: "Remove from the room", danger: true, run: gone(p) },
+    ].filter(Boolean);
+    const card = (id, at) => {
+      const now = () => source.people().find(p => p.id === id);
+      const p = now();
+      return person.open(at, p?.did ?? null, { also: () => {
+        const n = now();
+        const is = !n ? "Not in the room any more." : n.me ? "This is you." : `${n.owner ? "Owner" : n.deputy ? "Deputy" : n.newcomer ? "New here, not accepted yet" : "Member"} of this River room. No Craftworks account is linked to them.`;
+        return { name: n?.nick ?? source.nick(id), note: is, head: n?.did ? `${n.nick} in ${nameNow()}` : `In ${nameNow()}`, acts: doable(n) };
+      } });
     };
+    // THE MEMBERS, beside the room, in the list every app has.
+    const ml = people && (await ctx.require("members-list"));
+    const rows = ml?.list();
+    if (rows) people.replaceChildren(rows.el);
+    const list = () => rows?.fill(source.people().map(p => ({
+      title: p.did ? `${p.nick} in River` : "", face: theme.face(p.name, p.did ?? p.id, { size: 28 }), name: h("span", { className: "n" }, ...(p.did ? theme.named(p.name) : [p.name])),
+      words: `${p.nick} ${p.ref}`, you: p.me, role: p.owner ? "Owner" : p.deputy ? "Deputy" : p.newcomer ? "New" : "", mark: alike(p),
+      acts: [!member && p.mayAccept && ml.act("Accept", accept(p), `Accept ${p.name} as a member`)], open: at => card(p.id, at),
+    })));
     // (Beside the name on their messages too.)
     const mark = m => alike(source.people().find(p => p.id === m.by));
     if (member) {
       const title = h("span", {}, source.name(member), h("small", { textContent: ` · ${name} · River`, title: "Direct messages in a room of River, Freenet's group chat: only the two of you can read them" }));
       list();
       source.onChange(list);
-      return roomUI.show(box, { id: `river:${r.owner}:${member}`, kind: "direct" }, title, { back: () => (location.hash = hrefOf(r)), source: Object.assign(source, { mark }) });
+      return roomUI.show(box, { id: `river:${r.owner}:${member}`, kind: "direct" }, title, { back: () => (location.hash = hrefOf(r)), source: Object.assign(source, { mark, card }) });
     }
     // (Let go for silence while the key changed: they come back by their own word, which the room sees.)
     const again = h("button", { type: "button", className: "cw-btn", textContent: "Come back in" });
@@ -453,23 +457,37 @@ export async function start(ctx) {
     // (On one of a member's messages, what can be done with them: a phone has no list of the members beside the room.)
     const more = m => {
       const p = source.people().find(p => p.id === m.by);
-      if (p?.me) return [{ label: "Change your name", run: () => rename(p) }];
-      return p ? [...(p.did ? [{ label: "Message in Craftworks", run: inCraftworks(p) }] : []), ...(p.mayAccept ? [{ label: "Accept as a member", run: accept(p) }] : []), ...(p.newcomer || outside() ? [] : [{ label: p.did ? "Message in River" : "Message privately", run: () => alone(p.id) }]), ...(mayName(p) ? [{ label: p.named ? "No longer a deputy" : "Make a deputy", run: deputy(p) }] : []), ...(p.mayRemove ? [{ label: "Remove from the room", danger: true, run: gone(p) }] : [])] : [];
+      return [...(p?.did && !p.me ? [{ label: "Message in Craftworks", run: inCraftworks(p) }] : []), ...doable(p)];
     };
-    const shown = await roomUI.show(box, { id: `river:${r.owner}`, kind: "group" }, title, { back, source: Object.assign(source, { more, mark }) });
+    const shown = await roomUI.show(box, { id: `river:${r.owner}`, kind: "group" }, title, { back, source: Object.assign(source, { more, mark, card }) });
     const head = box.querySelector(".cw-room > h2");
-    head.after(away, fresh, looks);
+    // WHAT THE ROOM IS ABOUT, under its name: two lines of it, the rest on asking.
+    const words = h("div", { className: "words" });
+    const whole = h("button", { type: "button", className: "river-more", onclick: () => (about.classList.toggle("whole"), fits()) });
+    const about = h("div", { className: "river-about", hidden: true }, words, whole);
+    const fits = () => {
+      const open = about.classList.contains("whole");
+      whole.textContent = open ? "Less" : "More";
+      whole.hidden = !open && words.scrollHeight <= words.clientHeight + 1;
+    };
+    new ResizeObserver(fits).observe(words);
+    let told = "";
+    const named = () => {
+      const a = source.about(), text = a.description?.trim() ?? "";
+      if (a.name) title.firstChild.textContent = a.name;
+      if (text === told) return;
+      told = text;
+      about.hidden = !text;
+      words.replaceChildren(markdown.render(text, []));
+      fits();
+    };
+    head.after(about, away, fresh, looks);
+    named();
+    source.onChange(named);
     if (source.peek) return shown;
     const act = (label, icon, run) => h("button", { type: "button", className: "cw-flat", title: label, ariaLabel: label, onclick: e => Promise.resolve(run()).catch(x => theme.ask(e.target, { text: ctx.say(x), ok: "OK" })) }, theme.icon(icon));
     const acts = h("span", { className: "acts" }, Object.assign(act("Invite someone", "plus", async () => invites(box, (await river.rooms()).find(x => x.owner === r.owner) ?? r, nameNow())), { className: "cw-flat for-members", hidden: source.guest() }), act("You in this room", "person", you), act("Notifications", "bell", () => notifies(box, r.owner, nameNow())), source.mine() ? act("Room settings", "settings", () => settings(box, source)) : null);
     head.prepend(acts);
-    const named = () => {
-      const a = source.about();
-      if (a.name) title.firstChild.textContent = a.name;
-      title.title = a.description ?? "";
-    };
-    named();
-    source.onChange(named);
     return shown;
   }
   return { show, find, room };

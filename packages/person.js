@@ -6,6 +6,8 @@
 //
 //   const person = await ctx.require("person");
 //   person.open(anchor, did, { space })   // a menu by `anchor` (the name clicked); `space`: the one it was clicked in
+//   person.open(anchor, did, { also })    // `also()` → { name, note, head, acts: [{ label, run(button), danger, leaves }] }: a
+//                                         // member of a room that is no space's, and what can be done there; `did` may be null
 //   person.standing(did)                  // an element: who vouches for them (docs/REPUTATION.md §8)
 //   person.openSpace(anchor, desc)        // a SPACE's card (its name clicked): about, members, apps, Join · Open
 //   await person.mentionable("pa", { extra })  // PEOPLE TO MENTION ([{ did, shown }]): the space open's members, this
@@ -120,7 +122,7 @@ export async function start(ctx) {
     close();
     location.hash = `#/chat/${c.id}`;
   }
-  async function open(anchor, did, { space: sp = null } = {}) {
+  async function open(anchor, did, { space: sp = null, also = null } = {}) {
     close();
     const me = await space.account.strict();
     if (!me) return;
@@ -138,7 +140,7 @@ export async function start(ctx) {
     const said = el("p", { className: "said" });
     // Roles, removal and bans only in a SHARED space (a server): a conversation is between equals.
     const shared = sp && (sp.parent ?? sp).kind === "server" ? sp.parent ?? sp : null;
-    const [people, r, handle] = await Promise.all([edge.people(), shared ? roles.of.strict(shared) : null, directory.handle.strict(did)]);
+    const [people, r, handle] = await Promise.all([edge.people(), shared ? roles.of.strict(shared) : null, did && directory.handle.strict(did)]);
     const mod = shared ? await moderation.of(shared) : null;
     // A button that does something, then redraws; `confirm`: a lasting act asks first (`theme.ask`: the one panel).
     const act = (label, run, cls = "", confirm = null) => {
@@ -166,7 +168,21 @@ export async function start(ctx) {
       return act(on ? "Flagged · unflag" : label, () => lists.setFlagged(kind, ref, !on), on ? "on" : "");
     };
     let more = false;
+    // WHERE THEY ARE A MEMBER by another name (`also`): what can be done there.
+    const there = ({ head, acts }) => acts.length ? [el("div", { className: "head", textContent: head }), el("div", { className: "grid" }, ...acts.map(a => {
+      const b = el("button", { type: "button", className: a.danger ? "danger" : "", textContent: a.label });
+      b.onclick = async () => {
+        if (a.leaves) close();
+        await a.run(b);
+        if (openBox === box) draw();
+      };
+      return b;
+    }))] : [];
     async function draw() {
+      if (!did) {
+        const a = also();
+        return box.replaceChildren(el("h3", { textContent: a.name }), el("p", { className: "id", textContent: a.note }), ...there(a), said);
+      }
       const self = did === me.id;
       // OPEN: their HOME (their personal space: its apps), never one app of it.
       const posts = act("Their page", () => {
@@ -231,6 +247,7 @@ export async function start(ctx) {
         rep,
         ...personal,
         ...server,
+        ...(also ? there(also()) : []),
         said,
       );
     }
