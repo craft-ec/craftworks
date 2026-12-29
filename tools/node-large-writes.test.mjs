@@ -21,7 +21,7 @@ globalThis.CustomEvent ??= class CustomEvent {
 globalThis.location ??= { protocol: "http:", host: "127.0.0.1:1", hostname: "127.0.0.1" };
 globalThis.performance ??= { now: () => Date.now() };
 // THE SOCKET, answering as freenet does: 4 large writes running, 64 queued, the next refused without a name.
-const RUN = 4;
+let RUN = 4;
 const QUEUE = 64;
 const LARGE = 64 * 1024;
 let most = 0;
@@ -100,7 +100,7 @@ test("144 pieces at once: every one stored, none refused, never more than it run
   const said = await Promise.all(pieces("a", 144));
   assert.deepEqual([...new Set(said)], ["put"]);
   assert.equal(refusals, 0);
-  assert.ok(most <= 12, `${most} at once`);
+  assert.ok(most <= 13, `${most} at once`);
 });
 
 test("a table made during an upload goes ahead of the pieces not sent yet", async () => {
@@ -144,7 +144,7 @@ test("four silent ones hold the main connection: the next goes over a side one, 
   const stuck = names.map(n => put(n, 90000));
   assert.equal(await put("through", 90000), "put");
   assert.equal(socks.filter(s => !s.closed).length, 3);
-  assert.ok(socks.every(s => !s.queue.length), "none waits in the node, its clock running");
+  assert.ok(socks.every(s => s.queue.length <= 1), "no more than one waits in the node, its clock running");
   assert.deepEqual([...new Set(await Promise.all(stuck))], ["transient"]);
 });
 
@@ -159,5 +159,19 @@ test("a side connection that closes: what was asked on it goes on over the main 
   socks.filter(s => s !== socks[0] && !s.closed).forEach(s => s.close());
   assert.equal(await moved, "put");
   await Promise.all(first);
+});
+
+test("a node without the bound (0.2.160): known by an answer before four older ones; then all go over the one connection", async () => {
+  silent.clear();
+  RUN = 1000;
+  const old = Array.from({ length: 4 }, (_, i) => (silent.add(`o${i}`), put(`o${i}`, 90000)));
+  await Promise.all(Array.from({ length: 12 }, (_, i) => put(`p${i}`, 90000)));
+  most = 0;
+  const before = socks.length;
+  const more = Array.from({ length: 28 }, (_, i) => (silent.add(`q${i}`), put(`q${i}`, 90000)));
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(socks[0].running >= 32, `${socks[0].running} on the main one`);
+  assert.equal(socks.length, before);
+  await Promise.all([...old, ...more]);
 });
 after(() => socks.slice(1).forEach(s => s.close()));

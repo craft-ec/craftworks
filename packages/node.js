@@ -61,6 +61,7 @@ export async function start(ctx) {
           await new Promise(r => setTimeout(r, 2000));
           try {
             ws = await open();
+            bounded = true; // (another freenet version, maybe)
             watch(ws);
             ctx.log("connected", { what: `${url} (again)` });
             // What was asked on the lost socket, asked AGAIN on this one (its answer would never come on the old one —
@@ -78,12 +79,16 @@ export async function start(ctx) {
   }
   // SIDE CONNECTIONS, for large writes alone (12-29): freenet since 0.2.180 runs 4 of ONE connection's at a time and does not
   // even store the fifth until one is over, up to 75 s where another node is silent (24 at once, one node silent: on this node
-  // after 77 s, over several connections at once). So a large write goes where fewest are in hand, and where each has 4, one
-  // more connection is opened: SIDES beside the main one, no more — that bound is there so that one app does not take the
+  // after 77 s, over several connections at once). So where the main one has 4, a large write
+  // goes over one more: SIDES beside the main one, no more — that bound is there so that one app does not take the
   // node from the others. Closed after a minute without any. One that closes or does not open: its writes go on the main one.
   const SIDES = 2;
   const RUNS = 4;
-  const main = { busy: 0 };
+  // A NODE WITHOUT THAT BOUND (0.2.160) IS KNOWN BY ITS ANSWERS, no page being told a version: one of the main connection's
+  // large writes answered while RUNS sent before it still wait. So one more than it may run is sent there; from the first such
+  // answer on all go over the main one, as many as the page ever sends.
+  let bounded = true;
+  const main = { busy: 0, sent: [] };
   const sides = [];
   const leave = side => {
     const i = sides.indexOf(side);
@@ -94,25 +99,32 @@ export async function start(ctx) {
     if (side.ws) side.ws.close();
   };
   function openSide() {
-    const side = { busy: 0, ws: null, up: null, idle: null };
+    const side = { busy: 0, sent: [], ws: null, up: null, idle: null };
     side.up = open(side).then(s => ((side.ws = s), (s.onclose = () => leave(side)), s));
     ctx.background("node: a side connection", ctx.optional("node: a side connection", side.up, () => leave(side)));
     sides.push(side);
     return side;
   }
   const leastBusy = () => {
-    const best = sides.reduce((a, b) => (b.busy < a.busy ? b : a), main);
-    return best.busy >= RUNS && sides.length < SIDES ? openSide() : best;
+    if (!bounded || main.busy < RUNS) return main;
+    const best = sides.reduce((a, b) => (!a || b.busy < a.busy ? b : a), null);
+    if (best && best.busy < RUNS) return best;
+    return sides.length < SIDES ? openSide() : main;
   };
-  // A large write sent where fewest are in hand: `f(side)`, null the main connection.
+  // A large write sent where there is room: `f(side)`, null the main connection.
   async function onLeastBusy(f) {
     const at = leastBusy();
+    const it = {};
     at.busy += 1;
+    at.sent.push(it);
     clearTimeout(at.idle);
     try {
-      return await f(at === main ? null : at);
+      const said = await f(at === main ? null : at);
+      if (bounded && said.kind === "put" && at.sent.indexOf(it) >= RUNS) (bounded = false), ctx.log("node", { what: "it takes large writes without a bound: all over the one connection" });
+      return said;
     } finally {
       at.busy -= 1;
+      at.sent.splice(at.sent.indexOf(it), 1);
       if (sides.includes(at) && !at.busy) at.idle = setTimeout(() => leave(at), 60000);
     }
   }
@@ -223,12 +235,13 @@ export async function start(ctx) {
   // is free. URGENT (what a page needs NOW: the fragment playback reaches next) goes first and may use every place;
   // the rest (prefetch, keeping) at most half — so what is needed never waits behind a queue of what is merely wanted.
   // `wanted()`: asked as its turn comes; no longer (a race already won), it gives its turn up unsent.
+  // (`max`, `maxBackground`: how many now.)
   const places = (kind, max, maxBackground) => {
     let running = 0;
     let background = 0;
     const urgentQ = [];
     const backgroundQ = [];
-    const can = urgent => running < max && (urgent || background < maxBackground);
+    const can = urgent => running < max() && (urgent || background < maxBackground());
     const take = urgent => (running++, urgent || background++);
     const grant = () => {
       while (urgentQ.length && can(true)) (take(true), urgentQ.shift()());
@@ -263,7 +276,7 @@ export async function start(ctx) {
       }
     };
   };
-  const slot = places("get", 32, 16);
+  const slot = places("get", () => 32, () => 16);
 
   // LARGE WRITES AT ONCE, capped (12-25): since 0.2.180 freenet runs 4 of one connection's PUTs over 64 KiB at a time
   // (state, contract code and params together: every file piece and every table's first PUT), queues 64 and refuses the
@@ -271,15 +284,16 @@ export async function start(ctx) {
   // that landed read as refused and the one refused was waited on for its whole 60 s (k104-saved; a 12 MB
   // upload, 72 pieces at once: 62 s, a post saved meanwhile 60 s). So never more than the node queues, and the page's own queue has no
   // clock: a question's wait starts when it is sent. `bulk` (a file's pieces) leaves places for a save made meanwhile,
-  // which goes first. `last` (the lifecycle journal's: nobody waits for it): two at a time, behind everything — the node
+  // which goes first. `last` (the lifecycle journal's: nobody waits for it): two at a time (8 where the node has no bound), behind everything — the node
   // runs 4 of a connection's in the order they came, so one handed over is already ahead of the person's next save (12-29, live:
   // the journal's were 80 of a visit's 148 waits, and a silent peer holds each of the 4 places for up to 75 s).
   const LARGE = 64 * 1024;
-  // (12-29) NO MORE THAN IT RUNS, 4 on each of the three connections: what is queued in the node is not stored yet, and its
+  // (12-29) NO MORE THAN IT RUNS, 4 on each of the three connections (and the one that tells whether it has that bound at all): what is queued in the node is not stored yet, and its
   // time to answer runs all the same: with 32 handed over and a silent node taking 75 s of each place, writes were given up
   // that the node had not begun (k167 on 1.0.0). Here in the page's queue the person's own go first, and no clock runs.
-  const largeSlot = places("large write", RUNS * (1 + SIDES), RUNS * (1 + SIDES) - 2);
-  const lastSlot = places("journal write", 2, 2);
+  const LARGE_AT_ONCE = RUNS * (1 + SIDES) + 1;
+  const largeSlot = places("large write", () => (bounded ? LARGE_AT_ONCE : 32), () => (bounded ? LARGE_AT_ONCE - 3 : 24));
+  const lastSlot = places("journal write", () => (bounded ? 2 : 8), () => (bounded ? 2 : 8));
   const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false, last = false, own = null } = {}) => {
     let sent = null;
     const out = new Promise(r => (sent = r));

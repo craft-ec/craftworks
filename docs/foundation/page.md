@@ -65,7 +65,8 @@ file piece, a table's first PUT), queues 64 and refuses the rest, naming nobody 
 0.2.160 has no such bound). A page sent 72 pieces for a 12 MB file, up to 144 for a larger one. A nameless refusal goes to
 the first question waiting that takes one: a write that landed read as refused, and the one refused was waited on for its
 60 s. Measured on v468, two private nodes: 12 MB in 62 s, a post saved meanwhile 60 s (0.2.160: 2 s and 1 s); k104-saved stopped the same way
-after a sign-up. So `node.ask` sends **at most 12 large writes at once** (4 on each of up to three connections; 10 of them a file's pieces, so a save made
+after a sign-up. So `node.ask` sends **at most 13 large writes at once** (4 on each of up to three connections and one that shows whether the node has
+that bound: answered before four older ones, it has none, and then 32 go over the one; 10 or 24 of them a file's pieces, so a save made
 during an upload goes ahead), the rest in the page's own queue, whose wait counts against no deadline. Small writes are
 never held. Gate `tools/node-large-writes.test.mjs`.
 
@@ -74,7 +75,7 @@ of nodes. One silent there costs up to 15 s (freenet's question before the write
 answers "kept": 75.1 s and 74.2 s in both live nodes' logs, 73.0 s with one of four private nodes stopped. So every write
 waits `WAIT.save` = **90 s**, longer than the node does (60 s before: a write that was kept read as failed). On 1.0.0 such a
 write holds one of the 4 places meanwhile, and the lifecycle journal's own tree was 80 of 148 waits in a visit: it goes
-**two at a time, behind every other write** (`node.ask` `last`).
+**two at a time (8 on a node without that bound), behind every other write** (`node.ask` `last`).
 
 **Gone on with before the answer** (12-29). A table's pieces, and a table's first write, not answered 8 s after they were
 sent are looked for on one's own node, and gone on with once it holds them (`node.ask` `own`). That says nothing of other
