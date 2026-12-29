@@ -32,6 +32,7 @@ export async function start(ctx) {
     dialog.river-add { border: 0; border-radius: var(--cw-radius); padding: var(--cw-space-4); width: min(520px, calc(100vw - 32px)); box-shadow: var(--cw-shadow-lg); }
     dialog.river-add textarea.key { font-family: var(--cw-font-mono); font-size: var(--cw-text-xs); }
     .river-people button { padding: 0 4px; }
+    @media (hover: hover) { .river-people:not(:hover, :focus-within) button { position: absolute; opacity: 0; pointer-events: none; } }
     .river-away { margin: 0; padding: var(--cw-space-2) var(--cw-space-4); font-size: var(--cw-text-sm); color: var(--cw-muted); }
     dialog.river-add .row { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
     @media (max-width: 760px) { .river .up { display: block; } }
@@ -248,11 +249,31 @@ export async function start(ctx) {
       btn.disabled = true;
       await source.out(p.id).catch(e => ((btn.disabled = false), theme.ask(btn, { text: `Not removed: ${ctx.say(e)}`, ok: "OK" })));
     };
+    // A DEPUTY named, or no longer (River's own: who may remove whom the one who named them may).
+    const deputy = p => async btn => {
+      const whom = source.mine() ? "anyone but you" : "anyone you invited, and whoever they invited";
+      if (!(await theme.ask(btn, { text: p.named ? `${p.name} is your deputy. Take that back? People they removed as your deputy can come back.` : `Make ${p.name} your deputy? They can then remove ${whom}.`, ok: p.named ? "Take back" : "Make deputy" }))) return;
+      btn.disabled = true;
+      await source.deputy(p.id, !p.named).catch(e => theme.ask(btn, { text: `Not changed: ${ctx.say(e)}`, ok: "OK" }));
+      btn.disabled = false;
+    };
+    const rename = p => {
+      const name = line(p.nick);
+      dialog(box, { title: "Your name in this room", parts: [theme.field("Name", name, "Everyone in the room sees it.")], go: "Save", submit: () => source.rename(name.value) });
+    };
+    // (Whose account is linked: their conversation in Craftworks, as from anywhere their name is shown.)
+    const inCraftworks = p => btn => person.message(p.did).catch(e => theme.ask(btn, { text: ctx.say(e), ok: "OK" }));
+    const mayName = p => !p.me && !p.owner && (p.named || source.mayName());
+    const tool = (label, icon, run) => h("button", { type: "button", className: "cw-flat", title: label, ariaLabel: label, onclick: e => run(e.currentTarget) }, theme.icon(icon));
     const one = p => h("li", { className: "river-people" }, theme.face(p.name, p.did ?? p.id, { size: 24 }),
       p.did ? h("span", { className: "n", title: `${p.nick} in River`, style: "cursor: pointer", onclick: e => person.open(e.currentTarget, p.did, {}) }, ...theme.named(p.name)) : h("span", { className: "n", textContent: p.name }),
-      h("span", { className: "r", textContent: [p.did && p.nick, p.owner && "Owner", p.me && "you"].filter(Boolean).join(", ") }),
-      p.me || member ? null : h("button", { type: "button", className: "cw-flat", title: `Message ${p.name} privately`, ariaLabel: `Message ${p.name} privately`, onclick: () => alone(p.id) }, theme.icon("comment")),
-      p.mayRemove && !member ? h("button", { type: "button", className: "cw-flat", title: `Remove ${p.name}`, ariaLabel: `Remove ${p.name}`, onclick: e => gone(p)(e.currentTarget) }, theme.icon("close")) : null);
+      h("span", { className: "r", textContent: [p.did && p.nick, p.owner ? "Owner" : p.deputy && "Deputy", p.me && "you"].filter(Boolean).join(", ") }),
+      ...(member ? [] : p.me ? [tool("Change your name here", "edit", () => rename(p))] : [
+        p.did && tool(`Message ${p.name} in Craftworks`, "send", inCraftworks(p)),
+        tool(p.did ? `Message ${p.name} privately in River` : `Message ${p.name} privately`, "comment", () => alone(p.id)),
+        mayName(p) && tool(p.named ? `${p.name} is your deputy: take that back` : `Make ${p.name} a deputy`, "shield", deputy(p)),
+        p.mayRemove && tool(`Remove ${p.name}`, "close", gone(p)),
+      ].filter(Boolean)));
     if (member) {
       const title = h("span", {}, source.name(member), h("small", { textContent: ` · ${name} · River`, title: "Direct messages in a room of River, Freenet's group chat: only the two of you can read them" }));
       const both = () => people?.replaceChildren(...source.people().map(one));
@@ -277,8 +298,9 @@ export async function start(ctx) {
     const title = h("span", {}, name, h("small", { textContent: r.private ? " · River, private" : " · River", title: r.private ? "A private room of River, Freenet's group chat: only its members can read it" : "A room of River, Freenet's group chat" }));
     // (On one of a member's messages, what can be done with them: a phone has no list of the members beside the room.)
     const more = m => {
-      const p = m.by !== source.me && source.people().find(p => p.id === m.by);
-      return p ? [{ label: "Message privately", run: () => alone(p.id) }, ...(p.mayRemove ? [{ label: "Remove from the room", danger: true, run: gone(p) }] : [])] : [];
+      const p = source.people().find(p => p.id === m.by);
+      if (p?.me) return [{ label: "Change your name", run: () => rename(p) }];
+      return p ? [...(p.did ? [{ label: "Message in Craftworks", run: inCraftworks(p) }] : []), { label: p.did ? "Message in River" : "Message privately", run: () => alone(p.id) }, ...(mayName(p) ? [{ label: p.named ? "No longer a deputy" : "Make a deputy", run: deputy(p) }] : []), ...(p.mayRemove ? [{ label: "Remove from the room", danger: true, run: gone(p) }] : [])] : [];
     };
     const shown = await roomUI.show(box, { id: `river:${r.owner}`, kind: "group" }, title, { back, source: Object.assign(source, { more }) });
     const head = box.querySelector(".cw-room > h2");

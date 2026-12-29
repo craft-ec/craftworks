@@ -13,6 +13,7 @@ use river_core::ecies::{generate_room_secret, seal_bytes, unseal_bytes_with_secr
 use river_core::invitation::Invitation;
 use river_core::key_derivation::derive_room_secret;
 use river_core::mention::member_id_to_hex;
+use river_core::room_state::member_info::MAX_DEPUTIES;
 use river_core::pq_kem::published_kem_public_key;
 use river_core::pq_secrets::{owner_distribution, owner_holds_key};
 use river_core::room_state::ban::{AuthorizedUserBan, UserBan};
@@ -102,9 +103,68 @@ pub fn invite(token: &str, state: &[u8], seed: &[u8]) -> Result<String, String> 
     Invitation { room: e.room_owner, invitee: AuthorizedMember::new(member, &e.signing_key), invitee_signing_key: guest, room_secrets }.to_encoded_string()
 }
 
+/// THE DEPUTIES here, as River's app marks them for `me`: whom the owner named, `me` did, or whoever stands above `me` in the
+/// line of invites (theirs may remove `me`). Naming oneself is nothing: a record is its writer's word.
+pub(super) fn deputies(s: &ChatRoomStateV1, me: MemberId, owner: MemberId) -> BTreeSet<MemberId> {
+    let by_id = s.members.members_by_member_id();
+    let mut above = BTreeSet::from([owner, me]);
+    let mut at = me;
+    while let Some(m) = by_id.get(&at) {
+        at = m.member.invited_by;
+        if !above.insert(at) {
+            break;
+        }
+    }
+    above.iter().flat_map(|a| s.member_info.deputies_of(*a).iter().filter(move |d| *d != a)).copied().collect()
+}
+
 /// Whether `me` may remove `who`, by River's own rule: its owner anybody, a member those they let in, and whom either named.
 pub(super) fn may_remove(s: &ChatRoomStateV1, me: MemberId, owner: MemberId, who: MemberId) -> bool {
     who != owner && who != me && (me == owner || MembersV1::is_ban_authorized(me, who, &s.members.members_by_member_id(), &s.member_info, owner))
+}
+
+/// Whether `me` has anybody to name a deputy over: the owner, or whoever let somebody in.
+pub(super) fn may_name(s: &ChatRoomStateV1, me: MemberId, owner: MemberId) -> bool {
+    me == owner || s.members.members.iter().any(|m| m.member.invited_by == me)
+}
+
+/// THIS MEMBER's OWN RECORD CHANGED: `{ do: "name", name }`, their name here; `{ do: "deputy", id, on }`, somebody who may
+/// remove whom they may (the owner's: anybody), or no longer. The rest of the record stays as the room has it.
+pub(super) fn own(e: &IdentityExport, s: &ChatRoomStateV1, nick: &str, w: &Value) -> Result<(String, ChatRoomStateV1Delta), String> {
+    let (me, owner) = (MemberId::from(&e.signing_key.verifying_key()), MemberId::from(&e.room_owner));
+    let (members, given) = membership(e, s, nick);
+    // (What `membership` sends with a write is theirs too: changed on top of it, one record goes.)
+    let held = given.as_ref().and_then(|g| g.iter().find(|i| i.member_info.member_id == me)).or_else(|| s.member_info.canonical(me));
+    let mut info = held.ok_or("You have no name in this room yet. Write something first.")?.member_info.clone();
+    info.version = info.version.checked_add(1).ok_or("no more versions")?;
+    if w["do"] == "name" {
+        let name = line(w["name"].as_str().unwrap_or_default());
+        if name.is_empty() {
+            return Err("Type a name.".into());
+        }
+        fits("The name", &name, s.configuration.configuration.max_nickname_size)?;
+        let v = s.secrets.current_version;
+        info.preferred_nickname = if !is_private(s) {
+            SealedBytes::public(name.into_bytes())
+        } else {
+            seal_bytes(name.as_bytes(), super::secrets(e, s).get(&v).ok_or("The room has a new key, and it has not reached you yet.")?, v)
+        };
+    } else {
+        let who = w["id"].as_str().unwrap_or_default();
+        let id = s.members.members.iter().map(|m| m.member.id()).find(|id| member_id_to_hex(*id) == who).ok_or("They are not in the room any more.")?;
+        info.deputies.retain(|d| *d != id);
+        if w["on"] == true {
+            if id == me || !may_name(s, me, owner) {
+                return Err("Only the room's owner, or somebody who invited others, can name a deputy.".into());
+            }
+            if info.deputies.len() >= MAX_DEPUTIES {
+                return Err(format!("At most {MAX_DEPUTIES} deputies."));
+            }
+            info.deputies.push(id);
+        }
+    }
+    let id = format!("own:{}:{}:{}", member_id_to_hex(me), info.version, info.deputies.len());
+    Ok((id, ChatRoomStateV1Delta { members, member_info: Some(vec![AuthorizedMemberInfo::new_with_member_key(info, &e.signing_key)]), ..Default::default() }))
 }
 
 /// `{ do: "out", id }`: SOMEBODY REMOVED, with whoever they let in, and not to come back with that key.
@@ -219,6 +279,7 @@ pub(super) fn is_in(s: &ChatRoomStateV1, id: &str) -> Option<bool> {
     match what {
         "out" => Some(!s.members.members.iter().any(|m| member_id_to_hex(m.member.id()) == who) && s.secrets.current_version >= v?),
         "key" => Some(s.secrets.encrypted_secrets_v2.iter().any(|b| member_id_to_hex(b.secret.member_id) == who && Some(b.secret.secret_version) == v)),
+        "own" => Some(s.member_info.member_info.iter().map(|i| &i.member_info).any(|i| format!("own:{}:{}:{}", member_id_to_hex(i.member_id), i.version, i.deputies.len()) == id)),
         "set" => Some(set_id(&s.configuration) == id),
         _ => None,
     }

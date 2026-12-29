@@ -581,6 +581,7 @@ export async function start(ctx) {
     const one = m => ({
       id: m.id, by: m.by, at: m.at, re: m.re, edited: m.edited, reactions: m.reactions, mentionsMe: m.me,
       kind: m.kind === "joined" ? "system" : "message",
+      joined: m.kind === "joined",
       body: m.body ?? "",
       shown: m.kind === "joined" ? `${nameOf(m.by)} joined the room` : m.kind === "other" ? "*Craftworks cannot show this message yet.*" : m.kind === "sealed" ? "*This message is locked with a key of the room that you don't have.*" : noPictures(m.body),
       quote: m.quote && { ...m.quote, name: plain(m.quote.name) },
@@ -637,6 +638,13 @@ export async function start(ctx) {
       mine: () => !!said?.people.find(p => p.id === said.me)?.owner,
       out: id => write(owner, { do: "out", id }),
       set: some => write(owner, { do: "set", ...some }),
+      // (A DEPUTY, River's word: may remove whom this person may — the owner's, anybody.)
+      mayName: () => !!said?.mayName,
+      deputy: (id, on) => write(owner, { do: "deputy", id, on }),
+      rename: async name => {
+        await write(owner, { do: "name", name });
+        await patch(owner, { nick: name.replace(/\s+/g, " ").trim() }); // (what is written next says it too)
+      },
       away: () => !!said && !said.keyed && !said.here && !seen.get(owner)?.out,
       back: () => write(owner, { do: "join" }),
       onChange: f => own.add(f),

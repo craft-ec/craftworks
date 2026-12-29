@@ -68,8 +68,28 @@ export async function start(ctx) {
   const href = u => ((u = (u || "").trim()), /^(https?:\/\/|\/|\?|#|mailto:)/i.test(u) ? u : "#");
   // A LINK TO AN ITEM of this app (a shared one: `items.linkOf`) — from ANY address (a node's, a server's own domain):
   // opened HERE, at its page (`links.appPage`). Any other: asked about before it is opened (`links.sheet`: `cw-link`).
-  const { appPage } = await ctx.require("links");
-  const anchor = (u, t) => (appPage(u) ? `<a href="${esc(appPage(u)).replace(/&amp;/g, "&")}">${t}</a>` : `<a class="cw-link" href="${href(u)}" target="_blank" rel="noopener">${t}</a>`);
+  const links = await ctx.require("links");
+  const { appPage } = links;
+  const unesc = s => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+  // (`u`, `t`: escaped already. The whole address is its title.) A FREENET SITE opens through the READER's node, whichever
+  // node's address its writer had (`links.parse`); a website as it is written.
+  // IN THE EDITOR (`asWritten`: what is drawn is written back) each address stands as it was written, nothing added to it.
+  let writing = false;
+  const anchor = (u, t, more = "") => {
+    if (writing) return `<a class="cw-link" href="${links.parse(unesc(u))?.type === "freenet" ? u : href(u)}"${more}>${t}</a>`;
+    if (appPage(u)) return `<a href="${esc(appPage(u)).replace(/&amp;/g, "&")}">${t}</a>`;
+    const l = links.parse(unesc(u));
+    if (l?.type === "here") return `<a href="${esc(l.hash)}">${t}</a>`; // (this app, by another node's address)
+    const [to, whole] = l?.type === "freenet" ? [esc(links.hrefOf(l)), esc(l.url)] : [href(u), href(u)];
+    return `<a class="cw-link" href="${to}" title="${whole}" target="_blank" rel="noopener">${t}</a>`;
+  };
+  // A bare address, drawn in short; `freenet:KEY/…` too, opened through the node in use.
+  const bare = u => (writing ? anchor(u, u, " data-bare") : appPage(u) ? anchor(u, "Open in Craftworks") : anchor(u, esc(links.brief(unesc(u)))));
+  // A link with words of its own: where it goes said after them, when they name another address (`links.elsewhere`).
+  const worded = (u, t, words) => {
+    const to = !writing && /^\s*https?:/i.test(u) && links.elsewhere(unesc(words), unesc(u));
+    return anchor(u, to ? `${t} (${esc(to)})` : t);
+  };
   // A URL may hold one level of balanced parens (https://en.wikipedia.org/wiki/Freenet_(software)).
   const URL_RE = "((?:[^()\\s]|\\([^()\\s]*\\))*)";
   const IMG_RE = new RegExp("!\\[([^\\]]*)\\]\\(" + URL_RE + "\\)", "g");
@@ -105,11 +125,14 @@ export async function start(ctx) {
     s = s.replace(/\\([\\`*_{}\[\]()#+\-.!|~^]|&gt;|&lt;)/g, (_, c) => (kept.push(c), ESC + (kept.length - 1) + ESC));
     s = s.replace(/`([^`]+)`/g, (_, c) => (codes.push(c), NUL + (codes.length - 1) + NUL));
     s = s.replace(IMG_RE, (_, a, u) => hold(FILE.test(u) ? `<span data-file="${FILE.exec(u)[1]}" data-alt="${a}"></span>` : ITEM.test(u) ? `<span data-item="${ITEM.exec(u)[1]}" data-alt="${a}"></span>` : `<img src="${href(u)}" alt="${a}" class="cw-md-media">`));
+    // (The words as a reader sees them: marks gone, what was set aside put back.)
+    const read = t => t.replace(new RegExp(NUL + "([0-9]+)" + NUL, "g"), (_, i) => codes[+i]).replace(/[*_~|^]/g, "").replace(new RegExp(ESC + "([0-9]+)" + ESC, "g"), (_, i) => kept[+i]);
     s = s.replace(LINK_RE, (_, t, u) =>
-      holdA(FILE.test(u) ? `<a data-file-link="${FILE.exec(u)[1]}" href="#">${t}</a>` : PERSON.test(u) ? `<a class="cw-mention" data-did="${PERSON.exec(u)[1]}" href="person:${PERSON.exec(u)[1]}">${t}</a>` : anchor(u, t)),
+      holdA(FILE.test(u) ? `<a data-file-link="${FILE.exec(u)[1]}" href="#">${t}</a>` : PERSON.test(u) ? `<a class="cw-mention" data-did="${PERSON.exec(u)[1]}" href="person:${PERSON.exec(u)[1]}">${t}</a>` : worded(u, t, read(t))),
     );
     s = s.replace(BARE_MENTION, (_, pre, m) => `${pre}${holdA(`<a class="cw-mention" data-typed="${m.slice(1)}" href="#">${m}</a>`)}`);
-    s = s.replace(/(^|[\s(])((?:https?:\/\/)[^\s<)\u0002]+)/g, (_, pre, u) => `${pre}${holdA(anchor(u, appPage(u) ? "Open in Craftworks" : u))}`);
+    s = s.replace(/(^|[\s(])((?:https?:\/\/)[^\s<)\u0002]+)/g, (_, pre, u) => `${pre}${holdA(bare(u))}`);
+    s = s.replace(/(^|[\s(])(freenet:(?:\/\/)?[1-9A-HJ-NP-Za-km-z]{40,50}(?![1-9A-HJ-NP-Za-km-z])(?:[\/?#][^\s<)\u0002]*)?)/g, (all, pre, u) => (links.parse(unesc(u)) ? `${pre}${holdA(bare(u))}` : all));
     s = linkTags(s, holdA);
     s = s
       .replace(/\*\*\*([^*]+)\*\*\*/g, "<strong><em>$1</em></strong>")
@@ -230,20 +253,28 @@ export async function start(ctx) {
       tagging = () => false;
     }
   };
+  const asWritten = src => {
+    writing = true;
+    try {
+      return html(src);
+    } finally {
+      writing = false;
+    }
+  };
   // INTO THE PAGE only through here: the HTML read apart from the page (a template: nothing in it runs or loads), and only the
   // elements and attributes these rules make kept.
   const ATTRS = {
-    A: ["class", "href", "target", "rel", "data-file-link", "data-did", "data-typed"],
+    A: ["class", "href", "title", "target", "rel", "data-file-link", "data-did", "data-typed", "data-bare"],
     IMG: ["class", "src", "alt"],
     SPAN: ["class", "title", "data-file", "data-item", "data-alt"],
     INPUT: ["type", "disabled", "checked", "aria-label"],
     LI: ["class"],
   };
   const PLAIN = new Set("P H1 H2 H3 H4 H5 H6 PRE CODE BLOCKQUOTE HR TABLE THEAD TBODY TR TH TD OL UL BR STRONG EM DEL SUP".split(" "));
-  const TARGET = /^(https?:\/\/|\/|\?|#|mailto:|person:did:)/i;
-  function fragment(src, tags) {
+  const TARGET = /^(https?:\/\/|\/|\?|#|mailto:|person:did:|freenet:)/i;
+  function fragment(src, tags, drawn = html) {
     const t = document.createElement("template");
-    t.innerHTML = html(src, tags);
+    t.innerHTML = drawn(src, tags);
     for (const e of [...t.content.querySelectorAll("*")]) {
       if (!ATTRS[e.tagName] && !PLAIN.has(e.tagName)) {
         e.replaceWith(e.textContent);
@@ -383,5 +414,5 @@ export async function start(ctx) {
       .replace(/\s+/g, " ")
       .trim();
 
-  return { render, html: src => html(src), fragment: src => fragment(src), tagsIn, keyOf, inlined, kindOf, plain, fileView: (ref, { item = null, alt = "" } = {}) => media(keyOf(ref), ref, alt, item) };
+  return { render, html: src => html(src), asWritten, editable: src => fragment(src, undefined, asWritten), tagsIn, keyOf, inlined, kindOf, plain, fileView: (ref, { item = null, alt = "" } = {}) => media(keyOf(ref), ref, alt, item) };
 }

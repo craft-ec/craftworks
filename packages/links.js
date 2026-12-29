@@ -11,6 +11,7 @@
 //   const links = await ctx.require("links");
 //   links.parse(text)            // { url, type: "web" | "freenet" | "here", host?, key?, path?, hash? } or null
 //   links.hrefOf(link)           // where it opens from here; links.shown(link): the address in short
+//   links.brief(url)             // an address in a text, as it is drawn; links.elsewhere(words, url): where a link goes, if its words name another place
 //   links.anchor(item, …kids)    // an <a> that opens a kept link
 //   links.form({ item, url, title, folder, space, done, cancel })   // keeps one, or changes one
 //   links.sheet(url, { text, own })   // (the page's own) asked before it is opened: its whole address, Open, Save link, Copy
@@ -49,10 +50,14 @@ export function parse(text, site = "http://x/") {
   if (!/^https?:$/.test(u.protocol) || !u.hostname) return null;
   // (A name or a password before the host: how an address is made to look like another's, and nothing to keep.)
   if (u.username || u.password) return null;
+  // FREENET's OWN WAY to give a site to anybody (River's invites): `https://freenet.org/open#KEY/…`, the site itself here.
+  const open = /^(www\.)?freenet\.org$/.test(u.host) && /^\/open\/?$/.test(u.pathname) && new RegExp(`^#(${KEY})([/?].*)?$`).exec(u.hash);
+  if (open) return parse(`${open[1]}${open[2] ?? ""}`, site);
   const m = SITE.exec(u.pathname);
   if (m) {
-    u.searchParams.delete("__sandbox");
-    const path = `${m[2] ?? "/"}${u.search}${u.hash}`;
+    // (`auth_state`: a copy of what its writer's page had read, which Radica puts in its addresses.)
+    for (const k of ["__sandbox", "auth_state"]) if (u.searchParams.has(k)) u.searchParams.delete(k);
+    const path = `${m[2] ?? "/"}${u.search}${u.hash.replace(/([?&])auth_state=[^&]*&?/g, "$1").replace(/[?&]$/, "")}`;
     if (m[1] === keyOf(site)) return here(HERE.test(u.hash) ? u.hash : "#/");
     return { type: "freenet", key: m[1], path, url: `freenet:${m[1]}${path}` };
   }
@@ -61,6 +66,23 @@ export function parse(text, site = "http://x/") {
 export const hrefOf = (l, site = "http://x/") => (!l ? null : l.type === "here" ? l.hash : l.type === "web" ? l.url : `${new URL(site).origin}/v1/contract/web/${l.key}${l.path}`);
 // In short: a website by its name, a Freenet site by its key's start.
 export const shown = l => (!l ? "" : l.type === "here" ? "Craftworks" : l.type === "web" ? l.host.replace(/^www\./, "") : `Freenet · ${l.key.slice(0, 8)}…`);
+// AN ADDRESS WRITTEN IN A TEXT, as it is drawn there: a Freenet site always in short (its key says nothing to a reader), one of
+// the web as written until it is long, then its website's name. The whole address is asked about before it opens (`sheet`).
+export function brief(url, site) {
+  const l = parse(url, site);
+  return !l ? String(url) : l.type === "freenet" || [...String(url)].length > 48 ? `${shown(l)}${l.type === "web" ? "/…" : ""}` : String(url);
+}
+// WORDS THAT ARE AN ADDRESS, on a link that goes to ANOTHER one (`[paypal.com](https://evil.example)`): where it goes, else null.
+export function elsewhere(words, url, site) {
+  const to = parse(url, site);
+  const place = l => (l.type === "web" ? shown(l) : (l.key ?? "here"));
+  if (!to) return null;
+  for (const w of String(words).split(/[\s()<>"'“”‘’«»|,;]+/)) {
+    const l = parse(w.replace(/[.:!?…]+$/, ""), site);
+    if (l && place(l) !== place(to)) return shown(to);
+  }
+  return null;
+}
 // A NAME taken from elsewhere (a site's own title): one line of plain words.
 export const plainName = t => [...String(t ?? "").replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim()].slice(0, 120).join("");
 
@@ -248,7 +270,7 @@ export async function start(ctx) {
           return void (await accounts.loginNeeded());
         }
         const words = plainName(text);
-        d.replaceChildren(h("h3", { textContent: "Save link" }), form({ url: l.url, title: /^(https?:|www\.)/i.test(words) ? "" : words, cancel: first, done: () => d.replaceChildren(h("h3", { textContent: "Saved" }), h("p", { textContent: "It is in Bookmarks." }), h("div", { className: "tools" }, h("a", { className: "cw-btn primary", href: "#/bookmarks", textContent: "Open Bookmarks" }), h("button", { type: "button", className: "cw-btn", textContent: "Close", onclick: () => d.close() }))) }));
+        d.replaceChildren(h("h3", { textContent: "Save link" }), form({ url: l.url, title: /^(https?:|www\.)/i.test(words) || words === brief(url, site()) ? "" : words, cancel: first, done: () => d.replaceChildren(h("h3", { textContent: "Saved" }), h("p", { textContent: "It is in Bookmarks." }), h("div", { className: "tools" }, h("a", { className: "cw-btn primary", href: "#/bookmarks", textContent: "Open Bookmarks" }), h("button", { type: "button", className: "cw-btn", textContent: "Close", onclick: () => d.close() }))) }));
       } }, icon("bookmark"), " Save link");
       d.replaceChildren(
         h("h3", { textContent: l.type === "web" ? `Open ${l.host}?` : "Open this Freenet site?" }),
@@ -276,5 +298,5 @@ export async function start(ctx) {
       e.stopImmediatePropagation();
       ctx.background("links: sheet", sheet(a.href, { text: a.textContent }));
     }, true);
-  return { appPage, parse: read, hrefOf: href, shown, anchor, goes, form, nameOf, sheet };
+  return { appPage, brief: url => brief(url, site()), elsewhere: (words, url) => elsewhere(words, url, site()), parse: read, hrefOf: href, shown, anchor, goes, form, nameOf, sheet };
 }

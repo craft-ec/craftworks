@@ -97,6 +97,8 @@ export async function start(ctx) {
       else if (tag === "sup") out += `^(${inner()})`;
       // A mention written before as plain `@name#abc123` stays plain text.
       else if (tag === "a" && n.dataset?.typed) out += n.textContent;
+      // An address by itself stays one; written on after it: text.
+      else if (tag === "a" && n.dataset?.bare !== undefined && /^\S/.test(n.textContent)) out += n.textContent.replace(/^(\S+)([\s\S]*)$/, (_, u, rest) => u + escText(rest));
       else if (tag === "a") out += `[${inner() || n.href}](${n.getAttribute("href") || ""})`;
       else if (n.classList?.contains("spoiler")) out += `>!${inner()}!<`;
       else if (tag === "input" && n.type === "checkbox") out += n.checked ? "[x] " : "[ ] ";
@@ -295,7 +297,7 @@ export async function start(ctx) {
       return chip;
     }
     function toRich(md) {
-      rich.replaceChildren(markdown.fragment(md));
+      rich.replaceChildren(markdown.editable(md));
       for (const s of rich.querySelectorAll("[data-item]")) s.replaceWith(itemChip(s.dataset.item, s.dataset.alt));
       for (const s of rich.querySelectorAll("[data-file]")) s.replaceWith(mediaChip(`![${s.dataset.alt ?? ""}](file:${s.dataset.file})`, s.dataset.file, s.dataset.alt));
       for (const a of rich.querySelectorAll("[data-file-link]")) {

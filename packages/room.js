@@ -55,6 +55,9 @@ export async function start(ctx) {
     .cw-room .msg .quote { color: var(--cw-muted); font-size: var(--cw-text-sm); border-left: 2px solid var(--cw-line); padding-left: var(--cw-space-2);
       margin-bottom: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cw-room .msg.system { color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-room .msg.system summary { cursor: pointer; width: fit-content; }
+    .cw-room .msg.system summary:hover { color: var(--cw-fg); }
+    .cw-room .msg.system .names { padding: 2px 0 2px var(--cw-space-4); overflow-wrap: anywhere; }
     .cw-room .msg .tools { position: absolute; top: -14px; right: 4px; z-index: 2; display: none; gap: 2px; background: var(--cw-surface);
       border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); padding: 2px; box-shadow: var(--cw-shadow); }
     .cw-room .msg .tools.open { display: flex; }
@@ -181,9 +184,34 @@ export async function start(ctx) {
       list.flatMap((m, i) => {
         const before = list[i - 1];
         const newDay = !before || dayOf(before.at) !== dayOf(m.at);
+        const day = newDay ? el("li", { className: "day", textContent: dayOf(m.at) }) : null;
+        // SEVERAL WHO JOINED one after another, on one day: one line, drawn at the first of them (`together`).
+        if (m.joined) {
+          if (before?.joined && !newDay) return [];
+          const end = list.findIndex((x, j) => j > i && !(x.joined && dayOf(x.at) === dayOf(m.at)));
+          return [day, together(list.slice(i, end < 0 ? undefined : end))].filter(Boolean);
+        }
         const first = newDay || before.by !== m.by || before.kind === "system" || !!m.re || m.at - before.at > 600000;
-        return [newDay ? el("li", { className: "day", textContent: dayOf(m.at) }) : null, message(m, byId, first)].filter(Boolean);
+        return [day, message(m, byId, first)].filter(Boolean);
       });
+    // Those who joined, as "5 people joined the room", opened to their names; what is open stays open as the room is
+    // drawn again and as more join it.
+    const opened = new Set();
+    function together(ms) {
+      const who = [...new Map(ms.map(m => [m.by, nameOf(m.by)])).values()]; // (one who left and came back: once)
+      const li = el("li", { className: "msg system" });
+      li.dataset.id = ms[0].id;
+      if (who.length === 1) li.append(el("div", { className: "text", textContent: `${who[0]} joined the room` }));
+      else {
+        const d = el("details", { open: ms.some(m => opened.has(m.id)) }, el("summary", { textContent: `${who.length} people joined the room` }), el("div", { className: "names", textContent: who.join(", ") }));
+        d.ontoggle = () => {
+          if (d.open && !ms.some(m => opened.has(m.id))) d.lastChild.scrollIntoView({ block: "nearest" }); // (the last line of the room opens below its edge)
+          ms.forEach(m => (d.open ? opened.add(m.id) : opened.delete(m.id)));
+        };
+        li.append(d);
+      }
+      return li;
+    }
     const fail = what => err => say(`${what}: ${ctx.say(err)}`);
 
     // `first`: the first of its author's messages in a row (their mark, name and hour; the rest under it have none).
