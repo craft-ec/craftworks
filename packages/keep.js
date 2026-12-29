@@ -22,13 +22,14 @@
 // (12-26: a board, a channel and an account's directory lost, every node full). So is a BAG, a key log, a device list
 // (`keepBags`).
 //
-// COPIED TOO (`copies`, 12-28): the same lists of THIS PERSON's OWN — never what others wrote, never a file — are handed to
+// COPIED TOO (`copies`, 12-28): the same lists of THIS PERSON's OWN — never a file — are handed to
 // the copies delegate, which puts back what is found nowhere any more: the catalogs and what the account is found by, the
 // heads, the bags, then the tables' blocks (daily with the table's keeping, and once a page has moved its tree). And last,
-// what this account's OTHER DEVICES wrote, as open here (`copySiblings`).
+// what this account's OTHER DEVICES wrote, as open here (`copySiblings`), and a SHARE of what OTHERS wrote in this person's
+// spaces (`copyOthers`): each member's node holds some of it, so a member whose nodes are gone is put back by the rest.
 export async function start(ctx) {
   const copies = await ctx.require("copies");
-  const RANK = { catalogs: 0, heads: 1, bags: 2, blocks: 3, siblings: 3, siblingBlocks: 4 };
+  const RANK = { catalogs: 0, heads: 1, bags: 2, blocks: 3, siblings: 3, siblingBlocks: 4, others: 5 };
   // (A list not taken is handed again at a later turn: `keepHeads` and the rest hold what they said only once it is.)
   const copied = (name, rank, ids, how) => ctx.optional("keep: copied", copies.hand(name, rank, ids, how), () => false);
   const [storage, space, files] = await Promise.all(["storage", "space", "files"].map(n => ctx.require(n)));
@@ -162,6 +163,27 @@ export async function start(ctx) {
     if (heads.join() !== siblingHeads && (await copied("siblings", RANK.siblings, heads))) siblingHeads = heads.join();
     for (const t of ts) await copyTree(t, RANK.siblingBlocks);
   }
+  // WHAT OTHERS WROTE in this person's spaces, as open here (read by nobody for this): each table's head with its tree, a
+  // list of a table under its space's name (`o/<space>/t/<table>`), the first to give way. Freenet follows 256 contracts for
+  // a delegate and a table is hundreds, so following is no way to keep them. Where not all fits, the
+  // delegate takes whole tables in an order of its own: another member's device holds others.
+  const share = new Map(); // a table's id → the root handed
+  let leftSaid = "";
+  async function copyOthers() {
+    // (A space LEFT, by its own row: one merely not listed now is not left.)
+    const left = [...(await space.left())].sort();
+    if (left.length && left.join() !== leftSaid && (await ctx.optional("keep: a space left, its copies let go", copies.letGo(left.map(id => `o/${id}/`)), () => false))) (leftSaid = left.join()), share.clear();
+    const mine = new Map((await space.mine.strict()).map(sp => [hexOf(sp.idBytes), sp.id]));
+    const me = new Set(await storage.siblings());
+    // (Those not handed yet first: a table that moves all the time takes no other's turn.)
+    const ts = [...(await storage.others())].sort((a, b) => share.has(idOf(a)) - share.has(idOf(b)));
+    for (const t of ts) {
+      if (me.has(t) || !t.spaceId || !mine.has(hexOf(t.spaceId))) continue;
+      const [id, root, ids] = [idOf(t), t.rootNow(), t.blocksNow()];
+      if (!ids || share.get(id) === root) continue;
+      if (await copied(`o/${mine.get(hexOf(t.spaceId))}/t/${id}`, RANK.others, [id, ...ids], { root })) return void share.set(id, root); // (one a turn: each contract is asked how it is made)
+    }
+  }
   // THE APP ITSELF, once a version a page: every node that uses it keeps it.
   let appKept = false;
   async function keepApp() {
@@ -261,6 +283,7 @@ export async function start(ctx) {
       await keepBags().catch(e => ctx.failed("keep", e, `the bags not kept on this node: ${e?.message ?? e}`));
       await copyMoved().catch(e => ctx.failed("keep", e, `a table's blocks not copied: ${e?.message ?? e}`));
       await copySiblings().catch(e => ctx.failed("keep", e, `another device's tables not copied: ${e?.message ?? e}`));
+      await copyOthers().catch(e => ctx.failed("keep", e, `others' tables not copied: ${e?.message ?? e}`));
       const c = await ctx.optional("keep: the copies", copies.look(), () => null);
       if (c && JSON.stringify(c) !== lastCopies) ctx.log("copies", { what: `${c.copies} of ${c.known} copied, ${Math.round(c.bytes / 1024)} KB; ${c.missing} not on this node now; ${c.back} put back so far${c.full ? `; no room or not yet for ${c.full}` : ""}` });
       lastCopies = JSON.stringify(c);

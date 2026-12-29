@@ -8,6 +8,7 @@
 //   const copies = await ctx.require("copies");
 //   await copies.hand("heads", 1, ids, { add, root }) // a list as it is now (`add`: beside what it had; `root`: a tree's
 //                                                 // blocks, its root); whether all is told
+//   await copies.letGo(["o/<space>/"])             // every list whose name begins so, let go; whether it was
 //   await copies.look()                            // { known, copies, bytes, full, missing, back }; it looks now
 //   await copies.back(id)                          // a table's head or blocks not found: its copies put back; true: it is
 //                                                 // there again; false: no copy here; null: not yet, or no answer
@@ -120,9 +121,15 @@ export async function start(ctx) {
     const p = a?.puts.at(-1);
     return p ? bytes(p.state) : null;
   }
+  async function gone(under) {
+    if (!(await isHere())) return true; // (nothing is held here)
+    const { self } = await (await ctx.require("space")).account.strict();
+    return !!(await to(build, core.frames_copies_let_go(build, under.map(u => `${self}/${u}`).join("\n")), "copies to let go"))?.taken;
+  }
   return {
     build,
     back,
+    letGo: under => inTurn(() => gone(under)),
     copy,
     hand: (name, rank, ids, { add = false, root } = {}) => inTurn(() => handed(name, rank, ids, add, root ?? undefined)),
     look: () => inTurn(async () => (await registered(), to(build, core.frames_copies_status(build), "what is copied"))),
