@@ -69,6 +69,13 @@ after a sign-up. So `node.ask` sends **at most 32 large writes at once** (24 of 
 during an upload goes ahead), the rest in the page's own queue, whose wait counts against no deadline. Small writes are
 never held. Gate `tools/node-large-writes.test.mjs`.
 
+**A silent node further on** (12-29). A write is on one's own node in milliseconds; its answer comes from the end of a chain
+of nodes. One silent there costs up to 15 s (freenet's question before the write) and then 60 s, and only then the node
+answers "kept": 75.1 s and 74.2 s in both live nodes' logs, 73.0 s with one of four private nodes stopped. So every write
+waits `WAIT.save` = **90 s**, longer than the node does (60 s before: a write that was kept read as failed). On 1.0.0 such a
+write holds one of the 4 places meanwhile, and the lifecycle journal's own tree was 80 of 148 waits in a visit: it goes
+**two at a time, behind every other write** (`node.ask` `last`).
+
 ### A table's waiting rows, full by bytes (12-25)
 
 A table's writes wait in its tail and go into its tree at 32 rows (`data::FLUSH_AT`), or once it is quiet for one to two

@@ -31,6 +31,7 @@ function world(answer) {
     { get: (t, k) => t[k] ?? (String(k).startsWith("frames_") ? (...args) => ((n += 1), [n, [{ call: k, args, n }]]) : undefined) },
   );
   const node = {
+    WAIT: { save: 90000 },
     core,
     glue: {},
     hex: b => b,

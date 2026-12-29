@@ -23,7 +23,7 @@
 //   const ref2 = await files.adopt(ref, space)          // a file from another space: listed in this one (then copied)
 //   await files.publicity(refs, space, pub, dom)        // the items holding them are (not) read by anyone now; dom: their domain
 export async function start(ctx) {
-  const { core, glue, ask, idle, get: nodeGet } = await ctx.require("node");
+  const { core, glue, ask, idle, get: nodeGet, WAIT } = await ctx.require("node");
   const [storage, space] = await Promise.all(["storage", "space"].map(n => ctx.require(n)));
   core.set_sealed_code(await ctx.require("sealed-wasm"));
   core.set_piece_code(await ctx.require("piece-wasm"));
@@ -266,9 +266,9 @@ export async function start(ctx) {
     }
   }
 
-  // One PUT: whether the node stored it (a refusal or no answer in 60 s: not).
+  // One PUT: whether the node stored it (a refusal or no answer in 90 s: not).
   const putOne = ([, id, frames], what, { bulk = true } = {}) =>
-    ctx.optional("files: ask", ask(frames, x => (x.kind === "put" && x.key === id) || x.kind === "refused", what, 60000, null, { bulk }).then(x => x.kind === "put"), () => false);
+    ctx.optional("files: ask", ask(frames, x => (x.kind === "put" && x.key === id) || x.kind === "refused", what, WAIT.save, null, { bulk }).then(x => x.kind === "put"), () => false);
 
   // ROWS OF MANY SMALL FILES IN ONE STEP: what comes while one step is written is the next (one row a step, a website's
   // pictures waited in line for the table, some seconds each: 12-29, live). `write(rows)`: `[[key, value]]`; a row

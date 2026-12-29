@@ -116,3 +116,16 @@ test("one that is never answered gives its place back", async () => {
   assert.equal(await put("after", 90000), "put");
   assert.deepEqual([...new Set(await Promise.all(lostOnes))], ["transient"]);
 });
+
+test("the journal's writes (`last`): two at a time, and a save made meanwhile goes ahead of them", async () => {
+  order.length = 0;
+  most = 0;
+  const all = Array.from({ length: 30 }, (_, i) => put(`j${i}`, 90000, { last: true }));
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(await put("mine", 90000), "put");
+  assert.ok(order.indexOf("mine") <= 4, `after ${order.indexOf("mine")} of the journal's`);
+  assert.ok(most <= 3, `${most} at once`);
+  assert.deepEqual([...new Set(await Promise.all(all))], ["put"]);
+});
+
+test("a save waits longer than the node waits for a silent peer (15 s and 60 s)", () => assert.ok(node.WAIT.save > 80000));

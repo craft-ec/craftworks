@@ -129,7 +129,7 @@ export async function start(ctx) {
       if (!a?.had) return false;
       const put = await Promise.all(a.puts.map(async p => {
         const [key, frames] = core.frames_copy(p.code, p.params, p.state) ?? [];
-        return key && (await ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", "a copy put back", 60000)).kind === "put";
+        return key && (await ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", "a copy put back", node.WAIT.save)).kind === "put";
       }));
       n += put.length;
       if (!put.every(Boolean)) {

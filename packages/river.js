@@ -754,7 +754,7 @@ export async function start(ctx) {
     const kept = what?.do === "direct" ? await sent() : null;
     if (kept) await kept.put(said, JSON.stringify({ owner, to: what.to, name: what.name, body: what.body, to_room: what.to_room, at: Date.now() }));
     const [key, frames] = core.frames_update_as(bytes(id), bytes(r.code), delta);
-    const a = await ask(frames, x => (x.kind === "updated" && x.key === key) || x.kind === "refused", "a River message", 60000);
+    const a = await ask(frames, x => (x.kind === "updated" && x.key === key) || x.kind === "refused", "a River message", node.WAIT.save);
     if (a.kind !== "updated") await kept?.remove(said);
     if (a.kind !== "updated") throw new Fault("refused", "river: a message", { message: `the node did not take it: ${a.said}` });
     // ("Updated" does not say it was kept: the room read again has it.)

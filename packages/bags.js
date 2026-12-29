@@ -44,7 +44,7 @@ export async function start(ctx) {
       core.set_sealed_code(await ctx.require("sealed-wasm"));
       setCopies(idHex, copy.kind, copy.params, state, what);
     }
-    const put = () => ask(frames, x => (x.kind === "put" && x.key === name) || x.kind === "refused", what, 60000);
+    const put = () => ask(frames, x => (x.kind === "put" && x.key === name) || x.kind === "refused", what, WAIT.save);
     let said = await put();
     // REFUSED: most likely FULL BY ITS BYTES, which this page had not read. Read, and sent once more over what it holds.
     if (said.kind === "refused" && payload.length) {

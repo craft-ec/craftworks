@@ -226,7 +226,7 @@ export async function start(ctx) {
     // one, 5 s after it was pressed, beside a delegate the node was cutting off — the refusal names nobody, and may be
     // another request's). Twice, a pause between: one that landed after all is answered as put.
     const once = async () => {
-      const said = await ask(p.frames, s => (s.kind === "put" && s.key === p.id) || s.kind === "refused", what, 60000);
+      const said = await ask(p.frames, s => (s.kind === "put" && s.key === p.id) || s.kind === "refused", what, node.WAIT.save);
       if (said.kind === "refused" && /operation_error/.test(said.said)) throw new fault.Fault("not-yet", what, { message: `the node refused ${what} (${said.said})` });
       return said;
     };
@@ -495,7 +495,7 @@ export async function start(ctx) {
         if (!puts.length) return;
         const put = await Promise.all(puts.map(async c => {
           const [id, frames] = core.frames_carry(c.kind, c.params, c.state);
-          const x = await ctx.optional("identity: a write carried for the node", ask(frames, x => (x.kind === "put" && x.key === id) || x.kind === "refused", "a write carried for the node", 60000), () => null);
+          const x = await ctx.optional("identity: a write carried for the node", ask(frames, x => (x.kind === "put" && x.key === id) || x.kind === "refused", "a write carried for the node", node.WAIT.save), () => null);
           return x?.kind === "put" ? c.id : null;
         }));
         done = put.filter(Boolean);

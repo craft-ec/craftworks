@@ -102,6 +102,7 @@ export const start = async ctx => our => {
     }
     const id = bytes(idHex);
     const name = Core.id_name(id);
+    const isJournal = /^moves-\d{8}$/.test(app); // (the lifecycle's: its writes go behind every other, `node.ask`)
     let rows = [];
     let lastRaw = null; // its rows as stored, as last read (`raw`)
     let rawFailed = false;
@@ -691,12 +692,12 @@ export const start = async ctx => our => {
         // node's `write::signed_with` too). Not waited on: a copy is for a reader behind, never for this write. (The
         // lifecycle JOURNAL — `moves-<day>`, ~275 steps a probe — has none: no record anywhere names its steps, so no
         // reader is ever behind one by evidence, and each copy is one more contract a node holds: nodes evict by count.)
-        const copy = /^moves-\d{8}$/.test(app) ? null : core.tail_versioned_put(id);
+        const copy = isJournal ? null : core.tail_versioned_put(id);
         // (Its waiter matches ITS OWN put by name — a bare "put" matcher took the step's own answer: live k87-rot on 4411bbf,
         // "saving to pins: no answer from the node in 60 s".)
-        if (copy) ctx.background("storage: a step's copy", ctx.optional("storage: a step's copy put", ask(Array.from(copy[1]), x => x.kind === "put" && x.key === copy[0], `${app}: its copy at seq ${p.seq}`, 60000), () => null));
+        if (copy) ctx.background("storage: a step's copy", ctx.optional("storage: a step's copy put", ask(Array.from(copy[1]), x => x.kind === "put" && x.key === copy[0], `${app}: its copy at seq ${p.seq}`, WAIT.save), () => null));
         const ok = k === "put" ? "put" : "updated";
-        const send = () => ask(frames, x => (x.kind === ok && x.key === name) || x.kind === "refused", `${doing} ${app}`, 60000);
+        const send = () => ask(frames, x => (x.kind === ok && x.key === name) || x.kind === "refused", `${doing} ${app}`, WAIT.save);
         telling?.("Sending it, and waiting for your node to say it is kept");
         let said;
         try {
@@ -871,7 +872,7 @@ export const start = async ctx => our => {
         await blocks.put(puts, `keeping ${app}`);
         out.put += puts.length;
       }
-      const said = await (queue = ctx.background("storage: queue", queue).then(() => ask(core.tail_keep_state(id), x => (x.kind === "put" && x.key === name) || x.kind === "refused", `keeping ${app}`, 60000)));
+      const said = await (queue = ctx.background("storage: queue", queue).then(() => ask(core.tail_keep_state(id), x => (x.kind === "put" && x.key === name) || x.kind === "refused", `keeping ${app}`, WAIT.save)));
       if (said.kind === "refused") throw new Error(`${app}: its state was refused: ${said.said}`);
       out.ms = Math.round(performance.now() - t0);
       ctx.log("kept", { what: `${app}: ${out.blocks} block(s) in ${out.groups} group(s) — ${out.whole} whole, ${out.degraded} degraded, ${out.damaged} damaged; ${out.put} put again (not answering)${out.unmade ? `, ${out.unmade} not made here` : ""}${out.lost ? `; ${out.lost} old block(s) lost` : ""}`, ms: out.ms });
@@ -891,7 +892,7 @@ export const start = async ctx => our => {
             continue;
           }
           try {
-            await blocks.put(f.puts, app);
+            await blocks.put(f.puts, app, { last: isJournal });
           } catch (e) {
             core.tail_reset(id);
             await read(wait, { again: true });

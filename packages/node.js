@@ -86,7 +86,9 @@ export async function start(ctx) {
   // minute or more, and silence is never kept); `show`, how long a page waits on what it can show without (another
   // writer's feed, a place in a list) before showing what it has, the rest merged as it comes; `hint`, a fact that only
   // spares work (a space's writers bag), never waited on longer.
-  const WAIT = { hint: 1500, show: 5000, ask: 30000, answer: 120000 };
+  // `save`: a write's answer comes from the end of a chain of nodes, and a silent one there costs the node 15 s and then
+  // 60 s before it answers "kept" (freenet 0.2.160 and 1.0.0, 12-29: 75.1 s). Given up at 60 s, a write that was kept read as failed.
+  const WAIT = { hint: 1500, show: 5000, ask: 30000, save: 90000, answer: 120000 };
   // WITHIN a wait (one of `WAIT`'s): `p`'s value, or `dflt` once `ms` passed first — `p` itself goes on (what comes
   // later is the caller's to merge). The one race against a wait.
   const within = (p, ms, dflt = undefined) => Promise.race([p, new Promise(r => setTimeout(r, ms, dflt))]);
@@ -224,14 +226,17 @@ export async function start(ctx) {
   // that landed read as refused and the one refused was waited on for its whole 60 s (k104-saved; a 12 MB
   // upload, 72 pieces at once: 62 s, a post saved meanwhile 60 s). So never more than the node queues, and the page's own queue has no
   // clock: a question's wait starts when it is sent. `bulk` (a file's pieces) leaves places for a save made meanwhile,
-  // which goes first.
+  // which goes first. `last` (the lifecycle journal's: nobody waits for it): two at a time, behind everything — the node
+  // runs 4 of a connection's in the order they came, so one handed over is already ahead of the person's next save (12-29, live:
+  // the journal's were 80 of a visit's 148 waits, and a silent peer holds each of the 4 places for up to 75 s).
   const LARGE = 64 * 1024;
   const largeSlot = places("large write", 32, 24);
-  const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false } = {}) => {
+  const lastSlot = places("journal write", 2, 2);
+  const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false, last = false } = {}) => {
     const send = () => asked(frames, match, what, ms, signal);
     if (frames.reduce((n, f) => n + (f.byteLength ?? 0), 0) <= LARGE) return send();
     large += 1;
-    return largeSlot(send, { urgent: !bulk });
+    return last ? lastSlot(() => largeSlot(send)) : largeSlot(send, { urgent: !bulk });
   };
 
   // IDLE: nothing asked of the node for WAIT.hint (the one wait policy's) — what BACKGROUND work waits for before each
@@ -557,7 +562,7 @@ export async function start(ctx) {
       ctx.log("write", { what: `${what}: its copies not made (${e?.message ?? e})` });
     }
     for (const [cname, cframes] of copies)
-      ctx.background("node: a set write's copy", ctx.optional("node: a set write's copy put", ask(Array.from(cframes), x => x.kind === "put" && x.key === cname, `${what}: its copy`, 60000), () => null));
+      ctx.background("node: a set write's copy", ctx.optional("node: a set write's copy put", ask(Array.from(cframes), x => x.kind === "put" && x.key === cname, `${what}: its copy`, WAIT.save), () => null));
   }
   // A SET's or a BAG's (G2c 3c/3d.7 — `data::behind_element`, the node's `versioned::want_element`): contract `idHex`
   // (`kind`: "devices" | "writers" | "bag"; `params`: its params) as held here LACKS `element` (hex) a record names — its

@@ -191,10 +191,10 @@ export async function start(ctx) {
     });
   }
 
-  // PUT a flush's blocks: every one accepted, or the first refusal thrown.
-  async function put(puts, what) {
+  // PUT a flush's blocks: every one accepted, or the first refusal thrown. (`last`: behind every other write, `node.ask`.)
+  async function put(puts, what, { last = false } = {}) {
     const said = await Promise.all(
-      puts.map(([key, frames]) => ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", `putting ${what}'s tree`, 60000)),
+      puts.map(([key, frames]) => ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", `putting ${what}'s tree`, WAIT.save, null, { last })),
     );
     const refused = said.find(s => s.kind === "refused");
     if (refused) throw new Fault("refused", "putting a tree block", { message: `a tree block was refused: ${refused.said}`, d: { said: String(refused.said).slice(0, 80) } });
