@@ -40,6 +40,8 @@ const within = css => until(css, async () => { for (const f of p.frames()) if (a
 await go("/builder/new");
 let a = await within("#site-name");
 await p.getByText("Not now", { exact: true }).click({ timeout: 1500 }).catch(() => null);
+const inDrive = () => page().evaluate(async () => (await (await app.require("drive-store")).list(null)).map(r => r.ref.name));
+const drive0 = await inDrive(); // (an account of a run before may hold some)
 await a.locator("#site-name").fill(NAME);
 await a.locator(".starts button").nth(1).click();
 a = await within(".bd .right h2");
@@ -58,7 +60,17 @@ const save = async (name, who = null) => {
   await dlg().locator("[data-do=close]").first().click();
   return href;
 };
-// ── SAVED ──
+// ── SAVED ── (with a large picture from this device in it)
+await a.locator(".canvas").locator("img").first().click();
+await a.locator("[data-side=content]").click();
+const photo = await p.evaluate(async () => {
+  const c = Object.assign(document.createElement("canvas"), { width: 1500, height: 1000 });
+  const x = c.getContext("2d");
+  for (let i = 0; i < 6000; i++) (x.fillStyle = `hsl(${Math.random() * 360} 70% 50%)`), x.fillRect(Math.random() * 1500, Math.random() * 1000, 60, 40);
+  return c.toDataURL("image/jpeg", 0.9).split(",")[1];
+});
+await a.locator("#pf").setInputFiles({ name: "photo.jpg", mimeType: "image/jpeg", buffer: Buffer.from(photo, "base64") });
+await until("the picture in the draft", async () => /^Saved/.test(await a.locator(".kept").textContent()) && (await a.locator(".canvas").locator("img").first().getAttribute("src"))?.startsWith("blob:"), 60000);
 await tab("site");
 await a.locator("[data-do=savesite]").click();
 await save(NAMES.site);
@@ -126,7 +138,8 @@ const site = (await page().evaluate(async t => (await (await app.require("items"
 const vpage = () => v.frames().find(x => x !== v.mainFrame() && x.url() !== "about:srcdoc");
 const vgo = async hash => (await v.goto("about:blank"), await v.goto(`http://127.0.0.1:17692/v1/contract/web/${SITE}/?fresh=${fresh}#${hash}`), await pageReady(v));
 await vgo("/chat");
-await register({ p: v, f: v.frameLocator("#app"), ev: (fn, arg) => vpage().evaluate(fn, arg) }, `${fresh}-Ben`, { say, called: "Ben" });
+const known = await vpage().evaluate(async () => !!(await (await app.require("auth")).check())).catch(() => false); // (a run before may have left him here)
+if (!known) await register({ p: v, f: v.frameLocator("#app"), ev: (fn, arg) => vpage().evaluate(fn, arg) }, `${fresh}-Ben`, { say, called: "Ben" });
 await vgo(`/discover/templates/p/${site}`);
 const inV = css => until(css, async () => { for (const f of v.frames()) if (await Promise.race([f.locator(css).count().catch(() => 0), pause(2000)])) return f; return null; }, 90000, { every: 300 });
 let w = await inV(".cw-page .cw-votes .up");
@@ -151,6 +164,31 @@ await a.locator(".use input").fill(`Made ${fresh}`);
 await a.locator(".use .go").click();
 a = await within(".bd .right h2");
 check("a website made from it", (await a.locator(".canvas").evaluate(e => e.shadowRoot.textContent)).includes("Tove"));
+// ── ITS LARGE PICTURE is its maker's public file, by link: whole in a website made from it, and the same file once that is
+// published; one that is gone leaves the small one; one only they see keeps its pictures inside. ──
+const wide = () => until("the picture", async () => (await a.locator(".canvas").locator("img").first().evaluate(i => i.naturalWidth)) || null, 30000).catch(() => 0);
+check("the large picture is whole in it", (await wide()) === 1500, await wide());
+await until("the draft saved", async () => /^Saved/.test(await a.locator(".kept").textContent()), 60000);
+await go("/");
+const links = await page().evaluate(async ({ name, title, only }) => {
+  const [items, T, sites, storage, drive] = await Promise.all(["items", "site-template", "sites", "storage", "drive-store"].map(n => app.require(n)));
+  const all = await items.feed({ yours: true }, { kinds: ["template"], sort: "new", window: "all" });
+  const got = await T.open(all.find(x => x.title === title));
+  const link = Object.values(got.links)[0];
+  const id = Object.keys(got.links)[0];
+  const gone = await T.whole({ ...got, links: { [id]: { ...link, key: "ab".repeat(32), root: "cd".repeat(32) } } });
+  const made = (await sites.list()).find(s => s.name === name);
+  await sites.publish(made.id);
+  const put = (await (await storage.table("sites")).rows()).filter(r => r.value && r.key.startsWith(`${made.id}/l/`)).map(r => JSON.parse(r.value));
+  return { n: Object.keys(got.links).length, small: got.blobs[id].size, size: link.size, missing: gone.missing, stays: gone.blobs[id].size, same: put.map(r => [r.key === link.key, r.root === link.root]), inside: Object.keys((await T.open(all.find(x => x.title === only))).links).length, drive: (await drive.list(null)).map(r => r.ref.name) };
+}, { name: `Made ${fresh}`, title: NAMES.site, only: `Mine ${fresh}` });
+check("it is by link, with a small one inside", links.n === 1 && links.small < links.size * 0.7, links);
+check("one that is gone leaves the small one", links.missing === 1 && links.stays === links.small, links);
+check("published again it is the same file", links.same.length === 1 && links.same[0].every(Boolean), links);
+check("one only they see has it inside", links.inside === 0, links);
+const drive1 = links.drive.slice();
+for (const n of drive0) drive1.splice(drive1.indexOf(n), 1);
+check("Drive has the maker's photo once, and nothing of the template", drive1.length === 1 && drive1[0] === "photo.webp", drive1);
 // ── THE SAME FROM ITS FILE on this device, under a name of its own; another file is refused. ──
 await go("/");
 const its = await page().evaluate(async () => {
@@ -185,6 +223,9 @@ await go(madeAt);
 a = await within(".bd .right h2");
 await pause(2000);
 check("opened again, nothing of it is missing", !(await a.locator(".dlg[open]").count()), await a.locator(".dlg").innerText().catch(() => ""));
+const parts = JSON.parse(its);
+const its_ = Object.keys(parts.pictures ?? {}).filter(k => !Object.hasOwn(parts.links ?? {}, k)).filter(k => !/^p[a-z0-9]{8,}$/.test(k)).map(k => `${k}.webp`); // (those are the photo added above: in Drive under its own name already)
+check("a website file's own pictures are in Drive, once each", await until("listed", async () => { const now = await inDrive(); return its_.length > 0 && its_.every(n => now.filter(x => x === n).length === 1) && now.length === drive1.length + drive0.length + its_.filter(n => !drive0.includes(n)).length; }, 20000).catch(() => false), [its_, await inDrive()]);
 
 // ── YOURS, LOOKED AFTER ──
 await go(`/templates/edit/${site}`);

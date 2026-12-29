@@ -2,7 +2,8 @@
 // is on every page, one changed on a page stays that page's; a layer hidden on one page only; an agent's change through the
 // command box, a wrong one refused, publishing refused to it; kept over a reload; PUBLISHED, and read by a visitor on the
 // other node (17692), with the foot line on it, nothing asked from outside; changed and published again at the same address.
-// Its size said before; a large picture from this device read by link, a small one of it in the site.
+// Its size said before; a large picture from this device read by link, a small one of it in the site; that picture in Drive
+// once, and still on the site after it is taken off Drive's list.
 //   node k161-builder.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, traced, traceDir, pageReady, until, register } = await import(new URL("./trace.mjs", import.meta.url));
@@ -138,10 +139,20 @@ if (at) {
   const front = await visit(at, "");
   check("the large picture is read by link, whole", front.linked === 1500, front.linked);
   check("nothing is asked from outside", seen?.outside.length === 0, seen?.outside);
+  // ── IN DRIVE: what was added from this device, once; not the sample's pictures, nor the copy made at Publish ──
+  const inDrive = () => page().evaluate(async () => (await (await app.require("drive-store")).list(null)).map(r => [r.ref.name, r.where ?? null, r.sent ?? null]));
+  const rows = await until("it in Drive", async () => { const l = await inDrive(); return l.some(r => r[0] === "noise.webp") ? l : null; }, 30000).catch(inDrive);
+  check("the picture is in Drive once, and nothing else of the site", rows.length === 1 && rows[0][1] === "In a website", rows);
+  await page().evaluate(async () => (await app.require("sites")).openly(new File([new Uint8Array(40000).fill(7)], "song.mp3", { type: "audio/mpeg" })).then(() => null));
+  const song = await until("the song", async () => (await inDrive()).filter(r => r[0] === "song.mp3").length, 30000).catch(() => 0);
+  check("a song from this device too", song === 1, song);
+  await page().evaluate(async id => (await app.require("drive-store")).forget(id), rows[0]?.[2]);
+  check("taken off Drive's list", !(await inDrive()).some(r => r[0] === "noise.webp"));
   await to("prices");
   await write("Only here", "Second time");
   check("the same address again", (await publish()) === at);
   check("the change arrives", await until("the change", async () => (await visit(at, "prices.html")).said.includes("Second time"), 120000, { every: 5000 }).catch(() => false));
+  check("the picture is still on it", (await visit(at, "")).linked === 1500);
 }
 await b.close();
 say("RESULT", fails.length ? `FAIL ${fails.length}: ${fails.join("; ")}` : "PASS");

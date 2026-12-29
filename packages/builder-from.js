@@ -9,10 +9,18 @@ export async function start(ctx) {
   const [theme, T, view, items, sites, space] = await Promise.all(["theme", "site-template", "template-view", "items", "sites", "space"].map(n => ctx.require(n)));
   const { h, head, back, field } = theme;
   function pages({ said, fail, begin }) {
+    // WHAT IS IN ONE, whole. Where its maker's larger photos aren't found: theirs to say whether smaller ones will do.
+    async function taken(it) {
+      const got = await T.whole(await T.open(it));
+      const n = got.missing;
+      const text = `${n === 1 ? "A larger photo" : `${n} larger photos`} of this template can’t be found now. Use ${n === 1 ? "a smaller copy" : "smaller copies"} instead?`;
+      if (n && !(await theme.ask(said, { text, ok: n === 1 ? "Use the smaller copy" : "Use smaller copies" }))) throw Object.assign(new Error("Nothing was made. You can try again later."), { kind: "refused-expected" });
+      return got;
+    }
     // A WEBSITE BEGUN from one: a copy, with everything in it.
     async function beginFrom(it, name = "") {
-      const { site, blobs } = await T.open(it);
-      await begin({ ...site, name: name || site.name }, blobs);
+      const got = await taken(it);
+      await begin({ ...got.site, name: name || got.site.name }, got.blobs);
     }
     const press = (label, run, words) => {
       const b = h("button", { type: "button", className: "cw-btn primary go", textContent: label });
@@ -50,7 +58,8 @@ export async function start(ctx) {
         const mine = await sites.list();
         const to = h("select", {}, ...mine.map(s => h("option", { value: s.id, textContent: s.name })));
         const add = async () => {
-          await (await ctx.require("builder-editor")).addTo(to.value, await T.open(it), it.title);
+          const got = await taken(it);
+          await (await ctx.require("builder-editor")).addTo(to.value, got, it.title);
           location.hash = `#/builder/p/${to.value}`;
         };
         how = mine.length ? [field(`Add this ${what} to`, to), press("Add it", add, { busy: "Adding it…", done: "Added ✓" })] : [h("p", { style: "margin:0", textContent: `A ${what} goes in a website, and you have none yet.` }), h("a", { className: "cw-btn primary", href: "#/builder/new", textContent: "Make a website first" })];
@@ -73,8 +82,8 @@ export async function start(ctx) {
       const open = async () => {
         const had = await draftOf(ref);
         if (had) return void (location.hash = `#/builder/p/${had}`);
-        const { site, blobs } = await T.open(it);
-        await begin({ ...site, name: it.title || site.name, template: ref }, blobs);
+        const got = await taken(it);
+        await begin({ ...got.site, name: it.title || got.site.name, template: ref }, got.blobs);
       };
       return h("div", { style: "display:contents" }, back(to, it.title || "Template"), head(`Change “${it.title}”`, { acts: [press("Open it to change it", open, { busy: "Opening it…", done: "Opened ✓" })] }),
         h("p", { style: "margin:0;max-width:70ch", textContent: "It opens as a draft among your websites. When you are done, press “Save the template” on its Site tab: until then, everyone sees it as it is now." }), view.large(it));

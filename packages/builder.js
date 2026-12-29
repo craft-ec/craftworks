@@ -10,9 +10,12 @@ const notYet = n => (n ? ` · ${n === 1 ? "1 picture" : `${n} pictures`} not sav
 function fromFile(ctx, h, start, begin) {
   const input = h("input", { type: "file", accept: ".json,application/json", hidden: true, ariaLabel: "A template’s file" });
   const make = start("From a file", "A website kept as a template’s file on this device.", ["#e9e4d4", "#ffffff", "#e9e4d4"], async () => {
-    const { what, site, blobs } = await (await ctx.require("site-template")).fromFile(input.files[0]);
+    const T = await ctx.require("site-template");
+    const { what, site, blobs, links } = await T.whole(await T.fromFile(input.files[0]));
     if (what !== "site") throw Object.assign(new Error("This file holds a layout or a section, not a whole website."), { kind: "refused-expected" });
-    await begin(site, blobs);
+    // (The photos in it are new uploads of whoever opens it: onlyabrak, 12-29. One read by link is a file there already.)
+    const added = Object.keys(site.media).filter(id => !Object.hasOwn(links, id)).map(id => [id, `${id}.webp`]);
+    await begin(site, blobs, Object.fromEntries(added));
   });
   const run = make.onclick;
   make.onclick = () => ((input.value = ""), input.click());
@@ -49,8 +52,8 @@ export async function mount(ctx, el) {
 
   const samples = async () => JSON.parse(new TextDecoder().decode(await ctx.require("site-samples")));
   const units = async site => (await ctx.require("builder-editor")).partsOf(site);
-  async function begin(site, pictures = {}) {
-    const id = await sites.make({ units: await units(site), pictures });
+  async function begin(site, pictures = {}, added = {}) {
+    const id = await sites.make({ units: await units(site), pictures, added });
     location.hash = `#/builder/p/${id}`;
   }
   async function copyOf(sample) {
@@ -71,7 +74,7 @@ export async function mount(ctx, el) {
     const list = await samples();
     return h("div", { style: "display:contents" }, theme.back("#/builder", "Your websites"), head("New website"), theme.field("Its name", name), h("div", { className: "starts" },
       start("Empty", "One page with a top bar and a bottom bar. Build the rest yourself.", ["#ffffff", "#e9e4d4", "#1b1c1f"], () => begin(kit.emptySite(name.value.trim() || "My website"))),
-      ...list.map(s => start(s.name, s.about, s.site.colors.slice(1, 5).map(c => c.v), () => copyOf({ ...s, site: name.value.trim() ? named(s.site) : s.site }))), ...fromFile(ctx, h, start, (site, blobs) => begin(named(site), blobs))),
+      ...list.map(s => start(s.name, s.about, s.site.colors.slice(1, 5).map(c => c.v), () => copyOf({ ...s, site: name.value.trim() ? named(s.site) : s.site }))), ...fromFile(ctx, h, start, (site, ...more) => begin(named(site), ...more))),
       ...templates.toBegin());
   }
 

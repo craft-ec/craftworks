@@ -337,6 +337,18 @@ export const usedMedia = site => {
   return Object.keys(site.media).filter(k => ID.test(k) && all.includes(`"src":"${k}"`));
 };
 const FONT_FILE = /^(woff2|woff|ttf|otf)$/;
+// A LARGE PICTURE MADE SMALL, to be there at once while the whole one is read by link (`sites`, `site-template`): { w, h, blob },
+// the size being the whole one's; null, where it is small as it is.
+const [LARGE, SMALL] = [20000, 640]; // bytes; the small one's longer side
+export async function lighter(whole) {
+  if (whole.size <= LARGE) return null;
+  const b = await createImageBitmap(whole);
+  const k = Math.min(1, SMALL / Math.max(b.width, b.height));
+  const c = Object.assign(document.createElement("canvas"), { width: Math.max(1, Math.round(b.width * k)), height: Math.max(1, Math.round(b.height * k)) });
+  c.getContext("2d").drawImage(b, 0, 0, c.width, c.height);
+  const blob = await new Promise(done => c.toBlob(done, "image/webp", 0.7));
+  return blob && blob.size < whole.size * 0.7 ? { w: b.width, h: b.height, blob } : null;
+}
 export function files(site, { base = "/" } = {}) {
   where.base = base;
   const f = {};

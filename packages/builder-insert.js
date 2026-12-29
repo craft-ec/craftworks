@@ -18,10 +18,11 @@ export const start = async ctx => {
       return new Promise(done => c.toBlob(done, "image/webp", 0.8));
     }
     let n = 0;
-    const keep = async (blob, large = false) => keepAs(await small(blob, large ? 1600 : 900));
-    async function keepAs(made) {
+    // (`added`: the name of a picture from this device, which Drive lists under it.)
+    const keep = async (blob, large = false, added = null) => keepAs(await small(blob, large ? 1600 : 900), added && `${added.replace(/\.\w+$/, "")}.webp`);
+    async function keepAs(made, added = null) {
       const id = `p${Date.now().toString(36)}${(n++).toString(36)}`;
-      await sites.keepPicture(our.id, id, made);
+      await sites.keepPicture(our.id, id, made, added);
       ctx.background("builder: its pictures kept", our.keeping());
       our.site.media[id] = URL.createObjectURL(made);
       return id;
@@ -57,7 +58,7 @@ export const start = async ctx => {
     const setPicture = (id, src, more = {}) => change(() => Object.assign(find(id).n, { src, ref: undefined }, more));
     const pictureFile = file => file && busy("Adding the picture…", async () => {
       const { id } = node();
-      setPicture(id, await keep(file, true));
+      setPicture(id, await keep(file, true, file.name));
     });
     const fontFile = file => file && busy("Adding the font…", async () => {
       const name = file.name.replace(/\.\w+$/, "").replace(/[^\w -]/g, "") || "Font";
@@ -78,7 +79,7 @@ export const start = async ctx => {
       const type = f.type ?? "";
       if (/^image\//.test(type)) {
         const blob = ref ? await (await ctx.require("files")).get(ref) : f;
-        return B.N("image", { width: "100%", height: "auto", "border-radius": "14px" }, { src: await keep(blob, true), alt: "" });
+        return B.N("image", { width: "100%", height: "auto", "border-radius": "14px" }, { src: await keep(blob, true, ref ? null : f.name), alt: "" });
       }
       const media = /^audio\//.test(type) || ref?.audio ? "audio" : /^video\//.test(type) || type === MANIFEST ? "video" : null;
       if (!media) throw no("A site can show pictures, video and songs as files. For a document, insert the item itself.");

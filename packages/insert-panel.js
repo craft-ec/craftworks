@@ -197,7 +197,7 @@ export async function start(ctx) {
       const sure = async (at, text) => !isPublic || !!(await theme.ask(at, { text, ok: "Insert anyway" }));
       const choose = {
         done: v => finish({ ...v, attached: st.attached }),
-        file: async (at, r) => (r.pub || r.open || (await sure(at, r.sent ? `“${r.ref.name}” was sent only to some. Put here, anyone can open it.` : `“${r.ref.name}” is private now. Put here, anyone can open it.`))) && finish({ ref: r.ref, attached: st.attached, asked: isPublic || !!(r.pub || r.open) }),
+        file: async (at, r) => (r.pub || r.open || (await sure(at, r.sent && r.from.app !== "builder" ? `“${r.ref.name}” was sent only to some. Put here, anyone can open it.` : `“${r.ref.name}” is private now. Put here, anyone can open it.`))) && finish({ ref: r.ref, attached: st.attached, asked: isPublic || !!(r.pub || r.open) }),
         item: async (at, it) => (!isPublic || (await openToAll(it)) || (await sure(at, whole ? `“${nameOf(it)}” is not open to everyone. What it says now is copied here, and anyone can read it.` : `“${nameOf(it)}” is private. Its name will show here, but only those who can read it now can open it.`))) && finish({ item: it.ref, page: items.pageOf(it.ref, it.kind), attached: st.attached, title: it.title || (kinds.of(it.kind)?.label ?? "") }),
       };
       const find = h("input", { type: "search", ariaLabel: "Search", autocomplete: "off", placeholder: attach ? "Search your uploads" : "Search, or paste a link to anything here" });

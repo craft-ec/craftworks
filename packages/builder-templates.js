@@ -14,7 +14,7 @@ export const start = async ctx => {
     function says(got) {
       const list = ["the texts", got.pictures.length && some(got.pictures.length, "picture"), got.players && some(got.players, "video or song", "videos or songs"), got.fonts.length && `the font ${got.fonts.map(f => f.name).join(", ")}`].filter(Boolean);
       const all = list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : list[0];
-      return `In the template: ${all}. Anyone who sees it can copy them. The site’s address and key stay out, and so does which items you inserted.`;
+      return `In the template: ${all}. Anyone who sees it can copy them. The site’s address and key stay out, and so does which items you inserted. Saved for everyone, its larger pictures become public files, and stay public if you change who sees it.`;
     }
     async function closed(refs) {
       const items = await ctx.require("items");
@@ -52,7 +52,8 @@ export const start = async ctx => {
       };
       if (mine.some(it => it.ref === of)) (over.value = of), over.onchange();
       const run = theme.action(go, async () => {
-        const file = await T.pack(our.site, what, thing, id => sites.picture(our.id, id));
+        const open = chosen() ? (await (await ctx.require("items")).placeOf(chosen())).public : who.value() === "public";
+        const file = await T.pack(our.site, what, thing, id => sites.picture(our.id, id), { links: open });
         return T.keep({ title: name.value.trim(), body: about.value.trim(), tags: tags.value(), file, what, who, over: chosen(), colors: got.made.colors.map(c => c.v) });
       }, () => (chosen() ? { busy: "Replacing…", done: "Replaced ✓" } : words()));
       const done = async ref => {
@@ -105,7 +106,7 @@ export const start = async ctx => {
       lists();
     }
     const put = it => (dlg.close(), our.busy("Adding it…", async () => {
-      const got = await T.open(it);
+      const got = await T.whole(await T.open(it));
       const names = {};
       for (const [id, blob] of Object.entries(got.blobs)) names[id] = await our.keepAs(blob);
       if (got.what === "layout") {

@@ -1,7 +1,8 @@
 // SITE TEMPLATE, a service: A WEBSITE, ONE LAYOUT OR ONE SECTION KEPT TO BE USED AGAIN, by whoever may see it. A template is
 // an ITEM of kind `template` (`kinds`: its name, words, tags, comments, votes and who sees it are every item's); what it
 // holds is its one file: { "craftworks-template": 1, what, site, pictures, fonts } — a site's TEXT (`site-text`) with its
-// pictures and fonts beside it. A layout or a section is kept as a small site of its own, so there is one format.
+// pictures and fonts beside it. In one for EVERYONE a large picture is a public file of its maker, read by link (`links`:
+// { id: reference }), and what is beside the text is a small one: to draw it with, and for when the other is gone. A layout or a section is kept as a small site of its own, so there is one format.
 //
 // NOTHING OF THE SITE IT CAME FROM goes along but what is seen: no address, no key, no file names, no agent, and not which
 // items were inserted (what they said stays, as plain boxes). TAKEN IN as any text is: `fromText` builds the site anew and
@@ -9,8 +10,9 @@
 //
 //   const T = await ctx.require("site-template");
 //   T.holds(site, what, thing)            // what would go in: { pictures, players, fonts, items: [references] }
-//   await T.pack(site, what, thing, picture)   // its file. what: "site" | "layout" | "section"; picture(id) → a Blob
+//   await T.pack(site, what, thing, picture, { links })   // its file (`links`: it is for everyone). what: "site" | "layout" | "section"; picture(id) → a Blob
 //   await T.open(item)                    // { what, site, blobs: { id: Blob } } — made whole and checked
+//   await T.whole(opened)                 // the same with the large pictures read, to be used → + missing: how many weren't found
 //   await T.fromFile(file)                // the same, from such a file on this device
 //   await T.keep(title, …)                // the item made, or one of yours replaced (`over`)
 //   await T.lists({ yours: true }, what)  // templates of a source of `items.feed`; what: null, all
@@ -20,6 +22,9 @@ const WHATS = ["site", "layout", "section"];
 const MOST = 6e6; // (a site is 3 MB at most; its pictures written as text are a third more)
 const ID = /^[\w-]{1,40}$/;
 const PICTURE = /^data:image\/webp;base64,([A-Za-z0-9+/]+=*)$/;
+const HEX = /^[0-9a-f]{64}$/;
+const LINKED = 3e6; // a picture by link: at most this large…
+const WAIT = 30000; // …and waited for this long
 const EXT = /^(woff2|woff|ttf|otf)$/;
 const copy = x => JSON.parse(JSON.stringify(x));
 const no = message => Object.assign(new Error(message), { kind: "refused-expected" });
@@ -88,14 +93,26 @@ export async function start(ctx) {
     const url = await new Promise((done, fail) => Object.assign(new FileReader(), { onload: e => done(e.target.result), onerror: e => fail(e.target.error) }).readAsDataURL(blob));
     return url.slice(url.indexOf(",") + 1);
   };
-  async function pack(site, what, thing, picture) {
+  // (Its key comes from its content alone, so a site made from the template and published has the same file, not another.)
+  const outside = async blob => {
+    const { key, root, size } = await (await ctx.require("files")).put(new File([blob], "picture.webp", { type: "image/webp" }), { public: true, inline: false, app: "builder" });
+    return { key, root, size };
+  };
+  async function pack(site, what, thing, picture, { links = false } = {}) {
     const { made, pictures, fonts } = holds(site, what, thing);
     rootsOf(made).forEach(plain);
     made.media = Object.fromEntries(pictures.map(p => [p, "here"]));
-    const all = async (ids, f) => Object.fromEntries(await Promise.all(ids.map(async id => [id, await f(await picture(id))])));
+    const linked = {};
+    const beside = async id => {
+      const blob = await picture(id);
+      const small = links ? await B.lighter(blob) : null;
+      if (small) linked[id] = await outside(blob);
+      return small?.blob ?? blob;
+    };
+    const kept = Object.fromEntries(await Promise.all(pictures.map(async id => [id, `data:image/webp;base64,${await b64(await beside(id))}`])));
     const body = JSON.stringify({
       "craftworks-template": 1, what, site: JSON.parse(text.toText(made)),
-      pictures: await all(pictures, async b => `data:image/webp;base64,${await b64(b)}`),
+      pictures: kept, ...(Object.keys(linked).length ? { links: linked } : {}),
       fonts: await Promise.all(fonts.map(async f => ({ name: f.name, ext: f.ext, id: f.id, data: await b64(await picture(f.id)) }))),
     });
     if (body.length > MOST) throw no("This is too large for a template, which can be about 4 MB. Take out a picture or a font, or use smaller ones.");
@@ -122,6 +139,8 @@ export async function start(ctx) {
       const b = m && bytes(m[1]);
       if (b && isWebp(b)) blobs[id] = new Blob([b], { type: "image/webp" });
     }
+    const links = {};
+    for (const [id, r] of Object.entries(f.links ?? {})) if (Object.hasOwn(blobs, id) && HEX.test(r?.key) && HEX.test(r.root) && r.size > 0 && r.size <= LINKED) links[id] = { key: r.key, root: r.root, size: r.size, name: "picture.webp", type: "image/webp" };
     const faces = [];
     for (const x of (Array.isArray(f.fonts) ? f.fonts : []).slice(0, 10)) {
       if (!ID.test(x?.id ?? "") || Object.hasOwn(blobs, x.id) || !EXT.test(x.ext ?? "") || typeof x.data !== "string" || !/^[A-Za-z0-9+/]+=*$/.test(x.data)) continue;
@@ -133,7 +152,18 @@ export async function start(ctx) {
     const media = Object.fromEntries(Object.keys(blobs).filter(k => !fonts.has(k)).map(k => [k, "here"]));
     const { site, wrong } = text.fromText(JSON.stringify(f.site ?? null), { media, files: faces, listing: null });
     if (wrong.length) throw Object.assign(not, { detail: wrong.slice(0, 5) });
-    return { what: f.what, site, blobs };
+    return { what: f.what, site, blobs, links };
+  }
+  // USED, not only drawn: the large pictures too. One that is not found, or is no picture, stays the small one.
+  async function whole(got) {
+    const files = await ctx.require("files");
+    const read = ref => Promise.race([files.get(ref), new Promise((_, late) => setTimeout(() => late(new Error("a template's picture took too long")), WAIT))]);
+    const all = await Promise.all(Object.entries(got.links).map(async ([id, ref]) => {
+      const blob = await ctx.optional("site-template: a picture by link", read(ref), () => null);
+      return [id, blob && isWebp(new Uint8Array(await blob.slice(0, 16).arrayBuffer())) ? blob : null];
+    }));
+    const found = all.filter(([, blob]) => blob);
+    return { ...got, blobs: { ...got.blobs, ...Object.fromEntries(found) }, missing: all.length - found.length };
   }
   const held = new Map(); // the file's root → Promise of what it holds
   function open(it) {
@@ -197,5 +227,5 @@ export async function start(ctx) {
     };
     return what === "layout" ? { ...got, id: `layout-${B.count.next++}`, kids: got.kids.map(again) } : again(got);
   }
-  return { TYPE, holds, pack, open, fromFile, keep, placed, lists, ours, whatOf, intoSite };
+  return { TYPE, holds, pack, open, whole, fromFile, keep, placed, lists, ours, whatOf, intoSite };
 }

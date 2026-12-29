@@ -15,10 +15,11 @@
 //
 //   const sites = await ctx.require("sites");
 //   await sites.list()                                   // [{ id, name, at, address, url, live, changed }], newest first
-//   await sites.make({ units, pictures })   →  id        // units: { "site": json, "page:home": json, … }; pictures: { id: blob }
+//   await sites.make({ units, pictures })   →  id        // units: { "site": json, "page:home": json, … }; pictures: { id: blob }; added: { id: name }, those from this device
 //   await sites.load(id)                                 // { units, pictures: [id] } (`live: true`: as last published)
 //   await sites.keepDraft(id, { units, gone, name })     // what changed, saved
-//   await sites.keepPicture(id, picture, blob)   await sites.picture(id, picture)   // a picture or a font: kept, read
+//   await sites.keepPicture(id, picture, blob, added)    // a picture or a font, kept (`added`: from this device, its name there: in Drive)
+//   await sites.picture(id, picture)                     // …and read
 //   await sites.saved(id, onLeft, { again })   // { wrong, said }, once its pictures are in the account (kept behind it)
 //   await sites.weigh(id)  →  { bytes, of: { pages, pictures, fonts, reader }, pictures: how many }   // as it would be sent
 //   await sites.publish(id, onProgress, { list })  →  { address, url, bytes, listed, unsaid }
@@ -36,9 +37,7 @@ export async function start(ctx) {
   const MOST = 3 * 1024 * 1024; // Freenet's own advice for a website
   const SMALL_FILE = 2e6; // (sent again from its start costs less than keeping how far it is)
   const OPENLY = 200 * 1024 * 1024; // a private file made readable by all goes through this page's memory
-  const LARGE = 20000; // a picture of more bytes than this is read by link, with a small one in the site
-  const SMALL = 640; // (the small one's longer side)
-  const WORTH = 60000; // …where that takes more out of the site than the reader it needs brings in
+  const WORTH = 60000; // a large picture is read by link (`site-build` lighter) where that takes more out of the site than the reader it needs brings in
   const HEAD = "This site's draft";
   const hash = b => {
     const h = new glue.FileHasher();
@@ -109,11 +108,11 @@ export async function start(ctx) {
     return all;
   }
   const nameIn = units => (units.site ? String(JSON.parse(units.site).name || "My site").slice(0, 100) : null);
-  async function make({ units, pictures = {} }) {
+  async function make({ units, pictures = {}, added = {} }) {
     const t = await table("sites");
     const id = newHex(8);
     await t.putRows([...written(t, id, "d", units), [id, JSON.stringify({ name: nameIn(units), made: Date.now(), at: Date.now() })]]);
-    await Promise.all(Object.entries(pictures).map(([name, blob]) => keepPicture(id, name, blob)));
+    await Promise.all(Object.entries(pictures).map(([name, blob]) => keepPicture(id, name, blob, Object.hasOwn(added, name) ? added[name] : null)));
     return id;
   }
   async function load(id, { live = false } = {}) {
@@ -134,6 +133,18 @@ export async function start(ctx) {
 
   // ── PICTURES AND FONTS: private files of the account, named in the site by a short id ──
   const held = new Map(); // "<id>/<picture>" → Promise<Blob>
+  // IN DRIVE once, what the person added from this device (onlyabrak, 12-29: "every upload"): the file the site has, under the
+  // name it had there. What came from Craftworks, with a template, or is made at Publish is not one of their uploads.
+  // (Taken off Drive's list, it stays where the site reads it.)
+  const inDrive = list => ctx.background("sites: listed in Drive", (async () => {
+    const [uploaded, images] = await Promise.all(["uploaded", "image-studio"].map(n => ctx.require(n)));
+    const refs = await Promise.all(list.map(async ({ ref, name, blob }) => {
+      const preview = /^image\//.test(blob.type) ? await ctx.optional("sites: its small picture", images.thumbnail(blob), () => null) : null;
+      return { ...ref, name, ...(preview ? { preview } : {}) };
+    }));
+    await uploaded.note(refs, { app: "builder" });
+  })());
+  const uploads = []; // (those saved, listed together once the rest are)
   // KEPT BEHIND THE EDITOR: a picture is there to use at once, held by this page, and goes to the account while the person
   // works on (a save can take a minute on a busy node, and a website brings many). `saved` says how that stands, and the
   // page stays open, or the browser asks, until they are there.
@@ -152,11 +163,12 @@ export async function start(ctx) {
       more();
     }
   }
-  async function keepPicture(id, picture, blob) {
+  // (`added`: its name on the device the person added it from.)
+  async function keepPicture(id, picture, blob, added = null) {
     if (!/^[\w-]{1,40}$/.test(picture)) throw new Error("a picture's name here is letters and digits");
     headOf(await table("sites"), id);
     held.set(`${id}/${picture}`, Promise.resolve(blob));
-    owed.set(`${id}/${picture}`, { id, picture, blob, wrong: null, going: false });
+    owed.set(`${id}/${picture}`, { id, picture, blob, added: added && String(added).slice(0, 200), wrong: null, going: false });
     more();
     return true;
   }
@@ -183,11 +195,13 @@ export async function start(ctx) {
       // (Its website deleted meanwhile: no row is left behind.)
       await row(`${o.id}/m/${o.picture}`, JSON.stringify(ref), () => owed.get(key) === o);
       if (owed.get(key) === o) owed.delete(key);
+      if (o.added) uploads.push({ ref, name: o.added, blob: o.blob });
     } catch (e) {
       o.wrong = (await ctx.say(e)) ?? "It was stopped.";
     }
     o.going = false;
     running--;
+    if (!running && uploads.length) inDrive(uploads.splice(0));
     for (const go of waiting) go();
     waiting.clear();
     more();
@@ -232,19 +246,12 @@ export async function start(ctx) {
   // so a large picture stays outside, as a file anyone can read, and only a small one is in the site: shown at once, the
   // other takes its place as it comes near. Done as a site is published: a draft's pictures are the person's alone.
   // `send`: those not outside yet are put there; without it (a site only weighed) they are taken as if they were.
-  async function smaller(blob) {
-    const b = await createImageBitmap(blob);
-    const k = Math.min(1, SMALL / Math.max(b.width, b.height));
-    const c = Object.assign(document.createElement("canvas"), { width: Math.max(1, Math.round(b.width * k)), height: Math.max(1, Math.round(b.height * k)) });
-    c.getContext("2d").drawImage(b, 0, 0, c.width, c.height);
-    return { w: b.width, h: b.height, blob: await new Promise(done => c.toBlob(done, "image/webp", 0.7)) };
-  }
   async function light(id, site, send, onProgress = () => {}) {
     const large = [];
     for (const name of build.usedMedia(site)) {
       const blob = await picture(id, name);
-      const s = blob.size > LARGE ? await smaller(blob) : null;
-      if (s?.blob && s.blob.size < blob.size * 0.7) large.push({ name, whole: blob, ...s });
+      const s = await build.lighter(blob);
+      if (s) large.push({ name, whole: blob, ...s });
     }
     if (!build.reads(site) && large.reduce((n, p) => n + p.whole.size - p.blob.size, 0) < WORTH) return new Map();
     const t = await table("sites");
@@ -258,7 +265,7 @@ export async function start(ctx) {
     tell();
     await Promise.all(Array.from({ length: AT_ONCE }, async () => {
       for (let p; (p = todo.shift()); done++, tell()) {
-        outside[p.name] = await twice(() => openly(new File([p.whole], `${p.name}.webp`, { type: p.whole.type })));
+        outside[p.name] = plain(await twice(() => putOpen(new File([p.whole], `${p.name}.webp`, { type: p.whole.type }))));
         await row(`${id}/l/${p.name}`, JSON.stringify(outside[p.name]));
       }
     }));
@@ -358,7 +365,7 @@ export async function start(ctx) {
     const { units, pictures } = await load(id, { live: true });
     const thin = async name => {
       const blob = await picture(id, name);
-      const s = /^image\//.test(blob.type) && blob.size > LARGE ? (await smaller(blob)).blob : null;
+      const s = /^image\//.test(blob.type) && (await build.lighter(blob))?.blob;
       return s?.type === "image/webp" && s.size < blob.size ? s : blob;
     };
     const listed = await l.put({ site: whole(units, pictures), address: h.address, picture: thin, had: h.listed });
@@ -389,12 +396,15 @@ export async function start(ctx) {
     return !!h && hex(glue.file_key(h, new Uint8Array(0))) === r.key;
   }
   const linkOf = async ref => ((await isPublic(ref)) ? plain(ref) : null);
+  const putOpen = (file, onProgress = () => {}) => files.put(file, { public: true, inline: false, app: "builder", onProgress, passing: file.size < SMALL_FILE });
   async function openly(what, onProgress = () => {}) {
     const streams = what.type === (await ctx.require("video-studio")).MANIFEST;
     if (what.size > OPENLY) throw refused("This file is private and too large to copy here. Make it public in its own app first, then put it in the site.");
     if (streams) throw refused("This video is private. Make it public in its own app first, then put it in the site.");
-    const blob = what instanceof Blob ? what : await files.get(what);
-    const ref = await files.put(new File([blob], what.name ?? "file", { type: what.type }), { public: true, inline: false, app: "builder", onProgress, passing: what.size < SMALL_FILE });
+    const added = what instanceof Blob;
+    const blob = added ? what : await files.get(what);
+    const ref = await putOpen(new File([blob], what.name ?? "file", { type: what.type }), onProgress);
+    if (added) inDrive([{ ref: { ...ref, pub: true }, name: ref.name, blob }]);
     return plain(ref);
   }
   return { list, make, load, keepDraft, keepPicture, saved, picture, weigh, publish, isShown, urlOf, remove, linkOf, openly };
