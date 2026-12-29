@@ -878,7 +878,8 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
                         let still = rekey::key_rows(&r.reading.rows("files")).iter().any(|k| k.v.get("key").and_then(|v| v.as_str()) == Some(&table::hex(&old_key)));
                         if !still {
                             if let Some(x) = unhex32(&secret) {
-                                io.extend(burn_old(h, c, &r, &old, x));
+                                let deps = new_carried(h);
+                                io.extend(burn_old(h, c, &r, &old, x, &deps));
                             }
                         }
                     }
@@ -1422,6 +1423,12 @@ fn shared<H: Host>(h: &mut H, r: &Round, due: &[rekey::Due], now_ms: u64) -> Vec
     }
     mine
 }
+/// (Tests: a space to be read again now, marked or its time come.)
+#[cfg(test)]
+pub(crate) fn only_due_for_tests<H: Host>(h: &H, now: u64) -> bool {
+    let re: Vec<([u8; 32], [u8; 32], u64)> = h.get_secret(RECHECK).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    !marked(h, DIRTY).is_empty() || re.iter().any(|x| now >= x.2)
+}
 /// The spaces whose next takeover is due now (`share`): read again.
 fn rechecks_due<H: Host>(h: &mut H) {
     let re: Vec<([u8; 32], [u8; 32], u64)> = h.get_secret(RECHECK).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
@@ -1451,15 +1458,23 @@ fn next_take<H: Host>(h: &mut H, c: &Held, mut r: Round) -> Vec<Io> {
     keep(h, Some(&r));
     io
 }
+/// (Tests: `piece`, a re-key's new one, listed for a page to carry: no place left to follow it.)
+#[cfg(test)]
+pub(crate) fn uncarried_for_tests<H: Host>(h: &mut H, address: [u8; 32], state: Vec<u8>) {
+    let c = Held::of(h).expect("the contracts held");
+    let put = Io::Put { code: crate::upkeep::Code::Piece, params: address.to_vec(), state };
+    let id = id_of_io(&c, &put);
+    crate::door::page_carry(h, &[(id, &put)]);
+    h.set_secret(NEW_CARRIED, &bincode::serialize(&vec![id]).expect("ids encode"));
+}
 /// OLD PIECES BURNED once the new can be read.
-fn burn_old<H: Host>(h: &mut H, c: &Held, r: &Round, old: &[[u8; 32]], x: [u8; 32]) -> Vec<Io> {
+fn burn_old<H: Host>(h: &mut H, c: &Held, r: &Round, old: &[[u8; 32]], x: [u8; 32], deps: &[[u8; 32]]) -> Vec<Io> {
     let burns: Vec<Io> = old.iter().map(|a| burn_io(a, &x)).collect();
     // (A burn waits until the new pieces can be read — followed here, or carried by a page:
     // `door::after_page_carried`. Until then the old are the file's only readable copy.)
     let n = burns.len();
     note_issued(h, c, &burns);
-    let deps = new_carried(h);
-    let held = crate::door::after_page_carried(h, burns, &deps).is_empty();
+    let held = crate::door::after_page_carried(h, burns, deps).is_empty();
     let out = if held {
         Vec::new()
     } else {
@@ -1525,6 +1540,11 @@ fn set_wipe<H: Host>(h: &mut H, member: &[u8; 32], at: [u8; 32], n: u8) {
     h.set_secret(&[WIPES, &member[..]].concat(), &bincode::serialize(&w).expect("tries encode"));
 }
 
+/// THE UPLOAD's OLD COPY BURNED, whatever its row names since (a second removal: nothing left there to look at).
+fn wiped_key(up: &Upload) -> [u8; 32] {
+    *blake3::hash(&[&up.key[..], &up.root[..], b"burned"].concat()).as_bytes()
+}
+
 /// An upload's old copy on its way out.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Wipe {
@@ -1532,6 +1552,8 @@ struct Wipe {
     at: [u8; 32],
     /// The new copy still being checked: each part's hash so far. None: checked, the old one's index being read.
     parts: Option<Vec<[u8; 32]>>,
+    /// The new copy's own pieces (contracts), once checked: what the burn waits on.
+    new: Vec<[u8; 32]>,
 }
 
 /// THE NEXT UPLOAD OF THIS ACCOUNT whose row names another key now, its new copy held here (re-keyed here, or taken):
@@ -1544,6 +1566,9 @@ fn next_wipe<H: Host>(h: &mut H, c: &Held, mut r: Round) -> Vec<Io> {
         let field = |k: &rekey::KeyRow, n: &str| k.v.get(n).and_then(|v| v.as_str()).and_then(unhex32);
         for up in ups {
             r.wiped.push(up.id.clone());
+            if tried.contains_key(&wiped_key(&up)) {
+                continue;
+            }
             let Some((key, root)) = rows.iter().find(|k| k.id == up.id && !k.public()).and_then(|k| Some((field(k, "key")?, field(k, "root")?))) else { continue };
             // (Another row still on the old key: its pieces are that file's too.)
             if rows.iter().any(|k| field(k, "key") == Some(up.key)) || !here.iter().any(|x| x.0 == up.id && x.1 == key) {
@@ -1558,12 +1583,43 @@ fn next_wipe<H: Host>(h: &mut H, c: &Held, mut r: Round) -> Vec<Io> {
             let (read, io) = FileRead::start(TAKE_SLOT, &c.piece, key, root);
             let (mut out, mut queued) = (0, Vec::new());
             let io = let_out(h, &mut out, &mut queued, io);
-            r.step = Step::Wiping { read: read.every(), wipe: Wipe { up, at, parts: Some(Vec::new()) }, out, queued };
+            r.step = Step::Wiping { read: read.every(), wipe: Wipe { up, at, parts: Some(Vec::new()), new: Vec::new() }, out, queued };
             keep(h, Some(&r));
             return io;
         }
     }
+    look_again_for_wipes(h, &r);
     next_space(h, c, r.member, r.me.clone(), r.rest.clone())
+}
+/// AN OLD COPY STILL OWED ITS BURN at the end of its space's round — the new copy not read back yet, or its check cut
+/// short: the space read again later though nothing in it changes (`RECHECK`), `WIPE_AGAIN_MS` from now, twice as long
+/// each time, `WIPE_LOOKS` times. (Before: only a change in the space brought it back, so in a quiet space it stayed.)
+const WIPE_LOOKS: u8 = 9;
+pub(crate) const WIPE_AGAIN_MS: u64 = 5 * 60_000;
+fn look_again_for_wipes<H: Host>(h: &mut H, r: &Round) {
+    let ups: Vec<Upload> = if r.reading.is_account() { Vec::new() } else { uploads(h, &r.member).into_iter().filter(|u| u.space == r.space).collect() };
+    let mut re: Vec<([u8; 32], [u8; 32], u64)> = h.get_secret(RECHECK).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    if ups.is_empty() || re.iter().any(|(m, s, _)| (*m, *s) == (r.member, r.space)) {
+        return;
+    }
+    let (rows, tried) = (rekey::key_rows(&r.reading.rows("files")), wipes(h, &r.member));
+    let field = |k: &rekey::KeyRow, n: &str| k.v.get(n).and_then(|v| v.as_str()).and_then(unhex32);
+    let mut soonest: Option<u8> = None;
+    for up in ups.into_iter().filter(|u| !tried.contains_key(&wiped_key(u))) {
+        let Some((key, root)) = rows.iter().find(|k| k.id == up.id && !k.public()).and_then(|k| Some((field(k, "key")?, field(k, "root")?))) else { continue };
+        let at: [u8; 32] = *blake3::hash(&[up.key, key, root].concat()).as_bytes();
+        let looks: [u8; 32] = *blake3::hash(&[&at[..], b"looks"].concat()).as_bytes();
+        let n = tried.get(&looks).copied().unwrap_or(0);
+        if rows.iter().any(|k| field(k, "key") == Some(up.key)) || tried.get(&at).copied().unwrap_or(0) >= WIPE_TRIES || n >= WIPE_LOOKS {
+            continue;
+        }
+        set_wipe(h, &r.member, looks, n + 1);
+        soonest = Some(soonest.map_or(n, |x| x.min(n)));
+    }
+    if let Some(n) = soonest {
+        re.push((r.member, r.space, identity::upkeep_now_ms(h).saturating_add(WIPE_AGAIN_MS << n)));
+        h.set_secret(RECHECK, &bincode::serialize(&re).expect("ids encode"));
+    }
 }
 /// A piece of it in (`next_wipe`): the new copy checked, then the old one's index, then its pieces burned.
 fn wiping<H: Host>(h: &mut H, c: &Held, mut r: Round, (mut read, mut wipe, out, mut queued): (FileRead, Wipe, usize, Vec<[u8; 32]>), id: [u8; 32], state: Option<Vec<u8>>) -> Vec<Io> {
@@ -1591,6 +1647,7 @@ fn wiping<H: Host>(h: &mut H, c: &Held, mut r: Round, (mut read, mut wipe, out, 
         if read.content_hash(&parts) != Some(wipe.up.h) {
             return Err("its new copy holds other content".to_string());
         }
+        wipe.new = read.pieces().iter().map(|a| crate::upkeep::id_of(&c.piece, a)).collect();
         let (old, first) = FileRead::start(TAKE_SLOT, &c.piece, wipe.up.key, wipe.up.root);
         read = old.index_only();
         io.extend(let_out(h, &mut out, &mut queued, first));
@@ -1604,7 +1661,11 @@ fn wiping<H: Host>(h: &mut H, c: &Held, mut r: Round, (mut read, mut wipe, out, 
         }
         Ok(None) => {
             set_wipe(h, &r.member, wipe.at, WIPED);
-            let mut io = burn_old(h, c, &r, &read.pieces(), wipe.up.x);
+            set_wipe(h, &r.member, wiped_key(&wipe.up), WIPED);
+            // (Waits on ITS OWN new copy's pieces alone. Before, on every re-key's not yet followed: another file's, no
+            // place left to follow them and no page open, held it for good — check 5, 12-29: 26 pieces, 20 min and on.)
+            let deps: Vec<[u8; 32]> = new_carried(h).into_iter().filter(|id| wipe.new.contains(id)).collect();
+            let mut io = burn_old(h, c, &r, &read.pieces(), wipe.up.x, &deps);
             io.extend(next_wipe(h, c, r));
             io
         }

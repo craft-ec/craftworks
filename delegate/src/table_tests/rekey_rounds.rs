@@ -435,6 +435,14 @@ fn an_uploads_old_copy_is_burned_by_its_uploaders_node_alone() {
         NotMine,
         Burnable,
         Other,
+        /// The new copy not there at the first look, there later, NOTHING ELSE CHANGED since.
+        Late,
+        /// CONTROL: the same, and never there.
+        Never,
+        /// ANOTHER FILE's new piece waits for a page, none open: no reason to hold this burn (check 5, 12-29).
+        AnothersWaits,
+        /// CONTROL: one of its OWN new copy's does: held.
+        ItsOwnWaits,
     }
     let ends = |shape: Shape, case: Case| {
         let World { mut h, mut n, content, hsh, old_key, root0, me_key, ep } = world_of_shape(true, true, shape);
@@ -468,8 +476,51 @@ fn an_uploads_old_copy_is_burned_by_its_uploaders_node_alone() {
             let rec = craftworks_feed::Row { value: v.into_bytes(), id: (me, 1) };
             crate::rekey_round::note_uploads_for_tests(&mut h, &me, &BTreeMap::from([(b"u/file1".to_vec(), rec)]));
         }
-        round_in(&mut h, &mut n, false);
         let ep_map: BTreeMap<u64, [u8; 32]> = ep.iter().copied().collect();
+        let gone = if matches!(case, Case::Late | Case::Never) {
+            let (mut r, first) = Reading::new(&codes(), SPACE, ep_map.clone(), vec![me], &["files"]);
+            run(&mut r, first, &n.net);
+            let (key, root) = key_root(&serde_json::from_slice(&r.rows("files")[b"k/file1".as_slice()].value).unwrap());
+            let id = upkeep::id_of(&piece_hash(), &files::hashed_address(&key, &root));
+            Some((id, n.net.0.remove(&id).expect("its new root")))
+        } else {
+            None
+        };
+        if matches!(case, Case::AnothersWaits | Case::ItsOwnWaits) {
+            let (mut r, first) = Reading::new(&codes(), SPACE, ep_map.clone(), vec![me], &["files"]);
+            run(&mut r, first, &n.net);
+            let (key, root) = key_root(&serde_json::from_slice(&r.rows("files")[b"k/file1".as_slice()].value).unwrap());
+            let own = files::hashed_address(&key, &root);
+            let state = n.net.0[&upkeep::id_of(&piece_hash(), &own)].clone();
+            crate::rekey_round::uncarried_for_tests(&mut h, if case == Case::ItsOwnWaits { own } else { [0xAB; 32] }, state);
+        }
+        let t0 = 1_800_000_000u64;
+        identity::upkeep_set_clock(&mut h, t0);
+        round_in(&mut h, &mut n, false);
+        if let Some((id, st)) = gone {
+            assert!(read_file(&n.net, &old_key, &root0).is_some(), "the only copy there stays");
+            if case == Case::Late {
+                n.net.0.insert(id, st.clone());
+            }
+            let (mut looks, mut t) = (0, t0);
+            for _ in 0..4000 {
+                t += 60;
+                identity::upkeep_set_clock(&mut h, t);
+                let w = identity::upkeep_wakeups(&h) + 1;
+                identity::Host::set_secret(&mut h, identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
+                if !crate::rekey_round::only_due_for_tests(&h, t * 1000) {
+                    continue;
+                }
+                looks += 1;
+                round_in(&mut h, &mut n, false);
+            }
+            if case == Case::Late {
+                assert_eq!(looks, 1, "looked at again once, by itself, then done");
+            } else {
+                assert_eq!(looks, 9, "looked at a number of times, never for good");
+                n.net.0.insert(id, st);
+            }
+        }
         let (mut r, first) = Reading::new(&codes(), SPACE, ep_map, vec![me], &["files"]);
         run(&mut r, first, &n.net);
         let v: serde_json::Value = serde_json::from_slice(&r.rows("files")[b"k/file1".as_slice()].value).unwrap();
@@ -487,6 +538,10 @@ fn an_uploads_old_copy_is_burned_by_its_uploaders_node_alone() {
     }
     assert_eq!(ends(Shape::ReKeyedElsewhere, Case::Burnable), (false, true), "a new copy somebody could burn: the old one stays");
     assert_eq!(ends(Shape::ReKeyedElsewhere, Case::Other), (false, false), "a new copy of other content: the old one stays");
+    assert_eq!(ends(Shape::ReKeyedElsewhere, Case::Late), (true, true), "a new copy found later, nothing else changed: burned");
+    assert_eq!(ends(Shape::ReKeyedElsewhere, Case::Never), (false, true), "never found: the old one stays");
+    assert_eq!(ends(Shape::ReKeyedElsewhere, Case::AnothersWaits), (true, true), "another file's piece waits for a page: burned all the same");
+    assert_eq!(ends(Shape::ReKeyedElsewhere, Case::ItsOwnWaits), (false, true), "its own new copy's piece waits: held");
 }
 
 #[test]
