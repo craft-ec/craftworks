@@ -368,6 +368,11 @@ pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate
                     new.push((*m, *space));
                 }
             }
+            crate::upkeep::keys_round::STEP_ITEM => {
+                if let (Err(why), true) = (crate::upkeep::keys_round::step_named(h, space, &item.target), say) {
+                    trace.push(not_taken(why));
+                }
+            }
             k if say => trace.push(not_taken(&format!("no work of kind {k} is done here"))),
             _ => {}
         }

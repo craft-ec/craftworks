@@ -74,7 +74,13 @@ struct Want {
     /// short of it; X itself holding the step, the want ends (`asks`).
     #[serde(default)]
     got: bool,
+    /// A LOST STEP LOOKED FOR (`repair`, `named_step`): what is got is PUT as X itself, for every node behind. `GUESS`: no
+    /// record names it — asked once, the step after each one got asked at once, and the newest put at the chain's end.
+    #[serde(default)]
+    repair: u8,
 }
+const NAMED: u8 = 1;
+const GUESS: u8 = 2;
 
 fn load<T: for<'a> Deserialize<'a>>(b: Option<Vec<u8>>) -> Vec<T> {
     b.and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
@@ -242,11 +248,48 @@ fn want_in<H: Host>(h: &mut H, x: &[u8; 32], params: &[u8], held: Option<u64>, n
         return true;
     }
     w.retain(|e| !(e.x == *x && e.elem.is_none() && !e.got));
-    w.push(Want { v, x: *x, params: params.to_vec(), seq: named, tries: 0, due: 0, out: None, elem: None, stood: standing.then_some(now), decides: false, got: false });
+    w.push(Want { v, x: *x, params: params.to_vec(), seq: named, tries: 0, due: 0, out: None, elem: None, stood: standing.then_some(now), decides: false, got: false, repair: 0 });
     set_wants(h, &w);
     crate::door::content_addressed(h, &[v]);
     identity::upkeep_trace(h, &[format!("versioned: {} held at {} — {why} names seq {named}: its copy {} asked", h8(x), held.map_or("none".into(), |s| s.to_string()), h8(&v))]);
     true
+}
+
+/// THE STEP AFTER `held` OF X LOOKED FOR, no record naming one (`keys_round::feeds_again`): a tail takes a delta only as
+/// its exact next step, so one step lost on the way (freenet's broadcast queue full) leaves a node behind for good — its
+/// renewals compare no states, and a PUT of the copy it holds changes nothing (28 Dec 2026, private nodes). Each step's
+/// own copy is a contract of its own, not held here: its GET goes out to the network (there: 13 to 77 ms). Asked ONCE,
+/// never re-asked: its caller's turns are the backoff.
+pub fn repair<H: Host>(h: &mut H, x: &[u8; 32], params: &[u8], held: u64) {
+    look_for(h, x, params, held, held + 1, "looked for a lost step", GUESS);
+}
+/// A STEP OF X ITS WRITER NAMED on the space's work list (`keys_round::step_item`): its copy asked as any named one is.
+pub fn named_step<H: Host>(h: &mut H, x: &[u8; 32], params: &[u8], named: u64) {
+    let held = crate::door::held(h, x);
+    let held = read_as(h, x, held).0.and_then(|s| seq_of(params, &s)).unwrap_or(0);
+    look_for(h, x, params, held, named, "its writer, not placed,", NAMED);
+}
+fn look_for<H: Host>(h: &mut H, x: &[u8; 32], params: &[u8], held: u64, named: u64, why: &str, repair: u8) {
+    if repair == GUESS && wants(h).iter().any(|e| e.x == *x && e.elem.is_none() && !e.got) || !want_in(h, x, params, Some(held), named, why, false) {
+        return;
+    }
+    let mut w = wants(h);
+    if let Some(e) = w.iter_mut().find(|e| e.x == *x && e.elem.is_none() && !e.got && e.seq == named && e.repair != repair) {
+        e.repair = repair;
+        set_wants(h, &w);
+    }
+}
+/// THE NEWEST COPY GOT of X, PUT AS X where X here is still short of it: this node's copy changes, and freenet passes a
+/// change on — every follower behind takes it (a whole state wins by its step).
+fn put_newest<H: Host>(h: &mut H, w: &[Want], x: &[u8; 32]) -> Option<Io> {
+    let e = w.iter().filter(|e| e.x == *x && e.elem.is_none() && e.got).max_by_key(|e| e.seq)?;
+    let state = crate::door::held(h, &e.v)?;
+    let step = seq_of(&e.params, &state)?;
+    if crate::door::held(h, x).and_then(|s| seq_of(&e.params, &s)).is_some_and(|s| s >= step) {
+        return None;
+    }
+    identity::upkeep_trace(h, &[format!("versioned: {} seq {step}: a step that was lost, put again for every node behind", h8(x))]);
+    Some(Io::Put { code: Code::Tail, params: e.params.clone(), state })
 }
 
 /// A let-go copy's key in `GONE`: a tail's seq; a set's element folded to 8 bytes (its high bit set: never a seq).
@@ -312,7 +355,7 @@ fn want_element_as<H: Host>(h: &mut H, x: &[u8; 32], kind: sets::Kind, params: &
     let Some(sealed) = sealed_hash(h) else { return false };
     let v = crate::upkeep::id_of(&sealed, &addr);
     let now = identity::upkeep_wakeups(h);
-    let e = Want { v, x: *x, params: params.to_vec(), seq: 0, tries: 0, due: 0, out: None, elem: Some((kind.code(), *element)), stood: standing.then_some(now), decides, got: false };
+    let e = Want { v, x: *x, params: params.to_vec(), seq: 0, tries: 0, due: 0, out: None, elem: Some((kind.code(), *element)), stood: standing.then_some(now), decides, got: false, repair: 0 };
     let gone: Vec<([u8; 32], u64, u64)> = load(h.get_secret(GONE));
     let g = gone_key(&e);
     if !standing && gone.iter().any(|(gx, s, at)| gx == x && *s == g && now < at + GONE_FOR) {
@@ -485,11 +528,16 @@ pub fn asks<H: Host>(h: &mut H) -> Vec<Io> {
     }
     // (An ask out and unanswered `OUT_FOR` wake-ups — let go by the door, its round gone — is a miss: asked again, counted.)
     let mut said = Vec::new();
+    let mut ended: Vec<[u8; 32]> = Vec::new();
     w.retain_mut(|e| {
         if e.out.is_some_and(|at| now >= at + OUT_FOR) {
             e.out = None;
             e.tries += 1;
             moved = true;
+            if e.repair == GUESS {
+                ended.push(e.x);
+                return false;
+            }
             if e.stood.is_some() {
                 e.due = now + data::standing_again_wakeups(e.tries - 1, WAKE_MS);
                 return true;
@@ -507,6 +555,9 @@ pub fn asks<H: Host>(h: &mut H) -> Vec<Io> {
         }
         true
     });
+    for x in ended {
+        io.extend(put_newest(h, &w, &x));
+    }
     for e in w.iter_mut().filter(|e| !e.got && e.out.is_none() && now >= e.due) {
         e.out = Some(now);
         moved = true;
@@ -559,9 +610,21 @@ pub fn answered<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> Opti
                 if let (Some(addr), Some(sealed)) = (data::behind(&x, Some(next - 1), next), sealed_hash(h)) {
                     let v = crate::upkeep::id_of(&sealed, &addr);
                     w.retain(|o| !(o.x == x && o.elem.is_none() && !o.got));
-                    w.push(Want { v, x, params, seq: next, tries: 0, due: 0, out: None, elem: None, stood: Some(stood), decides: false, got: false });
+                    w.push(Want { v, x, params, seq: next, tries: 0, due: 0, out: None, elem: None, stood: Some(stood), decides: false, got: false, repair: 0 });
                     crate::door::content_addressed(h, &[v]);
                 }
+            }
+            // (A LOST STEP LOOKED FOR, found: the one after it asked now, the newest put once there is no more — `repair`.
+            // One its writer named is its newest: put now.)
+            if e.repair == GUESS {
+                let next = seq_of(&e.params, st).unwrap_or(e.seq) + 1;
+                if let (Some(addr), Some(sealed)) = (data::behind(&x, Some(next - 1), next), sealed_hash(h)) {
+                    let v = crate::upkeep::id_of(&sealed, &addr);
+                    w.push(Want { v, x, params: e.params.clone(), seq: next, tries: 0, due: 0, out: None, elem: None, stood: None, decides: false, got: false, repair: GUESS });
+                    crate::door::content_addressed(h, &[v]);
+                }
+            } else if e.repair == NAMED {
+                io.extend(put_newest(h, &w, &x));
             }
             // (Kept before X's rounds begin — a round begun now reads the copy through `read`.)
             set_wants(h, &w);
@@ -578,7 +641,10 @@ pub fn answered<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> Opti
             #[cfg(test)]
             GETS.with(|c| c.set((c.get().0, c.get().1 + 1)));
             e.tries += 1;
-            if e.stood.is_some() {
+            if e.repair == GUESS {
+                // (The chain's end, or nothing lost: nothing asked again.)
+                io.extend(put_newest(h, &w, &x));
+            } else if e.stood.is_some() {
                 // (A STANDING wait's: asked again on the short backoff while it stands — never let go.)
                 e.due = identity::upkeep_wakeups(h) + data::standing_again_wakeups(e.tries - 1, WAKE_MS);
                 e.out = None;

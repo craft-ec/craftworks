@@ -210,57 +210,88 @@ fn read_ahead<H: Host>(h: &mut H, r: &Round, g: &Group, ops: &[Vec<u8>], list: &
     }
     n > 0
 }
-/// THE SPACE's KEY FEEDS PUT AGAIN AS READ HERE, while this account is not placed. A step freenet loses on its way
-/// (its broadcast queue full) stays lost: a subscription's renewal compares no states, and nothing here names the step.
+/// THE STEPS THE SPACE's KEY FEEDS LOST ON THE WAY, LOOKED FOR while this account is not placed, or an operation waits.
 /// 28 Dec 2026, private nodes: C's last five steps reached no other node, and D waited on three operations of A's: both
-/// read the space and could not write, for good. A PUT of a contract its node holds makes freenet compare it with another
-/// holder: the newer state goes out, or comes back. Whose feed stands behind can't be told from here, so each one's turn
-/// comes: its own first, the others' `FEEDS_AT_ONCE` a time. After 2, 4, 8… wake-ups, `FEEDS_EVERY` at most — what is
-/// only on its way arrives before the first.
+/// read the space and could not write, for good. Whose feed stands behind can't be told from here, so each of the
+/// others' has its turn, `FEEDS_AT_ONCE` a time: the step after the one read asked by its own copy
+/// (`versioned::repair`). This account's own is whole here, and the others can't know they are behind: its last step is
+/// NAMED on the space's work list (`step_item`). After 2, 4, 8… wake-ups, `FEEDS_EVERY` at most — what is only on its
+/// way arrives before the first.
 const FEEDS_AGAIN: &[u8] = b"identity_keys/feeds-again/";
-pub const FEEDS_AT_ONCE: usize = 4;
+pub const FEEDS_AT_ONCE: usize = 8;
 pub const FEEDS_EVERY: u64 = 64;
-/// The next PUTs of a wait: `(state, feeds)` to `(state after, which feeds)`. The state: the wake-up due, how many times
-/// done, the next of the others' turn. `feeds`: how many there are, the own one (if read) the first.
-fn feeds_turn(at: Option<(u64, u32, u32)>, now: u64, own: usize, others: usize) -> ((u64, u32, u32), Vec<usize>) {
-    let Some((due, n, from)) = at else { return ((now + 2, 0, 0), Vec::new()) };
+/// The next turn of a wait: `(state, feeds)` to `(state after, which feeds; none: not due)`. The state: the wake-up due,
+/// the turns had, the feed next in turn.
+fn feeds_turn(at: Option<(u64, u32, u32)>, now: u64, feeds: usize) -> ((u64, u32, u32), Option<Vec<usize>>) {
+    let Some((due, n, from)) = at else { return ((now + 2, 0, 0), None) };
     // (A wake-up count begun again below what was kept — a store moved: begun afresh.)
     if now + FEEDS_EVERY < due {
-        return ((now + 2, 0, from), Vec::new());
+        return ((now + 2, 0, from), None);
     }
-    if now < due || own + others == 0 {
-        return ((due, n, from), Vec::new());
+    if now < due {
+        return ((due, n, from), None);
     }
-    let take = others.min(FEEDS_AT_ONCE);
-    let from = if others == 0 { 0 } else { from as usize % others };
-    let which = (0..own).chain((0..take).map(|k| own + (from + k) % others)).collect();
-    ((now + (4u64 << n.min(8)).min(FEEDS_EVERY), n.saturating_add(1), (from + take) as u32), which)
+    let take = feeds.min(FEEDS_AT_ONCE);
+    let from = from as usize % feeds.max(1);
+    let which = (0..take).map(|k| (from + k) % feeds).collect();
+    ((now + (4u64 << n.min(8)).min(FEEDS_EVERY), n.saturating_add(1), (from + take) as u32), Some(which))
+}
+/// "MY KEY FEED IS AT THIS STEP" (`kind` "feed-step", `target` "<the writer's device, hex>|<seq>|<n>"): posted OPEN by an
+/// account that is not placed, on its first, third and sixth turn (`n`: an item of its own each time, a write there can
+/// be lost too). A member's node whose copy is behind asks that step (`step_named`); a build before this one skips it.
+pub fn step_item(w: &[u8; 32], seq: u64, n: u32) -> crate::work::Item {
+    crate::work::Item::new(STEP_ITEM, &format!("{}|{seq}|{n}", identity::hex(w)), &[])
+}
+pub const STEP_ITEM: &str = "feed-step";
+fn key_feed(tail: &[u8], w: &[u8; 32], space: &[u8; 32]) -> craftworks_data::Open {
+    craftworks_data::Open::new(tail, w, &crate::table::table_name(space, "pub-keyops"))
+}
+/// Such an item read (`history_round::work_listed`). Only a feed the rounds here read (the list is open to write: a
+/// stranger's names nothing), and only a step its writer signed is taken (`versioned::answered`). Why not, if not.
+pub fn step_named<H: Host>(h: &mut H, space: &[u8; 32], target: &str) -> Result<(), &'static str> {
+    let mut t = target.split('|');
+    let (Some(w), Some(seq)) = (t.next().and_then(identity::unhex32), t.next().and_then(|s| s.parse::<u64>().ok())) else { return Err("its target does not parse") };
+    let o = key_feed(&crate::codes::tail(h), &w, space);
+    if !crate::door::known(h, &o.id_bytes()) {
+        return Err("no round here reads that feed");
+    }
+    crate::versioned::named_step(h, &o.id_bytes(), &o.params, seq);
+    Ok(())
 }
 #[cfg(test)]
 thread_local! {
     /// THE NEGATIVE CONTROL (45ae63c4): a feed's lost step is waited for, whatever the wait.
     pub(crate) static NO_FEEDS_AGAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
-fn feeds_again<H: Host>(h: &mut H, c: &Held, r: &Round) -> Vec<Io> {
+fn feeds_again<H: Host>(h: &mut H, c: &Held, r: &Round, placed: bool) -> Vec<Io> {
     #[cfg(test)]
     if NO_FEEDS_AGAIN.with(|f| f.get()) {
         return Vec::new();
     }
-    let (own, others): (Vec<_>, Vec<_>) = r.reading.key_feeds(&c.tail).into_iter().partition(|(owner, _, _)| *owner == r.member);
+    let feeds = r.reading.key_feeds(&c.tail);
+    let others: Vec<_> = feeds.iter().filter(|f| f.0 != r.member).collect();
     let key = [FEEDS_AGAIN, &r.member[..], &r.space[..]].concat();
     let at = h.get_secret(&key).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
-    let (next, which) = feeds_turn(at, identity::upkeep_wakeups(h), own.len(), others.len());
+    let (next, which) = feeds_turn(at, identity::upkeep_wakeups(h), others.len());
     if at != Some(next) {
         h.set_secret(&key, &bincode::serialize(&next).expect("numbers encode"));
     }
-    let feeds: Vec<_> = own.into_iter().chain(others).collect();
-    let io: Vec<Io> = which.iter().map(|i| Io::Put { code: crate::upkeep::Code::Tail, params: feeds[*i].1.clone(), state: feeds[*i].2.clone() }).collect();
-    if !io.is_empty() {
-        identity::upkeep_trace(h, &[format!("keys [{}]: not placed: {} of {} key feeds put again as read, for its node to compare", identity::hex(&r.space[..6]), io.len(), feeds.len())]);
+    let Some(which) = which else { return Vec::new() };
+    identity::upkeep_trace(h, &[format!("keys [{}]: waiting: the next step of {} of {} key feeds looked for", identity::hex(&r.space[..6]), which.len(), others.len())]);
+    for i in which {
+        let (_, id, params, seq) = others[i];
+        crate::versioned::repair(h, id, params, *seq);
     }
-    io
+    let turn = next.1 - 1;
+    match feeds.iter().find(|f| f.0 == r.member) {
+        Some((_, _, _, seq)) if !placed && matches!(turn, 0 | 2 | 5) => {
+            let item = crate::work::Entry::Item(step_item(&r.member, *seq, turn));
+            vec![crate::work::post(&crate::work::list_address(&r.space), &item, crate::work::Seal::Open(&r.space))]
+        }
+        _ => Vec::new(),
+    }
 }
-/// Placed: the wait is over.
+/// Placed, nothing waiting: the wait is over.
 fn feeds_settled<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) {
     let key = [FEEDS_AGAIN, &member[..], &space[..]].concat();
     if h.get_secret(&key).is_some_and(|b| !b.is_empty()) {
@@ -437,11 +468,15 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
         // (NOT PLACED on a whole picture of a space its mandate names: evidence a step adding it was not read here.)
         crate::versioned::next(h, &r.member, &r.space, &r.reading, &c.tail, "this account is not placed in a space its mandate names", true);
         followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_NOT_PLACED, &format!("{}: this account is not in the tree yet ({} waiting: {}; {refused} refused: {}; {} card(s) name a member, {} operation row(s){})", m.name, waiting, merged.waits.iter().take(3).map(|w| w.chars().take(90).collect::<String>()).collect::<Vec<_>>().join(" / "), why.join(" / "), members.len(), r.reading.rows("pub-keyops").len(), if r.reading.card_says.is_empty() { String::new() } else { format!("; cards: {}", r.reading.card_says.join(", ")) }));
-        let mut io = feeds_again(h, c, &r);
+        let mut io = feeds_again(h, c, &r, false);
         io.extend(next_space(h, c, r));
         return io;
     }
-    feeds_settled(h, &r.member, &r.space);
+    if merged.waiting > 0 {
+        feeds_again(h, c, &r, true);
+    } else {
+        feeds_settled(h, &r.member, &r.space);
+    }
     // THIS NODE's ACCOUNT PUT OUT (`decide::put_out`, the page's too): it writes no key operation — its remover's
     // reconcile takes it out with the one key change. (Its own card read or not: its account is `own`.)
     if crate::decide::put_out(&g, &pic, proof) {
@@ -1483,22 +1518,22 @@ fn take_key(p: &[u8], member: &[u8; 32], space: &[u8; 32]) -> Vec<u8> {
 #[cfg(test)]
 mod feeds_again_tests {
     use super::*;
-    /// The turns of a wait: nothing at first, then its own feed with the others in turn, ever further apart.
+    /// The turns of a wait: nothing at first, then some feeds in turn, ever further apart.
     #[test]
     fn each_feed_has_its_turn_ever_further_apart() {
         let (mut at, mut seen, mut when) = (None, std::collections::BTreeSet::new(), Vec::new());
         for now in 100..400 {
-            let (next, which) = feeds_turn(at, now, 1, 9);
+            let (next, which) = feeds_turn(at, now, 10);
             at = Some(next);
-            if !which.is_empty() {
-                assert_eq!((which[0], which.len()), (0, 1 + FEEDS_AT_ONCE), "its own each time, and some of the others");
+            if let Some(which) = which {
+                assert_eq!(which.len(), FEEDS_AT_ONCE, "some of them each time");
                 when.push(now - 100);
                 seen.extend(which);
             }
         }
         assert_eq!(when, [2, 6, 14, 30, 62, 126, 190, 254], "further apart, never past {FEEDS_EVERY}");
-        assert_eq!(seen.len(), 10, "every feed put");
-        assert_eq!(feeds_turn(Some((9000, 5, 0)), 3, 1, 1).0 .0, 5, "a count begun again: no wait of thousands");
-        assert!(feeds_turn(Some((1, 0, 0)), 3, 0, 0).1.is_empty(), "none read: none put");
+        assert_eq!(seen.len(), 10, "every feed had its turn");
+        assert_eq!(feeds_turn(Some((9000, 5, 0)), 3, 1).0 .0, 5, "a count begun again: no wait of thousands");
+        assert_eq!(feeds_turn(Some((1, 0, 0)), 3, 0).1, Some(Vec::new()), "nobody else's read: its own is still named");
     }
 }

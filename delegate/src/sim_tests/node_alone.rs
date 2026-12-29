@@ -431,41 +431,57 @@ fn a_members_new_device_opens_a_space_someone_was_removed_from() {
     assert_eq!(run(false, false, false, false, false, 0), (1, false, false, 1), "before, nobody removed: alone, forked");
 }
 
-/// A STEP FREENET LOST COMES BACK FROM WHO HOLDS IT (`keys_round::feeds_again`): A's last key step reached C's node and
-/// no other (28 Dec 2026, private nodes: "Broadcast queue full", never sent again — and whoever waited on it waited for
-/// good). C, listed and not placed, A and B away: C PUTs the key feeds again as it read them, and the network has A's
-/// step. Off (45ae63c4): it never has.
+/// A KEY STEP FREENET LOST IS FOUND BY ITS OWN COPY AND PUT FOR EVERYONE (28 Dec 2026, private nodes: "Broadcast queue
+/// full", a step never sent again, whoever waited on it waited for good).
+/// C, listed and added by A, whose step doing it was lost on the way, A and B away (C can't enter by itself: `NO_ENTER`):
+/// C's node looks for the next step of each feed, reads the copy, is placed, and PUTs it as the feed — the network has
+/// it; and before that it NAMED its own step on the work list. Off (45ae63c4): not placed, for good.
+/// `named`: everybody placed, a step of A's lost, nothing waiting on it — nobody would look; named on the list, B's node
+/// reads the copy and PUTs it. Off (the item of a kind no build knew): it stays lost.
 #[test]
-fn a_lost_key_step_comes_back_from_a_member_that_waits() {
+fn a_lost_key_step_is_found_by_its_copy_and_put_for_everyone() {
     let people = People::new();
-    let run = |off: bool| {
-        crate::decide::NO_ENTER.with(|f| f.set(true));
+    let run = |named: bool, off: bool| {
         let mut w = world(&people, &[json!({ "act": "added", "did": people.did(1), "at": 10 })], &[1]);
+        w.net.keep_history = true;
         let mut count = Count::default();
         settle(&mut w, &people, &mut count, &[]);
         w.acts.push((format!("a{}", w.acts.len()), json!({ "act": "added", "did": people.did(2), "at": 11 })));
         write_acts(&mut w);
         writer(&mut w, &people, 2);
-        w.down = [0, 1].into_iter().collect();
-        crate::upkeep::keys_round::NO_FEEDS_AGAIN.with(|f| f.set(true));
+        if !named {
+            w.down = [2].into_iter().collect();
+        }
         settle(&mut w, &people, &mut count, &[]);
+        // (The feed taken back a step on the network and wherever it was told; the step's own copy stays.)
         let feed = data::Open::new(TAIL, &w.nodes[0].member, &table::table_name(&SPACE, "pub-keyops"));
         let id = feed.id_bytes();
-        let now = w.net.st[&id].clone();
         let seq = |st: &[u8]| crate::versioned::seq_of(&feed.params, st).expect("a tail");
-        // (The network's other holders have none of it; C's node was told the last step.)
-        w.net.st.remove(&id);
+        let last = seq(&w.net.st[&id]);
+        let before = w.net.history[&id].iter().rfind(|s| seq(s) < last).expect("a step before").clone();
+        w.net.st.insert(id, before.clone());
         for n in &mut w.nodes {
-            n.told.remove(&id);
+            crate::door::notified(&mut n.h, &id, &before);
+            n.told.insert(id, before.clone());
         }
-        assert!(crate::door::held(&w.nodes[2].h, &id).is_some_and(|s| seq(&s) == seq(&now)), "C's node holds the last step");
+        w.down = (if named { vec![0] } else { vec![0, 1] }).into_iter().collect();
+        crate::decide::NO_ENTER.with(|f| f.set(true));
         crate::upkeep::keys_round::NO_FEEDS_AGAIN.with(|f| f.set(off));
+        let list = crate::work::list_address(&SPACE);
+        if named {
+            let item = if off { crate::work::Item::new("unknown", "x", &[]) } else { crate::upkeep::keys_round::step_item(&w.nodes[0].member, last, 0) };
+            w.net.answer(&crate::work::post(&list, &crate::work::Entry::Item(item), crate::work::Seal::Open(&SPACE)));
+        }
         settle(&mut w, &people, &mut count, &[]);
         settle(&mut w, &people, &mut count, &[]);
         crate::upkeep::keys_round::NO_FEEDS_AGAIN.with(|f| f.set(false));
         crate::decide::NO_ENTER.with(|f| f.set(false));
-        w.net.st.get(&id).map(|s| seq(s) == seq(&now))
+        let listed = crate::work::read(&list, &w.net.st[&crate::testnet::id(BAG, &list)], &crate::work::Keys::Space(&SPACE, &[]));
+        let said = listed.open.values().any(|i| i.kind == crate::upkeep::keys_round::STEP_ITEM && i.target.starts_with(&hex(&w.nodes[2].member)));
+        (seq(&w.net.st[&id]) == last, identity::upkeep_placed(&w.nodes[2].h, &w.nodes[2].member, Some(SPACE)), said)
     };
-    assert_eq!(run(false), Some(true), "A's step is on the network again");
-    assert_eq!(run(true), None, "before: never");
+    assert_eq!(run(false, false), (true, Some(true), true), "found, C placed, the feed whole again; its own step named");
+    assert_eq!(run(false, true), (false, Some(false), false), "before: never");
+    assert!(run(true, false).0, "named by its writer: found and put");
+    assert!(!run(true, true).0, "before: nobody looks");
 }

@@ -272,6 +272,10 @@ pub fn followed<H: Host>(h: &H, id: &[u8; 32]) -> bool {
 fn current(e: &Entry) -> bool {
     e.subscribed || !e.changes()
 }
+/// Whether a round here ever read `id` (held now or not).
+pub fn known<H: Host>(h: &H, id: &[u8; 32]) -> bool {
+    entry(h, id).is_some()
+}
 /// THE CURRENT state of `id` the door holds — what `issue` answers from it (`current`). None: its reader asks a GET.
 pub fn held<H: Host>(h: &H, id: &[u8; 32]) -> Option<Vec<u8>> {
     let e = entry(h, id).filter(|e| e.s == S::Held)?;

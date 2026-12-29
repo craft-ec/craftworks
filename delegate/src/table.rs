@@ -1326,15 +1326,15 @@ impl Reading {
         })
     }
 
-    /// THE SPACE's KEY FEEDS as read here: each one's owner, params and state (`keys_round::feeds_again`).
-    pub fn key_feeds(&self, tail_code: &[u8]) -> Vec<([u8; 32], Vec<u8>, Vec<u8>)> {
+    /// THE SPACE's KEY FEEDS as read here: each one's owner, contract id, params and seq (`keys_round::feeds_again`).
+    pub fn key_feeds(&self, tail_code: &[u8]) -> Vec<([u8; 32], [u8; 32], Vec<u8>, u64)> {
         self.jobs
             .iter()
             .filter(|j| j.table.ends_with("-pub-keyops"))
             .filter_map(|j| {
                 let mut o = craftworks_data::Open::new(tail_code, &j.owner, &j.label);
                 o.public = j.public;
-                Some((j.owner, o.params.clone(), j.state.clone()?))
+                o.absorb(j.state.as_ref()?).then(|| (j.owner, o.id_bytes(), o.params.clone(), o.seq()))
             })
             .collect()
     }
