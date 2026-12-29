@@ -151,6 +151,9 @@ export async function start(ctx) {
     const el = h("div", { className: "cw-aud" }, h("label", {}, "Who sees it", sel), more);
     return {
       el,
+      // (For a form that puts the choice beside its button, and the rest elsewhere: the two apart.)
+      sel,
+      more,
       value: () => sel.value,
       isPublic: () => sel.value === "public",
       level: () => lsel.value,

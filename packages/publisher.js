@@ -78,9 +78,9 @@ export async function start(ctx) {
     .cw-up .foot { position: sticky; margin-top: calc(-1px - var(--cw-space-4)); bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; padding: var(--cw-space-3) 0; background: var(--cw-bg); border-top: 1px solid var(--cw-line); }
     .cw-up .foot :is(.said, .all) { flex: 1 0 100%; }
     .cw-up .foot .go { min-width: 140px; }
-    .cw-up .foot .seen { display: inline-flex; align-items: center; gap: var(--cw-space-1); min-height: 32px; border: 0; background: none; padding: 0 var(--cw-space-1); font: inherit; font-size: var(--cw-text-sm); color: var(--cw-fg); text-align: left; }
-    .cw-up .foot button.seen { cursor: pointer; }
-    .cw-up .foot button.seen:hover { text-decoration: underline; }
+    .cw-up .foot .seen { display: inline-flex; align-items: center; gap: var(--cw-space-2); font-size: var(--cw-text-sm); font-weight: 600; white-space: nowrap; }
+    .cw-up .foot .seen select { width: auto; min-width: 0; max-width: 260px; min-height: 44px; font-size: .9375rem; font-weight: 400; text-overflow: ellipsis; }
+    .cw-up .sofar { display: grid; gap: var(--cw-space-2); }
     .cw-up .list, .cw-up .jobs { display: grid; gap: var(--cw-space-3); }
     .cw-up .jobs:empty { display: none; }
     .cw-up .one, .cw-up .job { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--cw-space-3); }
@@ -94,7 +94,7 @@ export async function start(ctx) {
     .cw-up .job[data-state=done] .line .s { color: var(--cw-ok); }
     .cw-up .bar { height: 6px; border-radius: 3px; overflow: hidden; background: var(--cw-hover); }
     .cw-up .bar i { display: block; height: 100%; border-radius: 3px; background: var(--cw-accent); transition: width .3s; }
-    @container (max-width: 480px) { .cw-up .job > .row { grid-column: 2 / -1; } .cw-up .pic { width: 56px; height: 56px; } .cw-up .foot .go { flex: 1; } }
+    @container (max-width: 480px) { .cw-up .job > .row { grid-column: 2 / -1; } .cw-up .pic { width: 56px; height: 56px; } .cw-up .foot .go { flex: 1; } .cw-up .foot .seen { flex: 1 0 100%; } .cw-up .foot .seen select { flex: 1; max-width: none; } }
     @container (min-width: 760px) {
       .cw-up .cols:not(.wide) { grid-template-columns: minmax(0, 1fr) minmax(260px, 380px); gap: 40px; }
       .cw-up .cols > aside { order: 0; position: sticky; top: var(--cw-space-3); align-self: start; }
@@ -347,9 +347,13 @@ export async function start(ctx) {
     tg.nsfw.className = "cw-switch";
     let who = null;
     const whoBox = h("div", { style: "display:contents" });
+    // WHO WILL SEE IT is chosen beside the button that publishes it, and nowhere else (owner 12-29: "When do user select
+    // visibility? I don't see it selectable there"); who may comment and vote is with the other details.
+    const seen = h(outside ? "span" : "label", { className: "seen" }, outside ? "Who sees it: Everyone (public)" : null);
     async function seenAs(as) {
       who = await audience.picker({ space: outside ? null : space, kind: spec.kind, ...as });
-      whoBox.replaceChildren(who.el);
+      whoBox.replaceChildren(h("div", { className: "cw-aud" }, who.more));
+      seen.replaceChildren("Who sees it", who.sel);
     }
     await seenAs({ initial });
     const keep = h("input", { type: "checkbox", name: "keep", className: "cw-switch" });
@@ -407,34 +411,40 @@ export async function start(ctx) {
         src ? h("div", { className: `stage ${spec.domain}` }, h("img", { src, alt: "" })) : null,
         h("div", { className: "anew" },
           h("b", { textContent: d.begun ? "Choose the file again to go on" : "Choose the file again" }),
-          h("p", { className: "s" }, h("b", { textContent: d.name }), h("br"), `${size(d.size)}${d.sent ? ` · ${Math.round(d.sent * 100)}% is already sent` : ""}`),
-          d.sent ? h("div", { className: "bar" }, h("i", { style: `width:${Math.round(d.sent * 100)}%` })) : null,
+          sofar,
           picker([icon("upload"), "Choose the file"], "cw-btn primary"),
-          h("p", { className: "s", textContent: d.sent ? "Your browser cannot open it by itself. Only what is missing is sent." : "Your browser cannot open it by itself." })));
+          h("p", { className: "s", textContent: "Your browser cannot open it by itself." })));
+    }
+    // (HOW MUCH IS THERE for who sees it as chosen now: a file for everyone and one for some are sent as different pieces.)
+    const sofar = h("div", { className: "sofar" });
+    function saySofar() {
+      const d = chosen.length === 1 && !chosen[0].file ? chosen[0].was : null;
+      if (!d) return;
+      const at = outside ? d.sent : (d.sents[who.value()] ?? d.sents.other);
+      const lost = !at && Object.values(d.sents).some(Boolean);
+      sofar.replaceChildren(
+        h("p", { className: "s" }, h("b", { textContent: d.name }), h("br"), `${size(d.size)}${at ? ` · ${Math.round(at * 100)}% is already sent` : ""}`),
+        ...(at ? [h("div", { className: "bar" }, h("i", { style: `width:${Math.round(at * 100)}%` })), h("p", { className: "s", textContent: "Only what is missing is sent." })] : []),
+        ...(lost ? [h("p", { className: "s again", textContent: "With this choice of who sees it, the file is sent again from the start." })] : []));
     }
     const again = () => (many ? picker([icon("plus"), "Add more"], "cw-btn") : picker([icon("undo"), "Choose another"], "cw-btn"));
     // SEVERAL: each with its title, a way out.
     const several = () =>
       h("section", {}, h("div", { className: "row" }, h("h2", { textContent: `${chosen.length} ${own}s` }), again()), h("div", { className: "list" }, ...chosen.map(x => h("div", { className: "one" }, x.pic, h("div", {}, x.title, h("span", { className: "s" }, x.facts)), h("button", { type: "button", className: "cw-btn icon", ariaLabel: `Remove ${x.file.name}`, onclick: () => (thrown([x]), URL.revokeObjectURL(x.url), chosen.splice(chosen.indexOf(x), 1), details()) }, icon("close"))))));
     const go = h("button", { className: "cw-btn primary big go" });
-    // WHO WILL SEE IT, beside the button that publishes it (12-27: the choice is below what is on the screen, and it starts
-    // public) — its own words, as chosen now; pressed, the choice itself.
-    const seenBy = h("span", {});
-    const seen = outside ? h("span", { className: "seen" }, icon("people"), seenBy) : h("button", { type: "button", className: "seen", title: "Change who sees it", onclick: () => (whoSel().scrollIntoView({ block: "center" }), whoSel().focus()) }, icon("people"), seenBy);
-    const whoSel = () => who.el.querySelector("select");
-    const whoIs = () => (outside ? "Everyone (public)" : (whoSel().selectedOptions[0]?.textContent ?? ""));
+    const whoIs = () => (outside ? "Everyone (public)" : (who.sel.selectedOptions[0]?.textContent ?? ""));
     // WHETHER IT IS PUBLISHED, and who sees it or will: `el.status`, which the page this form is on has beside its title.
     const status = (el.status = h("span", { hidden: true, role: "status" }));
     const showStatus = (is, who) => ((status.hidden = !is), is ? status.replaceChildren(theme.status(is, who)) : status.replaceChildren());
-    const saySeen = () => ((seenBy.textContent = `Who sees it: ${whoIs()}`), el.dataset.at === "details" && showStatus("draft", whoIs()));
-    whoBox.addEventListener("change", () => setTimeout(saySeen));
+    const saySeen = () => (saySofar(), el.dataset.at === "details" && showStatus("draft", whoIs()));
+    seen.addEventListener("change", () => setTimeout(saySeen));
     // KEPT AS IT IS FILLED IN: a draft of each, in Studio, from the moment its file is chosen (`publishing`).
     const kept = h("span", { className: "s" });
     let soon = null;
     let keeping = null;
     const keepSoon = () => many && el.dataset.at === "details" && (clearTimeout(soon), (soon = setTimeout(() => (keeping = keepNow()), 800)));
     async function keepNow() {
-      const xs = chosen.filter(x => x.file);
+      const xs = chosen.filter(x => x.file || x.was);
       if (!xs.length || el.dataset.at !== "details") return;
       const ids = await ctx.optional("publisher: draft", publishing.saveDraft(jobsOf(xs)), () => null);
       ids?.forEach((id, i) => (xs[i].draft = id));
@@ -460,7 +470,7 @@ export async function start(ctx) {
           ),
           one ? preview(one) : null,
         ),
-        h("div", { className: "foot" }, said, go, h("button", { type: "button", className: "cw-btn big", textContent: chosen.some(x => x.was) ? "Later" : "Cancel", onclick: () => (clearTimeout(soon), thrown(chosen.filter(x => !x.was)), letGo(), onCancel ? onCancel() : pick()) }), seen, kept, h("p", { className: "s all", textContent: `${one ? "It is" : "They are"} published automatically when the upload finishes.` })),
+        h("div", { className: "foot" }, said, seen, go, h("button", { type: "button", className: "cw-btn big", textContent: chosen.some(x => x.was) ? "Later" : "Cancel", onclick: () => (clearTimeout(soon), chosen.some(x => x.was) && keepNow(), thrown(chosen.filter(x => !x.was)), letGo(), onCancel ? onCancel() : pick()) }), kept, h("p", { className: "s all", textContent: `${one ? "It is" : "They are"} published automatically when the upload finishes.` })),
       );
       keepSoon();
     }
@@ -561,7 +571,7 @@ export async function start(ctx) {
       const meta = { ...Object.fromEntries(fieldsNow().map(f => [f, inputOf(f).value.trim()]).filter(([, v]) => v)), ...(tags.length ? { tags } : {}), ...(who.level() ? { level: who.level() } : {}) };
       return xs.map(x => ({
         draft: x.draft,
-        file: x.file,
+        file: x.file ?? x.was?.stands,
         domain: spec.domain,
         space,
         outside,

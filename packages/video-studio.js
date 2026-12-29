@@ -216,7 +216,7 @@ export async function start(ctx) {
       renditions.push(made);
     }
     const pending = plan.filter(r => !now || r !== first).map(({ codec, height, bitrate, audio }) => ({ codec, height, bitrate, audio }));
-    const stripRef = sp ? await files.put(new File([sp.blob], `${file.name}.strip.jpg`, { type: "image/jpeg" }), { space, public: pub, app: "video" }) : null;
+    const stripRef = sp ? await files.put(new File([sp.blob], `${file.name}.strip.jpg`, { type: "image/jpeg" }), { space, public: pub, app: "video", made: true }) : null;
     // (Captions are data of their own — `caption-store` — attached to the item once it is posted.)
     say("manifest");
     const manifest = {
@@ -320,8 +320,9 @@ export async function start(ctx) {
     const ref = await files.put(new File([bytes], `${file.name}.${codec}.${height}p.mp4`, { type: "video/mp4" }), { space, public: pub, app: "video", inline: false, made: true, of: file, draft, onProgress: sent(say, as) });
     return { codec, mime, width, height, bitrate, size: bytes.size, copied: true, ref, index };
   }
-  // Never inline: it grows with the video (its fragment index), and the item's row must stay small.
-  const putManifest = (m, space, pub) => files.put(new File([JSON.stringify(m)], `${m.name}.video.json`, { type: MANIFEST }), { space, public: pub, app: "video", inline: false });
+  // Never inline: it grows with the video (its fragment index), and the item's row must stay small. (`made`: written again
+  // after each version made later, and listed as an upload of this person's while it went up.)
+  const putManifest = (m, space, pub) => files.put(new File([JSON.stringify(m)], `${m.name}.video.json`, { type: MANIFEST }), { space, public: pub, app: "video", inline: false, made: true });
   // CAN THIS DEVICE make it: H.264 as the browser has it (hardware or not), AV1 in hardware at any height, in
   // software up to 1080p. What it cannot is left PENDING for another of this person's devices that can.
   async function canHere(M, r, width) {

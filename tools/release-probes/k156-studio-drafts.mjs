@@ -108,6 +108,33 @@ const status = async (what, x, sel, re) => { const got = await says(x, sel, re, 
 await status("on the page that continues it", u, ".st-up .cw-status", /^Draft, not published yet Your friends will see it$/);
 await status("... which says that it is published by itself", u, ".cw-up .foot", /It is published automatically when the upload finishes/);
 await shot(u, "2-continue");
+// WHO SEES IT, chosen beside "Continue upload" and nowhere else.
+const box = async (x, sel) => (await within(x, sel)).boundingBox();
+const [sel, go] = [await box(u, ".cw-up .foot select[name=audience]"), await box(u, ".cw-up button.go")];
+check("who sees it is a dropdown in one row with the button", Math.abs(sel.y + sel.height / 2 - go.y - go.height / 2) < 8 && go.x - sel.x - sel.width < 24, { sel, go });
+check("... the only one", (await Promise.all(u.p.frames().map(f => f.locator(".cw-up select[name=audience]").count().catch(() => 0)))).reduce((a, b) => a + b) === 1);
+const sofar = async () => words(u, ".cw-up .sofar");
+const whoSees = async v => (await within(u, ".cw-up select[name=audience]")).selectOption(v);
+const had = await sofar();
+await whoSees("private");
+await status("follows the choice", u, ".st-up .cw-status", /^Draft, not published yet Only you will see it$/);
+check("friends or only you: what was sent still counts", /\d+% is already sent/.test(had) && (await sofar()) === had, [had, await sofar()]);
+await whoSees("public");
+await says(u, ".cw-up .sofar", /sent again from the start/).then(() => check("made public: it says the file is sent again", true), e => check("made public: it says the file is sent again", false, e.message));
+await shot(u, "2b-continue-public");
+await (await within(u, ".cw-up .foot button:text-is('Later')")).click();
+await goTo(u, "#/studio");
+await says(u, ".st .drafts", /Evening boats/).catch(() => {});
+await until("kept", async () => (await kept(u))[0]?.sent === 0, 15000).catch(() => {});
+await (await within(u, ".st .draft a.primary")).click();
+await within(u, ".cw-up .anew");
+check("left for later, the choice is kept", (await value(u, ".cw-up select[name=audience]")) === "public" && /sent again from the start/.test(await sofar()), [await value(u, ".cw-up select[name=audience]"), await sofar()]);
+await whoSees("friends");
+await u.p.waitForTimeout(1500);
+check("changed back, what was sent counts again", (await sofar()) === had, await sofar());
+await u.p.setViewportSize({ width: 390, height: 844 });
+await shot(u, "2c-continue-phone");
+await u.p.setViewportSize({ width: 1280, height: 900 });
 await (await input(u, ".cw-up .anew input[type=file]")).setInputFiles(one);
 const on = await says(u, ".cw-up .going", /(?:2[5-9]|[3-9]\d)%/, 8000).then(m => m[0], () => null);
 check("its file chosen, it goes on at once, from where it was", !!on, on);
@@ -132,17 +159,19 @@ await goTo(v, "#/studio/up/video");
 await (await input(v, ".cw-up input[type=file][name=file]")).setInputFiles(one);
 await says(v, ".cw-up .foot", /started this one before/).catch(() => {});
 check("the same file picked anew finds its draft", (await value(v, ".cw-up input[name=title]")) === "Evening boats in the harbour" && /Continue upload/.test(await words(v, ".cw-up .foot")), await words(v, ".cw-up .foot"));
+// (Now for everyone, with part of it sent for friends: sent again under its own key, and nothing of the first stays.)
+await (await within(v, ".cw-up select[name=audience]")).selectOption("public");
 await (await within(v, ".cw-up button.go")).click();
 await says(v, ".cw-up .going", /Published/, 240000);
-await status("once it is up", v, ".st-up .cw-status", /^Published Your friends see it$/);
+await status("once it is up", v, ".st-up .cw-status", /^Published Everyone sees it$/);
 await shot(v, "4-published");
 const it = await v.ev(async () => {
   const items = await app.require("items");
   const [i] = await items.list({ by: (await (await app.require("space")).account()).id }, "new", ["video", "movie", "clip"]).catch(() => []);
   const [x] = i ? [i] : await items.feed({ yours: true }, { kinds: ["video", "movie"], sort: "new", window: "all" });
-  return x && { title: x.title, body: x.body, tags: x.meta?.tags, pub: x.pub ?? null, captions: (await (await app.require("caption-store")).tracksFor(x.ref)).length };
+  return x && { title: x.title, body: x.body, tags: x.meta?.tags, pub: (await items.placeOf(x.ref)).public, captions: (await (await app.require("caption-store")).tracksFor(x.ref)).length };
 });
-check("published with its details", it?.title === "Evening boats in the harbour" && /old pier/.test(it.body) && it.tags?.join() === "sea,boats" && it.captions === 1, it);
+check("published with its details", it?.title === "Evening boats in the harbour" && /old pier/.test(it.body) && it.tags?.join() === "sea,boats" && it.pub === true && it.captions === 1, it);
 check("no draft and nothing of its upload is left", (await kept(v)).length === 0 && (await rows(v)) === 0, { drafts: (await kept(v)).length, rows: await rows(v) });
 
 // 4. EACH KIND.
@@ -159,7 +188,7 @@ await v.p.waitForTimeout(1500);
 await goTo(v, "#/studio");
 await until("three drafts", async () => /Harbour/.test(await words(v, ".st .drafts")) && /Low tide/.test(await words(v, ".st .drafts")), 20000).catch(() => {});
 await status("in Studio's list, a draft", v, ".st .draft .cw-status", /^Draft, not published yet /);
-await status("in Studio's list, a published one", v, ".st .line:not(.top) .cw-status", /^Published Your friends see it$/);
+await status("in Studio's list, a published one", v, ".st .line:not(.top) .cw-status", /^Published Everyone sees it$/);
 await shot(v, "5-all-kinds");
 await v.p.setViewportSize({ width: 390, height: 844 });
 await shot(v, "6-phone");
@@ -173,7 +202,7 @@ for (const d of kinds3) {
 }
 await goTo(v, "#/studio");
 await (await within(v, ".st .line a.it")).click();
-await status("on the page that edits it", v, ".st .cw-head .cw-status", /^Published Your friends see it$/);
+await status("on the page that edits it", v, ".st .cw-head .cw-status", /^Published Everyone sees it$/);
 await shot(v, "8-edit");
 await goTo(v, "#/studio");
 await within(v, ".st .draft button.danger");

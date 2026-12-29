@@ -21,6 +21,10 @@ export async function markOf(file) {
   return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
+// WHERE ITS FILE GOES (as `items.uploadPlace`, in a word: `files`' rows say the same): who sees it changed and this still
+// the same, what was sent is used; else its pieces are others, under another key, and all of it is sent.
+const placeOf = ({ audience, space = null, outside = false }) => (outside || audience === "public" ? "public" : space && audience === "members" ? "space" : "own");
+
 export async function start(ctx) {
   const [storage, space, files] = await Promise.all(["storage", "space", "files"].map(n => ctx.require(n)));
   const table = async () => {
@@ -72,9 +76,13 @@ export async function start(ctx) {
     return heads(t)
       .map(d => {
         // (How much is stored: of what goes up for it, the largest is the file itself.)
-        const up = ups.filter(u => u.draft === d.id).sort((a, b) => b.size - a.size)[0];
+        // (Under another key than it would go up with now: not of use to it. Another file for an item goes where that is.)
+        const mine = ups.filter(u => u.draft === d.id).sort((a, b) => b.size - a.size);
+        const sentAs = p => mine.find(u => !u.place || d.replace || u.place === p);
+        const up = sentAs(placeOf(d));
+        const sents = Object.fromEntries(["public", "members", "other"].map(a => [a, sentAs(placeOf({ ...d, audience: a }))?.done ?? 0]));
         const { id, domain, kind, title, name, size, replace, space, page, begun } = d;
-        return { id, domain, kind, title, name, size, replace, space, page, begun, who: d.who ?? null, at: Math.max(d.at ?? 0, up?.at ?? 0), sent: up?.done ?? 0, thumb: d.parts?.cover || d.parts?.thumb ? partOf(t, id, d.parts.cover ? "cover" : "thumb", d.parts.cover ?? d.parts.thumb) : null };
+        return { id, domain, kind, title, name, size, replace, space, page, begun, who: d.who ?? null, at: Math.max(d.at ?? 0, up?.at ?? 0), sent: up?.done ?? 0, sents, thumb: d.parts?.cover || d.parts?.thumb ? partOf(t, id, d.parts.cover ? "cover" : "thumb", d.parts.cover ?? d.parts.thumb) : null };
       })
       .sort((a, b) => b.at - a.at);
   }
@@ -85,7 +93,10 @@ export async function start(ctx) {
     const part = name => (d.parts?.[name] ? partOf(t, id, name, d.parts[name]) : null);
     const texts = (d.subs ?? []).map((name, i) => [name, part(`s${i}`)]).filter(([, v]) => v !== null);
     const { made, mark, modified, parts, subs, ...x } = d;
-    return { ...x, id, body: part("body") ?? "", cover: part("cover"), thumb: part("thumb"), subtitles: texts.map(([name, v]) => new File([v], name, { type: "text/vtt" })), sent: (await list()).find(y => y.id === id)?.sent ?? 0 };
+    // (`sents`: were it seen by everyone, a space's members, or fewer.)
+    const { sent = 0, sents = {} } = (await list()).find(y => y.id === id) ?? {};
+    // (`stands`: its file as remembered, for its details kept again before the file itself is chosen.)
+    return { ...x, id, stands: { name: d.name, size: d.size, lastModified: modified }, body: part("body") ?? "", cover: part("cover"), thumb: part("thumb"), subtitles: texts.map(([name, v]) => new File([v], name, { type: "text/vtt" })), sent, sents };
   }
   async function check(id, file, going = () => false) {
     const all = heads(await table()).filter(d => d.size === file.size && (id ? d.id === id : !going(d.id) && !d.replace));

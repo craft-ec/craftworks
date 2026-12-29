@@ -13,7 +13,8 @@ const table = {
   remove: async k => rows.delete(k),
 };
 const gone = [];
-const parts = { storage: { table: async () => table }, space: { account: async () => ({ id: "me" }) }, files: { uploads: async () => [{ draft: "a", size: 9, done: 0.4, at: 1 }], sent: async id => gone.push(id) } };
+let ups = [{ draft: "a", size: 9, done: 0.4, at: 1 }];
+const parts = { storage: { table: async () => table }, space: { account: async () => ({ id: "me" }) }, files: { uploads: async () => ups, sent: async id => gone.push(id) } };
 const kept = await start({ require: async n => parts[n] });
 const film = (text, name = "film.mp4") => new File([text], name, { type: "video/mp4", lastModified: 5 });
 const job = { file: film("x".repeat(5000)), domain: "video", kind: "movie", title: "Boats", body: "long ".repeat(20000), cover: `data:${"c".repeat(90000)}`, meta: { year: "2026", tags: ["sea"] }, audience: "members", write: { comment: "author" }, space: { id: "s1", name: "Club", more: 1 }, subtitles: [new File(["WEBVTT\n" + "日".repeat(70000)], "en.vtt")], keepOriginal: true };
@@ -52,5 +53,18 @@ test("dropped, nothing of it stays", async () => {
   assert.equal(rows.size, 0);
   assert.deepEqual(gone, ["a"]);
   assert.equal(await kept.one("a"), null);
+});
+test("who sees it changed to another place: nothing of what was sent counts, and it counts again when changed back", async () => {
+  ups = [{ draft: "b", place: "own", size: 9, done: 0.4, at: 1 }];
+  await kept.keep("b", { ...job, space: null, audience: "friends" }, { begun: true });
+  assert.equal((await kept.one("b")).sent, 0.4);
+  for (const [audience, sent] of [["private", 0.4], ["public", 0], ["friends", 0.4]]) {
+    const { stands } = await kept.one("b");
+    await kept.keep("b", { ...job, file: stands, space: null, audience });
+    const d = await kept.one("b");
+    assert.deepEqual([d.audience, d.sent, d.begun], [audience, sent, true]);
+  }
+  assert.equal(await kept.check("b", film("x".repeat(5000))), true);
+  await kept.drop("b");
 });
 test("pieces joined are the text", () => assert.equal(inPieces("ab".repeat(50000)).join(""), "ab".repeat(50000)));

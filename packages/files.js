@@ -260,7 +260,7 @@ export async function start(ctx) {
     // (A bare put's progress: this page's own, in memory — nothing written.)
     let mem = null;
     const noRow = { read: () => mem, write: v => (mem = v), done: () => (mem = null) };
-    const root = await store(key, size, name, type, (a, b) => file.slice(a, b).arrayBuffer().then(x => new Uint8Array(x)), onProgress, bare ? noRow : null, burn, { ...(made ? { made: true } : {}), ...(of ? { of: { name: of.name, size: of.size } } : {}), ...(draft ? { draft } : {}) });
+    const root = await store(key, size, name, type, (a, b) => file.slice(a, b).arrayBuffer().then(x => new Uint8Array(x)), onProgress, bare ? noRow : null, burn, { ...(made ? { made: true } : {}), ...(of ? { of: { name: of.name, size: of.size } } : {}), ...(draft ? { draft, place: pub ? "public" : inOf(sp) ? "space" : "own" } : {}) });
     const id = root;
     // The row keeps the BURN SECRET (`x`): whoever re-keys the file later burns these pieces with it.
     if (!bare && !(await ctx.optional("files: rowOf", rowOf(sp, id), () => null))) await setRow(sp, { id, key: keyHex, root, b: hex(burn), ...(secret ? { x: hex(secret) } : {}), h: hex(hash), pub: !!pub, app, n: pub ? -1 : st.n });
@@ -329,7 +329,8 @@ export async function start(ctx) {
   const draftOf = v => { try { return JSON.parse(v).draft ?? null; } catch { return null; } };
   // `extra`: kept with its progress (`made`: bytes a page made, not a file a person picked — not listed as their upload;
   // `of`: a picked file's own bytes in another package, listed as that file — picking it again goes on with these;
-  // `draft`: the unfinished publish it is for, which lists it itself).
+  // `draft`: the unfinished publish it is for, which lists it itself; `place`: whose key it is under, as another one's
+  // pieces are other pieces: who sees it changed between them, the file is sent from its start).
   async function store(key, size, name, type, slice, onProgress = () => {}, progress = null, burn = new Uint8Array(32), extra = {}) {
     const keyHex = hex(key);
     const plan = JSON.parse(glue.file_plan(size));
@@ -703,7 +704,7 @@ export async function start(ctx) {
           const plan = JSON.parse(glue.file_plan(v.size));
           const all = plan.chunks + plan.gens * EXTRA;
           const n = v.n ?? (v.stored ?? []).reduce((n, s) => n + (s?.length ?? 0), 0);
-          return [{ name: v.name, size: v.of?.size ?? v.size, done: v.full ? 1 : Math.min(1, n / Math.max(1, all)), at: v.at, draft: v.draft ?? null, full: !!v.full }];
+          return [{ name: v.name, size: v.of?.size ?? v.size, done: v.full ? 1 : Math.min(1, n / Math.max(1, all)), at: v.at, draft: v.draft ?? null, place: v.place ?? null, full: !!v.full }];
         } catch {
           return [];
         }
