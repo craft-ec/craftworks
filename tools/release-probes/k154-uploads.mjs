@@ -1,7 +1,7 @@
 // EVERY UPLOAD IN DRIVE, AND PUT AGAIN WHERE ONE WRITES (`uploaded`, `drive-store`, `insert-panel`): A (fx) sends a picture
 // in a chat, a note, a space's post, a public post and a comment; Drive lists each once. In a new public post, ＋ Insert
 // gives them back: one already public at once, a private one only after the question, neither sent again; a visitor (fy)
-// sees both. 📎 From Drive in Chat takes one too. One sent in a chat is taken off Drive and stays off.
+// sees both. In Chat one goes as a card. Each displayed or attached, and changed afterwards; earlier posts as they were. One sent in a chat is taken off Drive and stays off.
 //   node k154-uploads.mjs <fresh>          (SHOTS=<dir>: pictures;  PICS=<dir>: six .jpg to use, else drawn)
 import { readFileSync, readdirSync } from "node:fs";
 import { SITE, pageReady, register, until } from "./trace.mjs";
@@ -50,9 +50,10 @@ const mine = async () => (await drive()).filter(r => r.at > start - 5000);
 const sid = await A.ev(async () => (await (await app.require("space")).create("server", "Walkers")).id);
 await A.go(`#/s/${sid}/chat`);
 await until("the composer", () => A.f.locator('.cw-room .compose .rich[contenteditable=true]').count(), 60000);
-await A.f.locator(".cw-room .compose input[type=file]").first().setInputFiles(pics["harbour-at-dusk"]);
-await until("the chat's picture up", async () => /KB|MB/.test(await A.f.locator(".cw-room .compose .cw-att-chip").innerText().catch(() => "")), 40000);
-await A.f.locator(".cw-room .compose .rich").click();
+await A.press(".cw-room .compose button.insert");
+await (await A.see("dialog.cw-insert")).locator("input[type=file]").setInputFiles(pics["harbour-at-dusk"]);
+await until("the chat's picture up", () => A.f.locator(".cw-room .compose .rich .media img").count(), 40000);
+await A.f.locator(".cw-room .compose .rich").focus();
 await A.p.keyboard.type("Look at this");
 await A.p.keyboard.press("Enter");
 const made = async (n, app_, o) => A.ev(async ([app_, sid, pub, n, b64]) => { const f = new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], n, { type: "image/jpeg" }); const sp = sid ? (await (await app.require("space")).mine()).find(s => s.id === sid) : null; return (await app.require("image-studio")).make(f, { space: sp, app: app_, public: pub }); }, [app_, o.sid ?? null, !!o.pub, name(n), pics[n].buffer.toString("base64")]);
@@ -111,13 +112,16 @@ check("a visitor sees both pictures", seen >= 2, seen);
 await V.shot("visitor");
 await V.p.context().close();
 
-// FOUR: 📎 From Drive in Chat; a file sent from this device through the panel.
+// FOUR: ＋ Insert in Chat, attached: a card in the message; a file sent from this device through the panel.
 await A.go(`#/s/${sid}/chat`);
 await until("the composer", () => A.f.locator('.cw-room .compose .rich[contenteditable=true]').count(), 60000);
-await A.press('.cw-room .compose .cw-att-pick button.clip');
-await A.press('.cw-att-menu:not([hidden]) button:text-is("From Drive")');
+await A.press(".cw-room .compose button.insert");
+await A.press('.cw-insert .cw-aspick button:has-text("Attach")');
 await A.press(tileOf("red-boathouse"));
-check("From Drive in Chat attaches one", !!(await until("attached", async () => (await A.f.locator(".cw-room .compose .cw-att-chip").innerText().catch(() => "")).includes(name("red-boathouse")), 30000).catch(() => null)));
+await A.see(`.cw-room .compose .rich .cw-tcard:has-text("${name("red-boathouse")}")`);
+await A.f.locator(".cw-room .compose .rich").focus();
+await A.p.keyboard.press("Enter");
+check("a file without words, sent in Chat as a card", !!(await until("sent", () => A.f.locator(`.cw-room .cw-md:not([contenteditable]) .cw-tcard:has-text("${name("red-boathouse")}")`).count(), 30000).catch(() => null)));
 await A.go("#/board/submit");
 await insert();
 await (await A.see("dialog.cw-insert")).locator("input[type=file]").setInputFiles(pics["tea-garden"]);
@@ -135,6 +139,64 @@ await (await A.see("dialog.cw-insert input[type=search]")).fill(post.link);
 check("a link finds its one item", !!(await until("found", async () => (await A.f.locator("dialog.cw-insert .rows button").count()) === 1, 15000).catch(() => null)));
 await A.press("dialog.cw-insert .rows button");
 check("…and it goes in the text", !!(await until("in the text", async () => (await (await A.see("form.cw-pub .rich")).innerText()).includes("Two good days out") || (await (await A.see("form.cw-pub .rich")).innerHTML()).includes("item:"), 15000).catch(() => null)));
+
+// SIX: DISPLAY OR ATTACH, said at Insert and changed afterwards; one file both ways is one upload, either taken out leaving
+// the other. A post from before (its file below the text; words that link to it) reads and edits as it did.
+const chips = async () => (await A.see("form.cw-pub .rich")).evaluate(e => [...e.querySelectorAll("[data-md]")].map(x => (x.dataset.md.startsWith("!") ? "display" : "attach") + (x.dataset.md.includes("](file:") ? "" : " item")));
+const over = async (n, what) => (await (await A.see("form.cw-pub .rich, .editing .rich")).locator(".media").nth(n).click(), await A.press(`.cw-asmenu ${what === "Remove" ? "[title=Remove]" : `button:has-text("${what}")`}`), await A.p.waitForTimeout(700));
+const pageOf = (title, sub = null) => until(title, () => A.ev(async ([t, start]) => { const i = await app.require("items"); const it = (await i.feed({ yours: true }, { kinds: ["post"], sort: "new", window: "all" })).find(x => x.title === t && x.at > start); return it && { ref: it.ref, page: i.pageOf(it.ref, "post"), files: it.files.map(f => f.name), body: it.body }; }, [title, start]), 30000);
+const put = async (tab, sel, way) => { await insert(); if (way) await A.press(`.cw-insert .cw-aspick button:has-text("${way}")`); if (tab) await A.press(`dialog.cw-insert .tabs button:has-text("${tab}")`); await A.press(sel); await A.p.waitForTimeout(700); };
+await A.go("#/board");
+await A.go("#/board/submit");
+await (await A.see("form.cw-pub input[name=title]")).fill("Both ways");
+await (await A.see("form.cw-pub .rich")).click();
+await put(null, tileOf("snow-field"));
+await put(null, tileOf("snow-field"), "Attach");
+await put("What you wrote", 'dialog.cw-insert .rows button:has-text("Two good days out")', "Attach");
+check("displayed, attached, and a post attached", (await chips()).join() === "display,attach,attach item", await chips());
+await over(2, "Display");
+await over(0, "Attach");
+check("both changed afterwards", (await chips()).join() === "attach,attach,display item", await chips());
+await over(0, "Display");
+await over(2, "Attach");
+check("…and back", (await chips()).join() === "display,attach,attach item", await chips());
+await A.shot("both-ways");
+await A.press("form.cw-pub button.go");
+const two = await pageOf("Both ways");
+check("one file on it", two.files.length === 1, two);
+const reads = u => until("read", async () => { for (const f of u.p.frames().slice(1)) { const r = await f.evaluate(() => { const e = [...document.querySelectorAll(".cw-md")].find(x => x.offsetParent && x.querySelector(".cw-tcard, img")); return e && { cards: [...e.querySelectorAll(".cw-tcard b")].map(b => b.textContent), pictures: [...e.querySelectorAll("img")].filter(i => i.naturalWidth > 100).length }; }).catch(() => null); if (r?.pictures) return r; } return null; }, 45000);
+const W = await open(17692, two.page);
+const read = await reads(W).catch(() => null);
+check("a visitor sees the picture and two cards", read?.pictures === 1 && read.cards.join() === `${name("snow-field")},Two good days out`, read);
+await W.shot("both-ways-read");
+await W.press(`.cw-tcard:has-text("${name("snow-field")}")`);
+check("a picture's card opens it", !!(await W.see("dialog.cw-att-full img", 15000).catch(() => null)));
+await W.p.context().close();
+const edit = async page => { await A.go(page); await A.press("button.dots[title=More]"); await A.press('button:text-is("Edit")'); await A.see(".editing .rich"); await A.p.waitForTimeout(500); };
+const saveEdit = async () => (await A.press(".editing button.go"), await A.p.waitForTimeout(2500));
+await edit(two.page);
+await over(0, "Remove");
+await saveEdit();
+let now = await pageOf("Both ways");
+check("the displayed one out, the attached one keeps the file", now.files.length === 1 && !now.body.includes("![") && now.body.includes("](file:"), now);
+await edit(two.page);
+await over(0, "Remove");
+await saveEdit();
+now = await pageOf("Both ways");
+check("both out: the file is off the post", now.files.length === 0 && !now.body.includes("file:"), now);
+const old = await A.ev(async r => { const i = await app.require("items"); const key = (await app.require("markdown")).keyOf(r); const a = await i.submit({ title: "From before", body: "Below.", kind: "post", files: [r], audience: "public" }); const b = await i.submit({ title: "Words from before", body: `See [my walk](file:${key}).`, kind: "post", files: [r], audience: "public" }); return [i.pageOf(a, "post"), i.pageOf(b, "post")]; }, refs[2]);
+await A.go(old[0]);
+check("an earlier post shows its file below", !!(await A.see(".text .cw-att img, .text .cw-att .cw-card, .text > :not(.cw-md) img", 20000).catch(() => null)));
+await A.shot("from-before");
+await edit(old[0]);
+await A.shot("from-before-edit");
+await (await A.see(".editing .rich")).click();
+await A.p.keyboard.type("Still. ");
+await saveEdit();
+now = await pageOf("From before");
+check("…and has it after an edit", now.files.length === 1 && now.body.includes("Still.") && !now.body.includes("file:"), now);
+await A.go(old[1]);
+check("words that link to a file stay words", !!(await A.see('.cw-md a:not(.cw-tcard):has-text("my walk")', 20000).catch(() => null)));
 
 // SEVEN: put in while the post is private, then the post set to Everyone: asked at Publish — a file of Drive's and one from
 // this device alike; and once more where a private item made is opened up (Share).

@@ -346,7 +346,9 @@ by that id — ONE lookup (`caption-store.tracksFor(item, file)`) and ONE view (
 its tracks, "💬" to add or edit, an audio's lines in time) for a Videos or Audio item and for media inline in a post, so
 the same video shows the same tracks wherever it shows. Videos and Audio have a public view (Discover), as Board. The editor (`md-editor`, Reddit's): RICH TEXT by default —
 formatted as it reads, media shown as itself — with Markdown as the alternative (the choice kept); what is kept is always
-Markdown. 🖼 media inline (this device or Drive), 📎 files; posts, comments and messages (Chat, Messages: compact,
+Markdown. ONE way in, ＋ Insert (`insert-panel`): an upload, something written or saved, or a file from this device, each
+DISPLAYED (`![name](file:KEY)`, `![title](item:REF)`) or ATTACHED as a card at the same place (`[name](file:KEY)`,
+`[title](#/app/…/p/REF)`: `text-card` writes, reads and draws them), changed by pressing it; posts, comments and messages (Chat, Messages: compact,
 Enter sends, "@" mentions) are written and edited in it.
 
 **Uploading.** One form (`publisher`), in an app's frame or over an editor; the work is the page's (`publishing`), so it goes on

@@ -5,7 +5,8 @@
 // - MARKDOWN: the text as it is kept (rich text shows it as it reads). Switching carries the text across (the person's choice is kept).
 // ＋ INSERT (`insert-panel`): one of this person's uploads — a file already there, its reference given, or one from this
 // device, sent with its progress — shown where the cursor was, kept as `![name](file:KEY)`; or any item (what they wrote or
-// saved, one by its link, a new post or note), kept as `![title](item:REF)`. 📎 attaches any file below. The item keeps the
+// saved, one by its link, a new post or note), kept as `![title](item:REF)`. Each DISPLAYED so, or ATTACHED as a card
+// (`text-card`), chosen there and changed by pressing it. The item keeps the
 // files (`files()`): who reads it reads them.
 // COMPACT (a chat line): the toolbar behind "Aa", Enter sends (`onSubmit`), Shift+Enter a new line. MENTIONS, in every
 // composer alike: after "@", people to pick (`suggest(q)` → [{ did, shown }]; by default `person.mentionable`), each
@@ -14,7 +15,7 @@
 //   const ed = (await ctx.require("md-editor")).create({ value, placeholder, pick, compact, onSubmit, suggest, insert })   // `insert: false`: no ＋ Insert
 //   form.append(ed.el)   ed.value()   ed.set(md)   ed.files()   ed.busy()   ed.focus()   ed.clear()   ed.disable(bool)
 export async function start(ctx) {
-  const [markdown, kinds] = await Promise.all([ctx.require("markdown"), ctx.require("kinds")]);
+  const [markdown, kinds, card] = await Promise.all(["markdown", "kinds", "text-card"].map(n => ctx.require(n)));
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
@@ -44,6 +45,7 @@ export async function start(ctx) {
     .cw-mde.compact .line-in:focus-within { border-color: var(--cw-accent); }
     div.cw-mde.compact .rich p { margin: 0; }
     .cw-mde .rich .media { display: inline-block; vertical-align: middle; margin: 4px 0; user-select: none; }
+    .cw-mde .rich .media a { pointer-events: none; }
     .cw-mde .rich .media img { max-width: min(320px, 100%); max-height: 200px; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); display: block; }
     .cw-mde .rich .media .tag { display: inline-block; padding: 6px 10px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-hover); }
     .cw-mde .rich .spoiler { background: var(--cw-hover); color: inherit; outline: 1px dashed var(--cw-line); }
@@ -66,7 +68,6 @@ export async function start(ctx) {
   document.head.append(style);
   const { h, icon } = await ctx.require("theme");
   // What is MEDIA (shown inline): what `kinds` declares a media domain.
-  const isMedia = ref => !!kinds.mediaOf(ref);
   // The editor's mode for this PAGE: held in memory (the page has no browser store — measured 11-25: localStorage
   // throws in its sandboxed frame), back to "rich" on reload.
   let modeNow = "rich";
@@ -180,25 +181,20 @@ export async function start(ctx) {
   const btn = (label, title, fn) => h("button", { type: "button", textContent: label, title, onmousedown: e => e.preventDefault(), onclick: e => (e.preventDefault(), fn()) });
   // ＋ INSERT, for any editor of this kind of text (this one, Blog's writer in `doc-editor`): its button — what it opens is
   // the one panel (`insert-panel`: this person's uploads, what they wrote or saved, a file from this device, something new),
-  // drawn by the page. `put(md, { file, alt } | { item, title })`: what was chosen, as Markdown (a file once it is there:
-  // `pick`'s); `opening()`: the panel about to open (the editor keeps its cursor).
-  function inserter({ pick = null, put, opening = () => {} }) {
-    // A FILE picked here goes inline once it is there (and one attached with 📎 that is media, too); any other file is
-    // attached below the text.
-    pick?.onReady?.(ref => {
-      if (!ref || !isMedia(ref)) return;
-      const alt = String(ref.name ?? "").replace(/[\[\]\n]/g, " ");
-      put(`![${alt}](file:${markdown.keyOf(ref)})`, { file: markdown.keyOf(ref), alt });
-    });
-    // ANY ITEM (a post, a note, a video…): shown where it is written (`cards.embed`), read as its reader may.
-    const putItem = (ref, title) => put(`![${String(title ?? "").replace(/[\[\]\n]/g, " ")}](item:${ref})`, { item: ref, title });
+  // drawn by the page. What is chosen goes where the cursor was, DISPLAYED or ATTACHED (`text-card`: its Markdown says which):
+  // `put(md)`, a file's once it is there. `text()`: the text now — a file is kept as long as it is in it. `opening()`: the
+  // panel about to open (the editor keeps its cursor).
+  function inserter({ pick = null, put, text = null, opening = () => {} }) {
+    pick?.onReady?.((ref, _file, attached) => put(card.fileMd(markdown.keyOf(ref), ref, attached)));
+    if (text) pick?.within?.(ref => markdown.inlined(text()).has(markdown.keyOf(ref)));
     // NEW: an item made in the one composer (`publisher.dialog`) where this text goes, then put here.
-    async function makeNew(domain) {
+    async function makeNew(domain, attached) {
       const w = pick?.where?.() ?? { space: null, public: false };
       const sp = w.space && w.space.kind !== "account" ? w.space : null;
       const done = await (await ctx.require("publisher")).dialog(null, { domain, space: sp, initial: w.public ? "public" : sp ? "members" : "private" });
+      const kind = kinds.inDomain(domain)[0];
       // Untitled (a note): named by its kind.
-      if (done?.item) putItem(done.item, done.title || kinds.of(kinds.inDomain(domain)[0])?.label);
+      if (done?.item) put(card.itemMd(done.item, done.title || kinds.of(kind)?.label, (await ctx.require("items")).pageOf(done.item, kind), attached));
     }
     let open = false;
     async function run() {
@@ -209,17 +205,31 @@ export async function start(ctx) {
         const w = pick?.where?.() ?? { space: null, public: false };
         const place = w.space && w.space.kind !== "account" ? { id: w.space.id, name: w.space.name } : null;
         const got = await (await ctx.require("insert-panel")).open({ files: !!pick, isPublic: !!w.public, place, make: kinds.written() });
-        if (got?.files) pick.addFiles(got.files);
-        else if (got?.ref) pick.take(got.ref, got.asked);
-        else if (got?.item) putItem(got.item, got.title);
-        else if (got?.make) await makeNew(got.make);
+        if (got?.files) pick.addFiles(got.files, got.attached);
+        else if (got?.ref) pick.take(got.ref, got.asked, got.attached);
+        else if (got?.item) put(card.itemMd(got.item, got.title, got.page, got.attached));
+        else if (got?.make) await makeNew(got.make, got.attached);
       } catch (e) {
         ctx.failed("insert", e, e.message);
       } finally {
         open = false;
       }
     }
-    return h("span", { className: "cw-att-pick" }, btn("＋ Insert", "Insert an upload, something you wrote or saved, or a file from this device", run));
+    return h("span", { className: "cw-att-pick" }, btn("＋ Insert", "Insert or attach an upload, something you wrote or saved, or a file from this device", run));
+  }
+  // A THING IN THE TEXT, pressed: displayed or attached, changed, or taken out (`text-card`). `swap(md)`: written so instead
+  // ("" : gone). `files()`: the text's files.
+  function choose(el, md, files, swap) {
+    const x = card.read(md);
+    const ref = x?.file && files().find(f => markdown.keyOf(f) === x.file);
+    if (!x || (x.file && !ref)) return;
+    const on = async attached => {
+      if (ref) return swap(card.fileMd(x.file, ref, attached));
+      const items = await ctx.require("items");
+      const page = x.page ?? items.pageOf(x.item, (await items.get(x.item))?.kind);
+      swap(card.itemMd(x.item, x.title, page, attached));
+    };
+    card.menu(el, { attached: x.attached, both: !ref || card.displays(ref), on: v => ctx.background("md-editor: how it goes in", on(v)), off: () => swap("") });
   }
   function create({ name = "body", value = "", placeholder = "", pick = null, label = "", compact = false, onSubmit = null, suggest = null, bare = false, insert = true } = {}) {
     let mode = savedMode();
@@ -232,7 +242,7 @@ export async function start(ctx) {
       ta.style.height = `${Math.max(least, ta.scrollHeight + 2)}px`;
     };
     ta.addEventListener("input", grow);
-    const byKey = () => new Map((pick?.files() ?? []).map(f => [markdown.keyOf(f), f]));
+    const byKey = () => new Map((pick?.all() ?? []).map(f => [markdown.keyOf(f), f]));
 
     // MARKDOWN → RICH: the text rendered, its media as they will show (not editable as text; kept as their Markdown).
     function mediaChip(md, key, alt) {
@@ -242,6 +252,15 @@ export async function start(ctx) {
       const small = ref?.preview ?? (ref?.inline && /^image\//.test(ref.type) ? `data:${ref.type};base64,${ref.inline}` : null);
       if (small) chip.append(h("img", { src: small, alt: alt || ref?.name || "" }));
       else chip.append(h("span", { className: "tag", textContent: alt || ref?.name || key }));
+      return chip;
+    }
+    // ANY OF THEM as it is written: a file or an item, displayed or attached.
+    function chipOf(md) {
+      const x = card.read(md);
+      if (!x.attached) return x.file ? mediaChip(md, x.file, x.title) : itemChip(x.item, x.title);
+      const ref = x.file && byKey().get(x.file);
+      const chip = h("span", { className: "media", contentEditable: "false" }, ref ? card.file(ref) : x.page ? card.item(x.title, x.page) : h("span", { className: "tag", textContent: x.title }));
+      chip.dataset.md = md;
       return chip;
     }
     // AN ITEM embedded (`![title](item:REF)`: any kind): a chip naming it, kept as its Markdown.
@@ -254,7 +273,13 @@ export async function start(ctx) {
       rich.replaceChildren(markdown.editable(md));
       for (const s of rich.querySelectorAll("[data-item]")) s.replaceWith(itemChip(s.dataset.item, s.dataset.alt));
       for (const s of rich.querySelectorAll("[data-file]")) s.replaceWith(mediaChip(`![${s.dataset.alt ?? ""}](file:${s.dataset.file})`, s.dataset.file, s.dataset.alt));
+      for (const a of rich.querySelectorAll("[data-item-page]")) a.replaceWith(chipOf(`[${a.textContent}](${a.dataset.itemPage})`));
       for (const a of rich.querySelectorAll("[data-file-link]")) {
+        const ref = byKey().get(a.dataset.fileLink);
+        if (ref && card.isFile(a.textContent, ref)) {
+          a.replaceWith(chipOf(`[${a.textContent}](file:${a.dataset.fileLink})`));
+          continue;
+        }
         const c = h("span", { className: "media", contentEditable: "false", textContent: a.textContent });
         c.dataset.md = `[${a.textContent}](file:${a.dataset.fileLink})`;
         a.replaceWith(c);
@@ -402,10 +427,18 @@ export async function start(ctx) {
     ];
 
     // ＋ INSERT (`inserter`): its choice put where the cursor was.
-    const insertGroup = inserter({ pick, opening: () => mode === "rich" && keep(), put: (md, x) => (mode !== "rich" ? insertText(md) : insertRich(x.item ? itemChip(x.item, x.title) : mediaChip(md, x.file, x.alt))) });
+    const insertGroup = inserter({ pick, opening: () => mode === "rich" && keep(), put: md => (mode !== "rich" ? insertText(md) : insertRich(chipOf(md)), changed()), text: () => value_() });
+    const changed = () => (mode === "rich" ? rich : ta).dispatchEvent(new Event("input", { bubbles: true }));
+    // PRESSED: how it goes in, changed there.
+    rich.addEventListener("click", e => {
+      const chip = e.target.closest(".media");
+      if (!chip || rich.contentEditable !== "true") return;
+      e.preventDefault();
+      choose(chip, chip.dataset.md, () => pick?.all() ?? [], md => (md ? chip.replaceWith(chipOf(md)) : chip.remove(), changed()));
+    });
     const modeBtn = h("button", { type: "button", className: "mode", onclick: e => (e.preventDefault(), setMode(mode === "rich" ? "markdown" : "rich")) });
-    // FILES attached below (📎: any file, listed under what is written — not placed in it; on a chat line beside Aa).
-    const mediaGroup = pick ? [pick.el] : [];
+    // FILES on their way, and those an earlier post has below its text (since 12-29 every file goes into the text).
+    const mediaGroup = pick ? [pick.chips] : [];
     const bar = h(
       "div",
       { className: "bar", hidden: compact },
@@ -493,7 +526,7 @@ export async function start(ctx) {
     });
     document.execCommand("defaultParagraphSeparator", false, "p");
 
-    // The compact line (a chat line): Aa, 🖼, 📎 and ＋ (Insert: any item — a note, a post, a file, a video… — or a new
+    // The compact line (a chat line): Aa and ＋ (Insert: any item — a note, a post, a file, a video… — or a new
     // one) beside the text: the same tools as every editor.
     insertGroup.firstChild.className = "insert";
     insertGroup.firstChild.replaceChildren(icon("plus"), ...(compact ? [] : ["Insert"]));
@@ -503,11 +536,12 @@ export async function start(ctx) {
     setMode(mode);
     if (mode === "rich") toRich(value);
     else ((ta.value = value), requestAnimationFrame(grow));
+    pick?.sort();
     return {
       el,
       textarea: ta,
       value: () => value_().trim(),
-      set: md => (mode === "rich" ? toRich(md) : ((ta.value = md), grow())),
+      set: md => ((mode === "rich" ? toRich(md) : ((ta.value = md), grow())), pick?.sort()),
       files: () => pick?.files() ?? [],
       busy: () => !!pick?.busy(),
       sure: async anchor => (pick ? pick.sure(anchor) : true), // (before it is made: its private files, where anyone will read it)
@@ -527,5 +561,5 @@ export async function start(ctx) {
       },
     };
   }
-  return { create, inserter, toMd };
+  return { create, inserter, choose, toMd };
 }

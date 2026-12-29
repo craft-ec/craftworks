@@ -2278,7 +2278,7 @@ The app machine makes each app what a separately published site already is, and 
   the bridge refuses any other, said in the trace). WHAT IT MAY LIST is its own kinds: `items.list` / `items.inPlaces`
   of its apps' `needs` domains (by policy domain) and what the manifest declares it `reads` (Drive "*", Captions video and
   audio, Video and Audio captions and bundles, their playlists) — an item by its REFERENCE is any kind's (holding it is the permission). Choosing among
-  the person's own is a SYSTEM PICKER (the editor's ＋ Insert and 📎's From Drive: `insert-panel`; "Add to a bundle":
+  the person's own is a SYSTEM PICKER (the editor's ＋ Insert, a form's From Drive: `insert-panel`; "Add to a bundle":
   `apphost.pickSheet`): the
   app is given the one chosen, never the list (a bundle or a playlist: the host adds to it itself, or makes a new one, and
   the app is told its name). Phase 8 complete.

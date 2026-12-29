@@ -9,8 +9,8 @@
 //     // `front`: that blog's (`press.front`: its categories)   `go(hash)`: where to when done; `stay(hash)`: the
 //     // address changed, the page kept   `pageOf(it)`: an article's page   `home`: the blog's address
 export async function start(ctx) {
-  const [items, press, theme, markdown, attachments, publisher, audience, mdEditor, docEditor, shells] = await Promise.all(
-    ["items", "blog-press", "theme", "markdown", "attachments", "publisher", "audience", "md-editor", "doc-editor", "office-shell"].map(n => ctx.require(n)),
+  const [items, press, theme, markdown, card, attachments, publisher, audience, mdEditor, docEditor, shells] = await Promise.all(
+    ["items", "blog-press", "theme", "markdown", "text-card", "attachments", "publisher", "audience", "md-editor", "doc-editor", "office-shell"].map(n => ctx.require(n)),
   );
   const h = theme.h;
   const css = document.createElement("style");
@@ -40,8 +40,6 @@ export async function start(ctx) {
       .blw .side .add:hover, .blw .side .add:focus-within { background: var(--cw-hover); color: var(--cw-fg); }
       .blw .side .two { display: flex; gap: var(--cw-space-2); }
       .blw .side .two > * { flex: 1; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; }
-      .blw .side .cw-att-pick > button.clip { display: inline-flex; align-items: center; gap: var(--cw-space-2); border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); padding: 6px var(--cw-space-3); font-size: var(--cw-text-sm); color: var(--cw-fg); }
-      .blw .side .cw-att-pick > button.clip:hover { background: var(--cw-hover); }
       .blw .side [hidden], .blw .bar [hidden] { display: none; }
       @media (max-width: 900px) {
         .blw { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; }
@@ -71,6 +69,7 @@ export async function start(ctx) {
     // (A picture chosen AS THE COVER is the article's own file: no item of its own, and never put in the text.)
     const coverPick = attachments.picker({ ...put, from: { app: "blog" }, media: true });
     const files = () => [...pick.files(), ...coverPick.files()];
+    const all = () => [...pick.all(), ...coverPick.all()];
     const sure = async at => (await pick.sure(at)) && coverPick.sure(at); // (a draft's too: it may be published from Manage)
     const sending = () => pick.busy() || coverPick.busy();
 
@@ -81,18 +80,23 @@ export async function start(ctx) {
     const touch = () => shell?.status("Not saved yet");
     let textSaid = () => {}; // (its text changed: the tags it says, shown — `tagFields`)
     const typed = () => ((rewritten = true), touch(), textSaid());
-    // (A picture or an embedded item shows under its line — one element each, kept while the page is drawn again.)
+    // (A picture or an embedded item shows under its line — one element each — the same one twice, two — kept while the page is drawn again.)
     const shown = new Map();
-    const embed = md => {
-      const f = /^!\[[^\]]*\]\(file:([A-Za-z0-9_-]{1,80})\)$/.exec(md)?.[1];
-      const ref = f ? files().find(x => markdown.keyOf(x) === f) : null;
-      if (!ref || markdown.kindOf(ref) !== "image") return null;
-      if (!shown.has(f)) shown.set(f, markdown.fileView(ref, { alt: "" }));
-      return shown.get(f);
+    const embed = (md, nth = 0) => {
+      const as = `${nth} ${md}`;
+      const x = card.read(md);
+      if (!x || (x.file && !all().some(f => markdown.keyOf(f) === x.file))) return null;
+      if (!shown.has(as)) {
+        const what = markdown.render(md, all());
+        // (Pressed, it is what is being written: how it goes in, not opened or played.)
+        what.addEventListener("click", e => (e.preventDefault(), e.stopPropagation(), mdEditor.choose(what, md, all, to => (ed.swap(what, to), touch()))), true);
+        shown.set(as, what);
+      }
+      return shown.get(as);
     };
     const ed = docEditor.create({ ...docEditor.toDoc(was), without: ["underline"], embed, placeholder: "Write your article…", label: "Your article", onSplice: typed, onMark: typed });
     const body = () => (rewritten ? docEditor.toMarkdown(ed.value()) : was);
-    const insert = mdEditor.inserter({ pick, put: md => ed.insert(md) });
+    const insert = mdEditor.inserter({ pick, put: md => ed.insert(md), text: body });
 
     // ITS CATEGORY (its blog's: each a tag) and its other TAGS.
     const cats = front?.categories ?? [];
@@ -135,7 +139,11 @@ export async function start(ctx) {
     const coverOf = h("label", { className: "f" }, "From this article's pictures", coverSel);
     coverSel.onchange = () => ((chosen = coverSel.value), covers(), touch());
     covers();
-    pick.onChange(() => (covers(), touch()));
+    // FILES on their way into the text, and those an earlier version has under it.
+    const filesBox = h("section", { hidden: true }, h("h3", { textContent: "Files" }), pick.chips);
+    const filed = () => (filesBox.hidden = !pick.chips.childElementCount);
+    filed();
+    pick.onChange(() => (filed(), covers(), touch()));
     coverPick.onReady(ref => ((chosen = markdown.keyOf(ref)), covers(), touch()));
 
     // WHOM IT IS FOR (`audience`, the one choice), once published — a published article keeps its own.
@@ -168,7 +176,7 @@ export async function start(ctx) {
     };
     let ref = draftRef;
     const title = () => shell.name();
-    const fields = () => ({ title: title(), body: body(), files: light(files()), tags: tags(), cover: chosen || null });
+    const fields = () => ({ title: title(), body: body(), files: light(files()), tags: tags(), cover: files().some(f => markdown.keyOf(f) === chosen) ? chosen : null });
     const draftOf = async due => (ref = await press.saveDraft({ ref, ...fields(), place: sp?.id ?? null, audience: who?.value() ?? "public", write: who?.write() ?? null, level: who?.level() ?? "", due }));
     const saved = () => shell.status("saved");
     // Each button RUNS ONCE at a time (`theme.action`: locked and saying so), its error said by the buttons.
@@ -235,14 +243,13 @@ export async function start(ctx) {
 
     const at = sp ? sp.name : "your blog";
     const where = editRef ? `On ${at}` : review ? `For ${at}. Its editors approve it before anyone else sees it.` : `On ${at}`;
-    pick.el.querySelector("button.clip")?.append("Attach a file");
     const side = h(
       "aside",
       { className: "side", ariaLabel: "Publishing" },
       editRef ? null : h("section", {}, who.el, h("label", { className: "f" }, "When", whenSel), when, whenNote),
       h("section", {}, catSel ? h("label", { className: "f" }, "Category", catSel) : null, h("div", { className: "f" }, h("span", { textContent: "Tags" }), tg.el)),
       h("section", {}, h("h3", { textContent: "Cover" }), coverBox, coverAdd, coverDo, coverOf),
-      h("section", {}, h("h3", { textContent: "Files" }), h("p", { className: "s", textContent: "Listed under the article. Pictures you insert show in the text." }), pick.el),
+      filesBox,
     );
     const options = h("button", { type: "button", className: "cw-btn options", textContent: "Options", onclick: () => side.scrollIntoView({ behavior: "smooth", block: "start" }) });
     const bar = h(

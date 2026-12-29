@@ -4,7 +4,7 @@
 // > quotes, lists (nested), tables, --- rules, ||spoilers||, ^superscript, links and bare URLs.
 //
 // FILES INLINE: `![name](file:KEY)` shows the item's own file KEY (an image, a video, an audio) where it is written;
-// `[name](file:KEY)` is a download link. KEY names a file among the ITEM's `files` (`keyOf`), so a file shows only
+// `[name](file:KEY)` is its card, put where it is written (`text-card`; other words: a download link). KEY names a file among the ITEM's `files` (`keyOf`), so a file shows only
 // to who reads the item — its access is the item's. An image shows its preview at once and loads whole once it comes
 // into view; a video or an audio shows only its COVER (poster, ▶, length) and loads when played (a video streams).
 //
@@ -17,7 +17,7 @@
 //   markdown.fileView(ref, { item, alt })                 // a file at full size: an image, or its domain's viewer
 // ITEMS INLINE: `![title](item:REF)` embeds any item (a post, a note, a file, a video) — `cards.embed`.
 export async function start(ctx) {
-  const K = await ctx.require("kinds");
+  const [K, card] = await Promise.all(["kinds", "text-card"].map(n => ctx.require(n)));
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
@@ -128,7 +128,7 @@ export async function start(ctx) {
     // (The words as a reader sees them: marks gone, what was set aside put back.)
     const read = t => t.replace(new RegExp(NUL + "([0-9]+)" + NUL, "g"), (_, i) => codes[+i]).replace(/[*_~|^]/g, "").replace(new RegExp(ESC + "([0-9]+)" + ESC, "g"), (_, i) => kept[+i]);
     s = s.replace(LINK_RE, (_, t, u) =>
-      holdA(FILE.test(u) ? `<a data-file-link="${FILE.exec(u)[1]}" href="#">${t}</a>` : PERSON.test(u) ? `<a class="cw-mention" data-did="${PERSON.exec(u)[1]}" href="person:${PERSON.exec(u)[1]}">${t}</a>` : worded(u, t, read(t))),
+      holdA(FILE.test(u) ? `<a data-file-link="${FILE.exec(u)[1]}" href="#">${t}</a>` : card.read(`[x](${u})`)?.item ? `<a data-item-page="${u}" href="${u}">${t}</a>` : PERSON.test(u) ? `<a class="cw-mention" data-did="${PERSON.exec(u)[1]}" href="person:${PERSON.exec(u)[1]}">${t}</a>` : worded(u, t, read(t))),
     );
     s = s.replace(BARE_MENTION, (_, pre, m) => `${pre}${holdA(`<a class="cw-mention" data-typed="${m.slice(1)}" href="#">${m}</a>`)}`);
     s = s.replace(/(^|[\s(])((?:https?:\/\/)[^\s<)\u0002]+)/g, (_, pre, u) => `${pre}${holdA(bare(u))}`);
@@ -264,7 +264,7 @@ export async function start(ctx) {
   // INTO THE PAGE only through here: the HTML read apart from the page (a template: nothing in it runs or loads), and only the
   // elements and attributes these rules make kept.
   const ATTRS = {
-    A: ["class", "href", "title", "target", "rel", "data-file-link", "data-did", "data-typed", "data-bare"],
+    A: ["class", "href", "title", "target", "rel", "data-file-link", "data-item-page", "data-did", "data-typed", "data-bare"],
     IMG: ["class", "src", "alt"],
     SPAN: ["class", "title", "data-file", "data-item", "data-alt"],
     INPUT: ["type", "disabled", "checked", "aria-label"],
@@ -355,8 +355,14 @@ export async function start(ctx) {
     }
     return link(key, ref, ref.name, counted);
   }
-  function link(key, ref, text, counted = () => {}) {
-    const a = Object.assign(document.createElement("a"), { href: "#", textContent: text || ref.name || "file" });
+  // ATTACHED in the text: its card — what can be shown opened large (`attachments`), any other file downloaded.
+  function attached(key, ref, item) {
+    const a = card.file(ref);
+    if (!card.displays(ref)) return link(key, ref, ref.name, () => {}, a);
+    a.onclick = e => (e.preventDefault(), ctx.background("markdown: attachments", ctx.require("attachments").then(x => x.open(ref, undefined, item))));
+    return a;
+  }
+  function link(key, ref, text, counted = () => {}, a = Object.assign(document.createElement("a"), { href: "#", textContent: text || ref.name || "file" })) {
     a.onclick = async e => {
       e.preventDefault();
       const blob = await ctx.optional("markdown: a file taken", (await ctx.require("files")).get(ref).catch(e => {
@@ -387,8 +393,9 @@ export async function start(ctx) {
     if (embeds.length) ctx.background("markdown: ctx.require", ctx.require("cards").then(c => embeds.forEach(s => s.replaceWith(c.embed(s.dataset.item)))));
     for (const a of el.querySelectorAll("[data-file-link]")) {
       const ref = byKey.get(a.dataset.fileLink);
-      a.replaceWith(ref ? link(a.dataset.fileLink, ref, a.textContent) : missing(a.dataset.fileLink));
+      a.replaceWith(!ref ? missing(a.dataset.fileLink) : card.isFile(a.textContent, ref) ? attached(a.dataset.fileLink, ref, item) : link(a.dataset.fileLink, ref, a.textContent));
     }
+    for (const a of el.querySelectorAll("[data-item-page]")) a.replaceWith(card.item(a.textContent, a.dataset.itemPage));
     // A MENTION opens their card (`person`).
     for (const a of el.querySelectorAll("a.cw-mention"))
       a.onclick = e => (e.preventDefault(), e.stopPropagation(), ctx.background("markdown: ctx.require", ctx.require("person").then(p => p.openMention(a, { did: a.dataset.did || null, typed: a.dataset.typed || null }))));
