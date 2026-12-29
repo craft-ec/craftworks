@@ -279,7 +279,7 @@ const media = (k, app, name, note, look, size) => ({
   name, note, app, guest: true, ...size,
   read: () => k.newest({ open: true }, k.kinds.inDomain(app), 20).then(l => k.ctx.stated(l.slice(0, 20), l.state)),
   draw: list => covers(k, list, look),
-  empty: k.none("Nothing here yet.", k.link(`#/${app}/up`, "Upload something")),
+  empty: k.none("Nothing here yet.", k.link(`#/studio/up/${app}`, "Upload something")),
 });
 
 // WHAT WAS ADDED in the media apps.
@@ -296,7 +296,7 @@ const starting = k => {
     start: {
       size: [4, 4], phone: [4, 3], least: [2, 2], leastPhone: 2,
       name: "Start something", note: "A post, a document, an upload, a poll.", pic: "plus",
-      read: installed => [["board", "Write a post", "#/board/submit"], ["docs", "New document", "#/docs/new"], ["sheets", "New spreadsheet", "#/sheets/new"], ["video", "Upload a video", "#/video/up"], ["audio", "Upload music", "#/audio/up"], ["vote", "Ask a question", "#/vote/new"]].filter(([a]) => installed(`/${a}`)).slice(0, 6),
+      read: installed => [["board", "Write a post", "#/board/submit"], ["docs", "New document", "#/docs/new"], ["sheets", "New spreadsheet", "#/sheets/new"], ["video", "Upload a video", "#/studio/up/video"], ["audio", "Upload music", "#/studio/up/audio"], ["vote", "Ask a question", "#/vote/new"]].filter(([a]) => installed(`/${a}`)).slice(0, 6),
       draw: list => fit(h("div", { className: "starts" }, ...list.map(([a, name, href]) => h("a", { href }, theme.appIcon({ route: `/${a}` }), name)))),
       empty: none("The apps that make things are not installed."),
     },

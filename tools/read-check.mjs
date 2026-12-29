@@ -61,6 +61,7 @@ const CLOCK_HOMES = {
   "usage.js": 1, // a view's clock (time on the page)
   "river.js": 1, // a message dated ahead of now is not counted as new until its time: its writer sets the date
   "apphost.js": 1, // a gesture's credit: one action's writes, 2 minutes at most (CREDIT_WRITES)
+  "files.js": 1, // how often what is stored of an upload is written down (RECORD_MS: a write's pace)
   "video-studio.js": 4, // an encode lease: quiet for LEASE_QUIET, another device takes it; progress said every 5 s
 };
 const CLOCK_NOT_YET = {

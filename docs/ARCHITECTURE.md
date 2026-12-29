@@ -353,7 +353,17 @@ Enter sends, "@" mentions) are written and edited in it.
 
 **Uploading.** One form (`publisher`), in an app's frame or over an editor; the work is the page's (`publishing`), so it goes on
 when the app is left, each file a task in the header's list (`tasks`). A book is opened in the app's frame and only stored by
-the page. A closed tab stops it.
+the page. It is Studio's page for every kind (`#/studio/up/<type>`, owner 12-29); the apps' Upload buttons and their old
+addresses open it.
+
+**A draft: every upload not published yet.** From the moment a file is chosen its details are kept in the account's own table
+`uploads` (`upload-drafts`: `d/<id>`, and `d/<id>/<part>/<n>` for a long text, a cover or captions, since a row holds 64 KiB),
+so they are there on any device. A closed tab, a refresh or a crash stops the WORK, not the draft: Studio lists it with how
+much is sent, and Continue asks for the same file (known by its size and the hash of its start, middle and end), for a browser
+opens no file by itself once its page is gone. What is stored of a file is kept by `files` in the same table, `<key>/<n>` for
+each 16 of its generations and by the piece, written every 2 seconds at most; only what is not there is sent. The rows stay
+until the item is posted (`files.sent`), so a page closed in between sends nothing again. While something is sent the browser
+asks before the tab is closed, and an app update waits (`drafts.holds`).
 
 **Access.** A file belongs to a SPACE (the account: the personal space), and its current key has ONE owner: the row
 `k/<id>` of the space's table `files` — `{ key, root, b (its burn hash), x (its burn secret), h (the content's

@@ -11,6 +11,9 @@
 //                                                                           // (`kinds.written()`: text, note, which take
 //                                                                           // `onPublished`)
 //                                                                           // (`asked`: a request it is for, its details filled in)
+//                                                                           // (`draft`: an upload not finished, by its id
+//                                                                           // in `publishing`: its details are back, and it
+//                                                                           // goes on once its file is chosen again)
 //   const done = await publisher.dialog(file, { domain, space, initial, app })  // the same form over an editor (or null)
 //   const tg = publisher.tagFields(tags, { text, space, domain })   // its tags and "adult content": { el, box, tags, nsfw,
 //                                            // value(), look }. `text()`: what it says — its #words are tags too, and `look`
@@ -68,6 +71,7 @@ export async function start(ctx) {
     .cw-up .stage :is(video, img) { display: block; width: 100%; height: 100%; min-height: 0; object-fit: cover; }
     .cw-up .stage.video :is(video, img) { object-fit: contain; background: #000; }
     .cw-up .stage.image img { max-height: 46vh; object-fit: contain; }
+    .cw-up .anew { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-4); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-accent-soft); }
     .cw-up aside audio { width: 100%; }
     .cw-up aside b { font-weight: 600; color: var(--cw-fg); }
     /* (What is done here, in reach however long the details are.) */
@@ -179,7 +183,7 @@ export async function start(ctx) {
   // A MEDIA item's UPLOAD, whole: a place to drop files; then what was chosen, seen, beside its details; then how far
   // each one is, and a way to it. The work itself is the page's (`publishing`): it goes on when this app is left.
   // `many`: several at once, each with its title, the other details shared (its app's page).
-  async function upload({ spec, file, space, initial, app, onPublished, onCancel, many, page, asked = null }) {
+  async function upload({ spec, file, space, initial, app, onPublished, onCancel, many, page, asked = null, draft = null }) {
     const [publishing, audience, catalog, detailsUI] = await Promise.all(["publishing", "audience", "media-catalog", "media-details"].map(n => ctx.require(n)));
     const { icon, blank, setting, size } = theme;
     const av = spec.maker === "video-studio";
@@ -189,7 +193,8 @@ export async function start(ctx) {
     const el = h("form", { className: "cw-up" });
     const said = h("p", { className: "said", role: "alert", hidden: true });
     const say = t => ((said.textContent = t ?? ""), (said.hidden = !t));
-    const chosen = []; // { file, title, cover, thumb, about, tags, el … }
+    const chosen = []; // { file, title, cover, thumb, about, tags, el … }; `file` null: a draft's, not chosen again yet
+    const was = draft && (await publishing.one(draft));
 
     // WHAT IS CHOSEN: only what this app takes.
     const books = spec.domain === "book" ? await ctx.require("book-studio") : null;
@@ -202,21 +207,74 @@ export async function start(ctx) {
       const no = fs.filter(f => !takes(f));
       say(no.length ? `${no.length === 1 ? `${no[0].name} is` : `${no.length} of these are`} not ${no.length === 1 ? `a${/^[aeiou]/.test(own) ? "n" : ""} ${own}` : `${own}s`}, so ${no.length === 1 ? "it was" : "they were"} left out.` : good.length > 1 && !many ? "One at a time here: only the first was taken." : "");
       if (!good.length) return;
+      if (chosen.some(x => !x.file)) return void ctx.background("publisher: its file", goOn(good[0]));
+      if (many && !chosen.length && good.length === 1) return void ctx.background("publisher: known", known(good[0]));
+      add(good);
+    }
+    // (ONE STOPPED BEFORE, picked as if it were new: its details and what was sent are still here.)
+    async function known(f) {
+      const id = await ctx.optional("publisher: known", publishing.check(null, f), () => null);
+      const d = id && (await ctx.optional("publisher: its draft", publishing.one(id), () => null));
+      if (!d || chosen.length) return add([f]);
+      await back(d);
+      await goOn(f, { ask: true });
+      say("");
+      kept.textContent = "You started this one before: its details are back.";
+    }
+    function add(good) {
       if (!many) letGo();
       for (const f of many ? good : good.slice(0, 1)) if (!chosen.some(x => x.file.name === f.name && x.file.size === f.size && x.file.lastModified === f.lastModified)) chosen.push(entry(f));
       details();
     }
-    const letGo = () => chosen.splice(0).forEach(x => URL.revokeObjectURL(x.url));
+    const letGo = () => chosen.splice(0).forEach(x => x.url && URL.revokeObjectURL(x.url));
+    // (Taken out of the form by its person: no draft of it stays.)
+    const thrown = xs => xs.forEach(x => x.draft && ctx.background("publisher: thrown away", publishing.remove(x.draft)));
     // ONE CHOSEN: its title and picture, filled from the file itself.
-    function entry(f) {
-      const x = { file: f, url: URL.createObjectURL(f), cover: null, thumb: null, about: null, facts: h("span", { textContent: size(f.size) }) };
-      x.title = h("input", { value: f.name.replace(/\.[^.]+$/, ""), maxLength: 300, required: true, autocomplete: "off", ariaLabel: `Title of ${f.name}` });
+    function entry(f, d = null) {
+      const x = { file: d ? null : f, draft: d?.id ?? null, was: d, url: d ? null : URL.createObjectURL(f), cover: d?.cover ?? null, thumb: d?.thumb ?? null, about: null, facts: h("span", { textContent: size(f.size) }) };
+      x.title = h("input", { value: d?.title ?? f.name.replace(/\.[^.]+$/, ""), maxLength: 300, required: true, autocomplete: "off", ariaLabel: `Title of ${f.name}` });
       x.title.oninput = () => (x.typed = true);
       if (want && !want.meta.whole && !chosen.length) (x.title.value = want.title), (x.typed = true);
       x.pic = h("span", { className: "pic" }, blank(spec.domain));
-      x.ready = ctx.optional("publisher: read", read(x), () => null);
+      if (d) x.typed = true;
+      x.ready = d ? null : ctx.optional("publisher: read", read(x), () => null);
       return x;
     }
+    // A DRAFT's DETAILS put back, as they were left.
+    async function back(d) {
+      if (d.kind && ks.includes(d.kind)) kindBox.querySelector(`[value="${d.kind}"]`).checked = kindSaid = true;
+      chosen.splice(0, chosen.length, entry(d, d));
+      for (const f of kinds.of(kindNow()).fields) if (typeof d.meta?.[f] === "string") inputOf(f).value = d.meta[f];
+      body.value = d.body;
+      const said = items.normalTags(markdown.tagsIn(d.body).join(" "));
+      tg.tags.value = (d.meta?.tags ?? []).filter(t => t !== "nsfw" && !said.includes(t)).join(", ");
+      tg.nsfw.checked = !!d.meta?.tags?.includes("nsfw");
+      tg.look();
+      keep.checked = !!d.keepOriginal;
+      subs.splice(0, subs.length, ...d.subtitles);
+      drawSubs();
+      wordsLabel();
+      await seenAs({ initial: d.audience, write: d.write, level: d.meta?.level ?? "" });
+      details();
+    }
+    // ITS FILE CHOSEN AGAIN: the same one goes on (at once, where it was being sent); another is said to be another.
+    async function goOn(f, { ask = false } = {}) {
+      const [x] = chosen;
+      const d = x.was;
+      if (!ask && !(await publishing.check(d.id, f))) {
+        const use = h("button", { type: "button", className: "cw-btn", textContent: "Use this file instead", onclick: () => (say(""), take_(x, f), details()) });
+        say(`${f.name} is not the file this upload was started with (${d.name}, ${size(d.size)}).`);
+        return void said.append(" ", use);
+      }
+      say("");
+      take_(x, f);
+      details();
+      if (d.begun && !ask) el.requestSubmit();
+    }
+    const take_ = (x, f) => {
+      Object.assign(x, { file: f, url: URL.createObjectURL(f) });
+      x.ready = ctx.optional("publisher: read", read(x), () => null);
+    };
     const lasts = s => (s ? `${s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}` : Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : null);
     async function read(x) {
       const f = x.file;
@@ -244,6 +302,7 @@ export async function start(ctx) {
       x.facts.textContent = [...facts, size(f.size)].filter(Boolean).join(" · ");
       if (chosen.length === 1) fill(t);
       pictured(x);
+      keepSoon();
     }
     const pictured = x => {
       const src = x.cover ?? x.thumb;
@@ -286,7 +345,13 @@ export async function start(ctx) {
     const tg = tagFields([], { text: () => body.value, space: space?.id ?? null, domain: spec.domain });
     body.addEventListener("input", tg.look);
     tg.nsfw.className = "cw-switch";
-    const who = await audience.picker({ space: outside ? null : space, kind: spec.kind, initial });
+    let who = null;
+    const whoBox = h("div", { style: "display:contents" });
+    async function seenAs(as) {
+      who = await audience.picker({ space: outside ? null : space, kind: spec.kind, ...as });
+      whoBox.replaceChildren(who.el);
+    }
+    await seenAs({ initial });
     const keep = h("input", { type: "checkbox", name: "keep", className: "cw-switch" });
     // Its TIMED TEXT: files, listed as they are added.
     const subs = [];
@@ -311,6 +376,7 @@ export async function start(ctx) {
 
     // WHAT WAS CHOSEN, SEEN: played, shown, or its cover — another cover chosen on it.
     function preview(x) {
+      if (!x.file) return missing(x);
       const stage = h("div", { className: `stage ${spec.domain}` });
       const draw = () => {
         const src = x.cover ?? x.thumb;
@@ -333,24 +399,51 @@ export async function start(ctx) {
       } }), icon("image"), "Change cover");
       return h("aside", {}, stage, spec.domain === "audio" ? h("audio", { src: x.url, controls: true, preload: "metadata" }) : null, h("p", { className: "s" }, h("b", { textContent: x.file.name }), h("br"), x.facts), h("div", { className: "row" }, cover, file ? null : again()));
     }
+    // …A DRAFT's, whose file has to be chosen again: which one, and how much of it is there already.
+    function missing(x) {
+      const d = x.was;
+      const src = x.cover ?? x.thumb;
+      return h("aside", {},
+        src ? h("div", { className: `stage ${spec.domain}` }, h("img", { src, alt: "" })) : null,
+        h("div", { className: "anew" },
+          h("b", { textContent: d.begun ? "Choose the file again to go on" : "Choose the file again" }),
+          h("p", { className: "s" }, h("b", { textContent: d.name }), h("br"), `${size(d.size)}${d.sent ? ` · ${Math.round(d.sent * 100)}% is already sent` : ""}`),
+          d.sent ? h("div", { className: "bar" }, h("i", { style: `width:${Math.round(d.sent * 100)}%` })) : null,
+          picker([icon("upload"), "Choose the file"], "cw-btn primary"),
+          h("p", { className: "s", textContent: d.sent ? "Your browser cannot open it by itself. Only what is missing is sent." : "Your browser cannot open it by itself." })));
+    }
     const again = () => (many ? picker([icon("plus"), "Add more"], "cw-btn") : picker([icon("undo"), "Choose another"], "cw-btn"));
     // SEVERAL: each with its title, a way out.
     const several = () =>
-      h("section", {}, h("div", { className: "row" }, h("h2", { textContent: `${chosen.length} ${own}s` }), again()), h("div", { className: "list" }, ...chosen.map(x => h("div", { className: "one" }, x.pic, h("div", {}, x.title, h("span", { className: "s" }, x.facts)), h("button", { type: "button", className: "cw-btn icon", ariaLabel: `Remove ${x.file.name}`, onclick: () => (URL.revokeObjectURL(x.url), chosen.splice(chosen.indexOf(x), 1), details()) }, icon("close"))))));
+      h("section", {}, h("div", { className: "row" }, h("h2", { textContent: `${chosen.length} ${own}s` }), again()), h("div", { className: "list" }, ...chosen.map(x => h("div", { className: "one" }, x.pic, h("div", {}, x.title, h("span", { className: "s" }, x.facts)), h("button", { type: "button", className: "cw-btn icon", ariaLabel: `Remove ${x.file.name}`, onclick: () => (thrown([x]), URL.revokeObjectURL(x.url), chosen.splice(chosen.indexOf(x), 1), details()) }, icon("close"))))));
     const go = h("button", { className: "cw-btn primary big go" });
     // WHO WILL SEE IT, beside the button that publishes it (12-27: the choice is below what is on the screen, and it starts
     // public) — its own words, as chosen now; pressed, the choice itself.
     const seenBy = h("span", {});
-    const seen = outside ? h("span", { className: "seen" }, icon("people"), seenBy) : h("button", { type: "button", className: "seen", title: "Change who sees it", onclick: () => (whoSel.scrollIntoView({ block: "center" }), whoSel.focus()) }, icon("people"), seenBy);
-    const whoSel = who.el.querySelector("select");
-    const saySeen = () => (seenBy.textContent = `Who sees it: ${outside ? "Everyone (public)" : whoSel.selectedOptions[0]?.textContent ?? ""}`);
-    who.el.addEventListener("change", () => setTimeout(saySeen));
+    const seen = outside ? h("span", { className: "seen" }, icon("people"), seenBy) : h("button", { type: "button", className: "seen", title: "Change who sees it", onclick: () => (whoSel().scrollIntoView({ block: "center" }), whoSel().focus()) }, icon("people"), seenBy);
+    const whoSel = () => who.el.querySelector("select");
+    const saySeen = () => (seenBy.textContent = `Who sees it: ${outside ? "Everyone (public)" : whoSel().selectedOptions[0]?.textContent ?? ""}`);
+    whoBox.addEventListener("change", () => setTimeout(saySeen));
+    // KEPT AS IT IS FILLED IN: a draft of each, in Studio, from the moment its file is chosen (`publishing`).
+    const kept = h("span", { className: "s" });
+    let soon = null;
+    let keeping = null;
+    const keepSoon = () => many && el.dataset.at === "details" && (clearTimeout(soon), (soon = setTimeout(() => (keeping = keepNow()), 800)));
+    async function keepNow() {
+      const xs = chosen.filter(x => x.file);
+      if (!xs.length || el.dataset.at !== "details") return;
+      const ids = await ctx.optional("publisher: draft", publishing.saveDraft(jobsOf(xs)), () => null);
+      ids?.forEach((id, i) => (xs[i].draft = id));
+      kept.textContent = ids ? "Kept as a draft in Studio" : "";
+    }
+    el.addEventListener("input", keepSoon);
+    el.addEventListener("change", keepSoon);
     function details() {
       if (!chosen.length) return pick();
       el.dataset.at = "details";
       saySeen();
       const one = chosen.length === 1 ? chosen[0] : null;
-      go.textContent = one ? "Publish" : `Publish ${chosen.length} ${own}s`;
+      go.textContent = one ? (one.was?.begun ? "Continue upload" : "Publish") : `Publish ${chosen.length} ${own}s`;
       if (one) one.title.name = "title";
       drawFields();
       el.replaceChildren(
@@ -359,12 +452,13 @@ export async function start(ctx) {
           h("div", { className: "main" },
             one ? h("section", {}, field("Title", one.title), field("Description", body)) : several(),
             h("section", {}, one ? null : h("h2", { textContent: "For all of them" }), h("div", { className: "f" }, h("b", { textContent: "What it is" }), kindBox), fieldsBox, h("div", { className: "f" }, h("b", { textContent: "Tags" }), tg.box, h("span", { className: "s", textContent: "Separate them with commas." })), one && av ? h("div", { className: "f" }, subsWord, subsList, h("label", { className: "cw-btn add" }, subsIn, icon("plus"), subsAdd), h("span", { className: "s", textContent: `${spec.domain === "audio" ? ".vtt, .srt or .lrc" : ".vtt or .srt"}, one file for each language. You can add them later too.` })) : null),
-            h("section", {}, outside ? h("p", { className: "s", textContent: `Everyone will see it: you are not a member of ${space.name ?? "this space"}.` }) : who.el, h("div", {}, setting("Adult content", "Shown only to people who chose to see it.", tg.nsfw), av ? setting("Keep the original file", "Uses more storage. A newer format can be made from it later.", keep) : null)),
+            h("section", {}, outside ? h("p", { className: "s", textContent: `Everyone will see it: you are not a member of ${space.name ?? "this space"}.` }) : whoBox, h("div", {}, setting("Adult content", "Shown only to people who chose to see it.", tg.nsfw), av ? setting("Keep the original file", "Uses more storage. A newer format can be made from it later.", keep) : null)),
           ),
           one ? preview(one) : null,
         ),
-        h("div", { className: "foot" }, said, go, h("button", { type: "button", className: "cw-btn big", textContent: "Cancel", onclick: () => (letGo(), onCancel ? onCancel() : pick()) }), seen),
+        h("div", { className: "foot" }, said, go, h("button", { type: "button", className: "cw-btn big", textContent: chosen.some(x => x.was) ? "Later" : "Cancel", onclick: () => (clearTimeout(soon), thrown(chosen.filter(x => !x.was)), letGo(), onCancel ? onCancel() : pick()) }), seen, kept),
       );
+      keepSoon();
     }
 
     // HOW FAR each is: here, and in the header's list wherever this person goes.
@@ -438,11 +532,28 @@ export async function start(ctx) {
 
     const send = async () => {
       await Promise.all(chosen.map(x => x.ready));
+      clearTimeout(soon);
+      await keeping;
+      const jobs = jobsOf(chosen);
+      ids = await publishing.begin(jobs);
+      ids.forEach((id, i) => jobs[i].cover ?? jobs[i].thumb ? thumbs.set(id, jobs[i].cover ?? jobs[i].thumb) : null);
+      going();
+      // (The next ones start with clean details.)
+      letGo();
+      subs.splice(0);
+      drawSubs();
+      body.value = tg.tags.value = kept.textContent = "";
+      held.forEach(i => (i.value = ""));
+      rows.clear();
+      await refresh();
+    };
+    function jobsOf(xs) {
       const kind = kindNow();
       const tags = tg.value();
       const one = chosen.length === 1;
       const meta = { ...Object.fromEntries(fieldsNow().map(f => [f, inputOf(f).value.trim()]).filter(([, v]) => v)), ...(tags.length ? { tags } : {}), ...(who.level() ? { level: who.level() } : {}) };
-      const jobs = chosen.map(x => ({
+      return xs.map(x => ({
+        draft: x.draft,
         file: x.file,
         domain: spec.domain,
         space,
@@ -461,22 +572,12 @@ export async function start(ctx) {
         app,
         page,
       }));
-      ids = await publishing.begin(jobs);
-      ids.forEach((id, i) => jobs[i].cover ?? jobs[i].thumb ? thumbs.set(id, jobs[i].cover ?? jobs[i].thumb) : null);
-      going();
-      // (The next ones start with clean details.)
-      letGo();
-      subs.splice(0);
-      drawSubs();
-      body.value = tg.tags.value = "";
-      held.forEach(i => (i.value = ""));
-      rows.clear();
-      await refresh();
-    };
+    }
     let sending = false;
     el.onsubmit = async e => {
       e.preventDefault();
       if (sending || el.dataset.at !== "details") return;
+      if (chosen.some(x => !x.file)) return say("Choose its file first."), el.querySelector(".anew input[type=file]")?.focus();
       const empty = chosen.find(x => !x.title.value.trim());
       if (empty) return say("Give it a title first."), empty.title.focus();
       sending = go.disabled = true;
@@ -489,7 +590,9 @@ export async function start(ctx) {
         sending = go.disabled = false;
       }
     };
-    if (file) take([file]);
+    if (was) await back(was);
+    else if (draft) say("This draft is not here any more: published, or deleted.");
+    if (file) add([file]);
     if (!chosen.length) pick();
     el.dataset.seen = "1";
     return el;
@@ -497,11 +600,11 @@ export async function start(ctx) {
 
   // THE FORM — the ONE way in, wherever it is made: its app's page (`form`, in place) or an editor (`dialog`, over the
   // post being written). `file`: given (an editor's), else picked here.
-  async function form({ domain, file = null, space = null, initial = null, app = null, onPublished = null, onCancel = null, many = false, page = null, asked = null } = {}) {
+  async function form({ domain, file = null, space = null, initial = null, app = null, onPublished = null, onCancel = null, many = false, page = null, asked = null, draft = null } = {}) {
     if (!file && kinds.written().includes(domain)) return written({ domain, space, initial, app: app ?? domain, onPublished, onCancel });
     const spec = kinds.media().find(m => m.domain === (domain ?? kinds.mediaOf(file?.type)?.domain));
     if (!spec) throw new Error("not a kind that is published");
-    return upload({ spec, file, space, initial, app, onPublished, onCancel, many, page, asked });
+    return upload({ spec, file, space, initial, app, onPublished, onCancel, many, page, asked, draft });
   }
   // THE FORM OVER AN EDITOR: published ({ item, ref, title }) or cancelled (null). No file: a NEW item of `domain`
   // (Insert's New: written, or a file picked in the form).

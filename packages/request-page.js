@@ -98,7 +98,7 @@ export async function start(ctx) {
         if (here && g.mine) acts.push(press("Got it", () => requests.withdraw(g.mine), { busy: "A moment…", done: "Done ✓" }), ...(g.mineHas ? [press("Not what I asked for", () => requests.notThis(g.mine, g.answers.map(a => a.ref)), { busy: "A moment…", done: "Said ✓" })] : []));
         else if (g.mine) acts.push(press("You asked ✓ · Withdraw", () => requests.withdraw(g.mine), { busy: "Withdrawing…", done: "Withdrawn" }));
         else if (!here || g.wanting) acts.push(press("I want this too", () => copy(g), { busy: "Asking…", done: "Asked ✓" }));
-        if ((!here || g.wanting) && !at.guest) acts.push(h("a", { className: "cw-btn", href: `#/${app}/up/${g.ref}` }, icon("upload"), "Upload it"));
+        if ((!here || g.wanting) && !at.guest) acts.push(h("a", { className: "cw-btn", href: `#/studio/up/${app}/for/${encodeURIComponent(g.ref)}` }, icon("upload"), "Upload it"));
         const n = show === "most" || show === "new" ? g.wanting : g.n;
         return h("div", { className: "row" },
           h("div", { className: "n" }, h("b", { textContent: `${g.about ? "~" : ""}${n.toLocaleString()}` }), h("span", { textContent: here && show === "here" ? "asked" : n === 1 ? "wants it" : "want it" })),

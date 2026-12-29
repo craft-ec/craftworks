@@ -9,6 +9,7 @@
 //
 //   const drafts = await ctx.require("drafts");
 //   await drafts.flush()      // everything typed written now (before an update reloads the page): true when all held
+//   drafts.holds(fn)          // work that lives in this page (an upload): while fn() says so, an update waits as for a draft
 export async function start(ctx) {
   const PAUSE_MS = 2000;
   const space = await ctx.require("space");
@@ -177,5 +178,6 @@ export async function start(ctx) {
     held = null;
   });
 
-  return { flush, owed: () => owed.size };
+  const holding = [];
+  return { flush: async () => (await flush()) && !holding.some(f => f()), holds: f => holding.push(f), owed: () => owed.size };
 }

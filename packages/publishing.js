@@ -2,8 +2,12 @@
 // An app's frame ends when its app is left, so the work is here: the file MADE by its domain's maker (`kinds`: a
 // video's or an audio's renditions, an image's thumbnail; a book is opened in the app's frame, `book-studio.prepare`,
 // and only put here), then the item (`items.submit`), then its timed text. Each one is a TASK in the header's list
-// (`tasks`), with a way to try again. In this page's memory only: a closed tab stops it (a file's upload resumes when
-// the file is picked again: `files`).
+// (`tasks`), with a way to try again. The WORK is in this page's memory only: a closed tab stops it.
+// A DRAFT (owner 12-29: "it should all show as draft in Studio"): every upload not published yet — chosen and not sent,
+// under way, stopped or refused — kept in the account's own table `uploads` (`d/<id>`, sealed as each of its tables),
+// so on any device: its details, its cover, its captions, and by which bytes its file is known again. A browser opens
+// no file by itself after its page is gone: the same file is chosen again, and only what was not stored is sent
+// (`files`, whose rows name the draft). Published, or thrown away, it is gone with them.
 //
 //   const publishing = await ctx.require("publishing");
 //   const ids = await publishing.begin([{ file, domain, space, outside, audience, write, kind, title, body, meta,
@@ -12,6 +16,13 @@
 //       //   comments, its counts, its captions); keepCover: with the cover it has
 //       // thumb: the small picture its row shows; cover: one chosen over the file's own (both data: URLs)
 //       // page: the address its item's reference is added to ("#/video/p/")
+//       // draft: the draft it was (its id is then the job's)
+//   const ids = await publishing.saveDraft([the same])   // kept, not begun; `draft`: that one, as it is now
+//   await publishing.drafts()     // [{ id, domain, kind, title, name, size, thumb, replace, space, at, begun, sent: 0 to 1 }]
+//                                 //    newest first, those under way in this page left out
+//   await publishing.one(id)      // all of it: { …, body, meta, audience, write, cover, keepOriginal, subtitles: [File] }
+//   await publishing.check(id, file)   // whether it is that draft's file; without an id: the draft whose file it is, or null
+//   await publishing.remove(id)   // thrown away
 //   await publishing.list()       // [{ id, domain, title, thumb, state: "waiting"|"running"|"done"|"failed", said, p, href }]
 //   await publishing.onChange(fn) // fn(the same list, without `thumb`), as they go; gives back how to stop
 //   await publishing.result(id)   // { item, ref, title } once done, else null
@@ -37,10 +48,9 @@ export function progressOf({ stage = "", p = 0 } = {}) {
 }
 
 export async function start(ctx) {
-  const [kinds, items, files, tasks, catalog] = await Promise.all(["kinds", "items", "files", "tasks", "media-catalog"].map(n => ctx.require(n)));
+  const [kinds, items, files, tasks, catalog, kept] = await Promise.all(["kinds", "items", "files", "tasks", "media-catalog", "upload-drafts"].map(n => ctx.require(n)));
   const jobs = new Map(); // id → the job
   const fns = new Set();
-  let n = 0;
   const view = j => ({ id: j.id, replace: j.replace ?? null, domain: j.domain, title: j.title, state: j.state, said: j.said, p: j.p, href: j.href });
   const all = () => [...jobs.values()].map(view);
   let owed = null;
@@ -57,9 +67,9 @@ export async function start(ctx) {
   async function make(j, onProgress) {
     if (j.replace) j.place = await items.placeOf(j.replace);
     const up = j.replace ? { space: j.place.place, public: j.place.public } : j.outside ? { space: null, public: true } : await items.uploadPlace({ board: j.space?.id ?? null, audience: j.audience });
-    const opts = { space: up.space, public: up.public, app: j.app ?? j.domain, keepOriginal: j.keepOriginal, onProgress };
+    const opts = { space: up.space, public: up.public, app: j.app ?? j.domain, keepOriginal: j.keepOriginal, draft: j.id, onProgress };
     // (A book was opened in its app's frame — a stranger's PDF is never read in this page: here its bytes are put.)
-    if (j.book) return { ...(await files.put(j.file, { space: up.space, public: up.public, app: opts.app, onProgress: e => e.phase !== "reading" && onProgress({ stage: "uploading", p: e.done / Math.max(1, e.size) }) })), name: j.file.name, ...j.book };
+    if (j.book) return { ...(await files.put(j.file, { space: up.space, public: up.public, app: opts.app, draft: j.id, onProgress: e => e.phase !== "reading" && onProgress({ stage: "uploading", p: e.done / Math.max(1, e.size) }) })), name: j.file.name, ...j.book };
     const maker = makerOf(j.domain);
     if (maker === AV) return (await ctx.require("video-studio")).make(j.file, opts);
     if (maker === "image-studio") return (await ctx.require("image-studio")).make(j.file, opts);
@@ -68,8 +78,10 @@ export async function start(ctx) {
   async function run(j) {
     j.state = "running";
     j.said = "Reading the file";
-    j.task = tasks.add({ id: `publishing:${j.id}`, what: `Uploading “${j.title}”`, where: j.where, href: j.up, title: j.title, covers: [`up|${j.file.name}|${j.file.size}`] });
+    j.task = tasks.add({ id: `publishing:${j.id}`, what: `Uploading “${j.title}”`, where: j.where, href: j.up, title: j.title, covers: [`draft|${j.id}`] });
     told();
+    // (Kept beside the work, never waited on by it: a table that cannot be saved to now stops no upload.)
+    const draft = ctx.optional("publishing: draft", kept.keep(j.id, j, { begun: true }), () => null);
     try {
       // (Tried again after its file was up: the file is not sent twice.)
       j.ref ??= await make(j, e => {
@@ -85,6 +97,8 @@ export async function start(ctx) {
       told();
       j.item ??= await publish(j);
       await words(j);
+      await draft;
+      await ctx.optional("publishing: draft over", kept.drop(j.id), () => null);
       j.href = j.replace ? j.page : j.page ? `${j.page}${encodeURIComponent(j.item)}` : await items.pageOf(j.item, j.kind);
       Object.assign(j, { state: "done", p: 1, said: j.missed.length ? `Published, but not added: ${j.missed.join(", ")}` : j.replace ? "Replaced" : "Published" });
       j.task.done({ what: `${j.replace ? "Replaced the file of" : "Published"} “${j.title}”${j.missed.length ? `, but not added: ${j.missed.join(", ")}` : ""}`, href: j.href });
@@ -148,9 +162,11 @@ export async function start(ctx) {
   async function begin(list) {
     const ids = [];
     for (const x of list) {
-      const id = `${Date.now().toString(36)}-${++n}`;
+      // (Another file for an item, stopped before: the draft it was, by its file.)
+      const id = x.draft ?? (x.replace ? await ctx.optional("publishing: the same", kept.again(x, going), () => null) : null) ?? kept.newId();
+      if (going(id)) continue;
       const title = String(x.title || x.file.name.replace(/\.[^.]+$/, "")).trim().slice(0, 300);
-      const up = x.replace ? x.page : x.page ? x.page.replace(/p\/$/, "up") : null;
+      const up = x.replace ? x.page : "#/studio";
       jobs.set(id, { ...x, id, title, up, where: x.space?.name ? `In ${x.space.name}` : "", state: "waiting", said: "Waiting for its turn", p: 0, missed: [], ref: null, item: null, href: null });
       ids.push(id);
     }
@@ -185,5 +201,37 @@ export async function start(ctx) {
     fns.add(fn);
     return () => fns.delete(fn);
   }
-  return { begin, retry, forget, result, list, onChange };
+  // ITS DRAFTS (`upload-drafts`): those under way here are the jobs above, never listed twice.
+  const going = id => ["running", "waiting"].includes(jobs.get(id)?.state);
+  async function saveDraft(list) {
+    const ids = [];
+    for (const x of list) {
+      const id = x.draft ?? kept.newId();
+      if (!going(id) && jobs.get(id)?.state !== "done") await kept.keep(id, x);
+      ids.push(id);
+    }
+    return ids;
+  }
+  const drafts = async () => (await kept.list()).filter(d => !going(d.id)).map(d => ({ ...d, said: jobs.get(d.id)?.state === "failed" ? jobs.get(d.id).said : null }));
+  async function check(id, file) {
+    return kept.check(id, file, going);
+  }
+  async function one(id) {
+    return kept.one(id);
+  }
+  async function remove(id) {
+    if (going(id)) return false;
+    await forget(id);
+    await kept.drop(id);
+    told();
+    return true;
+  }
+  // THE PAGE STAYS WHILE SOMETHING IS SENT: a newer version waits (the loader asks `drafts` first), and the browser asks
+  // before the tab is closed or loaded again.
+  const busy = () => [...jobs.values()].some(j => ["running", "waiting"].includes(j.state));
+  (await ctx.require("drafts")).holds(busy);
+  addEventListener("beforeunload", e => busy() && (e.preventDefault(), (e.returnValue = "Your upload stops if you leave.")));
+  // (Another device's, or this page's own: told as they change.)
+  ctx.background("publishing: drafts", kept.onChange(() => told(false)));
+  return { saveDraft, drafts, one, check, remove, begin, retry, forget, result, list, onChange };
 }

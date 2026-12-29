@@ -161,16 +161,16 @@ export async function start(ctx) {
       ctx.failed("video-studio", err, `${file.name}: not encoded here (${err?.message ?? err}): the file as it is`);
       const isVideo = /^video\//.test(file.type);
       const m = isVideo ? await ctx.optional("video-studio: meta", (await ctx.require("video-player")).meta(file), () => ({})) : {};
-      const up = await files.put(file, { space: opts.space ?? null, public: !!opts.public, app: opts.app ?? "video", onProgress: sent((stage, p) => opts.onProgress?.({ stage, p }), "uploading") });
+      const up = await files.put(file, { space: opts.space ?? null, public: !!opts.public, app: opts.app ?? "video", draft: opts.draft ?? null, onProgress: sent((stage, p) => opts.onProgress?.({ stage, p }), "uploading") });
       return { ...up, name: file.name, ...(m.poster ? { preview: m.poster } : {}), ...(m.duration ? { duration: m.duration } : {}) };
     }
   }
-  async function encode(file, { space = null, public: pub = false, keepOriginal = false, onProgress = () => {} } = {}) {
+  async function encode(file, { space = null, public: pub = false, keepOriginal = false, draft = null, onProgress = () => {} } = {}) {
     const M = await mb();
     const say = (stage, p = 0) => onProgress({ stage, p });
     const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
     const track = await input.getPrimaryVideoTrack();
-    if (!track) return makeAudio(M, file, input, { space, pub, keepOriginal, say });
+    if (!track) return makeAudio(M, file, input, { space, pub, keepOriginal, draft, say });
     const audioTrack = await input.getPrimaryAudioTrack();
     const duration = await input.computeDuration();
     const srcH = track.displayHeight;
@@ -201,8 +201,8 @@ export async function start(ctx) {
     // THE ORIGINAL, kept: what the background makes the rest from (and a newer codec later).
     // (Never inline, however small: renditions are made from it and its key is the video's id — fx 10-16, a short clip
     // kept inline had no key, and was never encoded.)
-    const original = own && !keepOriginal ? null : await files.put(file, { space, public: pub, app: "video", inline: false, onProgress: sent(say, "keeping the original") });
-    const renditions = own ? [await storeCopy(own, { space, pub, file, say, as: now ? "keeping the video" : original ? "storing the copy" : "storing the video" })] : [];
+    const original = own && !keepOriginal ? null : await files.put(file, { space, public: pub, app: "video", inline: false, draft, onProgress: sent(say, "keeping the original") });
+    const renditions = own ? [await storeCopy(own, { space, pub, file, draft, say, as: now ? "keeping the video" : original ? "storing the copy" : "storing the video" })] : [];
     const source = original ?? renditions[0].ref;
     originals.set(source.id ?? source.root, file);
     // THE VIDEO's ID, fixed now (a re-key later does not change it): from the original's key — public: its content
@@ -211,7 +211,7 @@ export async function start(ctx) {
     // ONE rendition now: H.264 at up to 720p (the hardware encoder: seconds) — the rest pending.
     const first = plan.filter(r => r.codec === "avc").sort((a, b) => Math.abs(a.height - 720) - Math.abs(b.height - 720))[0];
     if (now) {
-      const made = await makeRendition(M, file, first, { space, pub, name: file.name, say: (st, p) => say(st, p), width: widthOf(first.height) });
+      const made = await makeRendition(M, file, first, { space, pub, name: file.name, draft, say: (st, p) => say(st, p), width: widthOf(first.height) });
       if (!made) throw new Error("no H.264 rendition could be made here");
       renditions.push(made);
     }
@@ -246,16 +246,16 @@ export async function start(ctx) {
   const videoId = async key => node.hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array([...new TextEncoder().encode("craftworks video id"), ...node.bytes(key)]))));
   // AUDIO (a song, a podcast, an audiobook): ONE rendition — AAC, which every browser plays — as a fragmented MP4
   // (streamed and seekable as a video is), its COVER (embedded, or none) and its TAGS (title, artist, album …) kept.
-  async function makeAudio(M, file, input, { space, pub, keepOriginal, say }) {
+  async function makeAudio(M, file, input, { space, pub, keepOriginal, draft = null, say }) {
     const at = await input.getPrimaryAudioTrack();
     if (!at) throw new Error("no audio or video in this file");
     const duration = await input.computeDuration();
     const tags = await ctx.optional("video-studio: input.getMetadataTags", input.getMetadataTags(), () => ({}));
     const cover = await coverOf(tags);
-    const source = keepOriginal ? await files.put(file, { space, public: pub, app: "audio", inline: false, onProgress: sent(say, "keeping the original") }) : null;
+    const source = keepOriginal ? await files.put(file, { space, public: pub, app: "audio", inline: false, draft, onProgress: sent(say, "keeping the original") }) : null;
     // Its ID by the files' rule (public: the content alone; private: salted by its space) — kept or not.
     const vid = await videoId(source?.key ?? (await files.keyOf(file, { space, public: pub })));
-    const made = await makeRendition(M, file, { codec: "aac", height: 0, bitrate: 160_000, audio: { codec: "aac", bitrate: 160_000 } }, { space, pub, name: file.name, say, width: 0 });
+    const made = await makeRendition(M, file, { codec: "aac", height: 0, bitrate: 160_000, audio: { codec: "aac", bitrate: 160_000 } }, { space, pub, name: file.name, draft, say, width: 0 });
     if (!made) throw new Error("this browser cannot encode AAC audio");
     const manifest = {
       v: 1,
@@ -304,7 +304,7 @@ export async function start(ctx) {
   }
   const widthFor = (w, h, hh) => Math.max(2, Math.round((hh * w) / h / 2) * 2);
   // ONE RENDITION made and stored: its manifest entry (null: this browser's encoder refused it).
-  async function makeRendition(M, file, r, { space, pub, name, say, width = null }) {
+  async function makeRendition(M, file, r, { space, pub, name, draft = null, say, width = null }) {
     const label = `${LABEL[r.codec]} ${r.height}p`;
     const out = await rendition(M, file, { ...r, onProgress: p => say(`encoding ${label}`, p) }).catch(e => {
       ctx.failed("video", e, `${label} left out: ${e.message ?? e}`);
@@ -312,12 +312,12 @@ export async function start(ctx) {
     });
     if (!out) return null;
     say(`storing ${label}`);
-    const ref = await files.put(new File([out.bytes], `${name}.${r.codec}.${r.height}p.mp4`, { type: "video/mp4" }), { space, public: pub, app: "video", made: true, onProgress: sent(say, `storing ${label}`) });
+    const ref = await files.put(new File([out.bytes], `${name}.${r.codec}.${r.height}p.mp4`, { type: "video/mp4" }), { space, public: pub, app: "video", made: true, draft, onProgress: sent(say, `storing ${label}`) });
     return { codec: r.codec, mime: out.mime, width, height: r.height, bitrate: r.bitrate, size: out.bytes.byteLength, ref, index: out.index };
   }
   // A video's OWN PACKETS stored (`video-copy`): its manifest entry. `as`: the stage said, by what else there is to do.
-  async function storeCopy({ bytes, codec, mime, width, height, bitrate, index }, { space, pub, file, say, as }) {
-    const ref = await files.put(new File([bytes], `${file.name}.${codec}.${height}p.mp4`, { type: "video/mp4" }), { space, public: pub, app: "video", inline: false, made: true, of: file, onProgress: sent(say, as) });
+  async function storeCopy({ bytes, codec, mime, width, height, bitrate, index }, { space, pub, file, draft = null, say, as }) {
+    const ref = await files.put(new File([bytes], `${file.name}.${codec}.${height}p.mp4`, { type: "video/mp4" }), { space, public: pub, app: "video", inline: false, made: true, of: file, draft, onProgress: sent(say, as) });
     return { codec, mime, width, height, bitrate, size: bytes.size, copied: true, ref, index };
   }
   // Never inline: it grows with the video (its fragment index), and the item's row must stay small.
