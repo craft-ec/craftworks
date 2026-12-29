@@ -1005,6 +1005,8 @@ const STANDS: &[u8] = b"identity_keys/stands/";
 const STAND_TRIES: u32 = 6;
 #[cfg(test)]
 thread_local! {
+    /// THE NEGATIVE CONTROL (4b0e8411): this account's own record made whole here too.
+    pub(crate) static OWN_STANDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (d4406eef's record): where the key tables stood, and no other.
     pub(crate) static NO_STANDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -1042,10 +1044,17 @@ fn record_short(v: &serde_json::Value, space: &[u8; 32]) -> bool {
 /// The records this round makes whole (`d/` rows for its key operations); those still short asked for the next reading.
 fn stands<H: Host>(h: &mut H, c: &Held, r: &Round, pic: &crate::picture::SpacePicture, name: &str) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
     let mut short: std::collections::BTreeMap<[u8; 32], serde_json::Value> = Default::default();
+    // (NEVER THIS ACCOUNT's OWN, removed and let in again: its word of itself is not read, `Reading::stood` — the record
+    // would be as short in the next reading, and made whole again without end.)
+    let me: Vec<&str> = pic.own.iter().map(|c| c.0.as_str()).collect();
+    #[cfg(test)]
+    let own = OWN_STANDS.with(|f| f.get());
+    #[cfg(not(test))]
+    let own = false;
     // (THE RECORD is the merged key operations'; `departed` alone where a removal is from before it travelled with it.)
     for (dev, said) in r.reading.stood("departed", &|k| unhex32(k)).into_iter().chain(r.reading.stood("pub-keyops", &|k| craftworks_rules::members::departed_device(k))) {
         let Ok(v) = serde_json::from_slice::<serde_json::Value>(&said) else { continue };
-        if v["did"].as_str().is_some_and(|d| pic.outs.contains_key(d)) && record_short(&v, &r.space) {
+        if v["did"].as_str().is_some_and(|d| pic.outs.contains_key(d) && (own || !me.contains(&d))) && record_short(&v, &r.space) {
             short.insert(dev, v);
         } else {
             short.remove(&dev);

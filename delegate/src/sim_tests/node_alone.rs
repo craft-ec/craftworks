@@ -322,6 +322,51 @@ fn a_departure_record_is_the_others_word() {
     }
 }
 
+/// A PERSON REMOVED AND LET IN AGAIN, the others' nodes away: B's own node leaves the record of where its own device stood
+/// as the others wrote it (`Reading::stood`: its own word of itself counts for nobody) and comes to rest. Before
+/// (`OWN_STANDS`): it made the short record whole in its own feed, read the others' short one again, and so on without
+/// end, every write a run on every node (29 Dec 2026, private nodes: over 13 minutes, until stopped).
+#[test]
+fn a_person_let_in_again_does_not_write_their_own_departure_over_and_over() {
+    use crate::upkeep::keys_round::{NO_STANDS, OWN_STANDS};
+    let people = People::new();
+    let before = [json!({ "act": "added", "did": people.did(1), "at": 10 }), json!({ "act": "added", "did": people.did(2), "at": 11 })];
+    let name = |t: &str| table::table_name(&SPACE, t);
+    let run = |own: bool| {
+        let mut w = world(&people, &before, &[1, 2]);
+        let mut c = Count::default();
+        settle(&mut w, &people, &mut c, &[]);
+        // (Removed, the record short; let in again.)
+        NO_STANDS.with(|f| f.set(true));
+        for act in [json!({ "act": "remove", "did": people.did(1), "at": 20 }), json!({ "act": "added", "did": people.did(1), "at": 30 })] {
+            w.acts.push((format!("a{}", w.acts.len()), act));
+            write_acts(&mut w);
+            settle(&mut w, &people, &mut c, &[]);
+        }
+        NO_STANDS.with(|f| f.set(false));
+        assert_eq!(holds_its_keys(&w, &people), None, "B is back");
+        OWN_STANDS.with(|f| f.set(own));
+        w.down = [0, 2].into();
+        let b = w.nodes[1].member;
+        crate::upkeep::mark(&mut w.nodes[1].h, vec![(b, SPACE)]);
+        let mut c = Count::default();
+        let seq = |w: &World| {
+            let mut o = data::Open::new(TAIL, &b, &name("pub-keyops"));
+            o.public = true;
+            w.net.st.get(&o.id_bytes()).map(|st| o.absorb(st));
+            o.seq()
+        };
+        let was = seq(&w);
+        settle(&mut w, &people, &mut c, &[]);
+        OWN_STANDS.with(|f| f.set(false));
+        (seq(&w) - was, c.violations.iter().filter(|v| v.contains("never reached")).count())
+    };
+    assert_eq!(run(false), (0, 0), "nothing of its own to add, and at rest");
+    let (steps, unrest) = run(true);
+    eprintln!("CONTROL: {steps} steps, {unrest}");
+    assert!(steps > 20 && unrest > 0, "the control: {steps} steps, never at rest ({unrest})");
+}
+
 /// THE NODE DECIDES IN ITS PAGE's REQUEST (`Request::Decide`, `node::page_asked` — G2c): no wake-up ever runs; the two
 /// pages only ask their nodes to decide and answer the reads they wait on — B placed, every listed member holds its
 /// keys. CONTROL: no `Decide` — nothing moves.
