@@ -44,9 +44,11 @@ export async function start(ctx) {
     .cw-md sup { font-size: 0.75em; }
     .cw-md .cw-md-media { display: block; max-width: min(560px, 100%); margin: 6px 0; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); background: var(--cw-surface); }
     .cw-md img.cw-md-media { max-height: 480px; cursor: zoom-in; }
-    .cw-md-full { border: 0; padding: 0; margin: auto; background: none; max-width: 100vw; max-height: 100vh; cursor: zoom-out; }
+    .cw-md-full { border: 0; padding: 0; margin: auto; background: none; max-width: 100vw; max-height: 100vh; cursor: zoom-out; outline: 0; }
     .cw-md-full::backdrop { background: rgba(0, 0, 0, .85); }
     .cw-md-full img { display: block; max-width: 96vw; max-height: 96vh; object-fit: contain; }
+    .cw-md-full button { position: fixed; top: 50%; translate: 0 -50%; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: rgba(20, 20, 22, .6); color: #fff; font-size: 1.5rem; line-height: 1; cursor: pointer; }
+    .cw-md-full button.before { left: 12px; } .cw-md-full button.after { right: 12px; } .cw-md-full button:disabled { visibility: hidden; }
     .cw-md audio.cw-md-media { width: min(560px, 100%); border: 0; background: none; }
     .cw-md .cw-md-ph { display: block; aspect-ratio: 16 / 9; width: min(560px, 100%); background: var(--cw-hover); }
     .cw-md .cw-md-ph.audio { aspect-ratio: 1; width: min(240px, 100%); }
@@ -303,7 +305,12 @@ export async function start(ctx) {
   const kindOf = ref => K.mediaOf(ref)?.domain ?? "file";
 
   // The media, loaded when wanted: an image once in view, a video or an audio when played.
-  const seen = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((es, io) => es.forEach(e => e.isIntersecting && (io.unobserve(e.target), e.target._load?.())), { rootMargin: "300px" }) : null;
+  const load_ = el => {
+    const load = el._load;
+    el._load = null;
+    load?.();
+  };
+  const seen = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((es, io) => es.forEach(e => e.isIntersecting && (io.unobserve(e.target), load_(e.target))), { rootMargin: "300px" }) : null;
   const whenSeen = (el, load) => (seen ? ((el._load = load), seen.observe(el)) : load());
   const urls = new Map(); // a file's key → its object URL (read once a page)
   const urlOf = async (key, ref) => {
@@ -313,14 +320,32 @@ export async function start(ctx) {
   const SHOWN_MAX = 32 * 1024 * 1024;
   // A PICTURE AS LARGE AS THE SCREEN, over the page: gone with a press or Escape. (Never a window of its own: an app's
   // frame opens none, so the press did nothing.)
-  function full(src, alt) {
+  // Several in one text: ‹ and ›, or the arrow keys, go through them.
+  function full(img) {
+    const all = [...(img.closest(".cw-md")?.querySelectorAll("img.cw-md-media") ?? [])].filter(x => x.onclick);
+    let at = Math.max(0, all.indexOf(img));
     const d = document.createElement("dialog");
     d.className = "cw-md-full";
-    d.append(Object.assign(document.createElement("img"), { src, alt }));
+    const shown = document.createElement("img");
+    const draw = () => {
+      const x = all[at] ?? img;
+      seen?.unobserve(x);
+      load_(x); // (one further down the page, not read yet: read now)
+      Object.assign(shown, { src: x.src, alt: x.alt });
+      x.addEventListener("load", () => all[at] === x && (shown.src = x.src), { once: true });
+      for (const b of turns) b.disabled = !all[at + b.by];
+    };
+    const go = by => all[at + by] && ((at += by), draw(), d.focus()); // (a button that goes would take the keys with it)
+    const turns = all.length < 2 ? [] : [["before", "Previous", "‹", -1], ["after", "Next", "›", 1]].map(([className, title, textContent, by]) => Object.assign(document.createElement("button"), { type: "button", className, title, ariaLabel: title, textContent, by, onclick: e => (e.stopPropagation(), go(by)) }));
+    d.append(shown, ...turns);
+    draw();
     d.onclick = () => d.close();
+    d.onkeydown = e => (e.key === "Escape" ? d.close() : /^Arrow(Left|Right)$/.test(e.key) && (e.preventDefault(), go(e.key === "ArrowLeft" ? -1 : 1)));
     d.onclose = () => d.remove();
     document.body.append(d);
+    d.tabIndex = -1;
     d.showModal();
+    d.focus();
   }
   function media(key, ref, alt, item = null) {
     const kind = kindOf(ref);
@@ -340,7 +365,7 @@ export async function start(ctx) {
         throw e;
       })));
       // (Large only a picture of points: a drawing — SVG — is a document, and could run what it holds.)
-      if (/^image\/(png|jpe?g|gif|webp|avif|bmp)$/i.test(ref.type ?? "")) img.onclick = () => img.src && full(img.src, img.alt);
+      if (/^image\/(png|jpe?g|gif|webp|avif|bmp)$/i.test(ref.type ?? "")) img.onclick = () => img.src && full(img);
       return img;
     }
     if (spec) {

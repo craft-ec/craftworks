@@ -11,8 +11,9 @@
 // reaches the screen.
 //
 //   const player = await ctx.require("video-player");
-//   await player.play(videoEl, ref, { onNote, onLevel, onLevels })   // "adaptive" | "stream" | "whole"; videoEl in the document
-//     // onLevels([{ name, height, note }], pick): its renditions, the smallest first; onLevel(i): the one read now
+//   await player.play(videoEl, ref, { onNote, onLevel, onLevels, want })   // "adaptive" | "stream" | "whole"; videoEl in the document
+//     // onLevels([{ name, height, note }], pick, chosen): its renditions, the smallest first; onLevel(i): the one read now
+//     // want: what was chosen before, a height, "data" (at most 480p) or null (automatic)
 //   await player.manifest(ref)                              // a manifest's contents (its strip, subtitles, renditions)
 //   player.meta(file) -> { poster (a data URL), duration (s), width, height }   // at upload, from the file itself
 export async function start(ctx) {
@@ -43,6 +44,7 @@ export async function start(ctx) {
     })().catch(e => ((loading = null), Promise.reject(e))));
 
   const canStream = () => "MediaSource" in window && typeof MediaSource.isTypeSupported === "function";
+  const SAVER = 480; // the tallest picture while data is saved
   const KEEP_AHEAD = 30; // seconds buffered ahead before fetching pauses
   const FRAGMENTS_IN_FLIGHT = 4; // fragments asked at once (~16 s of video; each its chunks all at once — 4K: ~20 each)
   const STEP = 512 * 1024; // bytes per range fed to mp4box
@@ -189,7 +191,7 @@ export async function start(ctx) {
   };
 
   // ADAPTIVE: one SourceBuffer; fragments appended in order ahead of the playhead; the rendition picked per fragment.
-  async function adaptive(video, ref, { onNote, onLevel, onLevels }) {
+  async function adaptive(video, ref, { onNote, onLevel, onLevels, want }) {
     if (!canStream()) return false;
     const m = await manifest(ref);
     // Audio (AAC): what MediaSource takes; video: what this device decodes smoothly.
@@ -227,8 +229,13 @@ export async function start(ctx) {
       ms.duration = m.duration;
     } catch {}
     // Start at what the element shows (not above 720p before anything is measured).
-    const want = Math.min(720, (video.clientHeight || 360) * (devicePixelRatio || 1));
-    let level = Math.max(0, rs.findLastIndex(r => r.height <= want));
+    const start_ = Math.min(720, (video.clientHeight || 360) * (devicePixelRatio || 1));
+    const upTo = tall => Math.max(0, rs.findLastIndex(r => r.height <= tall));
+    // WHAT WAS CHOSEN BEFORE (`want`): a height (the nearest one here, not above it), "data" (automatic, never above SAVER),
+    // or null: automatic.
+    let fixed = typeof want === "number" ? upTo(want) : null;
+    let most = want === "data" ? upTo(SAVER) : rs.length - 1;
+    let level = fixed ?? Math.min(most, upTo(start_));
     let sb = ms.addSourceBuffer(rs[level].mime);
     const idle = async () => {
       while (sb.updating) await new Promise(ok => sb.addEventListener("updateend", ok, { once: true }));
@@ -264,8 +271,6 @@ export async function start(ctx) {
       ctx.background("video-player: measured", ctx.optional("video-player: measured", p, () => null).then(over)); // (its failure is its asker's to tell)
       return p;
     };
-    // THE VIEWER's choice: a rendition (its index), or null for automatic.
-    let fixed = null;
     const label = r => ({ name: r.codec === "aac" ? `${Math.round(r.bitrate / 1000)} kbps` : `${r.height}p`, height: r.height, note: r.copied ? "As uploaded" : r.height >= 2160 ? "4K" : "" });
     // A FRAGMENT's bytes (`lv`, `i`), asked once: `urgent` when playback needs it next (first in the node's queue); a
     // fragment first asked ahead (background) and then needed asks again, urgently, and takes whichever comes first.
@@ -332,9 +337,10 @@ export async function start(ctx) {
         while (!done && ahead() < 30) {
           // THE LEVEL: the highest rendition whose bitrate fits under 3/4 of the throughput measured.
           if (fixed != null) level = fixed;
+          else if (level > most) level = most;
           else if (bps) {
             // Down at once; UP one rendition at a time (a burst of fast fragments is not yet a fast link).
-            const fit = Math.max(0, rs.findLastIndex(r => r.bitrate < bps * 0.75));
+            const fit = Math.min(most, Math.max(0, rs.findLastIndex(r => r.bitrate < bps * 0.75)));
             level = fit < level ? fit : Math.min(fit, level + 1);
           }
           const e = epoch;
@@ -398,10 +404,11 @@ export async function start(ctx) {
       done = false;
       pump();
     });
-    // THE VIEWER CHOOSES a rendition (or automatic): what is buffered past the next second is dropped and fetched again
+    // THE VIEWER CHOOSES a rendition (its index), "data", or null (automatic): what is buffered past the next second is dropped and fetched again
     // in it, so the choice shows at once.
     const pick = async i => {
-      fixed = i;
+      fixed = typeof i === "number" ? i : null;
+      most = i === "data" ? upTo(SAVER) : rs.length - 1;
       epoch++;
       asked = new Map();
       const from = video.currentTime + 1;
@@ -417,7 +424,7 @@ export async function start(ctx) {
       done = false;
       pump();
     };
-    onLevels?.(rs.map(label), pick);
+    onLevels?.(rs.map(label), pick, fixed ?? (want === "data" ? "data" : null));
     // STALLED AT A HOLE (a skipped moment, or renditions whose fragments do not meet exactly): playback jumps to what is
     // buffered just ahead, rather than waiting for a moment that will not come.
     const jump = () => {
@@ -436,10 +443,10 @@ export async function start(ctx) {
     return true;
   }
 
-  async function play(video, ref, { onNote = () => {}, onLevel = null, onLevels = null } = {}) {
+  async function play(video, ref, { onNote = () => {}, onLevel = null, onLevels = null, want = null } = {}) {
     onNote("Loading…");
     if (ref.type === MANIFEST) {
-      if (await adaptive(video, ref, { onNote, onLevel, onLevels }).catch(e => (onNote(ctx.say(e)), false))) return "adaptive";
+      if (await adaptive(video, ref, { onNote, onLevel, onLevels, want }).catch(e => (onNote(ctx.say(e)), false))) return "adaptive";
       // No MediaSource here: the lowest H.264 rendition whole.
       const m = await manifest(ref);
       const low = m.renditions.filter(r => r.codec === "avc").sort((a, b) => a.height - b.height)[0];

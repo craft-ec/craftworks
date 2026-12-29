@@ -18,7 +18,7 @@
 //   v.on(chrome)           // a video whose controls the caller made (`player-chrome.attach`): its words go there
 //   v.show(cues)           // these lines in place of its captions (the Caption editor's, as they are typed)
 export async function start(ctx) {
-  const [player, subs, kindsCap, chrome, space] = await Promise.all(["video-player", "caption-store", "kinds", "player-chrome", "space"].map(n => ctx.require(n)));
+  const [player, subs, kindsCap, chrome, space, edge] = await Promise.all(["video-player", "caption-store", "kinds", "player-chrome", "space", "edge"].map(n => ctx.require(n)));
   const markdown = await ctx.require("markdown");
   const now_ = await ctx.require("now-playing");
   const style = document.createElement("style");
@@ -97,6 +97,25 @@ export async function start(ctx) {
       await now_.onChange(s => void (s && !s.paused && n != null && s.n > n && !media.paused && media.pause()));
     })()));
   }
+
+  // THE QUALITY CHOSEN, kept for the next video: the account's (`edge.prefs`), one for its phones and one for its computers
+  // (what a computer shows whole would empty a phone's plan); a guest's: this page's.
+  const QUALITY = "quality";
+  const device = Math.min(screen.width, screen.height) < 600 ? "phone" : "computer";
+  let quality; // a height, "data", or null: automatic; not read yet: undefined
+  const choices = async () => ((await space.account()) ? await edge.prefs() : null);
+  async function qualityWanted() {
+    if (quality !== undefined) return quality;
+    const kept = ctx.optional("media-view: quality", choices().then(async p => (await p?.get(QUALITY))?.[device] ?? null), () => null);
+    // (A video never waits long for it: automatic then.)
+    const got = await Promise.race([kept, new Promise(r => setTimeout(() => r(undefined), 1500))]);
+    if (quality === undefined) quality = got;
+    return quality ?? null;
+  }
+  const keepQuality = q => {
+    quality = q;
+    ctx.background("media-view: quality kept", choices().then(async p => p?.set(QUALITY, { ...((await p.get(QUALITY)) ?? {}), [device]: q })));
+  };
 
   function create({ file, item = null, kind = null, cover = false, outside = null, label = null, itemKind = null, onNote = null, onLevel = null, onLevels = null, place = true, begin = null, list = null, own = false } = {}) {
     kind ??= markdown.kindOf(file) === "audio" ? "audio" : "video";
@@ -295,7 +314,7 @@ export async function start(ctx) {
     // (`at`: from there; asked again after it stopped.)
     async function load(at = 0) {
       if (at) media.addEventListener("loadedmetadata", () => (media.currentTime = at), { once: true });
-      await player.play(media, file, { onNote: tell, onLevel: onLevel ?? (i => c?.level(i)), onLevels: onLevels ?? ((ls, p) => c?.levels(ls, p)) }).catch(e => tell(ctx.say(e)));
+      await player.play(media, file, { onNote: tell, onLevel: onLevel ?? (i => c?.level(i)), want: file?.type === player.MANIFEST ? await qualityWanted() : null, onLevels: (ls, pick, first) => (onLevels ?? ((...a) => c?.levels(...a)))(ls, i => (keepQuality(typeof i === "number" ? ls[i].height : i), pick(i)), first) }).catch(e => tell(ctx.say(e)));
     }
     const again = () => ctx.background("media-view: again", shared ? media.again() : load(media.currentTime));
     const on = made => ((c = made), said_(made), draw(), now(true), ctx.background("media-view: read", read()));

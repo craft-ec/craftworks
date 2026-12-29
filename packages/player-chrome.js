@@ -14,7 +14,7 @@
 //   chrome.attach(stage, audio, { cover })    // an AUDIO: the same controls on its cover (the element a click plays or
 //                                              // pauses), always shown; no full screen, no quality, no captions menu
 //   c.strip({ url, w, h, n, cols, every })     // the frames sprite, once read
-//   c.levels([{ name, height, note }], pick)   // the renditions (`video-player`'s onLevels); pick(i | null)
+//   c.levels([{ name, height, note }], pick, chosen)   // the renditions (`video-player`'s onLevels); pick(i | "data" | null)
 //   c.level(i)                                 // the one read now (`video-player`'s onLevel); what is SAID is the picture's own height
 //   c.note(text)                               // "Loading…" (a turning ring), or why it does not play, with Try again
 //   c.retry(fn)                                // …what that does
@@ -331,7 +331,7 @@ export async function start(ctx) {
     // already), "Auto" before it while it is chosen for this person. A video kept as it was uploaded has the one.
     let levels = [];
     let pick = null;
-    let chosen = null; // a rendition's index, or null: Auto
+    let chosen = null; // a rendition's index, "data" (the small ones only), or null: Auto
     let reading = null; // the rendition read now
     const shown = () => {
       const tall = video.videoHeight;
@@ -340,19 +340,19 @@ export async function start(ctx) {
       return levels.reduce((a, b) => (Math.abs(b.height - tall) < Math.abs(a.height - tall) ? b : a)).name;
     };
     const drawQuality = () => {
-      const [is, want] = [shown(), chosen == null ? null : levels[chosen]?.name];
+      const [is, want] = [shown(), levels[chosen]?.name ?? null];
       quality.hidden = !!cover || !is;
-      const auto = levels.length > 1 && chosen == null;
-      quality.replaceChildren(...(auto ? [h("small", { textContent: "Auto" })] : []), want ?? is);
+      const auto = levels.length > 1 && !want && (chosen === "data" ? "Data saver" : "Auto");
+      quality.replaceChildren(...(auto ? [h("small", { textContent: chosen === "data" ? "Saver" : auto })] : []), want ?? is);
       quality.classList.toggle("soon", !!want && want !== is);
-      quality.title = quality.ariaLabel = `Quality: ${want && want !== is ? `${want}, ${is} until it is here` : auto ? `Auto, ${is} now` : is}`;
+      quality.title = quality.ariaLabel = `Quality: ${want && want !== is ? `${want}, ${is} until it is here` : auto ? `${auto}, ${is} now` : is}`;
       if (open === quality) drawLevels();
     };
     const choose = i => ((chosen = i), pick?.(i), drawQuality());
     const drawLevels = () => menu.replaceChildren(
       h("h4", { textContent: "Quality" }),
       ...(levels.length > 1
-        ? [one(chosen == null, "Auto", chosen == null ? `${shown()} now` : "Follows your connection", () => choose(null)), ...levels.map((l, i) => one(chosen === i, l.name, l.note, () => choose(i))).reverse()]
+        ? [one(chosen == null, "Auto", chosen == null ? `${shown()} now` : "Follows your connection", () => choose(null)), one(chosen === "data", "Data saver", chosen === "data" ? `${shown()} now` : "480p at most", () => choose("data")), ...levels.map((l, i) => one(chosen === i, l.name, l.note, () => choose(i))).reverse()]
         : [one(true, shown(), levels[0]?.note || "The only one", () => {})]),
     );
     quality.onclick = () => show_(quality, drawLevels);
@@ -507,7 +507,7 @@ export async function start(ctx) {
       words: node => words.replaceChildren(...(node ? [h("span", {}, node)] : [])),
       captions: given => ((caps = given), drawCc()),
       strip,
-      levels: (ls, p) => ((levels = ls), (pick = p), drawQuality()),
+      levels: (ls, p, first = null) => ((levels = ls), (pick = p), (chosen = first), drawQuality()),
       level: i => ((reading = i), drawQuality()),
       note,
       retry: fn => ((again.hidden = !fn), (again.onclick = () => (note("Loading…"), fn()))),
