@@ -129,20 +129,22 @@ const shown = await step("B opens History", B.ev(async ref => {
 check("B's History dialog shows them", missing(shown).length === 0, shown);
 
 // KEPT, by the page that wrote it and by one opened afresh.
-const kept = u => u.ev(async id => {
+// (The button asks a table's old versions once a day only: the page opened afresh is asked for them by the table itself.)
+const kept = (u, old = false) => u.ev(async ([id, old]) => {
   const sp = (await (await app.require("space")).mine()).find(s => s.id === id);
   const S = await app.require("space");
   const name = S.board(sp).messages;
   await (await app.require("storage")).table(name, sp); // (open here: what is kept is what this page has open)
+  if (old) { const ts = (await (await app.require("storage")).ownAnswered()).tables; const t = ts.find(x => x.app === name); return { of: ts.length, errors: t ? [] : [ts.map(x => x.app)], table: t ? [{ ...(await t.keep({ history: true })), ids: undefined }] : [] }; }
   const all = await (await app.require("keep")).now();
   return { of: all.length, errors: all.filter(x => x.error).map(x => `${x.name}: ${x.error}`), table: all.filter(x => x.name === name) };
-}, sid);
+}, [sid, old]);
 const whole = r => r.table?.length === 1 && !r.table[0].error && r.table[0].history > 0 && ["lost", "unkeyed", "damaged"].every(k => r.table[0][k] === 0);
 const k = await step("A keeps its tables", kept(A), 900000).catch(e => ({ ERR: e.message }));
 check("kept by the page that wrote it: lost 0, unkeyed 0, damaged 0", whole(k), k);
 await A.p.close();
 const A2 = await open(17691);
-const k2 = await step("A keeps its tables, on a page opened afresh", kept(A2), 900000).catch(e => ({ ERR: e.message }));
+const k2 = await step("A keeps its tables, on a page opened afresh", kept(A2, true), 900000).catch(e => ({ ERR: e.message }));
 check("kept by a page opened afresh: lost 0, unkeyed 0, damaged 0", whole(k2), k2);
 say("RESULT", fails.length ? "FAIL " + fails.join("; ") : "PASS");
 await b.close();

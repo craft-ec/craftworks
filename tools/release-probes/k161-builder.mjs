@@ -86,7 +86,8 @@ await a.locator(".dlg [data-do=close]").first().click();
 check("its change is on every page", (await text()).includes("Open every day"), await text());
 
 // ── KEPT, PUBLISHED, READ ELSEWHERE ──
-await until("saved", async () => /^Saved/.test(await a.locator(".kept").textContent()), 60000);
+// (A new account's first private file waits for its node's first salt: 2 to 145 s, 12-29.)
+await until("saved", async () => /^Saved/.test(await a.locator(".kept").textContent()), 240000);
 await go("/builder");
 a = await within(".site a");
 await a.locator(".site a", { hasText: NAME }).first().click();

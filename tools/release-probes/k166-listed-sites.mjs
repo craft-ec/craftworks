@@ -39,7 +39,8 @@ await A.p.getByText("Not now", { exact: true }).click({ timeout: 1500 }).catch((
 await a.locator("#site-name").fill(NAME);
 await a.locator(".starts button").nth(1).click();
 a = await A.within(".bd .right h2", 180000); // (a new account: its first private picture waits for its node, up to a minute)
-const saved = () => until("saved", async () => /^(Saved.*|Published)$/.test(await a.locator(".kept").textContent()), 60000);
+// (A new account's first private file waits for its node's first salt: 2 to 145 s, 12-29.)
+const saved = () => until("saved", async () => /^(Saved.*|Published)$/.test(await a.locator(".kept").textContent()), 240000);
 const publish = async (tick, first) => {
   await saved();
   await a.locator("[data-do=publish]").click();
