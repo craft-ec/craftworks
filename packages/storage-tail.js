@@ -103,7 +103,8 @@ export const start = async ctx => our => {
     const id = bytes(idHex);
     const name = Core.id_name(id);
     const isJournal = /^moves-\d{8}$/.test(app); // (the lifecycle's: its writes go behind every other, `node.ask`)
-    const ownList = app === "unsent"; // (`sending`'s own list, for this node's next page: its writes go last too, and are never noted in it themselves)
+    const ownList = app === "unsent"; // (`sending`'s own list, for this node's next page: never noted in it itself)
+    const last = isJournal || ownList || app === "uploads"; // (their trees behind every other write; `uploads`: how far an upload is, noted every 2 s: its blocks took every place before the pieces themselves, k168)
     let rows = [];
     let lastRaw = null; // its rows as stored, as last read (`raw`)
     let rawFailed = false;
@@ -893,7 +894,7 @@ export const start = async ctx => our => {
             continue;
           }
           try {
-            await blocks.put(f.puts, app, { last: isJournal || ownList, quiet: ownList });
+            await blocks.put(f.puts, app, { last, quiet: ownList, own: !isJournal });
           } catch (e) {
             core.tail_reset(id);
             await read(wait, { again: true });
