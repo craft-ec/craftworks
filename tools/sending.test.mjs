@@ -11,7 +11,7 @@ globalThis.CustomEvent ??= class { constructor(type) { this.type = type; } };
 globalThis.location ??= { protocol: "http:", host: "127.0.0.1:1", hostname: "127.0.0.1" };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 // THE NODE: holds a put at once, answers it when `say(id)` is called; a GET of what it holds is answered, of anything else not.
-const [A, B] = ["aa".repeat(32), "bb".repeat(32)];
+const [A, B, D] = ["aa".repeat(32), "bb".repeat(32), "dd".repeat(32)]; // (D: a table open in the page)
 const held = new Set();
 let gets = 0;
 let sock, first;
@@ -20,7 +20,7 @@ globalThis.WebSocket = class {
   constructor() { sock = this; first ? socks.push(this) : (first = this); setTimeout(() => this.onopen?.(), 0); }
   say(o) { this.onmessage?.({ data: new TextEncoder().encode(JSON.stringify(o)).buffer }); }
   send(f) {
-    if (f.get) return void ((gets += 1), held.has(f.get) && setTimeout(() => this.say({ kind: "got", id: f.get }), 1));
+    if (f.get) return void ((gets += 1), held.has(f.get) && setTimeout(() => this.say(f.get === D ? { kind: "tail", id: f.get } : { kind: "got", id: f.get }), 1));
     if (!f.lost) held.add(f.id);
   }
   close() { this.onclose?.(); }
@@ -74,6 +74,9 @@ test("not on this node either: waited for as ever, and a refusal is the save's",
   sock.say({ kind: "refused", said: "no" });
   assert.equal((await p).kind, "refused");
   await assert.rejects(put(B, { own: B }, { lost: true }), e => e.kind === "transient");
+});
+test("a table's own first write, open here: gone on with too", async () => {
+  assert.equal((await put(D, { own: D })).onItsWay, true);
 });
 test("without `own` nothing is gone on with", async () => {
   await assert.rejects(put(A), e => e.kind === "transient");

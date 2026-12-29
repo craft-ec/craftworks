@@ -322,12 +322,14 @@ export async function start(ctx) {
   // network and waits there itself: so WAIT.own first, and never waited on longer than OWN_ASK_MS.)
   const OWN_ASK_MS = 4000;
   const onWay = [];
+  // (The answer to a GET of it, whatever read takes it in: a table open here answers with its view, a block with its table's.)
+  const isIt = id => x => x.kind !== "changed" && (x.id === id || x.block === id);
   const goneOn = (own, what, out, answer, free) => {
     const over = Promise.allSettled([answer]);
     const here = out.then(async () => {
       while ((await within(over, WAIT.own, "late")) === "late") {
-        const a = await ctx.optional("node: is it here", asked(plainGet(own), x => (x.kind === "got" || x.kind === "get-failed") && x.id === own, "looking for a write on this node", OWN_ASK_MS), () => null);
-        if (a?.kind !== "got") continue;
+        const a = await ctx.optional("node: is it here", asked(plainGet(own), isIt(own), "looking for a write on this node", OWN_ASK_MS), () => null);
+        if (!a || a.kind === "get-failed") continue;
         letGo(own);
         if ((await within(over, 0, "late")) !== "late") break;
         ctx.log("write on its way", { what: `${what}: on this node, no other has said so yet: gone on with` });
@@ -515,7 +517,7 @@ export async function start(ctx) {
   // core keeps it until it is told (`frames_copies_made`).
   const whole = (idHex, what) =>
     ctx
-      .optional("node: whole", slot(() => ask(core.frames_get_whole(bytes(idHex)), x => x.kind !== "changed" && (x.id === idHex || x.block === idHex), what, WAIT.ask)), () => ({ kind: "get-failed" }))
+      .optional("node: whole", slot(() => ask(core.frames_get_whole(bytes(idHex)), isIt(idHex), what, WAIT.ask)), () => ({ kind: "get-failed" }))
       .then(a => (letGo(idHex), a.kind !== "get-failed"));
 
   // A GET MADE FOR THE NODE ALONE (its delegate's, `identity`): its state let go here, unless this page reads the

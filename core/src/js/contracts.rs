@@ -55,7 +55,9 @@ impl CraftworksCore {
     /// taken): `[id base58, frames]`, or null.
     pub fn frames_again(&mut self, id: &[u8]) -> Result<Option<js_sys::Array>, JsValue> {
         let id = b32(id)?;
-        let (Some((code, params)), Some(state)) = (self.0.made.remove(&id), self.0.take_got(&id)) else { return Ok(None) };
+        // (A table open here, or a block one holds, took the state it brought.)
+        let state = self.0.take_got(&id).or_else(|| self.0.held.get(&id).cloned()).or_else(|| self.0.tail(&id).ok().map(|t| t.state().to_vec()));
+        let (Some((code, params)), Some(state)) = (self.0.made.remove(&id), state) else { return Ok(None) };
         self.frames_put_as(&code, &params, &state).map(Some)
     }
     /// `[id base58, frames]` of a PUT of another app's contract as it is.
