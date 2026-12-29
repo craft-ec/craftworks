@@ -228,9 +228,10 @@ export async function start(ctx) {
   }
   // THE PAGE STAYS WHILE SOMETHING IS SENT: a newer version waits (the loader asks `drafts` first), and the browser asks
   // before the tab is closed or loaded again.
-  const busy = () => [...jobs.values()].some(j => ["running", "waiting"].includes(j.state));
+  // (A draft still being saved too: closed then, the page opened next would show it as it was before.)
+  const busy = () => kept.saving() || [...jobs.values()].some(j => ["running", "waiting"].includes(j.state));
   (await ctx.require("drafts")).holds(busy);
-  addEventListener("beforeunload", e => busy() && (e.preventDefault(), (e.returnValue = "Your upload stops if you leave.")));
+  addEventListener("beforeunload", e => busy() && (e.preventDefault(), (e.returnValue = "Your upload stops, or your last change is lost, if you leave.")));
   // (Another device's, or this page's own: told as they change.)
   ctx.background("publishing: drafts", kept.onChange(() => told(false)));
   return { saveDraft, drafts, one, check, remove, begin, retry, forget, result, list, onChange };

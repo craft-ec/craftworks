@@ -8,6 +8,7 @@
 //   await kept.one(id)         // all of it, or null
 //   await kept.check(id, file, going)   // whether it is that draft's file; no id: the draft whose file it is, or null
 //   await kept.again(job, going)        // (another file for an item) the draft it was, or null
+//   kept.saving()              // whether one is still being saved
 //   await kept.drop(id)        // gone, with what its uploads remember
 // A LONG TEXT IN ROWS (pure): a table's row holds 64 KiB, and a letter takes up to three bytes.
 export const PIECE = 16 * 1024;
@@ -43,7 +44,21 @@ export async function start(ctx) {
   // (One after another: a form being typed in, and the same one begun, write the same rows.)
   let writing = Promise.resolve();
   const inTurn = f => (writing = writing.then(f, f));
-  const keep = (id, x, how) => inTurn(() => keepNow(id, x, how));
+  // THE NEWEST IS WHAT IS READ, saved or not yet: a save can take half a minute (12-29, 0.2.160: 32 s), and a draft opened
+  // before it landed showed the choice before it, who sees it too. One not saved at all stays the one read here.
+  const newest = new Map(); // id → what it was last kept as, until the table holds it
+  let saving = 0;
+  const keep = (id, x, how) => {
+    newest.set(id, x);
+    saving++;
+    return inTurn(() => keepNow(id, x, how).then(() => void (newest.get(id) === x && newest.delete(id)))).finally(() => saving--);
+  };
+  // (Its fields of the head, as `keepNow` writes them.)
+  const headFrom = x => {
+    const { domain, kind, title, meta = {}, audience, write = null, keepOriginal = false, app = null, page = null, replace = null, keepCover = false, who = null } = x;
+    const sp = x.outside ?? x.space;
+    return { made: true, domain, kind, title, meta, audience, write, keepOriginal, app, page, replace, keepCover, who, outside: !!x.outside, space: sp ? { id: sp.id, name: sp.name ?? null } : null, name: x.file.name, size: x.file.size, modified: x.file.lastModified };
+  };
   async function keepNow(id, x, { begun = false } = {}) {
     const t = await table();
     const was = headOf(t, id);
@@ -62,9 +77,7 @@ export async function start(ctx) {
       for (const [i, v] of ps.entries()) await put(`d/${id}/${name}/${i}`, JSON.stringify({ made: true, v }));
     }
     const mark = was && was.name === x.file.name && was.size === x.file.size && was.modified === x.file.lastModified ? was.mark : await markOf(x.file);
-    const { domain, kind, title, meta = {}, audience, write = null, keepOriginal = false, app = null, page = null, replace = null, keepCover = false, who = null } = x;
-    const sp = x.outside ?? x.space;
-    const head = { made: true, domain, kind, title, meta, audience, write, keepOriginal, app, page, replace, keepCover, who, outside: !!x.outside, space: sp ? { id: sp.id, name: sp.name ?? null } : null, name: x.file.name, size: x.file.size, modified: x.file.lastModified, mark, subs: subs.map(s => s.name), parts, begun: begun || !!was?.begun };
+    const head = { ...headFrom(x), mark, subs: subs.map(s => s.name), parts, begun: begun || !!was?.begun };
     const { at: _at, ...before } = was ?? {};
     if (JSON.stringify(before) !== JSON.stringify(head)) await put(`d/${id}`, JSON.stringify({ ...head, at: Date.now() }));
     for (const key of now.keys()) if (key !== `d/${id}` && !rows.has(key)) await t.remove(key);
@@ -74,7 +87,9 @@ export async function start(ctx) {
     const t = await table();
     const ups = await files.uploads();
     return heads(t)
-      .map(d => {
+      .map(was => {
+        const x = newest.get(was.id);
+        const d = x ? { ...was, ...headFrom(x) } : was;
         // (How much is stored: of what goes up for it, the largest is the file itself.)
         // (Under another key than it would go up with now: not of use to it. Another file for an item goes where that is.)
         const mine = ups.filter(u => u.draft === d.id).sort((a, b) => b.size - a.size);
@@ -82,21 +97,25 @@ export async function start(ctx) {
         const up = sentAs(placeOf(d));
         const sents = Object.fromEntries(["public", "members", "other"].map(a => [a, sentAs(placeOf({ ...d, audience: a }))?.done ?? 0]));
         const { id, domain, kind, title, name, size, replace, space, page, begun } = d;
-        return { id, domain, kind, title, name, size, replace, space, page, begun, who: d.who ?? null, at: Math.max(d.at ?? 0, up?.at ?? 0), sent: up?.done ?? 0, sents, thumb: d.parts?.cover || d.parts?.thumb ? partOf(t, id, d.parts.cover ? "cover" : "thumb", d.parts.cover ?? d.parts.thumb) : null };
+        return { id, domain, kind, title, name, size, replace, space, page, begun, who: d.who ?? null, at: Math.max(d.at ?? 0, up?.at ?? 0), sent: up?.done ?? 0, sents, thumb: x ? (x.cover ?? x.thumb ?? null) : d.parts?.cover || d.parts?.thumb ? partOf(t, id, d.parts.cover ? "cover" : "thumb", d.parts.cover ?? d.parts.thumb) : null };
       })
       .sort((a, b) => b.at - a.at);
   }
   async function one(id) {
     const t = await table();
-    const d = headOf(t, id);
-    if (!d) return null;
+    const was = headOf(t, id);
+    if (!was) return null;
+    const now = newest.get(id);
+    const d = now ? { ...was, ...headFrom(now) } : was;
     const part = name => (d.parts?.[name] ? partOf(t, id, name, d.parts[name]) : null);
     const texts = (d.subs ?? []).map((name, i) => [name, part(`s${i}`)]).filter(([, v]) => v !== null);
     const { made, mark, modified, parts, subs, ...x } = d;
     // (`sents`: were it seen by everyone, a space's members, or fewer.)
     const { sent = 0, sents = {} } = (await list()).find(y => y.id === id) ?? {};
     // (`stands`: its file as remembered, for its details kept again before the file itself is chosen.)
-    return { ...x, id, stands: { name: d.name, size: d.size, lastModified: modified }, body: part("body") ?? "", cover: part("cover"), thumb: part("thumb"), subtitles: texts.map(([name, v]) => new File([v], name, { type: "text/vtt" })), sent, sents };
+    return { ...x, id, stands: { name: d.name, size: d.size, lastModified: modified }, ...(now
+      ? { body: now.body ?? "", cover: now.cover ?? null, thumb: now.thumb ?? null, subtitles: [...(now.subtitles ?? [])] }
+      : { body: part("body") ?? "", cover: part("cover"), thumb: part("thumb"), subtitles: texts.map(([name, v]) => new File([v], name, { type: "text/vtt" })) }), sent, sents };
   }
   async function check(id, file, going = () => false) {
     const all = heads(await table()).filter(d => d.size === file.size && (id ? d.id === id : !going(d.id) && !d.replace));
@@ -106,6 +125,7 @@ export async function start(ctx) {
     return id ? !!d : (d?.id ?? null);
   }
   async function drop(id) {
+    newest.delete(id);
     await inTurn(async () => {
       const t = await table();
       for (const r of t.rows().filter(r => r.value && (r.key === `d/${id}` || r.key.startsWith(`d/${id}/`)))) await t.remove(r.key);
@@ -120,5 +140,5 @@ export async function start(ctx) {
   }
   const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const onChange = async fn => (await space.account()) && (await storage.table("uploads")).onChange(fn);
-  return { keep, list, one, check, drop, again, newId, onChange };
+  return { keep, list, one, check, drop, again, newId, onChange, saving: () => saving > 0 };
 }

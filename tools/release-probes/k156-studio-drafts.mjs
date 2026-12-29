@@ -122,16 +122,28 @@ check("friends or only you: what was sent still counts", /\d+% is already sent/.
 await whoSees("public");
 await says(u, ".cw-up .sofar", /sent again from the start/).then(() => check("made public: it says the file is sent again", true), e => check("made public: it says the file is sent again", false, e.message));
 await shot(u, "2b-continue-public");
+// (Saves held for 15 s, as a slow node's are: the draft opened at once is still as it was left.)
+await u.ev(async () => {
+  const t = await (await app.require("storage")).table("uploads");
+  const put = t.put;
+  globalThis.landed = 0;
+  t.put = async (...a) => (await new Promise(r => setTimeout(r, 15000)), await put.apply(t, a), void globalThis.landed++);
+  globalThis.quick = () => (t.put = put);
+});
+await whoSees("private");
+await u.p.waitForTimeout(300);
+await whoSees("public");
 await (await within(u, ".cw-up .foot button:text-is('Later')")).click();
 await goTo(u, "#/studio");
 await says(u, ".st .drafts", /Evening boats/).catch(() => {});
-const left = Date.now();
-await until("kept", async () => (await kept(u))[0]?.sent === 0, 120000).catch(() => {});
-console.log("the choice was kept after", Date.now() - left, "ms");
 await (await within(u, ".st .draft a.primary")).click();
 await within(u, ".cw-up .anew");
+check("... opened before its save landed", (await u.ev(async () => globalThis.landed)) === 0);
 check("left for later, the choice is kept", (await value(u, ".cw-up select[name=audience]")) === "public" && /sent again from the start/.test(await sofar()), [await value(u, ".cw-up select[name=audience]"), await sofar()]);
+await until("saved", () => u.ev(async () => globalThis.landed > 0), 60000);
+await u.ev(async () => globalThis.quick());
 await whoSees("friends");
+await until("all saved", () => u.ev(async () => (await (await app.require("publishing")).drafts())[0]?.who === "Your friends"), 60000);
 await u.p.waitForTimeout(1500);
 check("changed back, what was sent counts again", (await sofar()) === had, await sofar());
 await u.p.setViewportSize({ width: 390, height: 844 });

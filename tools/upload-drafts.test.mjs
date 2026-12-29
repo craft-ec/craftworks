@@ -67,4 +67,27 @@ test("who sees it changed to another place: nothing of what was sent counts, and
   assert.equal(await kept.check("b", film("x".repeat(5000))), true);
   await kept.drop("b");
 });
+test("opened before its save has landed, or after one that failed: the newest choice is read, never the one before", async () => {
+  const at = { ...job, space: null };
+  await kept.keep("c", { ...at, audience: "public" }, { begun: true });
+  const put = table.put;
+  let land;
+  table.put = async (k, v) => (await new Promise(r => (land = r)), put(k, v));
+  const saved = kept.keep("c", { ...at, audience: "private", who: "Only you", title: "Mine", body: "short", cover: null, subtitles: [] });
+  assert.equal(kept.saving(), true);
+  const d = await kept.one("c");
+  assert.deepEqual([d.audience, d.title, d.body, d.cover, d.subtitles.length, d.begun], ["private", "Mine", "short", null, 0, true]);
+  assert.deepEqual((await kept.list()).map(x => [x.id, x.title, x.who]), [["c", "Mine", "Only you"]]);
+  assert.equal(await kept.check("c", film("x".repeat(5000))), true);
+  while (kept.saving()) land?.(), await new Promise(r => setTimeout(r));
+  await saved;
+  assert.equal((await kept.one("c")).audience, "private");
+  table.put = async () => { throw new Error("refused"); };
+  await assert.rejects(kept.keep("c", { ...at, audience: "friends" }));
+  assert.equal((await kept.one("c")).audience, "friends");
+  table.put = put;
+  await kept.drop("c");
+  assert.equal(await kept.one("c"), null);
+  assert.equal(kept.saving(), false);
+});
 test("pieces joined are the text", () => assert.equal(inPieces("ab".repeat(50000)).join(""), "ab".repeat(50000)));

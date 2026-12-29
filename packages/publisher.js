@@ -437,7 +437,8 @@ export async function start(ctx) {
     // (Who sees it: the choice below says it, and once it is published this does — never both, owner 12-29.)
     const showStatus = (is, who) => ((status.hidden = !is), is ? status.replaceChildren(theme.status(is, who)) : status.replaceChildren());
     const saySeen = () => (saySofar(), el.dataset.at === "details" && showStatus("draft"));
-    seen.addEventListener("change", () => setTimeout(saySeen));
+    // (Kept at once, not after a pause: what is opened next must never be seen by more than chosen last.)
+    seen.addEventListener("change", () => setTimeout(() => (saySeen(), many && (clearTimeout(soon), (keeping = keepNow())))));
     // KEPT AS IT IS FILLED IN: a draft of each, in Studio, from the moment its file is chosen (`publishing`).
     const kept = h("span", { className: "s" });
     let soon = null;
@@ -445,8 +446,10 @@ export async function start(ctx) {
     const keepSoon = () => many && el.dataset.at === "details" && (clearTimeout(soon), (soon = setTimeout(() => (keeping = keepNow()), 800)));
     async function keepNow() {
       const xs = chosen.filter(x => x.file || x.was);
-      if (!xs.length || el.dataset.at !== "details") return;
+      if (!xs.length || el.dataset.at !== "details" || who.value() === "list:new") return;
+      const slow = setTimeout(() => (kept.textContent = "Saving the draft…"), 500);
       const ids = await ctx.optional("publisher: draft", publishing.saveDraft(jobsOf(xs)), () => null);
+      clearTimeout(slow);
       ids?.forEach((id, i) => (xs[i].draft = id));
       kept.textContent = ids ? "Kept as a draft in Studio" : "";
     }
