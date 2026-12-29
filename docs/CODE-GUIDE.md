@@ -2,7 +2,7 @@
 
 For someone reading Craftworks for the first time: what is where, which files to read first, how to build and test, and
 what the short names in the comments mean. Why things are the way they are is in [ARCHITECTURE.md](ARCHITECTURE.md); how
-every process starts, runs, ends and fails is in [FOUNDATION.md](FOUNDATION.md), which is long: look things up in it.
+every process starts, runs, ends and fails is in [FOUNDATION.md](FOUNDATION.md), which is long, with parts in `foundation/`: look things up in it.
 
 ## What runs where
 
