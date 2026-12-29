@@ -54,6 +54,10 @@ export async function mount(ctx, el) {
     if (asking()) return { asks: true };
     // PLAYLISTS (yours; in a space, its members'): what plays in order, songs, podcasts and videos alike (`bundle-view`).
     if (LISTS && /^lists(\/|$)/.test(s)) return { lists: true, one: decodeURIComponent(s.slice(6)) || null };
+    return here();
+  };
+  // WHAT ITS LIST SHOWS, of the place open.
+  const here = () => {
     if (at.who === "person") return { by: at.person };
     if (at.who === "discover") return { discover: true };
     if (at.who === "space") return { board: at.space.id };
@@ -122,6 +126,7 @@ export async function mount(ctx, el) {
   const song = v => plays.on(cards.track(v, { href: `${base()}/p/${v.ref}` }), v);
 
   // THE LIST: a VIEW (`ctx.view` — loading, empty, redrawn when what it read changes); its own grid and cards.
+  const readList = async (w, ks) => (w.saved ? at.read() : bar.reorder(await (w.via ? at.read({ kinds: ks, sort: bar.sort(), ...bar.options() }) : w.discover && LISTS ? items.feed({ open: true }, { kinds: ks, sort: bar.sort(), ...bar.options() }) : items.list(w, bar.sort(), ks, bar.options()))));
   let listView = null;
   let around = []; // the list last shown, in order: what plays after a track opened from it
   function list(w) {
@@ -138,7 +143,7 @@ export async function mount(ctx, el) {
       // SAVED: `where`'s (what you saved, of this app's kinds).
       read: async () => {
         const ks = bar.kind() ? [bar.kind()] : VIDEO;
-        return w.saved ? at.read() : bar.reorder(await (w.via ? at.read({ kinds: ks, sort: bar.sort(), ...bar.options() }) : w.discover && LISTS ? items.feed({ open: true }, { kinds: ks, sort: bar.sort(), ...bar.options() }) : items.list(w, bar.sort(), ks, bar.options())));
+        return readList(w, ks);
       },
       draw: shown => ((around = shown.map(v => v.ref)), h("div", {}, h("div", { className: C.picture ? "wall" : C.audio ? "cw-rows" : C.shelf ? "shelf" : "grid" }, ...cardsOf(C.shelf ? M.titles(shown).map(x => (x.title ? { ...x.item, title: x.title.name, title_: { path: x.title.path, n: x.versions.length } } : x.item)) : shown, card)), w.saved ? null : bar.older("Older", shown.length))),
       looks: { empty: () => h("div", {}, theme.state(none(), { icon: C.app, act: startHere(w) }), w.saved ? null : bar.older("Older", 0)), loading: () => theme.loading(`Reading the ${C.ones}…`) },
@@ -148,7 +153,9 @@ export async function mount(ctx, el) {
 
   // ITS PAGE: the one item page (`item-page`) — its player, likes, comments — framed here.
   async function watch(ref) {
-    const page = await (await ctx.require("item-page")).show(ref, { outside: await outsideOf(ref), app: C.app, back: base(), discover: at.who === "discover", list: around });
+    // (A picture opened by its own address: the ones around it are read beside it.)
+    const beside = C.picture && !around.includes(ref) ? async () => (around = (await readList(here(), VIDEO)).map(v => v.ref)) : around;
+    const page = await (await ctx.require("item-page")).show(ref, { outside: await outsideOf(ref), app: C.app, back: base(), discover: at.who === "discover", list: beside });
     return h("div", {}, theme.back(base(), at.title), page);
   }
 

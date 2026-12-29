@@ -4,7 +4,8 @@
 // devices still make it, what is done.
 //
 //   const look = await ctx.require("media-look");
-//   const m = look.full(item, { outside })   // item: from items.get
+//   const m = look.full(item, { outside, list, turnTo })   // item: from items.get; list: the references around it, or what
+//                                             // reads them (an audio's next one, an image's next and previous); turnTo(ref, list): opens one of those)
 //   host.append(m.el)                         // then, once in the page:
 //   m.start()                                 // a video plays; an audio shows its cover with ▶
 const CSS = `@layer components {
@@ -28,10 +29,15 @@ const CSS = `@layer components {
     .cw-media.pic.actual .frame.held { cursor: grabbing; }
     .cw-media.pic.actual .frame img { max-width: none; max-height: none; }
     .cw-media.pic:fullscreen { display: grid; grid-template-rows: minmax(0, 1fr); background: #000; }
-    .cw-media.pic:fullscreen .frame, .cw-media.pic:fullscreen .frame img { max-height: 100vh; border-radius: 0; background: none; }
+    .cw-media.pic:fullscreen .frame, .cw-media.pic:fullscreen .frame img { max-height: 100vh; border-radius: 0; background: none; outline: 0; }
     .cw-media.pic > .tools { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; }
     .cw-media.pic > .tools button { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: rgba(20, 20, 22, .6); color: #fff; font-size: 1.1rem; }
     .cw-media.pic > .tools button:hover { background: rgba(20, 20, 22, .85); }
+    .cw-media.pic > .turn { position: absolute; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: rgba(20, 20, 22, .6); color: #fff; font-size: 1.2rem; }
+    .cw-media.pic > .turn[hidden], .cw-media.pic.actual > .turn { display: none; }
+    .cw-media.pic > .turn:hover { background: rgba(20, 20, 22, .85); }
+    .cw-media.pic > .turn.before { left: 10px; } .cw-media.pic > .turn.after { right: 10px; }
+    .cw-media.pic:not(.actual) .frame { touch-action: pan-y pinch-zoom; }
     .cw-media.pic > .level { position: absolute; left: 10px; top: 10px; padding: 5px 12px; border-radius: var(--cw-radius-pill); background: rgba(20, 20, 22, .6); color: #fff; font-size: var(--cw-text-sm); }
     .cw-media.pic > .level.stuck { position: static; justify-self: start; padding: 0; background: none; color: var(--cw-danger); }
 }`;
@@ -48,14 +54,49 @@ export async function start(ctx) {
 
   // AN IMAGE whole: its preview at once, the picture itself when read; a click shows it at its own size, there where it was
   // clicked, and it is moved by holding it; full screen, with its buttons or f.
-  function picture(v, { outside = null } = {}) {
-    const f = v.files?.find(x => kinds.mediaOf(x)?.domain === "image") ?? v.files?.[0] ?? null;
+  // THE ONES AROUND IT: ‹ and ›, ← and →, a finger's swipe. Its page moves with it; full screen, the picture alone does, and
+  // its page follows when full screen is left.
+  function picture(v, { list = null, turnTo = null } = {}) {
+    const fileIn = x => x.files?.find(y => kinds.mediaOf(y)?.domain === "image") ?? x.files?.[0] ?? null;
+    const first = v.ref;
+    let f = fileIn(v);
     const img = h("img", { alt: v.title ?? "", src: f?.preview ?? "" });
     const note = h("span", { className: "level" });
     const frame = h("div", { className: "frame", tabIndex: 0, role: "group", ariaLabel: v.title || "The picture" }, img);
     const zoom = h("button", { type: "button", onclick: () => size() });
     const whole = h("button", { type: "button", title: "Full screen (f)", ariaLabel: "Full screen", hidden: !document.fullscreenEnabled, onclick: () => ctx.background("media-look: full screen", document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen()) }, theme.icon("fullscreen"));
     const el = h("div", { className: "cw-media pic" }, frame, h("div", { className: "tools" }, zoom, whole), note);
+    const turns = [["before", "Previous", "back", -1], ["after", "Next", "next", 1]].map(([cls, name, i, by]) => h("button", { type: "button", className: `turn ${cls}`, title: `${name} (${by < 0 ? "←" : "→"})`, ariaLabel: name, hidden: true, onclick: () => turn(by) }, theme.icon(i)));
+    el.append(...turns);
+    let around = [];
+    let follow = true; // its page follows as full screen is left
+    const beside = by => around[around.indexOf(v.ref) + by] ?? null;
+    const offer = () => turns.forEach((b, i) => (b.hidden = !around.includes(v.ref) || !beside(i ? 1 : -1)));
+    const turn = (by, byKey = false) => ctx.background("media-look: the next picture", (async () => {
+      const ref = beside(by);
+      if (!ref) return;
+      if (document.fullscreenElement !== el) {
+        await turnTo(ref, around);
+        if (byKey) document.querySelector(".cw-media.pic .frame")?.focus({ preventScroll: true }); // (ready for the next press)
+        return;
+      }
+      const was = v.ref;
+      const items = await ctx.require("items");
+      const next = await items.get(ref, { outside: await items.outsideOf(ref) });
+      if (v.ref !== was) return; // (turned again meanwhile)
+      // (One with a gate before it is opened on its page, where it is asked for.)
+      const gated = !next || next.meta?.gate || next.meta?.level || (items.isNsfw(next) && !(await items.nsfwShown()));
+      if (gated) return (follow = false), await document.exitFullscreen(), turnTo(ref, around);
+      v = next;
+      f = fileIn(v);
+      img.alt = frame.ariaLabel = v.title || "The picture";
+      img.src = f?.preview ?? "";
+      items.view(ref);
+      offer();
+      frame.focus({ preventScroll: true });
+      await start();
+    })());
+    el.addEventListener("fullscreenchange", () => document.fullscreenElement !== el && follow && v.ref !== first && ctx.background("media-look: its page", turnTo(v.ref, around)));
     const size = (at = null) => {
       const box = img.getBoundingClientRect();
       const [x, y] = at ? [(at.clientX - box.left) / box.width, (at.clientY - box.top) / box.height] : [0.5, 0.5];
@@ -67,8 +108,10 @@ export async function start(ctx) {
     el.classList.add("actual"), size();
     // (Larger than its frame, it is moved by holding it; a press that moved it does not make it small again.)
     let moved = false;
+    let from = null; // a finger put down on the whole picture: where
     frame.onpointerdown = e => {
       moved = false;
+      from = e.pointerType === "touch" && !el.classList.contains("actual") ? e : null;
       if (e.pointerType !== "mouse" || e.button || !el.classList.contains("actual")) return;
       e.preventDefault();
       frame.setPointerCapture(e.pointerId);
@@ -79,29 +122,53 @@ export async function start(ctx) {
         if (moved) frame.scrollTo(x - m.clientX, y - m.clientY);
       };
     };
-    frame.onpointerup = frame.onpointercancel = () => ((frame.onpointermove = null), frame.classList.remove("held"));
+    frame.onpointerup = frame.onpointercancel = e => {
+      frame.onpointermove = null;
+      frame.classList.remove("held");
+      const [x, y] = from && e.type === "pointerup" ? [e.clientX - from.clientX, e.clientY - from.clientY] : [0, 0];
+      from = null;
+      if (Math.abs(x) > 45 && Math.abs(x) > 2 * Math.abs(y)) (moved = true), turn(x < 0 ? 1 : -1);
+    };
     frame.onclick = e => moved || size(e);
     el.onkeydown = e => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "f" && !whole.hidden) whole.click();
       else if (e.target === frame && (e.key === "Enter" || e.key === " ")) size();
+      else if (/^Arrow(Left|Right)$/.test(e.key) && !el.classList.contains("actual")) turn(e.key === "ArrowLeft" ? -1 : 1, true);
       else return;
       e.preventDefault();
     };
     const start = async () => {
+      if (el.classList.contains("actual")) size();
       if (!f) return;
+      const mine = f;
+      note.classList.remove("stuck");
       note.textContent = "Loading…";
       trackFile(v, f);
       try {
-        const blob = await files.get(f, { onProgress: e => (note.textContent = `Loading ${Math.round((100 * e.done) / Math.max(1, e.size))}%`) });
+        const blob = await files.get(f, { onProgress: e => mine === f && (note.textContent = `Loading ${Math.round((100 * e.done) / Math.max(1, e.size))}%`) });
+        if (mine !== f) return;
         img.src = URL.createObjectURL(blob);
         note.textContent = "";
       } catch (e) {
+        if (mine !== f) return;
         note.classList.add("stuck");
         note.textContent = ctx.say(e);
       }
     };
-    return { el, start, media: null };
+    // (Asked for with nothing read yet, the list may not have it: looked at again as what the page reads arrives.)
+    const lookAround = async () => {
+      const read = async () => ((around = typeof list === "function" ? await list() : list), offer());
+      await read();
+      if (typeof list !== "function" || around.includes(v.ref)) return;
+      const more = () => (el.isConnected && !around.includes(v.ref) ? ctx.background("media-look: the ones around", read()) : removeEventListener("craftworks:data", more));
+      addEventListener("craftworks:data", more);
+    };
+    const begin = () => {
+      if (list && turnTo) ctx.background("media-look: the ones around", lookAround());
+      return start();
+    };
+    return { el, start: begin, media: null };
   }
 
   // A BOOK whole: its reader (`book-view`), open at once.
@@ -117,8 +184,8 @@ export async function start(ctx) {
     return { el, start, media: null };
   }
 
-  function full(v, { outside = null, list = null } = {}) {
-    if (kinds.domain(v.kind) === "image") return picture(v, { outside });
+  function full(v, { outside = null, list = null, turnTo = null } = {}) {
+    if (kinds.domain(v.kind) === "image") return picture(v, { list, turnTo });
     if (kinds.domain(v.kind) === "book") return reader(v);
     const audio = kinds.domain(v.kind) === "audio";
     const f = fileOf(v);
@@ -128,7 +195,7 @@ export async function start(ctx) {
     let levels = null;
     let level = null;
     let strip = null;
-    const onLevels = (labels, pick) => ((levels = [labels, pick]), c?.levels(labels, pick));
+    const onLevels = (...given) => ((levels = given), c?.levels(...given));
     const onLevel = i => ((level = i), c?.level(i));
     const view = mediaView.create({ file: f, item: v.ref, kind: audio ? "audio" : "video", outside, list, itemKind: v.kind, onLevel, onLevels, cover: audio, place: audio, begin: audio ? null : () => start.click() });
     const video = view.media;
