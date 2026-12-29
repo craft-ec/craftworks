@@ -13,7 +13,7 @@ const ZERO = "0".repeat(64);
 
 const table = init => {
   const m = new Map(init);
-  return { m, settled: Promise.resolve(), rows: () => [...m].map(([key, value]) => ({ key, value })), put: async (k, v) => void m.set(k, v), remove: async k => void m.delete(k), onChange: () => {} };
+  return { m, settled: Promise.resolve(), rows: () => [...m].map(([key, value]) => ({ key, value })), put: async (k, v) => void m.set(k, v), remove: async k => void m.delete(k), putRows: async l => l.forEach(([k, v]) => (v === null ? m.delete(k) : m.set(k, v))), onChange: () => {} };
 };
 const salt = c => ["salt", JSON.stringify({ s: c.repeat(32), n: 0 })];
 // One member's page on the shared `space` table. `sent`: the burn hash each piece it put names; `refuse`: no put is stored.
@@ -44,10 +44,10 @@ async function page(space) {
   };
   const sp = { id: "s1" };
   const mods = {
-    node: { core, glue, hex, bytes, get: async () => ({ kind: "none" }), ask: async () => ({ kind: w.refuse ? "refused" : "put" }) },
+    node: { core, glue, idle: () => new Promise(() => {}), hex, bytes, get: async () => ({ kind: "none" }), ask: async () => ({ kind: w.refuse ? "refused" : "put" }) },
     storage: { table: async (n, s) => (s ? space : n === "uploads" ? uploads : own) },
     space: { shared: x => !!x, tableOf: (_s, n) => n, mine: async () => [sp] },
-    fault: { Fault: Error, say: x => x.kind },
+    fault: { Fault: Error, attempt: async (_s, _w, f) => f(0), say: x => x.kind },
     auth: { identity: { decide: async () => true } },
   };
   const ctx = {
