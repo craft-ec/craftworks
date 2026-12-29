@@ -179,7 +179,8 @@ const frameRules = (grants) => {
     return keys;
   };
   const isAsync = (cap, meth) => {
-    const s = srcOf(cap);
+    // (A package in several files, docs/CODE-GUIDE.md: its parts are its code too.)
+    const s = [cap, ...reqs(srcOf(cap)).filter(n => n.startsWith(`${cap}-`))].map(srcOf).join("\n");
     const e = meth.replace(/\$/g, "\\$");
     return new RegExp(`async function ${e}\\(`).test(s) || new RegExp(`(?:const|let) ${e} = (?:async\\b|ctx\\.total\\()`).test(s) || new RegExp(`\\b${e}: (?:async\\b|ctx\\.total\\()`).test(s) || new RegExp(`\\basync ${e}\\(`).test(s);
   };

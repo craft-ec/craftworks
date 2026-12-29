@@ -89,7 +89,7 @@ The best first hour in this code. Read these in order, only the function named:
 
 1. `packages/board.js` shows the page and its "Create post".
 2. `packages/publisher.js`, `form`: title, text, tags, who sees it. It calls `items.submit`.
-3. `packages/items.js`, `submit`: checks it, and picks where it is stored: the person's own profile, or a space.
+3. `packages/items-write.js`, `submit`: checks it, and picks where it is stored: the person's own profile, or a space.
 4. `packages/content.js`, `post`: makes it a row of a table, with an id, a time and an author.
 5. `packages/storage-merged.js`, `writeRows`: puts the row in this device's own feed of that table. The core seals it, and the
    login program is asked to sign the step (`auth.identity.sign`).

@@ -4,6 +4,7 @@
 // Run with no node and no page:   node --test tools/future-dates.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
+import { part } from "./parts.mjs";
 globalThis.addEventListener ??= () => {};
 globalThis.document ??= { createElement: () => ({ append() {} }), head: { append() {} } };
 const pkg = n => import(new URL(`../packages/${n}.js`, import.meta.url).href);
@@ -48,7 +49,7 @@ async function page(posts, { size = 50 } = {}) {
     moderation: { lists: async () => ({ flagged: () => false }) },
   };
   ctx.log = ctx.failed = () => {};
-  ctx.require = async n => modules[n] ?? {};
+  ctx.require = async n => modules[n] ?? (await part(n, ctx)) ?? {};
   modules.fault = await faultMod.start(ctx);
   const items = await itemsMod.start(ctx);
   const titles = async o => (await items.feed.strict({ person: WHO }, { kinds: "post", ...o })).map(p => p.title);

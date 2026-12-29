@@ -2,5 +2,6 @@
 // parts by name through `ctx.require`, so a test's own `require` hands them over, the real ones.
 //
 //   require: async name => (await part(name, ctx)) ?? …
-const PARTS = new Set(["lifecycle-machines", "lifecycle-journal", "storage-keys", "storage-tail", "storage-writers", "storage-merged"]);
+const PARTS = new Set(["lifecycle-machines", "lifecycle-journal", "storage-keys", "storage-tail", "storage-writers", "storage-merged",
+  "items-rooms", "items-counts", "items-read", "items-feed", "items-yours", "items-front", "items-one", "items-write", "items-answers"]);
 export const part = async (name, ctx) => (PARTS.has(name) ? (await import(new URL(`../packages/${name}.js`, import.meta.url).href)).start(ctx) : undefined);
