@@ -11,7 +11,7 @@
 // (An audio's are read with `read-along`: lyrics, or a transcript with its search.)
 //
 //   const mv = await ctx.require("media-view");
-//   const v = mv.create({ file, item, kind, cover, outside, label, onNote, onLevel, onLevels })
+//   const v = mv.create({ file, item, kind, cover, outside, label, onNote, onLevel, onLevels, wide })   // wide: in a text, as wide as it
 //   host.append(v.el)      // cover, or the player (with an audio's cover above it)
 //   v.media                // the <video>/<audio> (once playing)      v.said   // its captions' part (placed by the caller, or in v.el)
 //   v.play()               // start (a cover: its click does)      v.prepare()   // its captions read now, nothing played
@@ -31,6 +31,13 @@ export async function start(ctx) {
     .cw-mv .face { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; font-size: 5rem; cursor: pointer; }
     .cw-mv .face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
     .cw-mv .face img.under { inset: -10%; width: 120%; height: 120%; object-fit: cover; filter: blur(18px) brightness(.7); }
+    /* WIDE (in a text): as wide as it, no higher than most of a screen; a tall picture stands whole in the middle. */
+    .cw-mv.wide { grid-template-columns: minmax(0, 1fr); margin: 6px 0; }
+    .cw-mv.wide .cover:not(.audio) { width: 100%; aspect-ratio: var(--cw-w, 16) / var(--cw-h, 9); max-height: var(--cw-media-h, 75vh); }
+    .cw-mv.wide .cover:not(.audio) img { object-fit: contain; }
+    .cw-mv.wide .cover.audio .face img:not(.under) { object-fit: contain; }
+    .cw-mv.wide .cw-pc:not(.audio, :fullscreen) { max-width: none; max-height: var(--cw-media-h, 75vh); }
+    .cw-mv.wide .cw-pc.audio:not(:fullscreen), .cw-mv.wide .cover.audio { width: 100%; aspect-ratio: auto; height: min(360px, 60vw); }
     .cw-mv .tags { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-mv .cover { position: relative; padding: 0; cursor: pointer; aspect-ratio: 16 / 9; width: min(560px, 100%); overflow: hidden; color: #fff; background: #111;
       border: 0; border-radius: var(--cw-radius); }
@@ -117,11 +124,12 @@ export async function start(ctx) {
     ctx.background("media-view: quality kept", choices().then(async p => p?.set(QUALITY, { ...((await p.get(QUALITY)) ?? {}), [device]: q })));
   };
 
-  function create({ file, item = null, kind = null, cover = false, outside = null, label = null, itemKind = null, onNote = null, onLevel = null, onLevels = null, place = true, begin = null, list = null, own = false } = {}) {
+  function create({ file, item = null, kind = null, cover = false, outside = null, label = null, itemKind = null, onNote = null, onLevel = null, onLevels = null, place = true, begin = null, list = null, own = false, wide = false } = {}) {
     kind ??= markdown.kindOf(file) === "audio" ? "audio" : "video";
     // What its captions are called: Captions, Lyrics (a song), Transcript (a podcast, an audiobook).
     const NAME = label ?? kindsCap.attachLabel("caption", itemKind ?? (kind === "audio" ? "music" : "video"));
-    const el = h("div", { className: "cw-mv" });
+    const el = h("div", { className: `cw-mv${wide ? " wide" : ""}` });
+    if (wide && file?.width && file?.height) (el.style.setProperty("--cw-w", file.width), el.style.setProperty("--cw-h", file.height));
     const note = h("span", { className: "note" });
     const said = h("div", { className: "cw-said" });
     // Its own TAGS (`video-studio`: title · artist · album), shown wherever it plays.

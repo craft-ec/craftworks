@@ -76,7 +76,7 @@ export async function start(ctx) {
     .cw-marks .tag { border: 0; background: none; color: var(--cw-accent); font: inherit; font-size: var(--cw-text-xs); padding: 0 2px; cursor: pointer; }
     .cw-marks .tag:hover { text-decoration: underline; }
     .cw-marks .nsfw { font-size: var(--cw-text-xs); }
-    .cw-embed { display: grid; gap: 6px; max-width: 420px; margin: var(--cw-space-2) 0; }
+    .cw-embed { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: var(--cw-space-2) 0; }
     .cw-file { border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); overflow: hidden;
       grid-template-rows: 120px auto; cursor: pointer; position: relative; gap: 0; }
     .cw-file:hover { border-color: var(--cw-muted); }
@@ -361,13 +361,13 @@ export async function start(ctx) {
   }
 
   // A PICTURE on a wall (Images): the picture itself (its preview), its title and who under it.
-  function picture(it, { href = items.pageOf(it.ref, it.kind), by = true, actions = [] } = {}) {
+  function picture(it, { href = items.pageOf(it.ref, it.kind), by = true, actions = [], shown = null } = {}) {
     const ref = it.files?.find(x => kinds.mediaOf(x)?.domain === "image") ?? it.files?.[0] ?? {};
     const src = ref.preview ?? (ref.inline ? `data:${ref.type};base64,${ref.inline}` : null);
     return h(
       "a",
       { className: "cw-pic", href },
-      src ? h("img", { src, alt: it.title ?? "", loading: "lazy" }) : h("div", { className: "none" }, blankOf("image")),
+      shown ?? (src ? h("img", { src, alt: it.title ?? "", loading: "lazy" }) : h("div", { className: "none" }, blankOf("image"))),
       h("div", { className: "over" }, h("div", { className: "t", textContent: it.title }), h("div", { className: "s" }, by ? author(it.by, "image") : null, `${by ? " · " : ""}${ago(it.at)}${it.kind !== "image" ? ` · ${kinds.of(it.kind)?.label ?? it.kind}` : ""}${counted(it)}${it.private ? " · only you" : ""}`), marks(it)),
       actions.length ? h("div", { className: "acts", onclick: e => (e.preventDefault(), e.stopPropagation()) }, ...actions) : null,
     );
@@ -507,11 +507,18 @@ export async function start(ctx) {
           await show(it);
         })
         .catch(none));
+    // (The picture itself, as wide as the text — its small one alone would be a blur; pressed, its page opens.)
+    const wideOf = async it => {
+      const ref = it.files?.find(x => kinds.mediaOf(x)?.domain === "image");
+      const img = ref && h("span", { className: "cw-md" }, (await ctx.require("markdown")).fileView(ref, { item: it.ref, alt: it.title, wide: true }));
+      if (img) img.firstChild.onclick = null;
+      return img;
+    };
     const show = async it => {
       const main = MEDIA.has(kinds.domain(it.kind)) ? (it.files?.find(x => x.type === MANIFEST || /^(video|audio)\//.test(x.type ?? "")) ?? null) : null;
-      if (main) return ph.replaceChildren((await ctx.require("markdown")).fileView(main, { item: it.ref, alt: it.title }), media(it, { href: items.pageOf(it.ref, it.kind), actions: [], by: true, played: true }));
+      if (main) return ph.replaceChildren((await ctx.require("markdown")).fileView(main, { item: it.ref, alt: it.title, wide: true }), media(it, { href: items.pageOf(it.ref, it.kind), actions: [], by: true, played: true }));
       // (A PICTURE is shown as one, and opens its page; its file's card named the file alone.)
-      if (kinds.domain(it.kind) === "image") return ph.replaceChildren(picture(it));
+      if (kinds.domain(it.kind) === "image") return ph.replaceChildren(picture(it, { shown: await wideOf(it) }));
       // (Shared with chosen people: its group is named as it is, not a place to say.)
       const at = await ctx.optional("cards: items.placeOf", items.placeOf(it), () => null);
       ph.replaceChildren(card(it, { by: true, where: !at?.group }));

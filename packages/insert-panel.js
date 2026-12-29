@@ -67,7 +67,7 @@ const CSS = `@layer components {
     }
 }`;
 // THE PARTS IT IS DRAWN FROM.
-function pieces({ theme, kinds, items }) {
+function pieces({ theme, kinds, items, named }) {
   const { h, icon } = theme;
   const domainOf = ref => kinds.mediaOf(ref)?.domain ?? "file";
   const nameOf = it => it.title || String(it.body ?? "").replace(/\s+/g, " ").trim().slice(0, 60) || "Untitled";
@@ -75,10 +75,11 @@ function pieces({ theme, kinds, items }) {
   // ONE UPLOAD: its picture (else its kind's), its name, where it was made and when.
   function tile(r, choose) {
     const d = domainOf(r.ref);
+    const name = named(r.ref);
     const src = r.ref.preview ?? (d === "image" && r.ref.inline ? `data:${r.ref.type};base64,${r.ref.inline}` : null);
     const about = [r.where, r.at ? theme.when(r.at) : null].filter(Boolean).join(" · ");
     const mark = src && d !== "image" ? h("i", {}, icon(d === "video" || d === "audio" ? "play" : d)) : null;
-    const t = h("button", { type: "button", className: "up", title: r.ref.name }, h("span", { className: "pic" }, src ? h("img", { src, alt: "", loading: "lazy" }) : theme.blank(d), mark), h("b", { textContent: r.ref.name }), h("small", { textContent: about }));
+    const t = h("button", { type: "button", className: "up", title: name }, h("span", { className: "pic" }, src ? h("img", { src, alt: "", loading: "lazy" }) : theme.blank(d), mark), h("b", { textContent: name }), h("small", { textContent: about }));
     t.onclick = () => choose(t, r);
     return t;
   }
@@ -155,7 +156,7 @@ export async function start(ctx) {
   const [theme, kinds, items, drive, space, card] = await Promise.all(["theme", "kinds", "items", "drive-store", "space", "text-card"].map(n => ctx.require(n)));
   const { h, icon } = theme;
   document.head.append(h("style", { textContent: CSS }));
-  const parts = pieces({ theme, kinds, items });
+  const parts = pieces({ theme, kinds, items, named: card.named });
   const { domainOf, nameOf, button, tile, deviceTile, rowOf, folderTile } = parts;
   const narrow = narrowing({ theme, kinds, space }, parts);
 

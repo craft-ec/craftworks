@@ -30,17 +30,18 @@ const SENT = { chat: "Sent in Chat", mail: "Sent by mail" };
 const sentRows = (list, typeFolder) => list.map(x => ({ id: `sent:${x.id}`, ref: x.ref, at: x.at, folder: typeFolder(x.ref), from: { app: x.app }, pub: !!x.ref.pub, sent: x.id, where: SENT[x.app] ?? "In a comment or draft", readOnly: true }));
 // EACH UPLOAD ONCE, whatever holds it: Drive's own entry, else the item that is it (a photo, a video: `isIt`), else what
 // it is in. (Drive's own entry private, the file in something public: `open` — anyone can open it already.)
-async function onceEach(own, views, others, keyOf, isIt) {
-  const keys = await Promise.all(own.map(r => keyOf(r.ref)));
-  const seen = new Set(keys);
+async function onceEach(own, views, others, keysOf, isIt) {
+  const keys = await Promise.all(own.map(r => keysOf(r.ref)));
+  const seen = new Set(keys.flat());
   const open = new Set();
   const out = [];
   for (const r of [...views.filter(isIt), ...views.filter(r => !isIt(r)), ...others]) {
-    const key = await keyOf(r.ref);
-    if (r.pub) open.add(key);
-    if (!seen.has(key)) seen.add(key), out.push(r);
+    const its = await keysOf(r.ref);
+    if (r.pub) its.forEach(k => open.add(k));
+    if (!its.some(k => seen.has(k))) out.push(r);
+    its.forEach(k => seen.add(k));
   }
-  own.forEach((r, i) => (r.open = r.pub || open.has(keys[i])));
+  own.forEach((r, i) => (r.open = r.pub || keys[i].some(k => open.has(k))));
   return out;
 }
 export async function start(ctx) {
@@ -124,7 +125,7 @@ export async function start(ctx) {
       })
       .filter(Boolean);
     const views = await viewed(sp);
-    const rest = shared(sp) ? views : await onceEach(own, views, sentRows(await uploaded.list(), typeFolder), uploaded.keyOf, r => MEDIA.has(r.from?.app));
+    const rest = shared(sp) ? views : await onceEach(own, views, sentRows(await uploaded.list(), typeFolder), uploaded.keysOf, r => MEDIA.has(r.from?.app));
     return ctx.stated([...own, ...rest].sort((a, b) => b.at - a.at), views.state);
   }
 

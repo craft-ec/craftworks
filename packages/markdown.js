@@ -50,8 +50,13 @@ export async function start(ctx) {
     .cw-md-full button { position: fixed; top: 50%; translate: 0 -50%; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: rgba(20, 20, 22, .6); color: #fff; font-size: 1.5rem; line-height: 1; cursor: pointer; }
     .cw-md-full button.before { left: 12px; } .cw-md-full button.after { right: 12px; } .cw-md-full button:disabled { visibility: hidden; }
     .cw-md audio.cw-md-media { width: min(560px, 100%); border: 0; background: none; }
+    /* IN A TEXT: as wide as the text, no higher than most of a screen (a tall one stands whole in the middle), its frame the
+       size it keeps from the first moment (its proportions: --cw-w, --cw-h; --cw-media-h: how high, where a place says so). A tiny one (an icon) stays its own size. */
+    .cw-md .cw-md-media.wide:not(.tiny) { width: 100%; max-width: 100%; box-sizing: border-box; aspect-ratio: var(--cw-w, 3) / var(--cw-h, 2); max-height: var(--cw-media-h, 75vh); object-fit: contain; }
     .cw-md .cw-md-ph { display: block; aspect-ratio: 16 / 9; width: min(560px, 100%); background: var(--cw-hover); }
     .cw-md .cw-md-ph.audio { aspect-ratio: 1; width: min(240px, 100%); }
+    .cw-md .cw-md-ph.wide { width: 100%; max-height: var(--cw-media-h, 75vh); aspect-ratio: var(--cw-w, 16) / var(--cw-h, 9); }
+    .cw-md .cw-md-ph.audio.wide { aspect-ratio: auto; height: min(360px, 60vw); }
     .cw-md .cw-md-missing { color: var(--cw-muted); font-size: var(--cw-text-sm); }
 }`;
   document.head.append(style);
@@ -347,7 +352,26 @@ export async function start(ctx) {
     d.showModal();
     d.focus();
   }
-  function media(key, ref, alt, item = null) {
+  // ITS PROPORTIONS, known before it is read: its own, else its small one's (an earlier picture's says none).
+  function framed(el, ref, small = null) {
+    const as = (w, h) => w > 0 && h > 0 && (el.style.setProperty("--cw-w", w), el.style.setProperty("--cw-h", h));
+    if (ref.width && ref.height) return as(ref.width, ref.height);
+    if (el instanceof HTMLImageElement) el.addEventListener("load", () => as(el.naturalWidth, el.naturalHeight), { once: true });
+    else if (small) {
+      const i = new Image();
+      i.onload = () => as(i.naturalWidth, i.naturalHeight);
+      i.src = small;
+    }
+  }
+  // (A small one is made at most 320 on its longer side: one well under that is the picture's own size.)
+  const TINY = 200;
+  function wideImage(img, ref) {
+    img.classList.add("wide");
+    img.addEventListener("load", () => img.classList.toggle("tiny", Math.max(img.naturalWidth, img.naturalHeight) <= TINY), { once: true });
+    framed(img, ref);
+  }
+  // `wide`: in a text, as wide as it.
+  function media(key, ref, alt, item = null, wide = false) {
     const kind = kindOf(ref);
     // COUNTED for its ITEM once it is READ — loaded, or taken — (`usage.trackItem`); a player counts
     // its own plays (`media-look`).
@@ -358,6 +382,7 @@ export async function start(ctx) {
     if (spec?.view === "image") {
       const img = Object.assign(document.createElement("img"), { className: "cw-md-media", alt: alt || ref.name || "", title: ref.name || "" });
       const small = (/^data:image\//i.test(ref.preview ?? "") ? ref.preview : null) ?? (ref.inline ? `data:${ref.type};base64,${ref.inline}` : null);
+      if (wide) wideImage(img, ref);
       if (small) img.src = small;
       if (!ref.inline) whenSeen(img, () => ctx.background("markdown: urlOf", urlOf(key, ref).then(u => ((img.src = u), counted()), e => {
         // (No small one to show in its place: why it is not there.)
@@ -371,9 +396,10 @@ export async function start(ctx) {
     if (spec) {
       // Its domain's VIEWER (`kinds`: `media-view` for a video or an audio — a cover until played, then the player
       // with its tracks; a book's reader, when there is one).
-      const ph = Object.assign(document.createElement("span"), { className: `cw-md-media cw-md-ph${kind === "audio" ? " audio" : ""}` });
+      const ph = Object.assign(document.createElement("span"), { className: `cw-md-media cw-md-ph${kind === "audio" ? " audio" : ""}${wide ? " wide" : ""}` });
+      if (wide && kind !== "audio") framed(ph, ref);
       ctx.require(spec.view).then(
-        mv => ph.replaceWith(mv.create({ file: ref, item, cover: true }).el),
+        mv => ph.replaceWith(mv.create({ file: ref, item, cover: true, wide }).el),
         e => ph.replaceWith(unread(ref, e)),
       );
       return ph;
@@ -411,7 +437,7 @@ export async function start(ctx) {
     const missing = key => Object.assign(document.createElement("span"), { className: "cw-md-missing", textContent: `(a file not attached here: ${key})` });
     for (const s of el.querySelectorAll("[data-file]")) {
       const ref = byKey.get(s.dataset.file);
-      s.replaceWith(ref ? media(s.dataset.file, ref, s.dataset.alt, item) : missing(s.dataset.file));
+      s.replaceWith(ref ? media(s.dataset.file, ref, s.dataset.alt, item, true) : missing(s.dataset.file));
     }
     // Items embedded: each its kind's look (`cards`), read with its own access.
     const embeds = [...el.querySelectorAll("[data-item]")];
@@ -447,5 +473,5 @@ export async function start(ctx) {
       .replace(/\s+/g, " ")
       .trim();
 
-  return { render, html: src => html(src), asWritten, editable: src => fragment(src, undefined, asWritten), tagsIn, keyOf, inlined, kindOf, plain, fileView: (ref, { item = null, alt = "" } = {}) => media(keyOf(ref), ref, alt, item) };
+  return { render, html: src => html(src), asWritten, editable: src => fragment(src, undefined, asWritten), tagsIn, keyOf, inlined, kindOf, plain, fileView: (ref, { item = null, alt = "", wide = false } = {}) => media(keyOf(ref), ref, alt, item, wide) };
 }

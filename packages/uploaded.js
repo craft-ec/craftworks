@@ -20,6 +20,9 @@ export async function start(ctx) {
   const digest = async s => (await node.hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))).slice(0, 32);
   const keyOf = async ref => ref?.h ?? ref?.id ?? ref?.root ?? digest(String(ref?.inline ?? ""));
 
+  // …and all it may be known by: one copy's reference may say less than another's (no `h`), and is the same file.
+  const keysOf = async ref => { const all = [ref?.h, ref?.id, ref?.root].filter(Boolean); return all.length ? all : [await keyOf(ref)]; };
+
   // Its picture, small enough for a row that every device reads.
   async function smaller(src) {
     const img = new Image();
@@ -80,5 +83,5 @@ export async function start(ctx) {
   async function forget(id) {
     await (await table()).put(String(id), JSON.stringify({ off: Date.now() }));
   }
-  return { note, list: ctx.total("uploaded.list", () => [], list), forget, keyOf };
+  return { note, list: ctx.total("uploaded.list", () => [], list), forget, keyOf, keysOf };
 }
