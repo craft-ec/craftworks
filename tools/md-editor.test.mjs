@@ -36,8 +36,10 @@ globalThis.addEventListener = () => {};
 globalThis.location = { href: "http://127.0.0.1:7509/v1/contract/web/8BML18q83goxGT5d2dRdyRrWVmtZwsZdJzygU6aigCJj/", origin: "http://127.0.0.1:7509", pathname: "/v1/contract/web/8BML18q83goxGT5d2dRdyRrWVmtZwsZdJzygU6aigCJj/", hash: "" };
 const any = new Proxy(() => null, { get: (_, k) => (k === "then" ? undefined : () => null) });
 const links = await (await import("../packages/links.js")).start({ require: async () => any });
-const markdown = await (await import("../packages/markdown.js")).start({ require: async n => (n === "links" ? links : { mediaOf: () => null }) });
-const { toMd } = await (await import("../packages/md-editor.js")).start({ require: async n => (n === "markdown" ? markdown : n === "theme" ? { h: (t, a = {}) => new El(t, a), icon: () => new El("svg") } : any) });
+const plainTheme = { h: (t, a = {}, ...xs) => Object.assign(new El(t, a), { childNodes: xs.filter(Boolean) }), icon: () => new El("svg"), size: n => `${n} B` };
+const card = await (await import("../packages/text-card.js")).start({ require: async n => (n === "theme" ? plainTheme : { mediaOf: r => (/^image/.test(r?.type) ? { domain: "image" } : null), media: () => [{ domain: "image", label: "Image" }] }) });
+const markdown = await (await import("../packages/markdown.js")).start({ require: async n => (n === "links" ? links : n === "text-card" ? card : { mediaOf: () => null }) });
+const { toMd } = await (await import("../packages/md-editor.js")).start({ require: async n => (n === "markdown" ? markdown : n === "text-card" ? card : n === "theme" ? { h: (t, a = {}) => new El(t, a), icon: () => new El("svg") } : any) });
 
 const KEY = "7tHVUHFn9ELHMYDhUeHYnLupapUKFTLT2Fd54b5MNhFL";
 const TEXTS = {
@@ -66,4 +68,23 @@ test("written on after an address: text, the address whole", () => {
   const root = parsed(markdown.asWritten("https://example.org/x_y"));
   root.children[0].children[0].textContent += " and *more*";
   assert.equal(toMd(root), "https://example.org/x_y and \\*more\\*");
+});
+
+// ONE BUTTON, TWO WAYS (12-29): what the Markdown says of a file or an item is read back as it was put.
+test("displayed or attached: said by the text, read back", () => {
+  const ref = "did:craftec:97YdA7ESsXc1AwCJxTwHvK5rXpkT8WLGi2UafQTvhwQZ/t0my8bhafdf34bd6d4";
+  const pic = { name: "a [b]_c^d.jpg", type: "image/jpeg" };
+  const pdf = { name: "x.zip", type: "application/zip" };
+  for (const attached of [false, true]) {
+    assert.deepEqual(card.read(card.fileMd("k1", pic, attached)), { file: "k1", title: "a b c d.jpg", attached });
+    const page = `#/board/u/did:craftec:97YdA7ESsXc1AwCJxTwHvK5rXpkT8WLGi2UafQTvhwQZ/p/${ref}`;
+    const it = card.read(card.itemMd(ref, "Two (good) days", page, attached));
+    assert.equal(it.item, ref);
+    assert.equal(it.attached, attached);
+  }
+  assert.equal(card.read(card.fileMd("k2", pdf, false)).attached, true); // (never displayed: a card always)
+  assert.ok(card.isFile("a b c d.jpg", pic));
+  assert.ok(!card.isFile("the report", pic)); // (a link of someone's own words stays one)
+  assert.equal(card.read("[tag](#/tag/x)"), null);
+  assert.equal(card.read(`[x](https://example.org/#/board/p/${ref})`), null);
 });

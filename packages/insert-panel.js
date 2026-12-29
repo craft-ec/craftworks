@@ -9,7 +9,8 @@
 //   await panel.open({ files, attach, isPublic, place, make })
 //     // files: may hold files (not only items);  attach: files alone, to go below the text;  isPublic: what is written is
 //     // for anyone;  place: its space ({ id, name }) or null;  make: [domain] that can be written new
-//     // → { files: [File] } | { ref, asked } | { item, title } | { make: domain } | null (closed)
+//     // → { files: [File] } | { ref, asked } | { item, title, page } | { make: domain } — each with `attached`: as a card,
+//     // not displayed — | null (closed)
 const CSS = `@layer components {
     dialog.cw-insert { width: min(720px, calc(100vw - 32px)); height: min(640px, calc(100dvh - 48px)); max-height: none; max-width: none; box-sizing: border-box; padding: 0; border: 1px solid var(--cw-line);
       border-radius: var(--cw-radius); background: var(--cw-surface); color: var(--cw-fg); box-shadow: var(--cw-shadow-lg); overflow: hidden; }
@@ -43,7 +44,9 @@ const CSS = `@layer components {
     .cw-insert .up.new input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
     .cw-insert .rows button { display: grid; width: 100%; border: 0; border-bottom: 1px solid var(--cw-line); background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
     .cw-insert .more { justify-self: center; margin: var(--cw-space-4) auto 0; display: block; }
-    .cw-insert .who { display: flex; align-items: center; gap: var(--cw-space-2); margin: 0; padding: 10px var(--cw-space-4); border-top: 1px solid var(--cw-line); color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-insert footer { display: flex; align-items: center; justify-content: space-between; gap: var(--cw-space-2) var(--cw-space-4); padding: 10px var(--cw-space-4); border-top: 1px solid var(--cw-line); color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-insert footer p { display: flex; align-items: center; gap: var(--cw-space-2); margin: 0; }
+    .cw-insert footer > span { flex: none; }
     .cw-insert.over::after { content: "Drop to upload"; position: absolute; inset: 8px; z-index: 3; display: grid; place-items: center; border: 2px dashed var(--cw-accent); border-radius: var(--cw-radius); background: var(--cw-accent-soft); color: var(--cw-accent); font-weight: 650; }
     @media (max-width: 640px) {
       dialog.cw-insert { width: 100vw; height: 88dvh; margin: auto 0 0; border-radius: var(--cw-radius) var(--cw-radius) 0 0; border-width: 1px 0 0; }
@@ -51,6 +54,8 @@ const CSS = `@layer components {
       .cw-insert .bar-in { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--cw-space-4)); padding-inline: var(--cw-space-4); }
       .cw-insert .bar-in > * { flex: none; }
       .cw-insert .chip { min-height: 40px; }
+      .cw-insert footer { flex-direction: column-reverse; align-items: stretch; }
+      .cw-insert footer .cw-aspick button { flex: 1; justify-content: center; }
     }
 }`;
 // THE PARTS IT IS DRAWN FROM.
@@ -103,7 +108,7 @@ function reads(ctx, { kinds, items, drive }) {
   };
 }
 export async function start(ctx) {
-  const [theme, kinds, items, drive, space] = await Promise.all(["theme", "kinds", "items", "drive-store", "space"].map(n => ctx.require(n)));
+  const [theme, kinds, items, drive, space, card] = await Promise.all(["theme", "kinds", "items", "drive-store", "space", "text-card"].map(n => ctx.require(n)));
   const { h, icon } = theme;
   document.head.append(h("style", { textContent: CSS }));
   const PAGE = 47; // (with the first tile, whole lines on most widths)
@@ -111,6 +116,8 @@ export async function start(ctx) {
   const DOMAINS = [["", "All"], ...kinds.media().map(m => [m.domain, m.plural]), ["file", "Files"]];
   const has = (q, ...words) => words.some(w => String(w ?? "").toLowerCase().includes(q));
 
+  // DISPLAYED in the text, or ATTACHED there as a card (`text-card`): chosen here, changed later on the thing itself.
+  const way = st => card.pick(h("span"), st.attached, v => (st.attached = v));
   const READ = reads(ctx, { kinds, items, drive });
   // WHETHER ANYONE CAN READ an item (a space's or a person's: `items.placeOf`, the one answer).
   const openToAll = async it => !!(await ctx.optional("insert-panel: placeOf", items.placeOf(it), () => null))?.public;
@@ -139,16 +146,16 @@ export async function start(ctx) {
 
   async function open({ files = true, attach = false, isPublic = false, place = null, make = [] } = {}) {
     return new Promise(done => {
-      const st = { part: files ? "uploads" : "wrote", type: "", q: "", n: PAGE, drive: null, named: null };
+      const st = { attached: false, part: files ? "uploads" : "wrote", type: "", q: "", n: PAGE, drive: null, named: null };
       let out = null;
       const d = h("dialog", { className: "cw-insert", ariaLabel: attach ? "Attach" : "Insert" });
       const finish = v => ((out = v), d.close());
       // A PRIVATE one going where anyone reads: said, and theirs to decide.
       const sure = async (at, text) => !isPublic || !!(await theme.ask(at, { text, ok: "Insert anyway" }));
       const choose = {
-        done: finish,
-        file: async (at, r) => (r.pub || (await sure(at, r.sent ? `“${r.ref.name}” was sent only to some. Put here, anyone can open it.` : `“${r.ref.name}” is private now. Put here, anyone can open it.`))) && finish({ ref: r.ref, asked: isPublic || !!r.pub }),
-        item: async (at, it) => (!isPublic || (await openToAll(it)) || (await sure(at, `“${nameOf(it)}” is private. Its name will show here, but only those who can read it now can open it.`))) && finish({ item: it.ref, title: it.title || (kinds.of(it.kind)?.label ?? "") }),
+        done: v => finish({ ...v, attached: st.attached }),
+        file: async (at, r) => (r.pub || (await sure(at, r.sent ? `“${r.ref.name}” was sent only to some. Put here, anyone can open it.` : `“${r.ref.name}” is private now. Put here, anyone can open it.`))) && finish({ ref: r.ref, attached: st.attached, asked: isPublic || !!r.pub }),
+        item: async (at, it) => (!isPublic || (await openToAll(it)) || (await sure(at, `“${nameOf(it)}” is private. Its name will show here, but only those who can read it now can open it.`))) && finish({ item: it.ref, page: items.pageOf(it.ref, it.kind), attached: st.attached, title: it.title || (kinds.of(it.kind)?.label ?? "") }),
       };
       const find = h("input", { type: "search", ariaLabel: "Search", autocomplete: "off", placeholder: attach ? "Search your uploads" : "Search, or paste a link to anything here" });
       const bar = h("div", { className: "bar-in" });
@@ -157,7 +164,7 @@ export async function start(ctx) {
       let drives = [];
       const drawBar = list => {
         for (const t of tabs.children) t.ariaSelected = String(t.dataset.part === st.part && !st.named);
-        const fresh = make.map(x => button("chip", `New ${kinds.of(kinds.inDomain(x)[0]).label.toLowerCase()}`, () => finish({ make: x })));
+        const fresh = make.map(x => button("chip", `New ${kinds.of(kinds.inDomain(x)[0]).label.toLowerCase()}`, () => choose.done({ make: x })));
         bar.replaceChildren(...(st.named ? [] : st.part === "uploads" ? narrow(st, list, drives) : st.part === "wrote" ? fresh : []));
       };
       // (The list as last read: another type or a word typed draws it again, and reads nothing.)
@@ -186,9 +193,9 @@ export async function start(ctx) {
       d.append(
         h("div", { className: "top" }, h("header", {}, h("h3", { textContent: attach ? "Attach a file" : "Insert" }), h("button", { type: "button", className: "cw-btn icon", ariaLabel: "Close", onclick: () => d.close() }, icon("close"))), h("label", { className: "find" }, icon("search"), find), tabs, bar),
         host,
-        h("p", { className: "who" }, icon(isPublic ? "globe" : "lock"), who),
+        h("footer", {}, h("p", {}, icon(isPublic ? "globe" : "lock"), h("span", { textContent: who })), attach ? null : way(st)),
       );
-      if (files) dropping(d, finish);
+      if (files) dropping(d, choose.done);
       d.onclick = e => void (e.target === d && d.close()); // (never `false` back: that stops what the press was for)
       d.onclose = () => (view.stop(), d.remove(), done(out));
       document.body.append(d);

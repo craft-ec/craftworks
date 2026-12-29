@@ -104,12 +104,17 @@ export async function start(ctx) {
     document.addEventListener("pointerdown", e => {
       if (el.isConnected && !menu.hidden && !el.contains(e.target)) menu.hidden = true;
     });
-    const items = []; // { file, ref, busy, error, chip }
+    const items = []; // { file, ref, busy, error, chip, asked, below: attached under the text, by 📎 or by an earlier version }
+    let inText = null; // (a text's own picker: whether a file is in it now)
     const changed = [];
     const tell = () => changed.forEach(f => f());
     const sent = []; // sent, not listed in Drive yet: listed together once none is on its way (one write for them all)
-    const readied = []; // told each file once it is ready: (ref, the File it came from, or null from Drive)
-    const told = (ref, file) => readied.forEach(f => f(ref, file));
+    const readied = []; // told each file once it is ready: (ref, the File it came from, or null from Drive; attached: a card)
+    // (Where there is a text it goes into it, and its chip is done with; else it stays below, by its chip.)
+    const told = (it, file, attached) => (readied.forEach(f => f(it.ref, file, attached)), below(it, !inText || (!!it.was && !!it.below)));
+    const below = (it, on) => ((it.below = on), it.chip.remove(), on && chips.append(it.chip), tell());
+    const kept = () => items.filter(i => i.ref && (i.below || !inText || inText(i.ref)));
+    const chipOf = (it, name, end) => h("span", { className: "cw-att-chip" }, h("span", { className: "n", textContent: name, title: name }), end, h("button", { type: "button", title: "Remove", textContent: "✕", onclick: () => (it.busy || it.error || !inText ? items.splice(items.indexOf(it), 1) : null, (it.was = false), below(it, false)) }));
     // WHETHER ANYONE READS what this goes in, as it is chosen now (`open()`: once published, where a draft is kept private).
     const publicNow = () => (willOpen ? !!willOpen() : audience ? audience() === "public" : typeof pub === "function" ? !!pub() : !!pub);
     const placeNow = () => (space && space.kind !== "account" ? space : null);
@@ -121,10 +126,12 @@ export async function start(ctx) {
       if (got?.files) got.files.forEach(f => add(f));
       if (got?.ref) take(got.ref, got.asked);
     }
+    // WHAT WAS ON IT ALREADY (`preset`): in its text, or below it as a version before put them.
+    const sort = () => inText && items.forEach(i => i.was && below(i, !inText(i.ref)));
     // BEFORE IT IS MADE (or saved): asked once about each file that went in while this was not for anyone, and now is —
     // one uploaded here or one of Drive's alike. (Asked already where it was chosen for something public: `asked`.)
     async function sure(anchor) {
-      const left = publicNow() ? items.filter(i => i.ref && !i.asked) : [];
+      const left = publicNow() ? kept().filter(i => !i.asked) : [];
       if (!left.length) return true;
       if (!(await theme.ask(anchor, { text: goesPublic(left.map(i => i.ref.name)), ok: "Make public" }))) return false;
       left.forEach(i => (i.asked = true));
@@ -132,29 +139,35 @@ export async function start(ctx) {
     }
     // A file from ANOTHER space's Drive is adopted where an upload would go (`uploadAt`: the item's place, or yours for
     // a narrower audience — `submit` puts it where the item goes): who reads it is who reads the item.
-    function take(ref, asked = false) {
+    function take(ref, asked = false, attached = false) {
       uploadAt()
         .then(at => files.adopt(ref, at.space, { app: from?.app ?? null, pub: at.public }))
-        .then(r => ready(r, { asked }), e => ctx.failed("attachments", e, `${ref.name}: ${e.message ?? e}`));
+        .then(r => ready(r, { asked, attached }), e => ctx.failed("attachments", e, `${ref.name}: ${e.message ?? e}`));
     }
-    function ready(ref, { quiet = false, asked = false } = {}) {
+    function ready(ref, { quiet = false, asked = false, attached = false } = {}) {
       // (On it already: put in the text again, attached once.)
       const had = items.find(i => i.ref && (i.ref.root ?? i.ref.inline) === (ref.root ?? ref.inline));
-      if (had) return (had.asked ||= asked), void (quiet || told(ref, null));
-      const it = { file: null, ref, busy: false, error: null, asked };
-      it.chip = h("span", { className: "cw-att-chip" }, h("span", { className: "n", textContent: ref.name, title: ref.name }), h("span", { className: "p", textContent: sizeOf(ref.size) }), h("button", { type: "button", title: "Remove", textContent: "✕", onclick: () => (items.splice(items.indexOf(it), 1), it.chip.remove(), tell()) }));
-      chips.append(it.chip);
+      if (had) return (had.asked ||= asked), void (quiet || told(had, null, attached));
+      const it = { file: null, ref, busy: false, error: null, asked, was: quiet };
+      it.chip = chipOf(it, ref.name, h("span", { className: "p", textContent: sizeOf(ref.size) }));
       items.push(it);
-      tell();
-      if (!quiet) told(ref, null);
+      if (quiet) below(it, true);
+      else told(it, null, attached);
     }
-    function add(file) {
+    function add(file, attached = false) {
       const it = { file, ref: null, busy: true, error: null, asked: publicNow() };
       const pct = h("span", { className: "p", textContent: "0%" });
-      it.chip = h("span", { className: "cw-att-chip" }, h("span", { className: "n", textContent: file.name, title: file.name }), pct, h("button", { type: "button", title: "Remove", textContent: "✕", onclick: () => (items.splice(items.indexOf(it), 1), it.chip.remove(), tell()) }));
+      it.chip = chipOf(it, file.name, pct);
       chips.append(it.chip);
       items.push(it);
       tell();
+      // (The same file on it already — attached and displayed, or sent twice: kept once.)
+      const arrived = () => {
+        const had = items.find(i => i !== it && i.ref && (i.ref.root ?? i.ref.inline) === (it.ref.root ?? it.ref.inline));
+        if (had) items.splice(items.indexOf(it), 1), it.chip.remove(), (had.asked ||= it.asked);
+        // (Taken off while it was on its way: it is not wanted.)
+        if (had || items.includes(it)) told(had ?? it, file, attached);
+      };
       (async () => {
         // A MEDIA file goes to its domain's MAKER (`kinds`: an image's thumbnail, a video's or an audio's renditions —
         // the same as its app's); anything else as it is.
@@ -175,7 +188,7 @@ export async function start(ctx) {
           // (Its own item may be for fewer than what it is put in.)
           if (it.asked && done.item) it.asked = !!(await ctx.optional("attachments: placeOf", (await ctx.require("items")).placeOf(done.item), () => null))?.public;
           pct.textContent = sizeOf(file.size);
-          told(it.ref, file);
+          arrived();
           return;
         }
         const ref = m?.maker
@@ -184,7 +197,7 @@ export async function start(ctx) {
         it.ref = { ...ref, name: file.name };
         sent.push(it.ref);
         pct.textContent = sizeOf(file.size);
-        told(it.ref, file);
+        arrived();
       })()
         .catch(e => {
           it.error = e.message ?? String(e);
@@ -200,14 +213,20 @@ export async function start(ctx) {
     }
     return {
       el,
-      files: () => items.filter(i => i.ref).map(i => i.ref),
+      files: () => kept().map(i => i.ref),
+      // (…and those taken out of the text since: an undo puts one back.)
+      all: () => items.filter(i => i.ref).map(i => i.ref),
+      chips,
+      // THE TEXT these go into: `f(ref)`, whether one is in it now.
+      within: f => ((inText = f), sort()),
+      sort,
       busy: () => items.some(i => i.busy),
       failed: () => items.some(i => i.error),
       clear: () => (items.splice(0), chips.replaceChildren(), tell()),
       onChange: f => changed.push(f),
       // Files sent from elsewhere (the editor's 🖼); files already on the item (an edit: listed, nothing sent again);
       // told when each file is ready.
-      addFiles: list => list.forEach(add),
+      addFiles: (list, attached = false) => list.forEach(f => add(f, attached)),
       fromDrive,
       take,
       // Where what is attached goes: the space, and whether it is public now (a new item made from the editor goes there).

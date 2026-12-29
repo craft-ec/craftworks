@@ -610,7 +610,7 @@ async fn main() -> Result<()> {
 
     // 2. Packages, immutable.
     let built = app.join("packages/build");
-    let packages: [(&str, &str, PathBuf); 179] = [
+    let packages: [(&str, &str, PathBuf); 180] = [
         // The look: design tokens and base styles, applied by the loader before anything mounts.
         ("theme", "service", app.join("packages/theme.js")),
         ("header", "module", app.join("packages/header.js")),
@@ -787,6 +787,7 @@ async fn main() -> Result<()> {
         ("members-list", "service", app.join("packages/members-list.js")),
         ("drive-store", "service", app.join("packages/drive-store.js")),
         ("uploaded", "service", app.join("packages/uploaded.js")),
+        ("text-card", "service", app.join("packages/text-card.js")),
         ("insert-panel", "service", app.join("packages/insert-panel.js")),
         ("drive", "module", app.join("packages/drive.js")),
         ("kinds", "service", app.join("packages/kinds.js")),

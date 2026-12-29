@@ -27,7 +27,7 @@ const rowsOf = (its, { kinds, items, typeFolder, isOpen, isMedia }) =>
   });
 // …and what was sent that no item lists (`uploaded`): opened where it is, taken off the list by `forget`.
 const SENT = { chat: "Sent in Chat", mail: "Sent by mail" };
-const sentRows = (list, typeFolder) => list.map(x => ({ id: `sent:${x.id}`, ref: x.ref, at: x.at, folder: typeFolder(x.ref), from: { app: x.app }, pub: !!x.ref.pub, sent: x.id, where: SENT[x.app] ?? "In a comment", readOnly: true }));
+const sentRows = (list, typeFolder) => list.map(x => ({ id: `sent:${x.id}`, ref: x.ref, at: x.at, folder: typeFolder(x.ref), from: { app: x.app }, pub: !!x.ref.pub, sent: x.id, where: SENT[x.app] ?? "In a comment or draft", readOnly: true }));
 // EACH UPLOAD ONCE, whatever holds it: Drive's own entry, else the item that is it (a photo, a video: `isIt`), else what
 // it is in.
 async function onceEach(own, views, others, keyOf, isIt) {
