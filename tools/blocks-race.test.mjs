@@ -85,14 +85,15 @@ test("others' answers that were simply first do not make a tree one that needs i
 });
 test("what is late goes by how long this node takes: soon on a fast one, WAIT.hint on a slow one", async () => {
   const some = ["d1", "d2", "d3", "d4"].map(x => x.repeat(32));
-  const after = async ms => {
-    const p = await page({ ...Object.fromEntries(some.map(b => [b, ms])), [GROUP[0]]: 5, [GROUP[1]]: 5 }, 1000);
+  const after = async (ms, last = ms) => {
+    const p = await page({ ...Object.fromEntries(some.map((b, i) => [b, i ? ms : last])), [GROUP[0]]: 5, [GROUP[1]]: 5 }, 1000);
     for (const b of some) await p.read(b);
     const t = p.took();
     await p.read();
     return p.took() - t;
   };
-  const [fast, slow] = await Promise.all([after(5), after(400)]);
+  const [fast, slow, some_] = await Promise.all([after(5), after(400), after(5, 400)]);
   assert.ok(fast >= 390 && fast < 700, `fast: ${Math.round(fast)} ms`);
   assert.ok(slow >= 990, `slow: ${Math.round(slow)} ms`);
+  assert.ok(some_ >= 990, `some of it here, the rest far: ${Math.round(some_)} ms`);
 });

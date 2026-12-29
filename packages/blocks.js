@@ -60,11 +60,12 @@ export async function start(ctx) {
   // pieces unanswered: its posts were listed when an ask gave up, after 30 s.)
   const waiting = new Map(); // member (hex) → the settles of the open races it belongs to
   const came = id => [...(waiting.get(id) ?? [])].forEach(f => f());
-  // LATE, FOR THIS NODE: three times what its last blocks took (half of them), from 0.4 s to WAIT.hint. On a fast one a
-  // silent block's group is asked before the page it is on counts as late; on a slow one a block merely on its way is not
-  // asked for ten times over.
+  // LATE, FOR THIS NODE: three times the slowest of its last blocks, from 0.4 s to WAIT.hint. On a fast one a silent
+  // block's group is asked before the page it is on counts as late; on a slow one a block merely on its way is not asked
+  // for ten times over. (The slowest, not the usual: a node that has some of a table answers those at once, and the rest
+  // comes from the network all the same.)
   const taken = []; // ms, the last 16
-  const lateAfter = () => (taken.length < 4 ? WAIT.hint : Math.min(WAIT.hint, Math.max(400, 3 * [...taken].sort((x, y) => x - y)[taken.length >> 1])));
+  const lateAfter = () => (taken.length < 4 ? WAIT.hint : Math.min(WAIT.hint, Math.max(400, 3 * Math.max(...taken))));
   function raceOnce(tail, b, what, afresh) {
     let group = [];
     // NAMED: a group holds it — perhaps with nothing of it left to ask (every member held here already: owner 10-07,
