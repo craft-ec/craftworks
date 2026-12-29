@@ -246,6 +246,18 @@ mod entry {
         follow.then(|| subscribe(id)).into_iter().chain([get(id)]).collect()
     }
 
+    /// A WAKE-UP's STEP after the node's start: what is followed asked for again (`door::refollow`).
+    fn refollow(c: &mut Ctx) -> Vec<OutboundDelegateMsg> {
+        let r = crate::door::refollow(c);
+        let mut out: Vec<_> = r.ask.into_iter().map(subscribe).collect();
+        for (id, state) in r.changed {
+            let (io, sent) = crate::node::notified(c, id, &state);
+            traced(c, format!("CHANGED while not told {} {}B", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), state.len()), &io);
+            out.extend(send(c, sent));
+        }
+        out
+    }
+
     /// Upkeep's asks, as the node's messages: what the node lacks is asked of the network by the page while one is open,
     /// and followed only while it is here (`first`).
     fn send(c: &mut Ctx, io: Vec<crate::upkeep::Io>) -> Vec<OutboundDelegateMsg> {
@@ -513,6 +525,7 @@ mod entry {
                                 *woke = true;
                                 traced(&mut c, "a wake-up's step, a page asked".into(), &io);
                                 sent.extend(send(&mut c, out));
+                                sent.extend(refollow(&mut c));
                             }
                             // A `Decide` ANSWERED AFTER ITS ROUND (G2c 3b, `node::decided_answer`): what this request
                             // decided, and what it waits for the page to get.
@@ -558,6 +571,7 @@ mod entry {
                         let io = crate::kept::woke(&mut c, now);
                         out.extend(send(&mut c, io));
                     }
+                    out.extend(refollow(&mut c));
                     Ok(out)
                 }
                 // The inbox as the node holds it; anything else, an answer upkeep waits for.
@@ -591,8 +605,11 @@ mod entry {
                 InboundDelegateMsg::SubscribeContractResponse(r) => {
                     let mut c = Ctx(ctx);
                     let id: [u8; 32] = *r.contract_id;
+                    let was = crate::door::followed(&c, &id);
                     let out = crate::node::subscribed(&mut c, id, r.result.is_ok());
-                    traced(&mut c, format!("SUBSCRIBED {} {}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), match &r.result { Ok(()) => "ok".to_string(), Err(e) => format!("REFUSED {e}") }), &[]);
+                    if !(was && r.result.is_ok() && out.is_empty()) {
+                        traced(&mut c, format!("SUBSCRIBED {} {}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), match &r.result { Ok(()) => "ok".to_string(), Err(e) => format!("REFUSED {e}") }), &[]);
+                    }
                     Ok(send(&mut c, out))
                 }
                 InboundDelegateMsg::ContractNotification(n) => {
@@ -606,11 +623,14 @@ mod entry {
                         *woke = true;
                         traced(&mut c, "a wake-up's step, a notification".into(), &io);
                         sent.extend(send(&mut c, out));
+                        sent.extend(refollow(&mut c));
                     }
                     Ok(sent)
                 }
-                // THE NODE STARTED: what it keeps is read again from the beginning (`kept`), at the next wake-up.
+                // THE NODE STARTED: what it keeps is read again from the beginning (`kept`), at the next wake-up, and what it
+                // follows asked for again (`door::refollow`).
                 InboundDelegateMsg::Lifecycle(_) => {
+                    crate::door::started(&mut Ctx(ctx));
                     crate::kept::started(&mut Ctx(ctx));
                     Ok(Vec::new())
                 }

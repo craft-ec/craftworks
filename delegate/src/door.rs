@@ -22,6 +22,9 @@ use crate::upkeep::{Io, Reply};
 use craftworks_identity::{self as identity, Host};
 use serde::{Deserialize, Serialize};
 
+mod refollow;
+pub use refollow::{refollow, started};
+
 /// Operations a WAKE-UP (~60 s): two wake-ups inside one of freenet's minutes still spend under its 300.
 pub const BUDGET: u32 = 140;
 /// Content-addressed states held at most (the oldest let go: read again when wanted).
@@ -1438,7 +1441,8 @@ pub fn written<H: Host>(h: &mut H, id: &[u8; 32]) {
 /// place among `SUBS_MAX` given back).
 /// What it let out (a write this node made, followed: `made_answered`).
 pub fn subscribed<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) -> Vec<Io> {
-    if let Some(e) = entry(h, id) {
+    // (Asked again after the node's start — `refollow` — and still there: nothing to write.)
+    if let Some(e) = entry(h, id).filter(|e| e.subscribed != ok) {
         put_entry(h, id, Some(Entry { subscribed: ok, ..e }));
     }
     if !ok {
