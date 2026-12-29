@@ -164,7 +164,7 @@ test("a run says how far it is, is joined by whoever asks again, and one a close
   p.onRun(() => { throw new Error("not drawn"); }); // (whoever looks never stops it)
   assert.equal((await p.goOn()).at, at, "gone on with, not begun anew");
   const kept = await p.now();
-  assert.deepEqual(asked, [["doc-2", true]], "one kept since it began is not read again");
+  assert.deepEqual(asked, [["doc-2", false]], "one kept since it began is not read again");
   assert.deepEqual(n.lists.get(`t/${more[0].id}`), ["10", "11", "12"], "its pieces are handed all the same");
   assert.equal(kept.length, 3);
   assert.ok(said.some(r => r.of === 3 && r.name === "doc-2"));
@@ -216,7 +216,7 @@ test("a table that could not be asked whole is copied all the same, and named", 
   assert.deepEqual(out.filter(k => k.error).map(k => k.name), ["doc-long"]);
 });
 
-test("a table that failed is tried again at the end, its current tree alone, and its history stays due", async () => {
+test("a table that failed is tried again at the end; the button asks current trees alone, and the history stays due", async () => {
   const hows = [];
   const d = doc("doc-1", "1", 3);
   const once = { ...d, keep: async how => (hows.push(how.history), hows.length < 2 ? Promise.reject(new Error("no answer from the node in 60 s")) : d.keep(how)) };
@@ -225,7 +225,7 @@ test("a table that failed is tried again at the end, its current tree alone, and
   const said = [];
   p.onRun(r => said.push(r));
   const out = await p.now();
-  assert.deepEqual(hows, [true, false]);
+  assert.deepEqual(hows, [false, false]);
   assert.deepEqual(out.filter(k => k.error), []);
   assert.equal(out.length, 2, "each table counted once");
   assert.ok(said.some(r => r.again && r.name === "doc-1"));

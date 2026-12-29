@@ -241,18 +241,18 @@ export async function start(ctx) {
   const LIMIT = 120000;
   const LONGEST = 900000; // …and this in all
   const movedAt = new Map(); // a table's id → when its keeping last moved: one given up goes on, and the next try waits for it
-  // (`quick`, the button's: a table kept whole within the day has only its CURRENT tree asked. The old versions' lost pieces
-  // were looked for on the network each time, seconds each, beside whatever the person was doing: 12-29, 30 to 45 a minute.
-  // `full`: when its history last was, which the daily keeping goes by.)
-  // `short`: its current tree alone, whenever its history last was: its history stays due.
-  async function keepOne(t, { quick = false, short = false, on = () => {} } = {}) {
-    const had = quick && read((await records()).rows().find(r => r.key === idOf(t) && r.value) ?? { value: "null" });
-    const full = had && !had.error && had.onNode !== undefined && had.by === identity.build && Date.now() - (had.full ?? had.at) < TABLE_EVERY ? (had.full ?? had.at) : null;
+  // (`quick`, the button's: only its CURRENT tree asked, which is all that is copied. The old versions' pieces, looked for on the
+  // network seconds each, made most of a run: 12-29, 30 to 45 a minute, a table of 1,252 pieces over 4 minutes. They stay the
+  // daily keeping's: `full`, when that last was, 0 never.)
+  async function keepOne(t, { quick = false, on = () => {} } = {}) {
+    const last = quick && read((await records()).rows().find(r => r.key === idOf(t) && r.value) ?? { value: "null" });
+    const had = last && !last.error && last.onNode !== undefined && last.by === identity.build ? last : null; // (what this node was handed with it stays)
+    const full = had ? (had.full ?? had.at) : 0;
     let stop;
     const [id, t0] = [idOf(t), Date.now()];
     movedAt.set(id, t0);
     const out = await Promise.race([
-      t.keep({ history: !full && !short, on: x => (movedAt.set(id, Date.now()), on(x)) }),
+      t.keep({ history: !quick, on: x => (movedAt.set(id, Date.now()), on(x)) }),
       new Promise((_, no) => (stop = ctx.every(null, 5000, () => (Date.now() - movedAt.get(id) >= LIMIT || Date.now() - t0 >= LONGEST) && no(new Error(`${t.app}: not kept in ${Math.round((Date.now() - t0) / 60000)} min (its blocks may be missing): tried again later`))))),
     ])
       .catch(async e => {
@@ -265,9 +265,8 @@ export async function start(ctx) {
       .finally(() => stop());
     if (!out) return out;
     const { ids, ...asked } = out;
-    const rec = full ? { ...asked, full, onNode: had.onNode, by: had.by } : await onNode(`t/${idOf(t)}`, out);
+    const rec = had ? { ...asked, full, onNode: had.onNode, by: had.by } : { ...(await onNode(`t/${idOf(t)}`, out)), ...(quick ? { full } : {}) };
     const c = await copyTree(t, rankOf(t), true);
-    if (short && !full) rec.full = 0;
     Object.assign(rec, { copied: c ? copies.build : undefined, tree: t.blocksNow()?.length ?? 0, ...(c === NONE ? { room: false } : {}) });
     await (await records()).put(idOf(t), JSON.stringify(rec));
     return rec;
@@ -489,7 +488,7 @@ export async function start(ctx) {
       const kept_ = new Map(); // a table's id → its record; null: not there
       const bad = t => (r => r === undefined || r?.error || r?.damaged)(kept_.get(idOf(t)));
       // THOSE NOT KEPT ARE TRIED AGAIN at the end, twice (12-29, live: two runs of 31 tables left out one and two, never the
-      // same ones: a question the node did not answer in time). Then their current tree alone: their history is the daily keeping's.
+      // same ones: a question the node did not answer in time).
       for (let round = 0; round < 3; round++) {
         if (round && !tables.some(bad) && !closed.length && !missing.length) break;
         said_({ name: null, blocks: null, again: round > 0 });
@@ -502,7 +501,7 @@ export async function start(ctx) {
           const had = from && !round ? read((await records()).rows().find(r => r.key === idOf(t) && r.value) ?? { value: "null" }) : null;
           // (Gone on with: one kept since it began is not read again; its tree is handed all the same.)
           if (had && !had.error && had.at >= at) await copyTree(t, rankOf(t)), kept_.set(idOf(t), had);
-          else kept_.set(idOf(t), await keepOne(t, { quick: true, short: round > 0, on: blocks => said_({ blocks }) }).catch(e => ({ name: t.app, error: e?.message ?? String(e) })));
+          else kept_.set(idOf(t), await keepOne(t, { quick: true, on: blocks => said_({ blocks }) }).catch(e => ({ name: t.app, error: e?.message ?? String(e) })));
         }
       }
       const kept = [...[...kept_.values()].filter(Boolean), ...closed.map(name => ({ name, error: "not opened" })), ...missing.map(name => ({ name, error: "not found" }))];
