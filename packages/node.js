@@ -294,13 +294,13 @@ export async function start(ctx) {
   const LARGE_AT_ONCE = RUNS * (1 + SIDES) + 1;
   const largeSlot = places("large write", () => (bounded ? LARGE_AT_ONCE : 32), () => (bounded ? LARGE_AT_ONCE - 3 : 24));
   const lastSlot = places("write nobody waits for", () => (bounded ? 2 : 8), () => (bounded ? 2 : 8));
-  const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false, last = false, own = null } = {}) => {
+  const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false, last = false, own = null, quiet = false } = {}) => {
     let sent = null;
     const out = new Promise(r => (sent = r));
     const send = side => (sent(), asked(frames, match, what, ms, signal, side));
     let free = null; // (gone on with, on a node without the bound: its place is given back, the node keeps no place for it)
     const freed = new Promise(r => (free = r));
-    const goOn = answer => (own ? goneOn(own, what, out, answer, () => bounded || free()) : answer);
+    const goOn = answer => (own ? goneOn(own, what, out, answer, () => (bounded || free(), !quiet)) : answer);
     if (frames.reduce((n, f) => n + (f.byteLength ?? 0), 0) <= LARGE) return goOn(send());
     large += 1;
     const answer = new Promise(give => {
@@ -317,7 +317,7 @@ export async function start(ctx) {
   // GONE ON WITH BEFORE ITS ANSWER (`own`: the contract a PUT makes, hex; 12-29): the node holds a write in milliseconds and
   // answers when the last of a chain of nodes has, up to 75 s later where one is silent. So a write not answered WAIT.own after
   // it was SENT is looked for on this node, and found there it is answered `{ kind: "put", onItsWay: true }`: it holds here, and
-  // that no other node has said so yet is TOLD (`onItsWay`: `sending` asks again until one has). Its place among the large
+  // that no other node has said so yet is TOLD (`onItsWay`: `sending` asks again until one has; not with `quiet`). Its place among the large
   // writes stays taken until the real answer on a node that has it in hand as long (1.0.0), and is given back on one without that bound. (Asked too soon the question goes out to the
   // network and waits there itself: so WAIT.own first, and never waited on longer than OWN_ASK_MS.)
   const OWN_ASK_MS = 4000;
@@ -333,8 +333,7 @@ export async function start(ctx) {
         letGo(own);
         if ((await within(over, 0, "late")) !== "late") break;
         ctx.log("write on its way", { what: `${what}: on this node, no other has said so yet: gone on with` });
-        free();
-        for (const f of onWay) f({ id: own, what, answer });
+        if (free()) for (const f of onWay) f({ id: own, what, answer });
         return { kind: "put", onItsWay: true };
       }
       return answer;

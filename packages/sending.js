@@ -1,9 +1,10 @@
 // SENDING, a service: WHAT IS SAVED ON THIS NODE AND NO OTHER HAS SAID IT HAS YET (12-29). A save is gone on with once this
 // node holds it (`node.ask` `own`): where another node is silent, the answer comes up to 75 s later. Until then it is held here
 // alone, and lost to others should this node go off. So it is counted here, said ("Sending what you saved…", the header's
-// list), the browser asks before the page is closed, and it is SENT AGAIN until another node has taken it: TRIES times by
-// this page, its pauses growing, then once after each of PAUSES by whichever page of the account is open (the table `unsent`: a
-// row each, taken away once it is there). After the last, four days on, it stays on this node, and that is said, with "Try again".
+// list), the browser asks before the page is closed, and it is SENT AGAIN until another node has taken it, a FEW at a time
+// (all neighbours silent, k167: hundreds of pieces sent five times each): while nobody takes one, only a few are tried, with one
+// growing pause for all, TRIES times by this page; then once after each of PAUSES by whichever page of the account is open (the
+// table `unsent`: a row each, taken away once it is there). After the last, four days on, it stays on this node, and that is said, with "Try again".
 //
 //   const sending = await ctx.require("sending");
 //   sending.count()          // how many are on their way
@@ -12,7 +13,8 @@
 // AN ANSWER THAT COMES LATE SAYS NOTHING: freenet answers "kept" too when every node it tried was silent (its own copy
 // counts: 0.2.160 and 1.0.0). So one that took SAID_MS or more is sent again, once more, as one not answered.
 export const SAID_MS = 25000;
-const TRIES = 5;
+const FEW = 4;
+const TRIES = 5; // rounds in a row that nobody took anything of
 const KEPT_DAYS = 7;
 const PAUSES = [2 * 60e3, 10 * 60e3, 36e5, 6 * 36e5, 24 * 36e5, 72 * 36e5]; // before each later round, the last the last
 export async function start(ctx) {
@@ -64,17 +66,29 @@ export async function start(ctx) {
     const a = await ctx.optional("sending: sent again", ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", "a write sent again", WAIT.save, null, { last: true }), () => null);
     return a?.kind === "put" && performance.now() - t0 < SAID_MS;
   }
+  // ROUNDS of FEW until the `queue` ({ id, done }) is empty, or `tries` of them in a row were for nothing: the rest is not taken
+  // (`false`). `back`: one not taken goes to the end of the queue, else it is done with.
+  async function rounds(queue, tries, wait, back) {
+    const round = async () => {
+      const now = queue.splice(0, FEW);
+      const got = await Promise.all(now.map(x => ctx.optional("sending: a round", again(x.id), () => false)));
+      now.forEach((x, i) => (got[i] === false && back ? queue.push(x) : x.done(got[i])));
+      if (now.length && got.every(x => x === false)) throw new Fault("transient", "sending again", { message: `no other node took any of ${now.length}, ${queue.length} left` });
+    };
+    while (queue.length)
+      await ctx.optional("sending: rounds", attempt("sending", "sending again", round, { policy: { transient: { tries, wait, report: "never" } } }), () => queue.splice(0).forEach(x => x.done(false)));
+  }
+  const mine = [];
+  let going = false;
   async function until(id, first) {
     owed.set(id, { noted: false });
     tell();
     note();
     const ok = await ctx.optional("sending: until another has it", (async () => {
       if (await first) return true;
-      return attempt("sending", "sending a write again", async () => {
-        const said = await again(id);
-        if (said === false) throw new Fault("transient", "sending a write again", { message: `${id.slice(0, 8)}: no other node has said it has it` });
-        return said;
-      }, { policy: { transient: { tries: TRIES, wait: n => 30000 * 2 ** n, report: "never" } } });
+      const p = new Promise(done => mine.push({ id, done }));
+      if (!going) (going = true), ctx.background("sending: sent again", rounds(mine, TRIES, n => 30000 * 2 ** n, true).finally(() => (going = false)));
+      return p;
     })(), () => false);
     if (!ok && !owed.get(id).noted) await ctx.optional("sending: noted", noted(), () => null);
     owed.delete(id);
@@ -110,7 +124,9 @@ export async function start(ctx) {
       if (!due.length) return;
       ctx.log("sending", { what: `${due.length} write(s) an earlier page left: sent again` });
       await t.putRows(due.map(x => [x.id, JSON.stringify({ since: x.since, next: Date.now() + (PAUSES[x.n + 1] ?? PAUSES.at(-1)), n: x.n + 1 })]), false);
-      const got = await Promise.all(due.map(async x => [x, await ctx.optional("sending: what was left", again(x.id), () => false)]));
+      const all = Promise.all(due.map(x => new Promise(done => (x.done = ok => done([x, ok])))));
+      await rounds([...due], 3, () => 1000, false);
+      const got = await all;
       const over = got.filter(([x, ok]) => ok === false && x.n + 1 >= PAUSES.length).map(([x]) => x.id);
       const gone = got.filter(([x, ok]) => ok || (ok === null && x.since + KEPT_DAYS * 864e5 < Date.now())).map(([x]) => x.id);
       if (gone.length + over.length) await t.putRows([...gone, ...over].map(id => [id, null]), false);

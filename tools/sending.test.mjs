@@ -78,6 +78,12 @@ test("not on this node either: waited for as ever, and a refusal is the save's",
 test("a table's own first write, open here: gone on with too", async () => {
   assert.equal((await put(D, { own: D })).onItsWay, true);
 });
+test("`quiet`: gone on with, and not told", async () => {
+  let told = 0;
+  node.onItsWay(() => told++);
+  assert.equal((await put(A, { own: A, quiet: true })).onItsWay, true);
+  assert.equal(told, 0);
+});
 test("without `own` nothing is gone on with", async () => {
   await assert.rejects(put(A), e => e.kind === "transient");
 });
@@ -141,6 +147,29 @@ test("its answer a refusal or none: sent again until taken; never taken, its row
   assert.equal(st.sent.length, 5);
   assert.ok(st.rows.has(A));
   assert.equal(st.s.count(), 0);
+});
+test("nobody takes any: a few are tried, not each of them; one takes them again: all go", async () => {
+  const ids = Array.from({ length: 60 }, (_, i) => i.toString(16).padStart(64, "0"));
+  const lost = () => Promise.reject(new Error("no answer"));
+  let st = await sending({ answers: ["refused"] });
+  for (const id of ids) st.on({ id, answer: lost() });
+  await wait(1200);
+  assert.ok(st.sent.length <= 20, "5 rounds of 4 at most");
+  assert.equal(new Set(st.sent).size, st.sent.length, "never the same ones while others wait");
+  assert.equal(st.rows.size, 60);
+  assert.equal(st.s.count(), 0);
+  st = await sending({ answers: [...Array(12).fill("refused"), "put"] });
+  for (const id of ids) st.on({ id, answer: lost() });
+  await wait(1200);
+  assert.equal(st.sent.length, 72);
+  assert.equal(st.rows.size, 0);
+});
+test("an earlier page's: three rounds that nobody took anything of end it", async () => {
+  const rows = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [i.toString(16).padStart(64, "0"), JSON.stringify({ since: Date.now(), next: 1, n: 0 })]));
+  const st = await sending({ rows, answers: ["refused"] });
+  await st.jobs.sending.run();
+  assert.equal(st.sent.length, 12);
+  assert.equal(st.rows.size, 60);
 });
 test("an answer that came late is no other node's word: sent again", async () => {
   const st = await sending();

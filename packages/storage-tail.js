@@ -103,7 +103,7 @@ export const start = async ctx => our => {
     const id = bytes(idHex);
     const name = Core.id_name(id);
     const isJournal = /^moves-\d{8}$/.test(app); // (the lifecycle's: its writes go behind every other, `node.ask`)
-    const sure = app === "unsent"; // (`sending`'s own: what is on its way is noted in it, so its writes are waited for)
+    const ownList = app === "unsent"; // (`sending`'s own list, for this node's next page: its writes go last too, and are never noted in it themselves)
     let rows = [];
     let lastRaw = null; // its rows as stored, as last read (`raw`)
     let rawFailed = false;
@@ -693,12 +693,12 @@ export const start = async ctx => our => {
         // node's `write::signed_with` too). Not waited on: a copy is for a reader behind, never for this write. (The
         // lifecycle JOURNAL — `moves-<day>`, ~275 steps a probe — has none: no record anywhere names its steps, so no
         // reader is ever behind one by evidence, and each copy is one more contract a node holds: nodes evict by count.)
-        const copy = isJournal ? null : core.tail_versioned_put(id);
+        const copy = isJournal || ownList ? null : core.tail_versioned_put(id);
         // (Its waiter matches ITS OWN put by name — a bare "put" matcher took the step's own answer: live k87-rot on 4411bbf,
         // "saving to pins: no answer from the node in 60 s".)
         if (copy) ctx.background("storage: a step's copy", ctx.optional("storage: a step's copy put", ask(Array.from(copy[1]), x => x.kind === "put" && x.key === copy[0], `${app}: its copy at seq ${p.seq}`, WAIT.save), () => null));
         const ok = k === "put" ? "put" : "updated";
-        const send = () => ask(frames, x => (x.kind === ok && x.key === name) || x.kind === "refused", `${doing} ${app}`, WAIT.save, null, { own: k === "put" && !sure ? idHex : null });
+        const send = () => ask(frames, x => (x.kind === ok && x.key === name) || x.kind === "refused", `${doing} ${app}`, WAIT.save, null, { quiet: ownList, own: k === "put" ? idHex : null });
         telling?.("Sending it, and waiting for your node to say it is kept");
         let said;
         try {
@@ -893,7 +893,7 @@ export const start = async ctx => our => {
             continue;
           }
           try {
-            await blocks.put(f.puts, app, { last: isJournal, sure });
+            await blocks.put(f.puts, app, { last: isJournal || ownList, quiet: ownList });
           } catch (e) {
             core.tail_reset(id);
             await read(wait, { again: true });

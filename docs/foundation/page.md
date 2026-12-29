@@ -81,7 +81,9 @@ write holds one of the 4 places meanwhile, and the lifecycle journal's own tree 
 sent are looked for on one's own node, and gone on with once it holds them (`node.ask` `own`). That says nothing of other
 nodes, and nor does freenet's own answer when it comes late ("kept" too when every node it tried was silent). So `sending`
 counts what no other node has said it has within 25 s, says so in the header's list, asks before the page is closed, and
-sends it again: five times from this page, its pauses growing from 30 s, then once after 2 min, 10 min, 1 h, 6 h, 1 day and 3
+sends it again, four at a time, those not taken going to the back: after five such rounds in a row that nobody took anything
+of, with pauses growing from 30 s, this page stops (one pause for all: with every neighbour silent it sent hundreds of pieces
+five times each, k167). Then a round once after 2 min, 10 min, 1 h, 6 h, 1 day and 3
 days from whichever page of the account is open (the table `unsent`, each round noted before it is sent). After the last it is
 said that it is on one's own node alone, with "Try again". Not for files: what is
 published for others waits for what `files.put` asks. Gates `tools/sending.test.mjs`, `tools/release-probes/k167-silent-node.mjs`.
