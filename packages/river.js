@@ -30,6 +30,8 @@
 //   await river.sendInvite(owner, { room, member, name }, note)
 //   await river.kindOf(text)          // "invite", "room" (the public address of one), or ""
 //   await river.visit(text, name)     // → its owner's key: a room anyone can join, read at once, joined with the first message
+//   await river.find()                // → { rooms, hidden }: the public rooms River's own list names
+//   await river.peek(owner)           // a public room to be read before it is joined: `talk` has it from then on
 //   await river.addressOf(owner)      // River's public link to a room
 //   await river.inviteIn(owner, id)    // the invite a direct message brought: text for `join`
 export async function start(ctx) {
@@ -218,6 +220,7 @@ export async function start(ctx) {
     const r = (await all()).find(x => x.owner === owner);
     const g = await river();
     const state = r?.code && core.held_state(g.room(owner, r.code));
+    if (r) looking.delete(owner);
     if (state) {
       see(r, { state: "here" }, state, g);
       await settle(r, g, state);
@@ -539,6 +542,36 @@ export async function start(ctx) {
       return "";
     }
   }
+  // FINDING PUBLIC ROOMS: River's own list, which Atlas (Freenet's directory) keeps and signs. Read when asked for, not followed.
+  // `{ rooms: [{ owner, name, words, by, tags, live }], hidden }`; thrown where there is no list to be had.
+  async function find() {
+    const g = await river();
+    const p = await stateOf(g.list_pointer(), false);
+    const at = p && g.list_at(p);
+    const state = at && (await stateOf(at, false));
+    if (!state) throw new Fault("refused-expected", "river: public rooms", { message: "The list of public rooms can't be reached right now. Try again in a few minutes." });
+    return JSON.parse(g.listed(state));
+  }
+  // A PUBLIC ROOM LOOKED AT, not joined: nothing kept, nothing written, for as long as this page is open.
+  const looking = new Map(); // owner → as a room's row, its key nobody's
+  async function peek(owner) {
+    const g = await river();
+    const list = await all();
+    if (looking.has(owner) || list.some(r => r.owner === owner)) return;
+    const now = await version(list);
+    const id = g.room(owner, now.code);
+    const bad = message => new Fault("refused-expected", "river: a room looked at", { message });
+    const state = await stateOf(id, true);
+    if (!state) throw bad("The room was not found on the network just now. Try again in a few minutes.");
+    let token;
+    try {
+      token = g.onlooker(owner, crypto.getRandomValues(new Uint8Array(32)), state);
+    } catch (e) {
+      throw bad(e?.message ?? String(e));
+    }
+    looking.set(owner, { owner, token, code: now.code, peek: true });
+    if (!followed.has(id)) followed.add(id), node.onContract(id, () => ctx.background("river: a room changed", heard(owner)));
+  }
   // JOINED WITHOUT AN INVITE, where the room lets anyone in: a key made here and kept. The room is read at once, and hears of
   // it with their first message (`written`).
   async function visit(text, name) {
@@ -716,8 +749,10 @@ export async function start(ctx) {
   // A ROOM TO TALK IN (`room`'s `source`): its messages as River reads them, each write River's own.
   async function talk(owner) {
     const g = await river();
-    const rowOf = async () => (await all()).find(r => r.owner === owner);
-    if (!(await rowOf())) return null;
+    const rowOf = async () => (await all()).find(r => r.owner === owner) ?? looking.get(owner);
+    const row = await rowOf();
+    if (!row) return null;
+    const peek = !!row.peek;
     let said = null;
     let last = null, wasOut = false, wasWho = null;
     let gone = false;
@@ -780,8 +815,8 @@ export async function start(ctx) {
       react: (id, emoji, on) => write(owner, { do: "react", id, emoji, on }),
       remove: id => write(owner, { do: "delete", id }),
       mayRemove: m => m.by === said?.me,
-      mayPost: () => !!said && said.keyed && !gone && !seen.get(owner)?.out,
-      postingRule: () => (gone ? "gone" : seen.get(owner)?.out ? "out" : said && !said.keyed ? "key" : "looking"),
+      mayPost: () => !!said && !peek && said.keyed && !gone && !seen.get(owner)?.out,
+      postingRule: () => (peek ? (said?.about.open ? "visit" : "members") : gone ? "gone" : seen.get(owner)?.out ? "out" : said && !said.keyed ? "key" : "looking"),
       // (Let go for silence, and the key changed since: only being back in the room brings them the new one.)
       about: () => said?.about ?? {},
       isPrivate: () => !!said?.private,
@@ -789,7 +824,9 @@ export async function start(ctx) {
       out: id => write(owner, { do: "out", id }),
       set: some => set(owner, some),
       // (Not accepted by a member yet, in a room anyone can join.)
-      guest: () => !!said?.guest,
+      guest: () => !peek && !!said?.guest,
+      // (Looked at only: read, and nothing to do in it but join.)
+      peek, plain: peek,
       accept: id => write(owner, { do: "accept", id }),
       // (A DEPUTY, River's word: may remove whom this person may — the owner's, anybody.)
       mayName: () => !!said?.mayName,
@@ -891,5 +928,5 @@ export async function start(ctx) {
   addEventListener("craftworks:data", () => fns.size && changed());
   (await ctx.require("lifecycle")).job("river", { every: EVERY, delay: 20000, needs: async () => !!(await space.account()) || "nobody is logged in", run: () => tick() });
   const onChange = f => (fns.add(f), () => fns.delete(f));
-  return { rooms, places, markRead, notify, modeOf, add, isInvite, kindOf, visit, addressOf, join, link, talk, direct, create, invite, guests, sendInvite, inviteIn, token, remove, look: again, licence: async () => (await river()).licence(), onChange };
+  return { rooms, places, markRead, notify, modeOf, add, isInvite, kindOf, find, peek, visit, addressOf, join, link, talk, direct, create, invite, guests, sendInvite, inviteIn, token, remove, look: again, licence: async () => (await river()).licence(), onChange };
 }

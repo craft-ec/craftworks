@@ -47,7 +47,6 @@ pub fn address(text: &str) -> Result<String, String> {
 /// A NEWCOMER's IDENTITY (`seed`: 32 random bytes), to be kept before anything is written. `Err`: why nobody comes in so.
 pub fn newcomer(owner: &str, seed: &[u8], nick: &str, state: &[u8]) -> Result<String, String> {
     let s = state_of(state)?;
-    let vk = super::key(&super::b32(owner)?)?;
     let c = &s.configuration.configuration;
     if is_private(&s) {
         return Err("This is a private room. You need an invite from one of its members.".into());
@@ -59,19 +58,7 @@ pub fn newcomer(owner: &str, seed: &[u8], nick: &str, state: &[u8]) -> Result<St
     if nick.is_empty() || nick.len() > c.max_nickname_size {
         return Err(format!("Choose a name of at most {} letters.", c.max_nickname_size));
     }
-    let sk = SigningKey::from_bytes(seed.try_into().map_err(|_| "not a seed")?);
-    let me = MemberId::from(&sk.verifying_key());
-    let e = IdentityExport {
-        room_owner: vk,
-        authorized_member: AuthorizedMember::new(Member { owner_member_id: MemberId::from(&vk), invited_by: me, member_vk: sk.verifying_key() }, &sk),
-        signing_key: sk,
-        invite_chain: vec![],
-        member_info: None,
-        room_name: c.display.name.as_public_bytes().map(|b| line(&String::from_utf8_lossy(b))),
-        self_nickname: Some(nick),
-        invitation_secrets: Default::default(),
-    };
-    Ok(e.to_armored_string())
+    token(owner, seed, Some(nick), &s)
 }
 /// ACCEPTED: their token as a member's, with who let them in, which River takes too. `None`: a newcomer still, or never one.
 pub fn settled(token: &str, state: &[u8]) -> Result<Option<String>, String> {
@@ -200,7 +187,40 @@ pub(super) fn set(c: &mut Configuration, on: bool, epoch: u32) -> Result<(), Str
     }
     Ok(())
 }
-/// What a room says of it: whether anyone can come in.
-pub(super) fn about(c: &Configuration) -> Value {
-    json!(active_policy(c).is_some() && requirement(c).is_some())
+/// ASKED TO BE LISTED (River: "List in Discover"), or no longer: Atlas lists a room that says so once it comes upon its link.
+pub(super) fn list(c: &mut Configuration, on: bool) -> Result<(), String> {
+    match &mut c.public_admission {
+        Some(p) => p.listed = on,
+        None if on => return Err("Only a room anyone can join can be listed.".into()),
+        None => {}
+    }
+    Ok(())
+}
+/// What a room says of it: whether anyone can come in, whether it asks to be listed.
+pub(super) fn about(c: &Configuration) -> (Value, Value) {
+    (json!(active_policy(c).is_some() && requirement(c).is_some()), json!(c.public_admission.as_ref().is_some_and(|p| p.listed)))
+}
+
+/// SOMEBODY LOOKING AT A PUBLIC ROOM they are not in: a token to read it with, by a key nobody keeps.
+pub fn onlooker(owner: &str, seed: &[u8], state: &[u8]) -> Result<String, String> {
+    let s = state_of(state)?;
+    if is_private(&s) {
+        return Err("This is a private room. You need an invite from one of its members.".into());
+    }
+    token(owner, seed, None, &s)
+}
+fn token(owner: &str, seed: &[u8], nick: Option<String>, s: &ChatRoomStateV1) -> Result<String, String> {
+    let vk = super::key(&super::b32(owner)?)?;
+    let sk = SigningKey::from_bytes(seed.try_into().map_err(|_| "not a seed")?);
+    let e = IdentityExport {
+        room_owner: vk,
+        authorized_member: AuthorizedMember::new(Member { owner_member_id: MemberId::from(&vk), invited_by: MemberId::from(&sk.verifying_key()), member_vk: sk.verifying_key() }, &sk),
+        signing_key: sk,
+        invite_chain: vec![],
+        member_info: None,
+        room_name: s.configuration.configuration.display.name.as_public_bytes().map(|b| line(&String::from_utf8_lossy(b))),
+        self_nickname: nick,
+        invitation_secrets: Default::default(),
+    };
+    Ok(e.to_armored_string())
 }

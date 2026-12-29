@@ -34,6 +34,9 @@ export async function start(ctx) {
     dialog.river-add textarea.key { font-family: var(--cw-font-mono); font-size: var(--cw-text-xs); }
     .river-people button { padding: 0 4px; }
     @media (hover: hover) { .river-people:not(:hover, :focus-within) button:not(.own) { position: absolute; opacity: 0; pointer-events: none; } }
+    .river-away.see:not([hidden]) { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; justify-content: space-between; }
+    .river-find { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
+    .river-find input { flex: 1 1 240px; }
     .river-away { margin: 0; padding: var(--cw-space-2) var(--cw-space-4); font-size: var(--cw-text-sm); color: var(--cw-muted); }
     dialog.river-add .row { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
     @media (max-width: 760px) { .river .up { display: block; } }
@@ -43,6 +46,7 @@ export async function start(ctx) {
     missing: "Not found on the network right now. Craftworks keeps looking.",
     waiting: "River has a new version. The room moves to it as soon as River's new program can be read.",
   };
+  const FIND = "#/chat/river/find";
   const hrefOf = r => `#/chat/river/${r.owner.slice(0, 16)}`;
   const people = n => `${n} ${n === 1 ? "person" : "people"}`;
   function facts(r) {
@@ -108,14 +112,18 @@ export async function start(ctx) {
     const a = source.about();
     const number = value => h("input", { type: "number", min: 1, value });
     const [name, words, members, messages, size] = [line(a.name ?? ""), h("textarea", { rows: 3, value: a.description ?? "" }), number(a.members), number(a.messages), number(a.size)];
-    const open = !source.isPrivate() && h("input", { type: "checkbox", className: "cw-switch", checked: !!a.open });
+    const [open, listed] = source.isPrivate() ? [] : [a.open, a.listed].map(on => h("input", { type: "checkbox", className: "cw-switch", checked: !!on }));
+    const listing = listed && theme.field("List it among public rooms", listed, "Atlas, Freenet's directory, adds rooms that ask for it once it comes across their link: post the room's link in River Lobby or another listed room. It decides what it lists.");
+    const both = () => listing && (listing.hidden = !open.checked);
+    if (open) open.onchange = both;
+    both();
     dialog(box, {
       title: "Room settings",
-      parts: [theme.field("Name of the room", name), theme.field("Description", words), theme.field("Most members", members), theme.field("Messages kept", messages, "River keeps this many of the newest. Older ones disappear for everyone."), theme.field("Longest message", size, "In bytes: about one for each letter."), open && theme.field("Anyone can join", open, `No invite needed. ${OPEN} If you turn this off, newcomers and their messages are removed.`)].filter(Boolean),
+      parts: [theme.field("Name of the room", name), theme.field("Description", words), theme.field("Most members", members), theme.field("Messages kept", messages, "River keeps this many of the newest. Older ones disappear for everyone."), theme.field("Longest message", size, "In bytes: about one for each letter."), open && theme.field("Anyone can join", open, `No invite needed. ${OPEN} If you turn this off, newcomers and their messages are removed.`), listing].filter(Boolean),
       go: "Save",
       // (Only what was changed: another of the owner's devices may have set the rest.)
       submit: async () => {
-        const now = { name: name.value.trim(), description: words.value.trim(), members: +members.value, messages: +messages.value, size: +size.value, ...(open ? { open: open.checked } : {}) };
+        const now = { name: name.value.trim(), description: words.value.trim(), members: +members.value, messages: +messages.value, size: +size.value, ...(open ? { open: open.checked, listed: open.checked && listed.checked } : {}) };
         const some = Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== (a[k] ?? "")));
         if (Object.keys(some).length) await source.set(some);
       },
@@ -237,12 +245,12 @@ export async function start(ctx) {
     box.replaceChildren(
       h("div", { className: "river" },
         h("div", { className: "up" }, h("a", { className: "cw-back", href: "#/chat", onclick: e => (e.preventDefault(), back()) }, theme.icon("back"), "Chat")),
-        theme.head("River rooms", { sub: "River is Freenet's group chat. Rooms you add here are backed up with your account.", acts: [h("button", { type: "button", className: "cw-btn", onclick: () => create(box) }, "Create a room"), h("button", { type: "button", className: "cw-btn primary", onclick: add }, theme.icon("plus"), "Add a River room")] }),
+        theme.head("River rooms", { sub: "River is Freenet's group chat. Rooms you add here are backed up with your account.", acts: [h("a", { className: "cw-btn", href: FIND }, theme.icon("search"), "Find public rooms"), h("button", { type: "button", className: "cw-btn", onclick: () => create(box) }, "Create a room"), h("button", { type: "button", className: "cw-btn primary", onclick: add }, theme.icon("plus"), "Add a River room")] }),
         said, list, licence, dialog),
     );
     const view = ctx.view(list, {
       read: () => river.rooms(),
-      looks: { empty: "No River rooms yet. Join one with an invite, or add one you are in and you no longer have to back it up by hand." },
+      looks: { empty: "No River rooms yet. Find a public one, join one with an invite, or add one you are in and you no longer have to back it up by hand." },
       draw: rs => h("div", { className: "river-list" }, ...rs.map(one)),
     });
     const off = river.onChange(() => view.refresh());
@@ -260,11 +268,56 @@ export async function start(ctx) {
     })());
     return { close: () => (off(), view.stop()) };
   }
+  // FINDING PUBLIC ROOMS: River's own list, narrowed by a word or a tag; each opened to be read first.
+  function find(box) {
+    const seek = h("input", { type: "search", placeholder: "Find a room by name or subject", ariaLabel: "Find a room by name or subject", autocomplete: "off", oninput: () => view.refresh() });
+    const tags = h("div", { className: "river-find" });
+    const list = h("div", { className: "river-list" });
+    let tag = null, got = null;
+    const one = (r, mine) => h("article", { className: "river-room" },
+      theme.face(r.name, r.owner, { size: 40, square: true }),
+      h("div", { className: "what" },
+        h("a", { href: mine ? hrefOf(r) : `#/chat/river/see/${r.owner}`, textContent: r.name || "A River room" }),
+        r.words ? h("p", { textContent: r.words, title: r.by ? `Written by ${r.by}` : "" }) : null,
+        h("p", { textContent: [...r.tags.map(t => `#${t}`), r.live ? null : "may be unavailable"].filter(Boolean).join(" · ") })),
+      h("div", { className: "acts" }, h("a", { className: `cw-btn${mine ? "" : " primary"}`, href: mine ? hrefOf(r) : `#/chat/river/see/${r.owner}`, textContent: mine ? "Open" : "Read it" })));
+    const chips = () => {
+      const n = new Map();
+      for (const t of got.rooms.flatMap(r => r.tags)) n.set(t.toLowerCase(), (n.get(t.toLowerCase()) ?? 0) + 1);
+      tags.replaceChildren(...[...n].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 12).map(([t]) => h("button", { type: "button", className: "cw-flat", ariaPressed: String(tag === t), textContent: `#${t}`, onclick: () => ((tag = tag === t ? null : t), view.refresh()) })));
+    };
+    const view = ctx.view(list, {
+      read: async () => {
+        got ??= await river.find();
+        const here = new Set((await river.rooms()).map(r => r.owner));
+        const q = seek.value.trim().toLowerCase();
+        chips();
+        // (A name found first, then a tag, then a word of what is said of it.)
+        const rank = r => (!q || r.name.toLowerCase().includes(q) ? 3 : r.tags.some(t => t.toLowerCase().includes(q)) ? 2 : r.words.toLowerCase().includes(q) ? 1 : 0);
+        return got.rooms.filter(r => rank(r) && (!tag || r.tags.some(t => t.toLowerCase() === tag))).sort((a, b) => rank(b) - rank(a)).map(r => ({ ...r, mine: here.has(r.owner) }));
+      },
+      looks: { empty: () => theme.state(got?.rooms.length ? "No room matches." : got?.hidden ? "None of the listed rooms is marked as fit for everyone." : "No public rooms are listed yet.") },
+      draw: rs => h("div", { className: "river-list" }, ...rs.map(r => one(r, r.mine))),
+    });
+    box.replaceChildren(h("div", { className: "river" },
+      h("div", {}, h("a", { className: "cw-back", href: "#/chat/river" }, theme.icon("back"), "River rooms")),
+      theme.head("Public River rooms", { sub: "Listed and described by Atlas, Freenet's directory. Read a room first, then join it if you like it. Have a room's link? Paste it under River rooms, Add a River room." }),
+      h("div", { className: "river-find" }, seek), tags, list));
+    return { close: () => view.stop() };
+  }
   // ONE ROOM, or the direct messages with one of its members.
   async function room(box, at, { back, people }) {
-    const [id, member] = at.split("/");
+    // (`see/<owner>`: a public room looked at before it is joined.)
+    const sees = at.startsWith("see/") && at.slice(4);
+    const [id, member] = sees ? [sees] : at.split("/");
     box.replaceChildren(theme.loading(member ? "Loading messages…" : "Looking for the room…"));
-    const r = (await river.rooms()).find(x => x.owner.startsWith(id));
+    let r = (await river.rooms()).find(x => x.owner.startsWith(id));
+    if (sees && !r) {
+      const wrong = await river.peek(sees).then(() => null, e => e);
+      if (wrong) return box.replaceChildren(h("div", { className: "empty" }, h("p", { textContent: ctx.say(wrong) }), h("a", { className: "cw-btn", href: FIND, textContent: "Public rooms" }))), null;
+      r = { owner: sees };
+      back = () => (location.hash = FIND);
+    }
     const none = text => box.replaceChildren(h("div", { className: "empty" }, h("p", { textContent: text }), h("a", { className: "cw-btn", href: "#/chat/river", textContent: "River rooms" })));
     if (!r) return none("This room is not among your River rooms."), null;
     const source = await (member ? river.direct(r.owner, member) : river.talk(r.owner));
@@ -273,7 +326,9 @@ export async function start(ctx) {
     if (!source.found()) return source.close(), none("The room was not found on the network just now. Craftworks keeps looking."), null;
     const alone = m => (location.hash = `${hrefOf(r)}/${m}`);
     const nameNow = () => source.about?.().name ?? r.name ?? "A River room";
-    const name = r.name ?? "A River room";
+    const name = source.about?.().name ?? r.name ?? "A River room";
+    // (Not a member: nobody here to be written to privately yet.)
+    const outside = () => !!source.peek || source.guest?.();
     const accept = p => async btn => {
       btn.disabled = true;
       await source.accept(p.id).catch(e => theme.ask(btn, { text: `Not accepted: ${ctx.say(e)}`, ok: "OK" }));
@@ -323,7 +378,7 @@ export async function start(ctx) {
       ...(member ? [] : p.me ? [Object.assign(tool("Change your name here", "edit", () => rename(p)), { className: "cw-flat own" })] : [
         p.did && tool(`Message ${p.name} in Craftworks`, "send", inCraftworks(p)),
         p.mayAccept && Object.assign(tool(`Accept ${p.name} as a member`, "check", accept(p)), { className: "cw-flat own" }),
-        !p.newcomer && !source.guest() && tool(p.did ? `Message ${p.name} privately in River` : `Message ${p.name} privately`, "comment", () => alone(p.id)),
+        !p.newcomer && !outside() && tool(p.did ? `Message ${p.name} privately in River` : `Message ${p.name} privately`, "comment", () => alone(p.id)),
         mayName(p) && tool(p.named ? `${p.name} is your deputy: take that back` : `Make ${p.name} a deputy`, "shield", deputy(p)),
         p.mayRemove && tool(`Remove ${p.name}`, "close", gone(p)),
       ].filter(Boolean)));
@@ -343,10 +398,19 @@ export async function start(ctx) {
       again.disabled = false;
     };
     const fresh = h("p", { className: "river-away", hidden: true }, "You are new here. Your first message lets you in, and until a member accepts you, the room keeps only your newest two messages.");
+    // (Read before it is joined.)
+    const join = h("button", { type: "button", className: "cw-btn primary", textContent: "Join this room", onclick: () => {
+      const nick = line("", 50);
+      dialog(box, { title: `Join ${nameNow()}`, sub: "Your first message lets you in.", parts: [theme.field("Your name in this room", nick, "Everyone in the room sees it. It is not linked to your Craftworks account.")], go: "Join", submit: async () => (await river.visit(await river.addressOf(r.owner), nick.value), (location.hash = hrefOf(r))) });
+      nick.focus();
+    } });
+    const looks = h("p", { className: "river-away see", hidden: !source.peek }, h("span"), join);
     const who = () => {
       people?.replaceChildren(...source.people().map(one));
       away.hidden = !source.away();
       fresh.hidden = !source.guest();
+      join.hidden = !source.about().open;
+      looks.firstChild.textContent = join.hidden ? "You are reading this room. It takes only people with an invite: ask one of its members for one." : "You are reading this room without being in it.";
       for (const b of box.querySelectorAll(".for-members")) b.hidden = source.guest();
     };
     who();
@@ -356,11 +420,12 @@ export async function start(ctx) {
     const more = m => {
       const p = source.people().find(p => p.id === m.by);
       if (p?.me) return [{ label: "Change your name", run: () => rename(p) }];
-      return p ? [...(p.did ? [{ label: "Message in Craftworks", run: inCraftworks(p) }] : []), ...(p.mayAccept ? [{ label: "Accept as a member", run: accept(p) }] : []), ...(p.newcomer || source.guest() ? [] : [{ label: p.did ? "Message in River" : "Message privately", run: () => alone(p.id) }]), ...(mayName(p) ? [{ label: p.named ? "No longer a deputy" : "Make a deputy", run: deputy(p) }] : []), ...(p.mayRemove ? [{ label: "Remove from the room", danger: true, run: gone(p) }] : [])] : [];
+      return p ? [...(p.did ? [{ label: "Message in Craftworks", run: inCraftworks(p) }] : []), ...(p.mayAccept ? [{ label: "Accept as a member", run: accept(p) }] : []), ...(p.newcomer || outside() ? [] : [{ label: p.did ? "Message in River" : "Message privately", run: () => alone(p.id) }]), ...(mayName(p) ? [{ label: p.named ? "No longer a deputy" : "Make a deputy", run: deputy(p) }] : []), ...(p.mayRemove ? [{ label: "Remove from the room", danger: true, run: gone(p) }] : [])] : [];
     };
     const shown = await roomUI.show(box, { id: `river:${r.owner}`, kind: "group" }, title, { back, source: Object.assign(source, { more }) });
     const head = box.querySelector(".cw-room > h2");
-    head.after(away, fresh);
+    head.after(away, fresh, looks);
+    if (source.peek) return shown;
     const act = (label, icon, run) => h("button", { type: "button", className: "cw-flat", title: label, ariaLabel: label, onclick: e => Promise.resolve(run()).catch(x => theme.ask(e.target, { text: ctx.say(x), ok: "OK" })) }, theme.icon(icon));
     const acts = h("span", { className: "acts" }, Object.assign(act("Invite someone", "plus", async () => invites(box, (await river.rooms()).find(x => x.owner === r.owner) ?? r, nameNow())), { className: "cw-flat for-members", hidden: source.guest() }), act("You in this room", "person", you), act("Notifications", "bell", () => notifies(box, r.owner, nameNow())), source.mine() ? act("Room settings", "settings", () => settings(box, source)) : null);
     head.prepend(acts);
@@ -373,5 +438,5 @@ export async function start(ctx) {
     source.onChange(named);
     return shown;
   }
-  return { show, room };
+  return { show, find, room };
 }

@@ -410,7 +410,7 @@ export async function start(ctx) {
     const gate = () => {
       const ok = room.mayPost();
       sendBtn.hidden = !ok;
-      ed.disable(!ok, ok ? placeholder : ({ admins: "Only admins post here", owner: "Only the owner posts here", nobody: "Nobody posts here", key: "The room has a new key. You get it once its owner is online.", left: "They are not in the room any more", nokey: "They can't get direct messages until they open the room in River again", out: "You were removed from this room", gone: "This room was removed from your account", looking: "Looking for the room…" }[room.postingRule()] ?? "You may not post here"));
+      ed.disable(!ok, ok ? placeholder : ({ admins: "Only admins post here", owner: "Only the owner posts here", nobody: "Nobody posts here", key: "The room has a new key. You get it once its owner is online.", left: "They are not in the room any more", nokey: "They can't get direct messages until they open the room in River again", out: "You were removed from this room", gone: "This room was removed from your account", visit: "Join the room to write in it", members: "Only its members write here", looking: "Looking for the room…" }[room.postingRule()] ?? "You may not post here"));
       mayPostNow = ok;
     };
     gate();

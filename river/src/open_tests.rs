@@ -1,6 +1,6 @@
 use super::open::*;
 use super::talk::{read, write};
-use super::talk_tests::{done, owners, room, sk, NOW};
+use super::talk_tests::{apply, done, owners, room, sk, NOW};
 use super::{identity, look, talk};
 use serde_json::{json, Value};
 
@@ -28,6 +28,15 @@ fn a_stranger_comes_in_and_is_accepted() {
         assert_eq!(address(&t).unwrap(), hex);
     }
     assert!(address("https://example.org/").is_err() && address("https://freenet.org/open#raAq/?room=8chars12").is_err());
+
+    // Looked at from outside, whether anyone can join or not; asked to be listed only while they can.
+    for room in [&shut, &s] {
+        let eye = onlooker(&hex, &[8; 32], room).unwrap();
+        assert_eq!((read(&eye, room).unwrap()["messages"][0]["body"].clone(), read(&eye, room).unwrap()["here"].clone()), (json!("hello"), json!(false)));
+    }
+    assert!(write(&own, &shut, "Olga", NOW, r#"{"do":"set","listed":true}"#).is_err());
+    let (_, l) = done(&o, &own, &s, "Olga", NOW + 1, json!({ "do": "set", "listed": true }));
+    assert_eq!((read(&own, &l).unwrap()["about"]["listed"].clone(), read(&own, &s).unwrap()["about"]["listed"].clone()), (json!(true), json!(false)));
 
     let ann = newcomer(&hex, &seed, "Ann", &s).unwrap();
     assert_eq!(identity(&ann).unwrap()["guest"], true);
@@ -79,6 +88,14 @@ fn a_newcomer_is_banned_and_a_room_closed() {
     assert_eq!((who(&r, "Ann"), r["messages"].as_array().unwrap().len()), (Value::Null, 0));
     assert_eq!(look(&ann, &s2).unwrap()["out"], true);
     assert!(stand(&ann, &s2, Some(n), NOW + 3).is_err());
+    // Her work sent again, past our own check, is not taken by the room, nor is work done for another room.
+    let (_, again) = write(&ann, &s, "Ann", NOW + 4, &json!({ "do": "say", "body": "spam again", "nonce": n }).to_string()).unwrap();
+    let r = read(&own, &apply(&o, &s2, &again)).unwrap();
+    assert_eq!((who(&r, "Ann"), r["messages"].as_array().unwrap().len()), (Value::Null, 0));
+    let other = sk(5);
+    let (_, t) = done(&other, &owners(&other), &room(&other), "Otto", NOW, json!({ "do": "set", "open": true, "epoch": 1 }));
+    let ann_there = newcomer(&hex::encode(other.verifying_key().as_bytes()), &[7; 32], "Ann", &t).unwrap();
+    assert_eq!(stand(&ann_there, &t, Some(n), NOW + 4).unwrap(), "work");
 
     let (_, shut) = done(&o, &own, &s1, "Olga", NOW + 2, json!({ "do": "set", "open": false, "epoch": 0 }));
     assert_eq!(read(&own, &shut).unwrap()["messages"].as_array().unwrap().len(), 0);

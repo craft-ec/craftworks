@@ -15,7 +15,8 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 river-core = { version = "=0.7.0", features = ["pq-kem-randomized", "migration", "mentions", "invitation", "admission"] }
 freenet-migrate = "0.8"
-ed25519-dalek = "2"
+ed25519-dalek = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
 freenet-scaffold = "0.2"
 ciborium = "0.2"
 blake3 = "1"
@@ -35,6 +36,3 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
-
-[dev-dependencies]
-serde = "1"

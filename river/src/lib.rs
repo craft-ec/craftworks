@@ -13,7 +13,9 @@ use river_core::room_state::{identity::IdentityExport, member::MemberId, member_
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+pub mod atlas;
 pub mod direct;
+pub mod find;
 pub mod link;
 pub mod open;
 pub mod run;
@@ -148,7 +150,7 @@ pub fn look(token: &str, state: &[u8]) -> Result<Value, String> {
         // (An invite's own key, there only to let its guest in, has no name and is nobody: as `talk::read` lists them.)
         "members": 1 + s.members.members.iter().map(|m| m.member.id()).filter(|id| *id == me || s.member_info.member_info.iter().any(|i| i.member_info.member_id == *id)).count(),
         "messages": s.recent_messages.messages.len(),
-        "open": open::about(c),
+        "open": open::about(c).0,
         "out": me != owner && (s.bans.0.iter().any(|b| b.ban.banned_user == me) || s.provisional.bans.iter().any(|b| b.ban.target == me)),
         "bytes": state.len(),
     }))
@@ -260,6 +262,22 @@ mod page {
         plain(crate::open::newcomer(owner, seed, nick, state))
     }
     #[wasm_bindgen]
+    pub fn onlooker(owner: &str, seed: &[u8], state: &[u8]) -> Result<String, JsError> {
+        plain(crate::open::onlooker(owner, seed, state))
+    }
+    #[wasm_bindgen]
+    pub fn list_pointer() -> Result<String, JsError> {
+        plain(crate::find::pointer())
+    }
+    #[wasm_bindgen]
+    pub fn list_at(pointer: &[u8]) -> Result<Option<String>, JsError> {
+        plain(crate::find::at(pointer))
+    }
+    #[wasm_bindgen]
+    pub fn listed(state: &[u8]) -> Result<String, JsError> {
+        plain(crate::find::listed(state)).map(|v| v.to_string())
+    }
+    #[wasm_bindgen]
     pub fn settled(token: &str, state: &[u8]) -> Result<Option<String>, JsError> {
         plain(crate::open::settled(token, state))
     }
@@ -295,3 +313,5 @@ mod tests;
 mod talk_tests;
 #[cfg(test)]
 mod open_tests;
+#[cfg(test)]
+mod find_tests;

@@ -229,7 +229,7 @@ pub(super) fn keys(e: &IdentityExport, s: &ChatRoomStateV1, now_ms: u64) -> Resu
 pub(super) fn about(e: &IdentityExport, s: &ChatRoomStateV1) -> Value {
     let c = &s.configuration.configuration;
     let open = |b: &SealedBytes| unseal_bytes_with_secrets(b, &super::secrets(e, s)).ok().map(|b| String::from_utf8_lossy(&b).trim().chars().take(2000).collect::<String>());
-    json!({ "name": open(&c.display.name).map(|n| line(&n)), "description": c.display.description.as_ref().and_then(open), "members": c.max_members, "messages": c.max_recent_messages, "size": c.max_message_size, "open": crate::open::about(c) })
+    json!({ "name": open(&c.display.name).map(|n| line(&n)), "description": c.display.description.as_ref().and_then(open), "members": c.max_members, "messages": c.max_recent_messages, "size": c.max_message_size, "open": crate::open::about(c).0, "listed": crate::open::about(c).1 })
 }
 /// `{ do: "set", name?, description?, members?, messages?, size? }`: THE ROOM's SETTINGS, its owner's alone.
 pub(super) fn set(e: &IdentityExport, s: &ChatRoomStateV1, w: &Value) -> Result<(String, ChatRoomStateV1Delta), String> {
@@ -259,6 +259,9 @@ pub(super) fn set(e: &IdentityExport, s: &ChatRoomStateV1, w: &Value) -> Result<
     }
     if let Some(on) = w["open"].as_bool() {
         crate::open::set(&mut c, on, w["epoch"].as_u64().ok_or("no epoch")? as u32)?;
+    }
+    if let Some(on) = w["listed"].as_bool() {
+        crate::open::list(&mut c, on)?;
     }
     // (Within what a room can carry: its whole state goes to every member at each change.)
     for (k, name, at, range) in [("members", "Members", &mut c.max_members, 1..=1000), ("messages", "Messages kept", &mut c.max_recent_messages, 10..=1000), ("size", "The longest message", &mut c.max_message_size, 100..=10_000)] {

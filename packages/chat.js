@@ -112,7 +112,7 @@ export async function mount(ctx, el) {
       ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}`, on: !ctx.space && ctx.sub === c.id, count: c.unread })),
       { label: "New conversation", run: start, role: "add" },
       ...rivers.map(riverRoom),
-      { label: rivers.length ? "Manage or add rooms" : "Join or make a room", href: "#/chat/river", on: !ctx.space && ctx.sub === "river", ...(rivers.length ? { icon: "settings" } : { role: "add" }), section: RIVER },
+      { label: rivers.length ? "Manage or add rooms" : "Join or make a room", href: "#/chat/river", on: !ctx.space && /^river(\/find)?$/.test(ctx.sub), ...(rivers.length ? { icon: "settings" } : { role: "add" }), section: RIVER },
       ...(server && ctx.space ? list().map(c => ({ label: c.name, icon: c.item?.meta?.group ? "lock" : "hash", href: `#/s/${server.id}/chat/${c.id.split("/").pop()}`, on: channel?.id === c.id, count: activity.unread(c.id), role: "here" })) : []),
       ...(server && ctx.space && may("channels") ? [{ label: "Add a channel", run: addChannel, role: "here", icon: "plus" }] : []),
     ], "/chat");
@@ -379,7 +379,7 @@ export async function mount(ctx, el) {
         shown = shownConv = null;
         people.replaceChildren();
         const page = await ctx.require("river-page");
-        const r = sub === "river" || sub.startsWith("river/join/") ? page.show(roomEl, { back, invite: sub.slice(11) }) : await page.room(roomEl, sub.slice(6), { back: () => (location.hash = "#/chat/river"), people });
+        const r = sub === "river" || sub.startsWith("river/join/") ? page.show(roomEl, { back, invite: sub.slice(11) }) : sub === "river/find" ? page.find(roomEl) : await page.room(roomEl, sub.slice(6), { back: () => (location.hash = "#/chat/river"), people });
         // (Left before it was there: what is open now stays.)
         if (riverOpen === sub) shown = r;
         else r?.close();
