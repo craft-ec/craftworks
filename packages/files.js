@@ -325,6 +325,28 @@ export async function start(ctx) {
     await Promise.all(Array.from({ length: Math.min(GENS_IN_FLIGHT, plan.gens) }, worker));
     await recording;
     if (failed) throw failed;
+    // THE SAME FILE, THE SAME INDEX: its first fragments are the same for everyone, one minted in place of another is not.
+    // So where some were not stored, they are asked once more now that the rest is up, and a generation that then has all
+    // of them lists only them: the same file uploaded again gives the same root, and what an older entry lost is back.
+    // (Not stored even now: the minted ones stay, the file reads as well.)
+    const first = g => Math.min(GEN, plan.chunks - g * GEN) + EXTRA;
+    const patched = Array.from({ length: plan.gens }, (_, g) => g).filter(g => stored[g].filter(x => x[0] < first(g)).length < first(g));
+    // (One still refused, and the root is another anyway: the rest is not asked for.)
+    const again = async () => {
+      for (let g; (g = patched.shift()) !== undefined; ) if (!(await patch(g))) patched.length = 0;
+    };
+    await Promise.all(Array.from({ length: GENS_IN_FLIGHT }, again));
+    await recording;
+    async function patch(g) {
+      const plain = await slice(g * genBytes, Math.min(size, (g + 1) * genBytes));
+      const have = new Set(stored[g].map(x => x[0]));
+      const missing = Array.from(core.file_encode(key, size, g, plain, EXTRA, burn)).filter(f => !have.has(f[0]));
+      const got = await Promise.all(missing.map(f => putOne(f, `${name}: generation ${g}, fragment ${f[0]} again`)));
+      if (got.includes(false)) return false;
+      stored[g] = [...stored[g].filter(x => x[0] < first(g)), ...missing.map(f => [f[0], f[3]])].sort((a, b) => a[0] - b[0]);
+      record();
+      return true;
+    }
     async function generation(g) {
       const k = Math.min(GEN, plan.chunks - g * GEN);
       if ((stored[g]?.length ?? 0) >= k + EXTRA) return;

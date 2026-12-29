@@ -1,0 +1,144 @@
+// VIDEO COPY, a capability (ARCHITECTURE §6 Video): a video whose format already suits streaming, made ready WITHOUT
+// ENCODING: its packets are copied as they are into the fragmented MP4 a rendition is (`video-studio`). Copying is an
+// exact recipe where encoding is not (each device's encoder decides for itself): the same video gives the same bytes on
+// every device, so it is stored once, and uploading it again puts back what an older entry lost.
+//
+// So nothing here may depend on the moment or the machine: packets are taken in the order of their time (never two
+// tracks racing), and the times Mediabunny writes in the header (when the file was made) are cleared. A new Mediabunny
+// may write other bytes: tools/video-copy.test.mjs holds what this one writes.
+//
+//   const copy = await ctx.require("video-copy");
+//   const got = await copy.make(M, file, { rate, onProgress })   // { bytes: Blob, mime, index, codec, width, height, bitrate },
+//                                                                // or null: it has to be encoded (`why` is logged)
+//   rate(codec, height): what a rendition of that size is encoded at, bits/s
+// WHAT PLAYS AS IT IS: 8-bit H.264 (what every browser decodes), HEVC Main and Main 10, AV1 Main, each with the sound
+// our own renditions of that family have.
+const VIDEO = { avc: /^avc1\.(42|4d|58|64)/i, hevc: /^(hvc1|hev1)\.[12]\./i, av1: /^av01\.0\./i };
+const AUDIO = { avc: ["aac"], hevc: ["aac"], av1: ["opus", "aac"] };
+// KEY FRAMES at most this far apart, in seconds: a fragment starts at one, and a seek reads its whole fragment. (The
+// usual encoder's own setting is one in 250 frames: 10.4 s of a film.)
+const KEY_GAP = 12;
+// At most this many times what we would encode it at: more is a disc's rate, too much to stream or keep.
+const RATE_MAX = 2;
+
+class Unsuited extends Error {}
+const unless = (ok, why) => {
+  if (!ok) throw new Unsuited(why);
+};
+// The ladder's height a picture belongs to: a wide film of 1920×800 is a 1080p one.
+const sizeOf = (w, h) => Math.round(Math.max(Math.min(w, h), (Math.max(w, h) * 9) / 16));
+
+// The tracks to copy, each with what its decoder needs; refused where a browser could not play them as they are.
+async function tracksOf(M, input) {
+  const [v, a] = [await input.getPrimaryVideoTrack(), await input.getPrimaryAudioTrack()];
+  unless(v && VIDEO[v.codec], `its video is ${v?.codec ?? "unknown"}`);
+  const config = await v.getDecoderConfig();
+  unless(VIDEO[v.codec].test(config?.codec ?? ""), `its video is ${config?.codec}`);
+  unless(v.codec === "av1" || config.description, "its video names no codec setup of its own");
+  unless(!v.rotation && v.displayWidth === v.codedWidth && v.displayHeight === v.codedHeight, "its picture is turned or stretched");
+  unless(!a || AUDIO[v.codec].includes(a.codec), `its sound is ${a?.codec ?? "unknown"}`);
+  const video = { source: new M.EncodedVideoPacketSource(v.codec), packets: new M.EncodedPacketSink(v).packets(), config, video: true };
+  const audio = a && { source: new M.EncodedAudioPacketSource(a.codec), packets: new M.EncodedPacketSink(a).packets(), config: await a.getDecoderConfig() };
+  return { v, tracks: audio ? [video, audio] : [video] };
+}
+
+// THE PACKETS, in the order of their time (the video's first where two are equal).
+async function copyPackets(tracks, { duration, onProgress }) {
+  for (const t of tracks) t.next = (await t.packets.next()).value;
+  unless(tracks[0].next?.type === "key" && tracks[0].next.timestamp >= 0, "its video does not start at a key frame");
+  let key = tracks[0].next.timestamp;
+  for (;;) {
+    const left = tracks.filter(t => t.next);
+    if (!left.length) return;
+    const t = left.reduce((x, y) => (y.next.timestamp < x.next.timestamp ? y : x));
+    const p = t.next;
+    if (t.video) {
+      unless(p.timestamp - key <= KEY_GAP, `${Math.round(p.timestamp - key)} s without a key frame`);
+      if (p.type === "key") (key = p.timestamp), onProgress(Math.min(1, key / duration));
+    }
+    // (Sound from before the start: what its encoder needed to begin, never heard.)
+    if (p.timestamp >= 0) await t.source.add(p, { decoderConfig: t.config });
+    t.next = (await t.packets.next()).value;
+  }
+}
+
+// The times in a movie header (`mvhd`, `tkhd`, `mdhd`: made, changed) cleared, in place.
+function clearTimes(head) {
+  const d = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  const walk = (from, to) => {
+    for (let at = from; at + 8 <= to; ) {
+      const size = d.getUint32(at);
+      const type = String.fromCharCode(...head.subarray(at + 4, at + 8));
+      if (size < 8) return;
+      if (/^(moov|trak|mdia)$/.test(type)) walk(at + 8, at + size);
+      // (Version 1 has them in 8 bytes each, version 0 in 4.)
+      if (/^(mvhd|tkhd|mdhd)$/.test(type)) head.fill(0, at + 12, at + 12 + (head[at + 8] ? 16 : 8));
+      at += size;
+    }
+  };
+  walk(0, head.length);
+  return head;
+}
+
+// An output written straight through into a Blob (a film is larger than a page may hold in memory).
+function writer(M, most) {
+  const index = { init: 0, segments: [] };
+  const parts = [];
+  let size = 0;
+  const write = ({ data, position }) => {
+    if (position !== size) throw new Error("video-copy: written out of order");
+    size += data.byteLength;
+    unless(size <= most, "more bits a second than is worth streaming");
+    parts.push(new Blob([data]));
+  };
+  const output = new M.Output({
+    format: new M.Mp4OutputFormat({
+      fastStart: "fragmented",
+      minimumFragmentDuration: 4,
+      onMoov: (data, position) => (index.init = position + data.byteLength),
+      onMoof: (_data, position, timestamp) => index.segments.push({ t: timestamp, start: position }),
+    }),
+    target: new M.StreamTarget(new WritableStream({ write }), { chunked: true, chunkSize: 4 * 1024 * 1024 }),
+  });
+  const done = async () => {
+    const all = new Blob(parts);
+    const head = clearTimes(new Uint8Array(await all.slice(0, index.init).arrayBuffer()));
+    index.segments.forEach((s, i) => (s.end = index.segments[i + 1]?.start ?? size));
+    return { bytes: new Blob([head, all.slice(index.init)]), index };
+  };
+  return { output, done };
+}
+
+// `quit(output)`: an output given up part way.
+async function copied(M, file, { rate, onProgress, quit }) {
+  const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
+  const { v, tracks } = await tracksOf(M, input);
+  const duration = await input.computeDuration();
+  unless(duration > 0, "it has no length");
+  const [width, height] = [v.displayWidth, v.displayHeight];
+  const { output, done } = writer(M, (RATE_MAX * rate(v.codec, sizeOf(width, height)) * duration) / 8);
+  for (const t of tracks) t.video ? output.addVideoTrack(t.source) : output.addAudioTrack(t.source);
+  try {
+    await output.start();
+    await copyPackets(tracks, { duration, onProgress });
+    await output.finalize();
+  } catch (e) {
+    await quit(output);
+    throw e;
+  }
+  const { bytes, index } = await done();
+  // (HEVC is written as `hvc1` whatever the source called it, and Safari takes no other name.)
+  const mime = (await output.getMimeType()).replace("hev1.", "hvc1.");
+  return { bytes, index, mime, codec: v.codec, width, height, bitrate: Math.round((bytes.size * 8) / duration) };
+}
+
+export async function start(ctx) {
+  // (Whatever goes wrong here, the video can still be encoded.)
+  const make = (M, file, { rate, onProgress = () => {} }) =>
+    copied(M, file, { rate, onProgress, quit: o => ctx.optional("video-copy: output.cancel", o.cancel(), () => null) }).catch(e => {
+      if (e instanceof Unsuited) ctx.log("video", { what: `${file.name}: encoded, not copied: ${e.message}` });
+      else ctx.failed("video-copy", e, `${file.name}: not copied (${e?.message ?? e}): encoded`);
+      return null;
+    });
+  return { make };
+}
