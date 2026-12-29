@@ -30,7 +30,7 @@ export async function mount(ctx, el) {
       .vd h1 { overflow-wrap: anywhere; }
       .vd .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: var(--cw-space-5) var(--cw-space-4); }
       .vd .said { color: var(--cw-danger); margin: 0; }
-      .vd .up { display: grid; gap: var(--cw-space-4); max-width: 1080px; width: 100%; margin-inline: auto; padding-top: var(--cw-space-2); }
+      .vd div.up { display: grid; gap: var(--cw-space-4); max-width: 1080px; width: 100%; margin-inline: auto; padding-top: var(--cw-space-2); }
       /* BOOKS stand on their shelf: covers of one height, the board under them. */
       .vd .shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--cw-space-5) var(--cw-space-5); }
       @media (max-width: 640px) { .vd .shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--cw-space-5) var(--cw-space-4); } }

@@ -7,10 +7,7 @@
 //   const m = look.full(item, { outside })   // item: from items.get
 //   host.append(m.el)                         // then, once in the page:
 //   m.start()                                 // a video plays; an audio shows its cover with ▶
-export async function start(ctx) {
-  const [player, kinds, studio, files, mediaView, cards, space, chrome] = await Promise.all(["video-player", "kinds", "video-studio", "files", "media-view", "cards", "space", "player-chrome"].map(n => ctx.require(n)));
-  const style = document.createElement("style");
-  style.textContent = `@layer components {
+const CSS = `@layer components {
 
     .cw-media { display: grid; gap: var(--cw-space-3); }
     .cw-media > :empty, .cw-media > .made:not(:has(:not(:empty))) { display: none; }
@@ -18,14 +15,30 @@ export async function start(ctx) {
     .cw-media .level { font-size: var(--cw-text-xs); color: var(--cw-muted); }
     .cw-media .stage { position: relative; }
     .cw-media .stage .start { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: pointer; }
-    .cw-media .stage .start span { display: grid; place-items: center; width: 72px; height: 52px; border-radius: var(--cw-radius); background: rgba(0, 0, 0, 0.65); color: #fff; font-size: 24px; }
-    .cw-media .stage .start:focus-visible span { outline: 2px solid var(--cw-accent); }
-    .cw-media.pic .frame { display: grid; place-items: center; background: #111; border-radius: var(--cw-radius); overflow: auto; max-height: 80vh; cursor: zoom-in; }
+    .cw-media .stage .start > span { display: grid; place-items: center; width: 68px; height: 68px; border-radius: 50%; background: rgba(0, 0, 0, .55); color: #fff; font-size: 1.8rem; transition: background .15s; }
+    .cw-media .stage .start:hover > span { background: var(--cw-accent); color: var(--cw-accent-fg); }
+    /* (What it is called is the page's title, beside it.) */
+    .cw-media .cw-mv .tags { display: none; }
+    .cw-media .stage .start:focus-visible > span { outline: 3px solid var(--cw-accent); outline-offset: 2px; }
+    /* A PICTURE: on the page's own quiet ground, its buttons over a corner of it. */
+    .cw-media.pic { position: relative; }
+    .cw-media.pic .frame { display: grid; place-items: center; background: var(--cw-chrome); border-radius: var(--cw-radius); overflow: auto; max-height: 80vh; cursor: zoom-in; touch-action: pan-x pan-y pinch-zoom; }
     .cw-media.pic .frame img { max-width: 100%; max-height: 80vh; object-fit: contain; }
-    .cw-media.pic.actual .frame { cursor: zoom-out; place-items: start; }
+    .cw-media.pic.actual .frame { cursor: grab; place-items: start; justify-content: safe center; align-content: safe center; }
+    .cw-media.pic.actual .frame.held { cursor: grabbing; }
     .cw-media.pic.actual .frame img { max-width: none; max-height: none; }
+    .cw-media.pic:fullscreen { display: grid; grid-template-rows: minmax(0, 1fr); background: #000; }
+    .cw-media.pic:fullscreen .frame, .cw-media.pic:fullscreen .frame img { max-height: 100vh; border-radius: 0; background: none; }
+    .cw-media.pic > .tools { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; }
+    .cw-media.pic > .tools button { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: rgba(20, 20, 22, .6); color: #fff; font-size: 1.1rem; }
+    .cw-media.pic > .tools button:hover { background: rgba(20, 20, 22, .85); }
+    .cw-media.pic > .level { position: absolute; left: 10px; top: 10px; padding: 5px 12px; border-radius: var(--cw-radius-pill); background: rgba(20, 20, 22, .6); color: #fff; font-size: var(--cw-text-sm); }
+    .cw-media.pic > .level.stuck { position: static; justify-self: start; padding: 0; background: none; color: var(--cw-danger); }
 }`;
-  document.head.append(style);
+
+export async function start(ctx) {
+  const [player, kinds, studio, files, mediaView, cards, space, chrome] = await Promise.all(["video-player", "kinds", "video-studio", "files", "media-view", "cards", "space", "player-chrome"].map(n => ctx.require(n)));
+  document.head.append(Object.assign(document.createElement("style"), { textContent: CSS }));
   const theme = await ctx.require("theme");
   const { h } = theme;
   const fileOf = v => v.files?.find(f => f.type === studio.MANIFEST || /^(video|audio)\//.test(f.type ?? "")) ?? v.files?.[0] ?? null;
@@ -33,22 +46,58 @@ export async function start(ctx) {
   // ITS USE counted (`usage.trackItem`: the data its file brings, for the item) — a picture's and a book's, as a video's in `begin`.
   const trackFile = (v, f) => f && ctx.background("media-look: ctx.require", ctx.require("usage").then(u => u.trackItem(v.ref, [f], { kind: v.kind, title: v.title ?? f.name ?? null })));
 
-  // AN IMAGE whole: its preview at once, the picture itself when read; a click shows it at its own size.
+  // AN IMAGE whole: its preview at once, the picture itself when read; a click shows it at its own size, there where it was
+  // clicked, and it is moved by holding it; full screen, with its buttons or f.
   function picture(v, { outside = null } = {}) {
     const f = v.files?.find(x => kinds.mediaOf(x)?.domain === "image") ?? v.files?.[0] ?? null;
     const img = h("img", { alt: v.title ?? "", src: f?.preview ?? "" });
     const note = h("span", { className: "level" });
-    const el = h("div", { className: "cw-media pic" }, h("div", { className: "frame" }, img), note);
-    el.querySelector(".frame").onclick = () => el.classList.toggle("actual");
+    const frame = h("div", { className: "frame", tabIndex: 0, role: "group", ariaLabel: v.title || "The picture" }, img);
+    const zoom = h("button", { type: "button", onclick: () => size() });
+    const whole = h("button", { type: "button", title: "Full screen (f)", ariaLabel: "Full screen", hidden: !document.fullscreenEnabled, onclick: () => ctx.background("media-look: full screen", document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen()) }, theme.icon("fullscreen"));
+    const el = h("div", { className: "cw-media pic" }, frame, h("div", { className: "tools" }, zoom, whole), note);
+    const size = (at = null) => {
+      const box = img.getBoundingClientRect();
+      const [x, y] = at ? [(at.clientX - box.left) / box.width, (at.clientY - box.top) / box.height] : [0.5, 0.5];
+      const on = el.classList.toggle("actual");
+      zoom.replaceChildren(theme.icon(on ? "minus" : "plus"));
+      zoom.title = zoom.ariaLabel = on ? "Fit to the page" : "Its full size";
+      if (on) frame.scrollTo(x * frame.scrollWidth - frame.clientWidth / 2, y * frame.scrollHeight - frame.clientHeight / 2);
+    };
+    el.classList.add("actual"), size();
+    // (Larger than its frame, it is moved by holding it; a press that moved it does not make it small again.)
+    let moved = false;
+    frame.onpointerdown = e => {
+      moved = false;
+      if (e.pointerType !== "mouse" || e.button || !el.classList.contains("actual")) return;
+      e.preventDefault();
+      frame.setPointerCapture(e.pointerId);
+      const [x, y] = [e.clientX + frame.scrollLeft, e.clientY + frame.scrollTop];
+      frame.classList.add("held");
+      frame.onpointermove = m => {
+        if (Math.hypot(x - frame.scrollLeft - m.clientX, y - frame.scrollTop - m.clientY) > 4) moved = true;
+        if (moved) frame.scrollTo(x - m.clientX, y - m.clientY);
+      };
+    };
+    frame.onpointerup = frame.onpointercancel = () => ((frame.onpointermove = null), frame.classList.remove("held"));
+    frame.onclick = e => moved || size(e);
+    el.onkeydown = e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "f" && !whole.hidden) whole.click();
+      else if (e.target === frame && (e.key === "Enter" || e.key === " ")) size();
+      else return;
+      e.preventDefault();
+    };
     const start = async () => {
       if (!f) return;
-      note.textContent = "Loading the picture…";
+      note.textContent = "Loading…";
       trackFile(v, f);
       try {
         const blob = await files.get(f, { onProgress: e => (note.textContent = `Loading ${Math.round((100 * e.done) / Math.max(1, e.size))}%`) });
         img.src = URL.createObjectURL(blob);
         note.textContent = "";
       } catch (e) {
+        note.classList.add("stuck");
         note.textContent = ctx.say(e);
       }
     };
@@ -77,15 +126,15 @@ export async function start(ctx) {
     // full screen — attached when ▶ starts the player (before it: the poster and a ▶, nothing loaded).
     let c = null;
     let levels = null;
-    let label = "";
+    let level = null;
     let strip = null;
     const onLevels = (labels, pick) => ((levels = [labels, pick]), c?.levels(labels, pick));
-    const onLevel = l => ((label = l), c?.level(l));
+    const onLevel = i => ((level = i), c?.level(i));
     const view = mediaView.create({ file: f, item: v.ref, kind: audio ? "audio" : "video", outside, list, itemKind: v.kind, onLevel, onLevels, cover: audio, place: audio, begin: audio ? null : () => start.click() });
     const video = view.media;
     if (!audio && f?.preview) video.poster = theme.pictureOf(f.preview) ?? "";
     // The whole poster is the ▶ (a click anywhere on it starts the player).
-    const start = h("button", { type: "button", className: "start", title: "Play", "aria-label": "Play" }, h("span", {}, theme.icon("play")));
+    const start = h("button", { type: "button", className: "start", title: "Play", "aria-label": "Play" }, h("span", {}, chrome.icon("play")));
     const stage = audio ? null : chrome.frame(h("div", { className: "stage" }, video, start), { width: f?.width, height: f?.height });
     if (!audio) video.controls = false;
     const scrubStrip = async () => {
@@ -127,7 +176,7 @@ export async function start(ctx) {
           c = chrome.attach(stage, video, { duration: f.duration ?? 0, width: f.width, height: f.height });
           if (strip) c.strip(strip);
           if (levels) c.levels(...levels);
-          if (label) c.level(label);
+          if (level != null) c.level(level);
           view.on(c);
           view.play({ autoplay: true }).catch(e => (view.note.textContent = ctx.say(e)));
         };
