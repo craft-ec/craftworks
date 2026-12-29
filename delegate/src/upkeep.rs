@@ -244,8 +244,31 @@ pub(crate) fn stand<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) {
     }
     h.set_secret(STANDS, &bincode::serialize(&s).expect("ids encode"));
 }
+/// A SPACE LOOKING FOR LOST STEPS (`keys_round::feeds_again`, `list_again`): its round again at the wake-up `due`, its next
+/// turn's — nothing else may come to begin it (29 Dec 2026, private nodes: a space quiet after its one round, the turn
+/// kept for a later one never taken).
+const LOOKS: &[u8] = b"identity_upkeep/looks";
+pub(crate) fn look_again<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], due: Option<u64>) {
+    let was: Vec<(([u8; 32], [u8; 32]), u64)> = h.get_secret(LOOKS).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let mut s = was.clone();
+    s.retain(|(x, _)| *x != (*member, *space));
+    s.extend(due.map(|d| ((*member, *space), d)));
+    if s != was {
+        h.set_secret(LOOKS, &bincode::serialize(&s).expect("ids encode"));
+    }
+}
+fn looks_due<H: Host>(h: &mut H) {
+    let s: Vec<(([u8; 32], [u8; 32]), u64)> = h.get_secret(LOOKS).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let now = identity::upkeep_wakeups(h);
+    let (due, rest): (Vec<_>, Vec<_>) = s.into_iter().partition(|(_, d)| now >= *d);
+    if !due.is_empty() {
+        h.set_secret(LOOKS, &bincode::serialize(&rest).expect("ids encode"));
+        mark(h, due.into_iter().map(|(x, _)| x).collect());
+    }
+}
 /// The standing spaces whose turn came (`stand`): marked for this wake-up's pass.
 fn stands_due<H: Host>(h: &mut H) {
+    looks_due(h);
     let s = stands(h);
     if s.is_empty() {
         return;

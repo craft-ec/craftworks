@@ -547,7 +547,7 @@ fn a_lost_act_is_found_by_the_one_it_lets_in() {
         }
         let last = seq(&w.net.st[&id]);
         // (Taken back a step on the network and wherever it was told; the step's own copy stays. C's node: a new login
-        // program, looking from the start.)
+        // program, looking from the start; its page heard it asked for once.)
         w.net.st.insert(id, before.clone());
         for n in &mut w.nodes {
             crate::door::notified(&mut n.h, &id, &before);
@@ -563,10 +563,9 @@ fn a_lost_act_is_found_by_the_one_it_lets_in() {
         page_looks(&mut w, 2);
         crate::upkeep::keys_round::NO_FEEDS_AGAIN.with(|f| f.set(off));
         for _ in 0..12 {
+            // (Nothing arrives, no page asks: its turns come by themselves.)
             settle(&mut w, &people, &mut count, &[]);
-            page_looks(&mut w, 2);
         }
-        settle(&mut w, &people, &mut count, &[]);
         crate::upkeep::keys_round::NO_FEEDS_AGAIN.with(|f| f.set(false));
         let n = &mut w.nodes[2];
         let said = identity::upkeep_decided(&n.h, &n.member).into_iter().filter(|d| d.space == SPACE && d.seq > since && [LISTED, NOT_LISTED].contains(&d.step.as_str())).max_by_key(|d| d.seq).map(|d| d.step);
