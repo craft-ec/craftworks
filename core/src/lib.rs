@@ -2348,9 +2348,6 @@ mod js {
         pub fn frames_copies_let_go(&mut self, build: &str, under: &str) -> Result<js_sys::Array, JsValue> {
             self.copies(build, craftworks_copies::Request::LetGo { under: under.lines().map(String::from).collect() })
         }
-        pub fn frames_copies_registered(&mut self, build: &str) -> Result<js_sys::Array, JsValue> {
-            self.copies(build, craftworks_copies::Request::Registered)
-        }
         pub fn frames_copies_made(&mut self, build: &str, id: &[u8]) -> Result<Option<js_sys::Array>, JsValue> {
             let r = self.0.copies_made(&b32(id)?);
             r.map(|r| self.copies(build, r)).transpose()

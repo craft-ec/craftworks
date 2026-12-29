@@ -265,9 +265,9 @@ fn places_given_out_stay_taken_over_a_restart() {
         assert!(freenet.len() <= 256, "{} followed after start {s}", freenet.len());
     }
 }
-/// STALE PLACES are said, and given back by a registration: what waited is followed, the copies are as they were.
+/// STALE PLACES are said and stay taken: what comes later waits, and is copied all the same.
 #[test]
-fn places_gone_stale_are_said_and_given_back() {
+fn places_gone_stale_are_said_and_stay_taken() {
     let ns: Vec<u16> = (0..500).collect();
     let mut h = node(&ns);
     let places = |h: &mut Node| { let Answer::Status { waiting, stale, copies, .. } = serve(h, SITE, Request::Status) else { panic!("a status") }; (waiting, stale, copies) };
@@ -277,27 +277,6 @@ fn places_gone_stale_are_said_and_given_back() {
     hand(&mut h, "a/heads", 1, false, &ns[200..432]);
     assert!(follows(&mut h, 60).is_empty());
     assert_eq!(places(&mut h), (200, 200, 232));
-    assert_eq!(serve(&mut h, SITE, Request::Registered), Answer::Taken { code: false });
-    assert_eq!(follows(&mut h, 60).len(), 232);
-    assert_eq!(places(&mut h), (0, 0, 232));
-}
-/// Bags took the places before the heads came: those count as stale, and after a registration the heads go first.
-#[test]
-fn what_matters_more_takes_the_places_of_what_matters_less() {
-    let ns: Vec<u16> = (0..500).collect();
-    let mut h = node(&ns);
-    hand(&mut h, "a/bags", 2, true, &ns[..250]);
-    follows(&mut h, 60);
-    hand(&mut h, "a/heads", 1, false, &ns[250..350]);
-    follows(&mut h, 60);
-    let Answer::Status { waiting, stale, .. } = serve(&mut h, SITE, Request::Status) else { panic!("a status") };
-    assert_eq!((waiting, stale), (118, 216), "84 heads and 34 bags wait; 216 bags matter less than a head");
-    serve(&mut h, SITE, Request::Registered);
-    let now: BTreeSet<Id> = follows(&mut h, 60).into_iter().collect();
-    assert!(ns[250..350].iter().all(|n| now.contains(&made(*n).0)));
-    assert_eq!(now.len(), 216);
-    let Answer::Status { stale, .. } = serve(&mut h, SITE, Request::Status) else { panic!("a status") };
-    assert_eq!(stale, 0, "and it rests");
 }
 /// A CATALOG's BLOCKS, handed at its rank, take no place.
 #[test]

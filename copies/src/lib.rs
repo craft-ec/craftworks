@@ -49,9 +49,6 @@ pub enum Request {
     Back { id: Id, after: Option<Id> },
     /// Every list whose name begins so, let go: a space left (what others wrote in it is under its name).
     LetGo { under: Vec<String> },
-    /// The page has just REGISTERED this build on the node: freenet ended every follow of it when it was unregistered, and
-    /// keeps its store. No place is taken any more; what is to be followed is followed anew.
-    Registered,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
@@ -60,8 +57,8 @@ pub enum Answer {
     /// `Made`: taken; `code`: whether its code is wanted (`Code`).
     Taken { code: bool },
     /// `full`: known, no room for a copy. `back`: put back since ever. `missing`: not on this node now. `waiting`: to be
-    /// followed, no place for it; `stale`: places taken by what is in no such list any more, or matters
-    /// less than the first that waits (`Registered` frees them all).
+    /// followed, no place for it; `stale`: places held by what is in no such list any more, or matters
+    /// less than the first that waits.
     Status { known: u32, copies: u32, bytes: u64, full: u32, missing: u32, back: u64, waiting: u32, stale: u32 },
     Refused,
     /// `had`: there is a copy of it. `next`: what to ask `after` for the rest.
@@ -135,8 +132,10 @@ const HANDED_BYTES: usize = 256 * 1024;
 /// goes last for disk or memory (1.0.0, `decision.rs`). A delegate follows 256 at most and cannot stop following one; past
 /// it freenet drops the one that CHANGED LONGEST AGO and says nothing: a device list before a busy table.
 const FOLLOWS: usize = 240;
-/// So a place once taken is held until this build is registered again (`Registered`), and each rank stops short of the one
-/// before it: a space made later finds places for its catalog (0) and its heads (1) past many bags (2).
+/// So a place once taken is held for good, and each rank stops short of the one before it: a space made later finds places
+/// for its catalog (0) and its heads (1) past many bags (2). What finds none is copied all the same. (Registering this build
+/// again frees NOTHING: 1.0.0 answers an app's page `Ok` to an unregister and removes nothing — `delegates.rs`,
+/// `origin_contract` — 12-29, 40 spaces and 40 more: believed freed, 256 passed and over 60 follows dropped.)
 const FOLLOWS_OF: [usize; 3] = [FOLLOWS, 232, 216];
 const FOLLOWS_A_RUN: usize = 8;
 /// The lists followed: the account's own contracts, its heads, its bags — never a table's blocks, a CATALOG's either, which
@@ -320,11 +319,6 @@ pub fn serve<H: Host>(h: &mut H, site: &str, r: Request) -> Answer {
             x.lists.retain(|l, _| !of(l));
             x.roots.retain(|l, _| !of(l));
             settle(h, &mut x);
-            Answer::Taken { code: false }
-        }
-        Request::Registered => {
-            x.follows.clear();
-            x.all.values_mut().for_each(|e| e.followed = false);
             Answer::Taken { code: false }
         }
         Request::Status => {
