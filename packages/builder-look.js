@@ -39,6 +39,7 @@ export const CSS = `@layer apps {
   .bd dialog code { display: block; overflow-wrap: anywhere; background: var(--cw-chrome); border-radius: var(--cw-radius-sm); padding: 8px 10px; margin: 0 0 10px; user-select: all; } .bd dialog .bad { color: var(--cw-danger); } .bd dialog progress { width: 100%; }
   .bd .row.place { border: 1px dashed var(--cw-line); border-radius: var(--cw-radius-sm); color: var(--cw-muted); font-size: var(--cw-text-xs); margin: 3px 0; } .bd .row .badge { margin-left: auto; flex: none; font-size: 11px; font-weight: 500; color: var(--cw-muted); } .bd .row .badge.own { color: var(--cw-accent); font-weight: 650; } .bd .pair.off .row > span:first-child { opacity: .5; text-decoration: line-through; }
   .bd .whence { border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); padding: 8px 10px; margin: 0 0 10px; } .bd .whence .acts { margin: 6px 0 0; }
+  .bd .tick { display: flex; gap: 8px; align-items: baseline; font-weight: 600; margin-top: 12px; }
   .bd dialog:has(.from) { max-width: 860px; } .bd dialog .from { max-height: 62vh; overflow: auto; } .bd dialog .cw-make { display: grid; gap: 14px; } .bd dialog .cw-make .note { margin: 0; } .bd dialog .from .cw-templates > button { padding: 0; }
   .bd .sheets { display: none; }
   .bl > div > .bd.view { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); } .bd.view :is(aside, .over, .edit, .agent) { display: none !important; } .bd.view .stage { padding: 0; }

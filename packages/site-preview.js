@@ -64,6 +64,7 @@ export async function start(ctx) {
     seen.observe(p.box);
     return p.box;
   }
+  // (A listed website holds its first page only.)
   function large(it) {
     const p = picture(it, { large: true });
     const pages = h("div", { className: "cw-tpages", role: "group", ariaLabel: "Its pages" });
@@ -74,7 +75,7 @@ export async function start(ctx) {
     };
     ctx.background("a template, large", (async () => {
       const site = await p.draw();
-      if (T.whatOf(it) !== "site" || site.pages.length < 2) return;
+      if (it.kind === "website" || T.whatOf(it) !== "site" || site.pages.length < 2) return;
       pages.append(...site.pages.map((g, i) => h("button", { type: "button", textContent: g.name, onclick: () => ctx.background("a template's page", show(i).then(null, p.failed)) })));
       pages.firstChild.ariaPressed = "true";
     })().then(null, p.failed));

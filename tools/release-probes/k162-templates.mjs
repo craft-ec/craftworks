@@ -113,7 +113,7 @@ await until("the draft saved", async () => /^Saved/.test(await a.locator(".kept"
 const v = await (await b.newContext({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: process.env.SHOTS ? 2 : 1 })).newPage();
 const outside = [];
 for (const x of [p, v]) x.on("request", r => /^https?:\/\/(?!127\.0\.0\.1)/.test(r.url()) && outside.push(r.url()));
-await v.goto(`http://127.0.0.1:17692/v1/contract/web/${SITE}/?fresh=${fresh}#/discover/builder`);
+await v.goto(`http://127.0.0.1:17692/v1/contract/web/${SITE}/?fresh=${fresh}#/discover/builder/templates`);
 const seen = async f => { for (const x of v.frames()) { const r = await Promise.race([x.evaluate(f).catch(() => null), pause(2000)]); if (r) return r; } return null; };
 const list = await until("the shared ones, drawn", async () => { const l = await seen(() => { const t = [...document.querySelectorAll(".cw-templates > *")]; return t.length ? t.map(x => [x.innerText, x.querySelector(".in")?.shadowRoot?.textContent.length ?? 0]) : null; }); return Object.values(NAMES).every(n => l?.some(([t, drawn]) => t.includes(n) && drawn > 500)) ? l : null; }, 240000, { every: 3000 }).catch(() => null);
 check("a visitor sees the shared ones, drawn", !!list);

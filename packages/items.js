@@ -51,7 +51,7 @@ const normalTags = text => [...new Set(String(text ?? "").replace(/#+(?=[^\s,#])
 const isNsfw = it => tagsOf(it).includes(NSFW);
 // (`site()`: this site's address, before its `#`.)
 function pure(kinds, site) {
-  const APP_OF = { video: "video", audio: "audio", image: "image", book: "book", note: "note", file: "drive", document: "drive", form: "form", wiki: "wiki", vote: "vote", doc: "docs", sheet: "sheets", slides: "slides", bundle: "bundle", request: "request", link: "bookmarks", template: "templates" };
+  const APP_OF = { video: "video", audio: "audio", image: "image", book: "book", note: "note", file: "drive", document: "drive", form: "form", wiki: "wiki", vote: "vote", doc: "docs", sheet: "sheets", slides: "slides", bundle: "bundle", request: "request", link: "bookmarks", template: "templates", website: "builder" };
   // A kind with an app of its own (a paste: Paste, though of the note family) first; else its domain's.
   const APP_OF_KIND = { paste: "paste" };
   const appOf = kind => APP_OF_KIND[kind] ?? APP_OF[kinds.domain(kind)] ?? "board";

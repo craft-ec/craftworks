@@ -274,6 +274,7 @@ fn builder(app: &Path, built: &Path, contracts: &Path) -> Vec<(&'static str, &'s
         ("site-text", "service", app.join("packages/site-text.js")),
         ("site-items", "service", app.join("packages/site-items.js")),
         ("sites", "service", app.join("packages/sites.js")),
+        ("site-listing", "service", app.join("packages/site-listing.js")),
         ("site-samples", "bytes", app.join("packages/site-samples.json")),
         ("site-wasm", "bytes", contracts.join("site.wasm")),
         // …its editor, in parts.
@@ -293,6 +294,7 @@ fn builder(app: &Path, built: &Path, contracts: &Path) -> Vec<(&'static str, &'s
         // …a site, a layout or a section kept for others to begin from, how one looks, and using one.
         ("site-template", "service", app.join("packages/site-template.js")),
         ("site-preview", "service", app.join("packages/site-preview.js")),
+        ("builder-everyone", "service", app.join("packages/builder-everyone.js")),
         ("builder-from", "service", app.join("packages/builder-from.js")),
         // TEMPLATES, every app's in one catalog: its page, a list and one of them large, and the form its maker changes it with.
         ("templates", "module", app.join("packages/templates.js")),

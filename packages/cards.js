@@ -447,7 +447,13 @@ export async function start(ctx) {
     (c.querySelector(".in > h3, .in > h1") ?? c.querySelector(".in > .meta")).after(h("p", { className: "s", style: "margin:0;color:var(--cw-muted);font-size:var(--cw-text-sm)", textContent: t ? `${t.name} template for ${t.appName}` : "A template this version cannot show yet" }));
     return c;
   }
-  const LOOKS = { template, video: media, audio: media, book, note, file, image: file, document: file, text, caption, paste, wiki: text, vote: text, bundle: text, link };
+  // A WEBSITE someone published and listed (`site-listing`): how it looks, and opening it, are its page's.
+  function website(it, o) {
+    const c = text({ ...it, files: [] }, o);
+    (c.querySelector(".in > h3, .in > h1") ?? c.querySelector(".in > .meta")).after(h("p", { className: "s", style: "margin:0;color:var(--cw-muted);font-size:var(--cw-text-sm)", textContent: "Website made in Builder" }));
+    return c;
+  }
+  const LOOKS = { template, website, video: media, audio: media, book, note, file, image: file, document: file, text, caption, paste, wiki: text, vote: text, bundle: text, link };
   function card(it, { href = items.pageOf(it.ref, it.kind), actions = [], by = true, corner = null, below = null, open = null, lead = null, body = null, tile = false, where = true } = {}) {
     // (A kind without a look of its own — a form, a document, a kind a later app brings — is its title and its words: one
     // such item threw here, and the whole list it was in, a person's Latest, stayed empty; 12-27.)

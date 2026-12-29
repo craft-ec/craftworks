@@ -89,10 +89,12 @@ export const start = async ctx => {
     });
 
     // ── PUBLISHING: what it does is said first; then done, its address is there to open and to give ──
-    function publish() {
+    // (LISTED for everyone: ticked for a new one; one published before is listed only by its maker's own tick.)
+    async function publish() {
+      const on = our.info.live ? !!our.info.listed && (await ctx.optional("builder: is it listed", sites.isShown(our.id), () => true)) : true;
       const pages = B.everyPage(our.site).length;
       const text = our.info.live ? "The published site is replaced by the draft as it is now. Its address stays the same." : "Your site gets an address of its own on Freenet. Anyone can open it, and you can publish again whenever you change it.";
-      dialog(`<h2>Publish ${esc(our.site.name)}</h2><p>${text}</p><p class="note">${pages} ${pages === 1 ? "page" : "pages"}. Each has “Built with Craftworks” at its foot.</p><div class="weight" role="status"><p class="note">Working out its size…</p></div><div class="acts"><button class="go" data-do="publishnow">Publish</button><button data-do="close">Not now</button></div>`);
+      dialog(`<h2>Publish ${esc(our.site.name)}</h2><p>${text}</p><p class="note">${pages} ${pages === 1 ? "page" : "pages"}. Each has “Built with Craftworks” at its foot.</p><div class="weight" role="status"><p class="note">Working out its size…</p></div><label class="tick"><input type="checkbox" id="listed"${on ? " checked" : ""}> List it on Builder’s Everyone page</label><p class="note">People see it there with your name, and can vote and comment. If not, only those you give the address know of it.</p><div class="acts"><button class="go" data-do="publishnow">Publish</button><button data-do="close">Not now</button></div>`);
       const at = dlg.querySelector(".weight");
       ctx.background("builder: its size", ctx.optional("builder: its size", weight(), () => "").then(html => (at.innerHTML = html)));
     }
@@ -108,17 +110,24 @@ export const start = async ctx => {
       const less = missing ? `<p class="bad">${esc(our.absent(missing))} Published now, it is without them.</p>` : "";
       return `${less}<p><b>${kb(bytes)}</b> to download for each visitor.</p><p class="note">${most[0].toUpperCase()}${most.slice(1)}.</p>${hint}`;
     }
+    // (Published is published: a list that could not be changed is said, no more.)
+    const listSaid = (was, { listed, unsaid }) =>
+      unsaid ? `<p class="bad" role="alert">${esc(`Its place on the Everyone page was not changed. ${unsaid} Publish again to try once more.`)}</p>`
+        : listed ? '<p>It is on <a href="#/discover/builder">Builder’s Everyone page</a> too.</p>' : was ? "<p>It is no longer on Builder’s Everyone page.</p>" : "";
     async function publishnow() {
+      const wanted = $("#listed").checked;
       dialog(`<h2>Publishing ${esc(our.site.name)}</h2><p role="status">Saving</p><progress max="1" value="0.05"></progress>`);
       const shown = ({ said, p }) => dlg.querySelector("progress") && ((dlg.querySelector("p").textContent = said), (dlg.querySelector("progress").value = p));
       try {
         await our.refreshNewest();
         await our.flush();
-        const done = await sites.publish(our.id, shown);
+        const done = await sites.publish(our.id, shown, { list: wanted });
         our.site.names = done.names;
         our.info = { ...our.info, address: done.address, url: done.url, live: Date.now(), changed: false };
         our.resaved();
-        dialog(`<h2>${esc(our.site.name)} is published</h2><p>Its address:</p><code>${esc(done.url)}</code><p class="note">${(done.bytes / 1024).toFixed(0)} KB. Opened right after a change, it can show the version before for up to half a minute.</p><div class="acts"><a class="cw-btn primary" href="${esc(done.url)}">Open it</a><button data-do="copyaddress">Copy the address</button><button data-do="close">Close</button></div>`);
+        const said = listSaid(our.info.listed, done);
+        our.info.listed = done.listed;
+        dialog(`<h2>${esc(our.site.name)} is published</h2><p>Its address:</p><code>${esc(done.url)}</code><p class="note">${(done.bytes / 1024).toFixed(0)} KB. Opened right after a change, it can show the version before for up to half a minute.</p>${said}<div class="acts"><a class="cw-btn primary" href="${esc(done.url)}">Open it</a><button data-do="copyaddress">Copy the address</button><button data-do="close">Close</button></div>`);
         left();
       } catch (e) {
         const text = await ctx.say(e);

@@ -163,6 +163,8 @@ export async function start() {
     ["link", "link", "Link", ["url"], ["tag"]],
     // Template (Templates: something to begin from, in one of the apps — `TEMPLATES`; itself in its file, that app's own)
     ["template", "template", "Template", [], ["tag"]],
+    // Website (Builder: one published at an address of its own, listed for everyone — `site-listing`)
+    ["website", "website", "Website", [], ["tag"]],
     // Note (Notes: a card of text, its own domain — its own policy)
     ["note", "note", "Note", []],
     // Doc (Docs: a document written together, live — its text the merge of its editors' changes, `codoc`)
@@ -259,6 +261,7 @@ export async function start() {
     note: { look: "card", votes: true, comments: true, about: false },
     link: { look: "card", votes: true, comments: true, about: false },
     template: { look: "card", votes: true, comments: true, about: false },
+    website: { look: "card", votes: true, comments: true, about: false },
     file: { look: "card", votes: true, comments: true, about: true },
     document: { look: "card", votes: true, comments: true, about: true },
     wiki: { look: "card", votes: true, comments: true, about: false },

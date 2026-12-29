@@ -47,7 +47,7 @@ export async function start(ctx) {
   // WHAT SOMEONE WROTE, whole (`markdown`): its media and embedded items where they were written, its other files below.
   // (`own`: the file the page itself plays or shows, not listed again under its description.)
   // (A template's one file is the template: its app's to read and to replace, never listed or taken out here.)
-  const attached = it => (it.kind === "template" ? [] : (it.files ?? []));
+  const attached = it => (["template", "website"].includes(it.kind) ? [] : (it.files ?? []));
   const written = (it, own = null) =>
     h("div", { className: "text" }, it.body ? markdown.render(it.body, it.files ?? [], { item: it.ref, tags: items.tagsOf(it) }) : null, attachments.show(attached(it).filter(f => f !== own && !markdown.inlined(it.body).has(markdown.keyOf(f)))));
 
@@ -57,7 +57,8 @@ export async function start(ctx) {
     // (A link: its address, its name and what is said about it, in the form it was made with.)
     if (it.kind === "link") return host.replaceChildren((await ctx.require("links")).form({ item: it, cancel: () => done(), done: () => done() }));
     // (A template: its name, what it is for, its tags; what is in it is changed in its app.)
-    if (it.kind === "template") return host.replaceChildren((await ctx.require("template-form")).form({ item: it, cancel: () => done(), done: () => done() }));
+    // (A website: the same, its name being the site's own.)
+    if (["template", "website"].includes(it.kind)) return host.replaceChildren((await ctx.require("template-form")).form({ item: it, cancel: () => done(), done: () => done() }));
     // (Where it is and whether it is public: `items.placeOf`, the one answer.)
     const at = await items.placeOf(it);
     const sp = at.place;

@@ -21,7 +21,10 @@
 //   await sites.keepPicture(id, picture, blob)   await sites.picture(id, picture)   // a picture or a font: kept, read
 //   await sites.saved(id, onLeft, { again })   // { wrong, said }, once its pictures are in the account (kept behind it)
 //   await sites.weigh(id)  →  { bytes, of: { pages, pictures, fonts, reader }, pictures: how many }   // as it would be sent
-//   await sites.publish(id, onProgress)  →  { address, url, bytes }
+//   await sites.publish(id, onProgress, { list })  →  { address, url, bytes, listed, unsaid }
+//                                                        // list: on Builder's Everyone page too (`site-listing`), or no
+//                                                        // longer (none: as it is). unsaid: why that could not be done
+//   await sites.isShown(id)   sites.urlOf(address)       // listed now?   the page of an address (null: it is not one)
 //   await sites.remove(id)                               // its draft and pictures; a published one is replaced by an empty page
 //   await sites.linkOf(ref)                              // a file's reference for a site to read it by (null: it is private)
 //   await sites.openly(refOrFile, onProgress)  →  ref    // …a private one, or one from this device, made one anyone can read
@@ -92,7 +95,8 @@ export async function start(ctx) {
     });
 
   const url = address => `${location.origin}/v1/contract/web/${address}/`;
-  const shown = (id, h) => ({ id, name: h.name, at: h.at, made: h.made, address: h.address ?? null, url: h.address ? url(h.address) : null, live: h.live ?? null, changed: !!h.live && h.at > h.live });
+  const urlOf = address => (typeof address === "string" && /^[1-9A-HJ-NP-Za-km-z]{42,45}$/.test(address) ? url(address) : null);
+  const shown = (id, h) => ({ id, name: h.name, at: h.at, made: h.made, address: h.address ?? null, url: h.address ? url(h.address) : null, live: h.live ?? null, listed: h.listed ?? null, changed: !!h.live && h.at > h.live });
   let looked = false;
   async function list() {
     const t = await table("sites");
@@ -306,7 +310,7 @@ export async function start(ctx) {
   }
   const nextSeq = h => Math.max((h.seq ?? 0) + 1, Math.floor(Date.now() / 1000));
   const publish = (...a) => ahead(() => published(...a));
-  async function published(id, onProgress = () => {}) {
+  async function published(id, onProgress = () => {}, { list: onList = null } = {}) {
     const t = await table("sites");
     const { units, pictures } = await load(id);
     const site = whole(units, pictures);
@@ -321,7 +325,13 @@ export async function start(ctx) {
     const kept = { ...units, site: JSON.stringify({ ...JSON.parse(units.site), names: site.names }) };
     const gone = Object.keys(unitsOf(t, id, "p")).filter(u => !Object.hasOwn(kept, u)).flatMap(u => leftOver(t, id, "p", u, 0));
     await t.putRows([...written(t, id, "p", kept), ...gone, ...written(t, id, "d", { site: kept.site }), [id, JSON.stringify({ ...headOf(t, id), address, seq, live: now, at: now })]]);
-    return { address, url: url(address), bytes: size, names: site.names };
+    // (Published is published: a list that could not be changed is said, no more.)
+    let unsaid = null;
+    if (onList !== null) {
+      onProgress({ said: "Listing it", p: 0.98 });
+      await show(id, onList).catch(async e => (unsaid = (await ctx.say(e)) ?? "It was stopped."));
+    }
+    return { address, url: url(address), bytes: size, names: site.names, listed: headOf(t, id).listed ?? null, unsaid };
   }
   // PUT BACK where the network no longer has it: as it was last published, never the draft of today.
   async function putBack(id) {
@@ -336,11 +346,32 @@ export async function start(ctx) {
     return true;
   }
 
+  // LISTED for everyone, as it was last published (never the draft of today), or no longer.
+  const listing = () => ctx.require("site-listing");
+  const isShown = async id => (ref => !!ref && listing().then(l => l.has(ref)))(headOf(await table("sites"), id).listed);
+  async function show(id, on) {
+    const t = await table("sites");
+    const h = headOf(t, id);
+    if (!on && !h.listed) return null;
+    const l = await listing();
+    if (!on) return await l.remove(h.listed), await setHead(t, id, { listed: null }), null;
+    const { units, pictures } = await load(id, { live: true });
+    const thin = async name => {
+      const blob = await picture(id, name);
+      const s = /^image\//.test(blob.type) && blob.size > LARGE ? (await smaller(blob)).blob : null;
+      return s?.type === "image/webp" && s.size < blob.size ? s : blob;
+    };
+    const listed = await l.put({ site: whole(units, pictures), address: h.address, picture: thin, had: h.listed });
+    await setHead(t, id, { listed });
+    return listed;
+  }
+
   // TAKEN DOWN: its address shows an empty page from now on (what is on the network can be replaced, not called back).
   const EMPTY = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Taken down</title></head><body style="font:18px system-ui;display:grid;place-items:center;min-height:90vh;margin:0"><p>This site was taken down by its owner.</p></body></html>`;
   async function remove(id) {
     const t = await table("sites");
     const h = headOf(t, id);
+    if (h.listed) await (await listing()).remove(h.listed);
     if (h.address) await send(id, [{ name: "index.html", bytes: new TextEncoder().encode(EMPTY) }], nextSeq(h));
     for (const o of owing(id)) owed.delete(`${id}/${o.picture}`);
     await t.putRows(t.rows().filter(r => r.value && (r.key === id || r.key.startsWith(`${id}/`))).map(r => [r.key, null]));
@@ -366,5 +397,5 @@ export async function start(ctx) {
     const ref = await files.put(new File([blob], what.name ?? "file", { type: what.type }), { public: true, inline: false, app: "builder", onProgress, passing: what.size < SMALL_FILE });
     return plain(ref);
   }
-  return { list, make, load, keepDraft, keepPicture, saved, picture, weigh, publish, remove, linkOf, openly };
+  return { list, make, load, keepDraft, keepPicture, saved, picture, weigh, publish, isShown, urlOf, remove, linkOf, openly };
 }
