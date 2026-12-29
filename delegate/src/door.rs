@@ -30,6 +30,8 @@ pub use refollow::{refollow, started};
 pub const BUDGET: u32 = 140;
 /// Content-addressed states held at most (the oldest let go: read again when wanted).
 pub const BLOCKS: usize = 2048;
+/// …and their bytes: freenet 1.0.0 gives a delegate 64 MiB for all its secrets and refuses its writes past that.
+pub const BLOCKS_BYTES: usize = 12 << 20;
 /// A not-there content-addressed read: asked again after 1, 2, 4, then every `AGAIN_MAX` wake-ups.
 pub const AGAIN_MAX: u64 = 8;
 /// An ask unanswered this many wake-ups is let go (asked again when wanted) — `upkeep::STUCK`'s.
@@ -846,7 +848,11 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
                 continue;
             }
             if let Reply::Got { id, state } = r {
+                let done = piece(state.as_deref());
                 io.extend(answered(h, id, state));
+                if done {
+                    used(h, &id);
+                }
             }
         }
         if !left.is_empty() {
@@ -1345,8 +1351,18 @@ pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> bool {
     // and 8–31 of them a minute spent the duty budget 2–7 times over.)
     match state {
         Some(st) => {
+            // (LATE, its ask let go (`woke`): an immutable one kept, and noted — by nobody else, `take_answered` names those
+            // asked; a file's piece is not kept, but told as it came.)
+            let late = !e.changes() && !listed(h, ASKED, id);
+            if late && piece(Some(st)) {
+                put_entry(h, id, None);
+                return false;
+            }
             h.set_secret(&key(H, id), st);
             put_entry(h, id, Some(Entry { s: S::Held, misses: 0, ..e }));
+            if late {
+                hold_blocks(h, vec![(*id, st.len() as u32)]);
+            }
             let mut gone: Vec<[u8; 32]> = list(h, GONE);
             if gone.contains(id) {
                 gone.retain(|x| x != id);
@@ -1391,6 +1407,56 @@ pub fn to_subscribe<H: Host>(h: &H, id: &[u8; 32]) -> bool {
 pub fn outstanding<H: Host>(h: &H) -> bool {
     list::<H, [u8; 32]>(h, ASKED).iter().any(|id| matches!(entry(h, id).map(|e| e.s), Some(S::Asked(_))))
 }
+/// These immutable copies noted as held, the newest last; the oldest let go past `BLOCKS` or `BLOCKS_BYTES`.
+fn hold_blocks<H: Host>(h: &mut H, held: Vec<([u8; 32], u32)>) {
+    if held.is_empty() {
+        return;
+    }
+    let mut blocks: Vec<([u8; 32], u32)> = list(h, HELD_BLOCKS);
+    blocks.retain(|(b, _)| !held.iter().any(|(id, _)| id == b));
+    blocks.extend(held);
+    let mut bytes: usize = blocks.iter().map(|(_, n)| *n as usize).sum();
+    let mut old = 0;
+    while blocks.len() - old > BLOCKS || (bytes > BLOCKS_BYTES && blocks.len() - old > 1) {
+        let (id, n) = blocks[old];
+        bytes -= n as usize;
+        old += 1;
+        h.set_secret(&key(H, &id), &[]);
+        put_entry(h, &id, None);
+    }
+    blocks.drain(..old);
+    put_list(h, HELD_BLOCKS, &blocks);
+}
+/// A FILE's PIECE (`LIVE ‖ burn hash ‖ piece`, no tree block's first byte), not a small file's or a small index's.
+const PIECE_SMALL: usize = 4096;
+pub fn piece(state: Option<&[u8]>) -> bool {
+    #[cfg(test)]
+    if PIECES_HELD.with(|f| f.get()) {
+        return false;
+    }
+    state.is_some_and(|s| s.len() > PIECE_SMALL && s[0] == 2)
+}
+/// A PIECE ANSWERED TO THE ROUNDS IS LET GO: whoever read it has it (`file_io::FileRead` keeps those of the part it is at),
+/// and nobody reads it twice. (Before, `BLOCKS` of them were held like a tree's blocks, 262 KB each: 29 Dec, a space's
+/// 11 MB film re-keyed after a removal filled the 64 MiB freenet gives a delegate, its writes were refused and each run
+/// with one trapped — the node answered its pages nothing more.)
+pub fn used<H: Host>(h: &mut H, id: &[u8; 32]) {
+    if entry(h, id).is_some_and(|e| e.s == S::Held && !e.changes()) {
+        h.set_secret(&key(H, id), &[]);
+        put_entry(h, id, None);
+        let mut blocks: Vec<([u8; 32], u32)> = list(h, HELD_BLOCKS);
+        let n = blocks.len();
+        blocks.retain(|(b, _)| b != id);
+        if blocks.len() != n {
+            put_list(h, HELD_BLOCKS, &blocks);
+        }
+    }
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (d7a5e5fa's door): a file's pieces held as a tree's blocks are.
+    pub(crate) static PIECES_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 /// THE ANSWERS TAKEN (each once): every ask sent and answered since the last taking — held (its copy), or not there —
 /// as the rounds' replies, in the order asked; the asks still out kept. The held blocks noted here (their cap kept),
 /// so an answer's own run writes only itself.
@@ -1400,31 +1466,21 @@ pub fn take_answered<H: Host>(h: &mut H) -> Vec<Reply> {
         return Vec::new();
     }
     let (mut out, mut keep) = (Vec::new(), Vec::new());
-    let mut blocks: Vec<[u8; 32]> = list(h, HELD_BLOCKS);
-    let n = blocks.len();
-    let mut moved = false;
+    let mut held: Vec<([u8; 32], u32)> = Vec::new();
     for id in asked {
         match entry(h, &id) {
             Some(Entry { s: S::Asked(_), .. }) => keep.push(id),
             Some(e @ Entry { s: S::Held, .. }) => {
-                out.push(Reply::Got { id, state: h.get_secret(&key(H, &id)) });
+                let state = h.get_secret(&key(H, &id));
                 if !e.changes() {
-                    blocks.retain(|x| *x != id);
-                    blocks.push(id);
-                    moved = true;
+                    held.push((id, state.as_ref().map_or(0, |s| s.len()) as u32));
                 }
+                out.push(Reply::Got { id, state });
             }
             _ => out.push(Reply::Got { id, state: None }),
         }
     }
-    while blocks.len() > BLOCKS {
-        let old = blocks.remove(0);
-        h.set_secret(&key(H, &old), &[]);
-        put_entry(h, &old, None);
-    }
-    if moved || blocks.len() != n {
-        put_list(h, HELD_BLOCKS, &blocks);
-    }
+    hold_blocks(h, held);
     put_list(h, ASKED, &keep);
     out
 }

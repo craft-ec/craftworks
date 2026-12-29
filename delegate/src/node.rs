@@ -150,7 +150,11 @@ fn wakeup_held<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
     // (The answers kept since the last taking — an ask still out never holds them past a wake-up.)
     for r in crate::door::take_answered(c) {
         if let Reply::Got { id, state } = r {
+            let done = crate::door::piece(state.as_deref());
             all.extend(answered(c, id, state));
+            if done {
+                crate::door::used(c, &id);
+            }
         }
     }
     // THE INBOX READ ONCE A WAKE-UP, from the door's copy (its changes came as notifications, each only kept there —
@@ -287,7 +291,11 @@ fn got_held<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<
                 continue;
             }
             if let Reply::Got { id, state } = r {
+                let done = crate::door::piece(state.as_deref());
                 io.extend(answered(c, id, state));
+                if done {
+                    crate::door::used(c, &id);
+                }
             }
         }
         // (…and the spaces the answers marked: run now when no round is there, `upkeep::pass_now`.)

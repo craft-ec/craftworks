@@ -15,13 +15,17 @@ struct Metered {
     j: crate::commit::Journal,
     /// Each run's `(writes before, writes now)`.
     runs: Vec<(usize, usize)>,
-    /// Each run's door copies (`door/h/`: each its own write, never journaled).
+    /// Each run's copies (`commit::bulk`: each its own write, never journaled).
     copies: Vec<usize>,
     /// Each run's `(bytes written as committed at 6adc7a6 — the whole journal —, bytes written now)`.
     bytes: Vec<(usize, usize, bool)>,
     /// Each run's time here (µs), from the run before's end.
     us: Vec<u128>,
     since: Option<std::time::Instant>,
+    /// What freenet 1.0.0 counts of each key (`secrets_store`): its value, and the last one it had before — let go only
+    /// with its key — and the most they came to.
+    disk: BTreeMap<Vec<u8>, (usize, usize)>,
+    most: usize,
 }
 impl craftworks_identity::Host for Metered {
     fn get_secret(&self, key: &[u8]) -> Option<Vec<u8>> {
@@ -46,14 +50,20 @@ impl Metered {
         let writes: BTreeMap<Vec<u8>, Vec<u8>> = run.keys().map(|k| (k.clone(), self.m.get_secret(k).unwrap_or_default())).collect();
         // (Each run's BYTES written: as it commits now — its segment, a compaction's base, its copies — and as the
         // commit of 6adc7a6 did, the whole journal rewritten with its copies.)
-        struct Bytes<'a>(&'a mut Secrets, usize, usize, usize);
+        struct Bytes<'a>(&'a mut Secrets, usize, usize, usize, &'a mut BTreeMap<Vec<u8>, (usize, usize)>);
         impl crate::commit::Store for Bytes<'_> {
             fn stored(&self, key: &[u8]) -> Option<Vec<u8>> {
                 crate::commit::Store::stored(&*self.0, key)
             }
             fn keep(&mut self, key: &[u8], value: &[u8]) {
                 self.1 += value.len();
-                if key.starts_with(b"door/h/") {
+                if value.is_empty() && crate::commit::bulk(key) {
+                    self.4.remove(key);
+                } else {
+                    let e = self.4.entry(key.to_vec()).or_default();
+                    *e = (value.len(), e.0);
+                }
+                if crate::commit::bulk(key) {
                     self.2 += value.len();
                     self.3 += 1;
                 }
@@ -61,9 +71,10 @@ impl Metered {
             }
         }
         let segs = self.j.segments();
-        let mut b = Bytes(&mut self.kept, 0, 0, 0);
+        let mut b = Bytes(&mut self.kept, 0, 0, 0, &mut self.disk);
         let now = crate::commit::flush(&mut b, &mut self.j, writes, false, true);
         let (wrote, copies, copies_n) = (b.1, b.2, b.3);
+        self.most = self.most.max(self.disk.values().map(|(a, b)| a + b).sum());
         self.copies.push(copies_n);
         // (The COMMIT's bytes — the copies apart, the same both ways.)
         if wrote > copies || self.j.segments() != segs {
@@ -77,6 +88,41 @@ impl Metered {
         self.us.push(self.since.map_or(0, |s| t.duration_since(s).as_micros()));
         self.since = Some(t);
     }
+}
+
+/// The node's calls, answered until its file is re-keyed and the old pieces burned: how many wake-ups.
+fn re_keyed(g: &mut Metered, n: &mut Host2) -> usize {
+    let mut wakes = 0;
+    let mut todo: Vec<Io> = Vec::new();
+    for w in 0..20u64 {
+        identity::upkeep_set_clock(&mut g.m, 1_800_000_000 + 60 * w);
+        let (_, out) = crate::node::wakeup(g);
+        g.end();
+        wakes += 1;
+        todo.extend(out);
+        let mut steps = 0;
+        while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
+            steps += 1;
+            assert!(steps < 5000, "the calls end");
+            let out = match n.answer(&io) {
+                upkeep::Reply::Got { id, state } => crate::node::got(g, id, state).map(|x| x.2).unwrap_or_default(),
+                upkeep::Reply::Put { id, ok } => crate::node::put(g, id, ok).1,
+                upkeep::Reply::Updated { id, ok } => crate::node::updated(g, id, ok).1,
+            };
+            g.end();
+            todo.extend(out);
+            for id in crate::door::to_follow(g) {
+                let out = crate::node::subscribed(g, id, true);
+                g.end();
+                todo.extend(out);
+            }
+        }
+        let said = crate::testhost::said(&g.m);
+        if said.iter().any(|l| l.starts_with("files-burned")) {
+            break;
+        }
+    }
+    wakes
 }
 
 /// A FILES RE-KEY WITH NO PAGE OPEN, through the node's own entry points (`node::wakeup`, `got`, `put`, `updated` —
@@ -94,36 +140,7 @@ fn a_files_rekey_with_no_page_open_charges_its_runs_one_write_each() {
     let mut g = Metered { m: h, ..Default::default() };
     // (The world's making is no run: what it wrote is the store the node starts from, no journal.)
     g.kept = g.m.clone();
-    let mut wakes = 0;
-    let mut todo: Vec<Io> = Vec::new();
-    for w in 0..20u64 {
-        identity::upkeep_set_clock(&mut g.m, 1_800_000_000 + 60 * w);
-        let (_, out) = crate::node::wakeup(&mut g);
-        g.end();
-        wakes += 1;
-        todo.extend(out);
-        let mut steps = 0;
-        while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
-            steps += 1;
-            assert!(steps < 5000, "the calls end");
-            let out = match n.answer(&io) {
-                upkeep::Reply::Got { id, state } => crate::node::got(&mut g, id, state).map(|x| x.2).unwrap_or_default(),
-                upkeep::Reply::Put { id, ok } => crate::node::put(&mut g, id, ok).1,
-                upkeep::Reply::Updated { id, ok } => crate::node::updated(&mut g, id, ok).1,
-            };
-            g.end();
-            todo.extend(out);
-            for id in crate::door::to_follow(&mut g) {
-                let out = crate::node::subscribed(&mut g, id, true);
-                g.end();
-                todo.extend(out);
-            }
-        }
-        let said = crate::testhost::said(&g.m);
-        if said.iter().any(|l| l.starts_with("files-burned")) {
-            break;
-        }
-    }
+    let wakes = re_keyed(&mut g, &mut n);
     let said = crate::testhost::said(&g.m);
     assert!(said.iter().any(|l| l.starts_with("files-rekeyed")) && said.iter().any(|l| l.starts_with("files-burned")), "re-keyed and burned through the node's entry points in {wakes} wake-up(s): {said:?}");
     let before: usize = g.runs.iter().map(|r| r.0).sum();
@@ -149,8 +166,38 @@ fn a_files_rekey_with_no_page_open_charges_its_runs_one_write_each() {
     let mut per_piece: Vec<usize> = g.bytes.iter().filter(|b| b.2).map(|(_, y, _)| *y).collect();
     let pieces = per_piece.len();
     eprintln!("FILES RE-KEY BYTES: {} committing runs; written as 6adc7a6 {b0} B (median a run {} B), now {b1} B (median a run {} B, most {} B); PIECE runs ({pieces}, a door copy each) median commit 6adc7a6 {} B, now {} B", g.bytes.len(), med(&mut was), med(&mut per), per.iter().max().copied().unwrap_or(0), med(&mut was_piece), med(&mut per_piece));
-    assert!(4 * b1 <= b0, "the re-key wrote {b1} B, 6adc7a6 {b0} B: not a quarter");
+    // (12-29: the pieces and the part being stored no longer ride in the journal — 1,777,184 B before —, nor in the whole
+    // one it is measured by, 17 MB then.)
+    assert!(5 * b1 <= 2 * b0 && b1 < 900_000, "the re-key wrote {b1} B, 6adc7a6 {b0} B");
     assert!(before > 2 * REFILL_WRITES, "control: flushed key by key, the same runs charged {before}");
+}
+
+/// A LARGE FILE's RE-KEY STAYS WITHIN WHAT FREENET GIVES A DELEGATE (1.0.0: 64 MiB for its secrets, the last value of each
+/// key counted beside the one it has). 29 Dec, private nodes and the live build: an 11 MB film's pieces all stayed held,
+/// three copies of it filled that, and every later write was refused. The same work holds no more for a file of any size:
+/// a part at a time. CONTROL (`door::PIECES_HELD`): they stay.
+#[test]
+fn a_large_files_rekey_keeps_none_of_its_pieces() {
+    let run = |held: bool| {
+        FILE_SIZE.with(|s| s.set(11_400_000));
+        crate::door::PIECES_HELD.with(|f| f.set(held));
+        let World { h, mut n, .. } = world_of_shape(true, true, Shape::Removal);
+        let mut g = Metered { m: h, ..Default::default() };
+        g.kept = g.m.clone();
+        re_keyed(&mut g, &mut n);
+        FILE_SIZE.with(|s| s.set(300_000));
+        crate::door::PIECES_HELD.with(|f| f.set(false));
+        let said = crate::testhost::said(&g.m);
+        assert!(said.iter().any(|l| l.starts_with("files-rekeyed")), "{said:?}");
+        let left = g.disk.iter().filter(|(k, _)| crate::commit::bulk(k)).map(|(_, (a, b))| a + b).sum::<usize>();
+        eprintln!("A LARGE FILE RE-KEYED (held {held}): most {} B, {left} B of copies left, {} runs", g.most, g.runs.len());
+        (g.most, left)
+    };
+    let (most, left) = run(false);
+    assert!(most < 24 << 20, "{most} B at most");
+    assert!(left < 4 << 20, "{left} B of copies left");
+    let (_, kept) = run(true);
+    assert!(kept > 10 << 20, "control: {kept} B left");
 }
 
 thread_local! {

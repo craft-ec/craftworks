@@ -27,6 +27,12 @@ fn piece_of(state: Option<Vec<u8>>) -> Option<Vec<u8>> {
 fn secret_key(slot: &[u8], what: &[u8]) -> Vec<u8> {
     [b"identity_upkeep/".as_slice(), slot, what].concat()
 }
+/// What is held here in bulk, kept past the run's journal and removed when let go (`commit::bulk`): the slots' pieces and
+/// the part being stored, a key operation's parts.
+pub fn bulk(key: &[u8]) -> bool {
+    let Some(k) = key.strip_prefix(b"identity_upkeep/") else { return false };
+    [&b"rekey/"[..], b"rekey-take/", b"keyop-read/", b"keyop-write/"].iter().filter_map(|s| k.strip_prefix(*s)).any(|k| k == b"plain" || k.starts_with(b"frag/") || k.starts_with(b"part/"))
+}
 fn get_io(piece_hash: &[u8; 32], address: &[u8; 32]) -> Io {
     piece_get(crate::upkeep::id_of(piece_hash, address))
 }
@@ -354,6 +360,10 @@ impl FileWrite {
     fn plain_key(&self) -> Vec<u8> {
         secret_key(&self.slot, b"plain")
     }
+    /// What the part's kept bytes begin with: whose they are.
+    fn part_name(&self, g: u64) -> [u8; 32] {
+        *blake3::Hasher::new_keyed(&self.key).update(&g.to_le_bytes()).finalize().as_bytes()
+    }
     fn put_io(&mut self, piece_hash: &[u8; 32], p: &files::Piece) -> ([u8; 32], Io) {
         let id = crate::upkeep::id_of(piece_hash, &p.address);
         self.pending.push(id);
@@ -377,7 +387,7 @@ impl FileWrite {
     /// a new one minted from them). At most `limit` of its pieces now (`duty::room`: what the wake-up's cap leaves);
     /// the rest minted from the kept bytes as the cap allows (`more`) — never a piece's bytes held to send later.
     pub fn part<H: Host>(&mut self, h: &mut H, piece_hash: &[u8; 32], g: u64, plain: &[u8], limit: usize) -> Vec<Io> {
-        h.set_secret(&self.plain_key(), plain);
+        h.set_secret(&self.plain_key(), &[&self.part_name(g)[..], plain].concat());
         self.phase = WritePhase::Putting { g, out: Vec::new(), ok: Vec::new(), next: 0 };
         self.more_of(h, piece_hash, plain, limit)
     }
@@ -385,11 +395,13 @@ impl FileWrite {
     /// The part in hand's pieces still to put, at most `limit` (each minted from the part's kept bytes: the same
     /// fragment `files::encode` makes) — what a later wake-up sends once the cap leaves room.
     pub fn more<H: Host>(&mut self, h: &mut H, piece_hash: &[u8; 32], limit: usize) -> Result<Vec<Io>, String> {
-        if !matches!(self.phase, WritePhase::Putting { .. }) || limit == 0 {
+        let WritePhase::Putting { g, .. } = self.phase else { return Ok(Vec::new()) };
+        if limit == 0 {
             return Ok(Vec::new());
         }
-        let plain = h.get_secret(&self.plain_key()).ok_or("the part being stored is not held")?;
-        Ok(self.more_of(h, piece_hash, &plain, limit))
+        let kept = h.get_secret(&self.plain_key()).unwrap_or_default();
+        let plain = kept.strip_prefix(&self.part_name(g)[..]).ok_or("the part being stored is not held")?;
+        Ok(self.more_of(h, piece_hash, plain, limit))
     }
     fn more_of<H: Host>(&mut self, _h: &mut H, piece_hash: &[u8; 32], plain: &[u8], limit: usize) -> Vec<Io> {
         let WritePhase::Putting { g, mut out, ok, mut next } = self.phase.clone() else { return Vec::new() };

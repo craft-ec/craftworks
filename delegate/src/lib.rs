@@ -165,7 +165,11 @@ mod entry {
         fn keep(&mut self, key: &[u8], value: &[u8]) {
             #[cfg(feature = "spend")]
             let t0 = clock_us();
-            assert!(self.0.set_secret(key, value), "the secret store did not keep a secret");
+            if value.is_empty() && crate::commit::bulk(key) {
+                self.0.remove_secret(key);
+            } else {
+                assert!(self.0.set_secret(key, value), "the secret store did not keep a secret");
+            }
             #[cfg(feature = "spend")]
             {
                 crate::spend::wrote(key);

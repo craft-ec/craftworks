@@ -70,6 +70,7 @@ pub const SEG_HARD: u64 = 24;
 /// The secret store as the node keeps it (never what a run holds back).
 pub trait Store {
     fn stored(&self, key: &[u8]) -> Option<Vec<u8>>;
+    /// (An empty value of a `bulk` key: the key removed.)
     fn keep(&mut self, key: &[u8], value: &[u8]);
 }
 
@@ -136,8 +137,18 @@ impl Journal {
 /// (A copy is the bulk of what runs write — 16 KB a file piece — and is written once: through the journal it would
 /// only be carried and written out again.) A copy whose key the journal holds is let go from it by the commit (a
 /// segment's `None`): read from its own key from then on.
+///
+/// …AND WHAT A FILE's READ OR WRITE HOLDS between its answers (`file_io`: a piece of the part read, the part stored), up to
+/// 4 MiB each: the same rule, its round's state in the journal naming it. (A piece of another part is refused by its
+/// hash, another part's bytes by what they begin with.)
+///
+/// LET GO, such a value is REMOVED from the store, after the commit: freenet keeps the last value a key had beside an
+/// empty one, counts it against the 64 MiB a delegate has, and lets it go only with its key.
+pub fn bulk(key: &[u8]) -> bool {
+    key.starts_with(b"door/h/") || crate::file_io::bulk(key)
+}
 fn copy(key: &[u8], value: &[u8]) -> bool {
-    key.starts_with(b"door/h/") && !value.is_empty()
+    bulk(key) && !value.is_empty()
 }
 
 /// The journal kept (a run's first read): the base, then each segment after it in order, up to the first not there.
@@ -197,6 +208,7 @@ impl Plan {
 /// What `flush` WILL write for `writes` (nothing written here; the same decisions, read from the same store).
 pub fn plan<S: Store + ?Sized>(s: &S, j: &Journal, writes: &BTreeMap<Vec<u8>, Vec<u8>>, spare: bool, write_out: bool) -> Plan {
     let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut go: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut changes: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
     for (k, v) in writes {
         if is_journal(k) || view(s, j, k).as_deref() == Some(v.as_slice()) {
@@ -210,6 +222,9 @@ pub fn plan<S: Store + ?Sized>(s: &S, j: &Journal, writes: &BTreeMap<Vec<u8>, Ve
                 changes.push((k.clone(), None));
             }
         } else {
+            if bulk(k) && s.stored(k).is_some_and(|b| !b.is_empty()) {
+                go.push((k.clone(), Vec::new()));
+            }
             changes.push((k.clone(), Some(v.clone())));
         }
     }
@@ -229,6 +244,7 @@ pub fn plan<S: Store + ?Sized>(s: &S, j: &Journal, writes: &BTreeMap<Vec<u8>, Ve
         let seg: Vec<(Ref, Option<Ref>)> = changes.iter().map(|(k, v)| (Ref(k), v.as_deref().map(Ref))).collect();
         out.push((seg_key(j.next), bincode::serialize(&(j.next, seg)).expect("a segment encodes")));
         next.next += 1;
+        out.extend(go);
         return Plan { writes: out, next };
     }
     // (Past its bound: its OLDEST entries written out — each a key the journal named before this run, written the value
@@ -244,7 +260,8 @@ pub fn plan<S: Store + ?Sized>(s: &S, j: &Journal, writes: &BTreeMap<Vec<u8>, Ve
             }
             size -= k.len() + v.len();
             next.m.remove(&k);
-            if s.stored(&k).as_deref() != Some(v.as_slice()) {
+            let had = s.stored(&k);
+            if had.as_deref() != Some(v.as_slice()) && !(bulk(&k) && v.is_empty() && had.is_none()) {
                 out.push((k, v));
             }
         }
@@ -255,6 +272,7 @@ pub fn plan<S: Store + ?Sized>(s: &S, j: &Journal, writes: &BTreeMap<Vec<u8>, Ve
     base.extend(e.iter().cloned());
     let base: Vec<(Ref, Ref)> = base.iter().map(|(k, v)| (Ref(k), Ref(v))).collect();
     out.push((JOURNAL.to_vec(), bincode::serialize(&base).expect("a journal encodes")));
+    out.extend(go);
     next.at = e.len() as u64;
     next.m = e.into_iter().enumerate().map(|(i, (k, v))| (k, (i as u64, v))).collect();
     next.base = j.next;
