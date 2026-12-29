@@ -83,7 +83,9 @@ export async function start(ctx) {
     const w = WIDGETS[id];
     const inside = h("div", { className: "shows" });
     const body = h("div", { className: "in" });
-    const href = w.app ? (guest ? `#/discover/${w.app}` : `#/${w.app}`) : null;
+    // (Its name opens what it shows: one of everyone's things, that app's Everyone page; one of a person's own, theirs.
+    // onlyabrak, 12-29: "Home widget link open to Your page. Should be open everyone page instead".)
+    const href = w.app ? (guest || w.guest ? `#/discover/${w.app}` : `#/${w.app}`) : null;
     const el = h("section", { className: "cw-widget", ariaLabel: w.name },
       h("header", {}, w.app ? theme.appIcon({ route: `/${w.app}` }) : icon(w.pic), h("h2", {}, href ? h("a", { href, textContent: w.name }) : w.name)), body);
     let view = null;

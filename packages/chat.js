@@ -350,20 +350,30 @@ export async function mount(ctx, el) {
       if (/^river(\/|$)/.test(ctx.sub ?? "")) {
         showOpen(true);
         if (riverOpen === ctx.sub) return;
-        const sub = (riverOpen = ctx.sub);
+        const sub = (riverOpen = ctx.sub), turn = ++riverTurn, open = () => el.isConnected && riverOpen === sub && turn === riverTurn;
         shown?.close();
         shown = shownConv = null;
         people.replaceChildren();
         const page = await ctx.require("river-page");
-        const r = sub === "river" || sub.startsWith("river/join/") ? page.show(roomEl, { back, invite: sub.slice(11) }) : sub === "river/find" ? page.find(roomEl) : await page.room(roomEl, sub.slice(6), { back: () => (location.hash = "#/chat/river"), people });
+        const r = sub === "river" || sub.startsWith("river/join/") ? page.show(roomEl, { back, invite: sub.slice(11) }) : sub === "river/find" ? page.find(roomEl) : await page.room(roomEl, sub.slice(6), { back: () => (location.hash = "#/chat/river"), people, open });
         // (Left before it was there: what is open now stays.)
-        if (riverOpen === sub) shown = r;
+        if (open()) shown = r;
         else r?.close();
         return;
       }
       if (riverOpen) shown?.close(), (shown = null);
       riverOpen = null;
-      const sp = (ctx.sub && (await conversation.list()).find(c => c.id === ctx.sub)) || null;
+      // (ONE OF THEIRS or not is known only once the list is whole: `space.find` waits for it. Left meanwhile: nothing drawn.)
+      const id = ctx.sub;
+      let sp = (id && (await conversation.list()).find(c => c.id === id)) || null;
+      if (id && !sp && shownConv?.id !== id) {
+        shown?.close();
+        shown = shownConv = null;
+        roomEl.replaceChildren(theme.loading("Looking for the conversation…"));
+        const f = await ctx.optional("chat: a conversation by its address", space.find(id), () => null);
+        if (ctx.sub !== id || ctx.space || !el.isConnected) return;
+        sp = f?.kind === "direct" || f?.kind === "group" ? f : null;
+      }
       showOpen(!!sp);
       if (!sp) return shownConv ? null : roomEl.replaceChildren(theme.h("div", { className: "empty" }, theme.h("p", { textContent: l.length ? "Pick a conversation, or start one." : "No conversations yet." }), theme.h("button", { type: "button", className: "cw-btn primary", textContent: "New conversation", onclick: start })));
       if (shownConv?.id === sp.id) return;
@@ -379,7 +389,7 @@ export async function mount(ctx, el) {
     personalDraw = draw;
     await openAt();
   }
-  let riverOpen = null; // which of River's pages is shown (`river`, `river/<room>`, `river/<room>/<member>`)
+  let riverTurn = 0, riverOpen = null; // which of River's pages is shown (`river`, `river/<room>`, `river/<room>/<member>`)
   let shownConv = null, personalDraw = null, personalView = null;
   // A NEW conversation: one person (direct) or several (a group), each listed and told.
   let who = null; // (the one people picker: `person.pick`)

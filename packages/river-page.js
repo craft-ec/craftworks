@@ -320,25 +320,46 @@ export async function start(ctx) {
       h("div", { className: "river-find" }, seek), tags, list));
     return { close: () => view.stop() };
   }
+  // NOT HERE, said; and drawn by itself once it is (`ready`: of the row the account has for it).
+  function notHere(box, at, text, { id, back, people, open, ready = () => true }) {
+    box.replaceChildren(h("div", { className: "empty" }, h("p", { textContent: text }), h("a", { className: "cw-btn", href: "#/chat/river", textContent: "River rooms" })));
+    let closed = false, shown = null;
+    const off = river.onChange(() => ctx.background("river-page: a room that was not here", (async () => {
+      const now = (await river.rooms()).find(x => x.owner.startsWith(id));
+      if (closed || !now || !ready(now)) return;
+      close();
+      if (!open()) return;
+      closed = false;
+      shown = await room(box, at, { back, people, open });
+      if (closed) shown?.close();
+    })()));
+    const close = () => ((closed = true), off(), shown?.close());
+    return { close };
+  }
   // ONE ROOM, or the direct messages with one of its members.
-  async function room(box, at, { back, people }) {
+  // (`open()`: whether this is still what is asked for, after a wait.)
+  async function room(box, at, { back, people, open = () => true }) {
     // (`see/<owner>`: a public room looked at before it is joined.)
     const sees = at.startsWith("see/") && at.slice(4);
     const [id, member] = sees ? [sees] : at.split("/");
     box.replaceChildren(theme.loading(member ? "Loading messages…" : "Looking for the room…"));
-    let r = (await river.rooms()).find(x => x.owner.startsWith(id));
+    let late = null;
+    let r = await river.known(id, { wait: sees ? 5000 : 60000 }).catch(e => ((late = e), null));
+    if (!open()) return null;
     if (sees && !r) {
       const wrong = await river.peek(sees).then(() => null, e => e);
+      if (!open()) return null;
       if (wrong) return box.replaceChildren(h("div", { className: "empty" }, h("p", { textContent: ctx.say(wrong) }), h("a", { className: "cw-btn", href: FIND, textContent: "Public rooms" }))), null;
       r = { owner: sees };
       back = () => (location.hash = FIND);
     }
-    const none = text => box.replaceChildren(h("div", { className: "empty" }, h("p", { textContent: text }), h("a", { className: "cw-btn", href: "#/chat/river", textContent: "River rooms" })));
-    if (!r) return none("This room is not among your River rooms."), null;
+    const none = (text, ready) => notHere(box, at, text, { id, back, people, open, ready });
+    if (!r) return none(late ? ctx.say(late) : "This room is not among your River rooms.");
     const source = await (member ? river.direct(r.owner, member) : river.talk(r.owner));
-    if (!source) return none("This room is not among your River rooms."), null;
+    if (!source) return none("This room is not among your River rooms.");
     await ctx.optional("river-page: a room", source.settled, () => null);
-    if (!source.found()) return source.close(), none("The room was not found on the network just now. Craftworks keeps looking."), null;
+    if (!open()) return source.close(), null;
+    if (!source.found()) return source.close(), none("The room was not found on the network just now. Craftworks keeps looking.", now => now.state === "here");
     const alone = m => (location.hash = `${hrefOf(r)}/${m}`);
     const nameNow = () => source.about?.().name ?? r.name ?? "A River room";
     const name = source.about?.().name ?? r.name ?? "A River room";
