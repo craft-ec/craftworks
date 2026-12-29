@@ -402,7 +402,8 @@ export async function start(ctx) {
         for (const t of ts) {
           if (no.has(idOf(t)) || (!left(t) && !some)) continue;
           const has = left(t) ? null : await copies.held(idOf(t));
-          if (!has || !(t.blocksNow() ?? []).every(id => has.has(id))) out.push({ t, name: `${t.app}${whose}`, n: left(t), rank: rank ?? rankOf(t) });
+          // (Its tree not open here: which its pieces are is not known, so never said to be whole.)
+          if (!has || !t.blocksNow()?.every(id => has.has(id))) out.push({ t, name: `${t.app}${whose}`, n: left(t), rank: rank ?? rankOf(t) });
         }
       return { no, out };
     };

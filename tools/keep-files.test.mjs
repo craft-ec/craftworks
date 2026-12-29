@@ -236,3 +236,9 @@ test("a piece with no copy that is of no table open here is named; one of nothin
   const { copies } = await (await page(n, {})).now();
   assert.deepEqual([copies.not, copies.pieces, copies.other], [[], ["what your account is found by"], 1]);
 });
+test("a table whose tree could not be read is named as not copied whole, never as an earlier version's pieces", async () => {
+  const lost = { ...doc("doc-lost", "1", 3), blocksNow: () => null, keep: async () => { throw new Error("its tree did not finish loading"); } };
+  const n = Object.assign(node(), { lists: new Map(), held: () => new Set(["b1", "b2"]), look: () => ({ known: 7, copies: 5, bytes: 1 }) });
+  const { copies } = await (await page(n, { more: [lost] })).now();
+  assert.deepEqual([copies.not, copies.pieces, copies.other], [["doc-lost"], [], 0]);
+});
