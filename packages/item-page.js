@@ -46,7 +46,7 @@ export async function start(ctx) {
 
   // WHAT SOMEONE WROTE, whole (`markdown`): its media and embedded items where they were written, its other files below.
   // (`own`: the file the page itself plays or shows, not listed again under its description.)
-  // (A template's one file is the template: Builder's to read and to replace, never listed or taken out here.)
+  // (A template's one file is the template: its app's to read and to replace, never listed or taken out here.)
   const attached = it => (it.kind === "template" ? [] : (it.files ?? []));
   const written = (it, own = null) =>
     h("div", { className: "text" }, it.body ? markdown.render(it.body, it.files ?? [], { item: it.ref, tags: items.tagsOf(it) }) : null, attachments.show(attached(it).filter(f => f !== own && !markdown.inlined(it.body).has(markdown.keyOf(f)))));
@@ -56,12 +56,14 @@ export async function start(ctx) {
   async function editIn(host, it, done) {
     // (A link: its address, its name and what is said about it, in the form it was made with.)
     if (it.kind === "link") return host.replaceChildren((await ctx.require("links")).form({ item: it, cancel: () => done(), done: () => done() }));
+    // (A template: its name, what it is for, its tags; what is in it is changed in its app.)
+    if (it.kind === "template") return host.replaceChildren((await ctx.require("template-form")).form({ item: it, cancel: () => done(), done: () => done() }));
     // (Where it is and whether it is public: `items.placeOf`, the one answer.)
     const at = await items.placeOf(it);
     const sp = at.place;
     const pub = at.public;
     const pick = attachments.picker({ space: sp, from: { app: items.appOf(it.kind) }, public: () => pub, media: true, publish: true });
-    pick.preset(attached(it));
+    pick.preset(it.files ?? []);
     const ed = mdEditor.create({ value: it.body ?? "", pick, label: "Edit" });
     // Its TAGS edited with it (the one pair of fields: `publisher.tagFields`).
     const tg = (await ctx.require("publisher")).tagFields(items.tagsOf(it), { text: () => ed.value(), space: sp?.id ?? null, domain: kinds.policyDomain(it.kind) });
@@ -72,7 +74,7 @@ export async function start(ctx) {
       if (ed.busy()) return ((said.textContent = "Still sending the files: a moment…"), (said.hidden = false));
       save.disabled = true;
       const tags = tg.value();
-      await items.editItem(it.ref, ed.value().trim(), { files: it.kind === "template" ? it.files : ed.files(), meta: { ...(it.meta ?? {}), tags } }).then(done, e => ((said.textContent = ctx.say(e)), (said.hidden = false)));
+      await items.editItem(it.ref, ed.value().trim(), { files: ed.files(), meta: { ...(it.meta ?? {}), tags } }).then(done, e => ((said.textContent = ctx.say(e)), (said.hidden = false)));
       save.disabled = false;
     };
     // ITS HISTORY where it is edited (`history`): an earlier version restored instead of saving this.

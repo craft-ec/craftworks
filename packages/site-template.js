@@ -150,10 +150,12 @@ export async function start(ctx) {
   }
 
   // ── AMONG ITEMS ──
+  // (`meta.app`: whose templates these are, `kinds.templates`. None: from before there were others.)
+  const ours = it => (it?.meta?.app ?? "builder") === "builder";
   const whatOf = it => (WHATS.includes(it?.meta?.what) ? it.meta.what : "site");
   async function keep({ title, body, tags, file, what, who, over = null, colors = [] }) {
     const items = await ctx.require("items");
-    const meta = { what, colors: colors.slice(0, 6), ...(tags.length ? { tags } : {}) };
+    const meta = { app: "builder", what, colors: colors.slice(0, 6), ...(tags.length ? { tags } : {}) };
     if (over) {
       const { tags: _, ...was } = over.meta ?? {};
       const [ref] = await placed([file], (await items.placeOf(over)).public ? "public" : "private");
@@ -171,7 +173,7 @@ export async function start(ctx) {
   async function lists(src, what = null, more = {}) {
     const items = await ctx.require("items");
     const all = await items.feed.strict(src, { kinds: ["template"], sort: "new", window: "all", ...more });
-    return ctx.stated(all.filter(it => !what || whatOf(it) === what), all.state);
+    return ctx.stated(all.filter(it => ours(it) && (!what || whatOf(it) === what)), all.state);
   }
 
   // ── INTO ANOTHER SITE ── The colours it shares with that site are that site's; those it has of its own come along. (`name`:
@@ -195,5 +197,5 @@ export async function start(ctx) {
     };
     return what === "layout" ? { ...got, id: `layout-${B.count.next++}`, kids: got.kids.map(again) } : again(got);
   }
-  return { TYPE, holds, pack, open, fromFile, keep, placed, lists, whatOf, intoSite };
+  return { TYPE, holds, pack, open, fromFile, keep, placed, lists, ours, whatOf, intoSite };
 }

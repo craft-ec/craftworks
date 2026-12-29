@@ -86,6 +86,27 @@ const CATALOGS = {
   // the most wanted are counted without opening anybody's. Never a page to browse.
   wanted: { label: "Wanted", plural: "Wanted", parts: [{ of: ["of"], as: "text" }], says: true },
 };
+// THE APPS THAT HAVE TEMPLATES (the Templates app: one catalog for all of them), and what one of each can be. An item of kind
+// `template` says which in `meta.app` (none: Builder, the first) and `meta.what`; what is in its file is that app's own.
+// ANOTHER APP's: an entry here, how one looks (`template-view`'s LOOKS), and its own pages `#/<app>/from/<ref>`, where one is
+// used, and `#/<app>/edit/<ref>`, where what is in it is changed. (`use`: its button's words; `how`: how one is made.)
+const TEMPLATES = {
+  builder: {
+    name: "Builder", make: "#/builder", how: "Open a website in Builder and press “Save as a template” on its Site tab. One layout or one section can be a template too.",
+    types: {
+      site: { name: "Website", plural: "Websites", use: "Make a website from it" },
+      layout: { name: "Layout", plural: "Layouts", use: "Add it to a website" },
+      section: { name: "Section", plural: "Sections", use: "Add it to a website" },
+    },
+  },
+};
+// (One of an app, or a type, that this version does not know yet: null, and it is shown by its words alone.)
+function templateOf(it) {
+  const app = it?.meta?.app ?? "builder";
+  const what = it?.meta?.what ?? "site";
+  const a = Object.hasOwn(TEMPLATES, app) ? TEMPLATES[app] : null;
+  return a && Object.hasOwn(a.types, what) ? { app, appName: a.name, what, ...a.types[what] } : null;
+}
 // WHAT CAN BE ASKED FOR, and when two people ask for the same thing (`media-catalog` `wants`): its name, and —
 // - `by`: the field that says who made it, `year`: when. One that leaves it out may be any of that name.
 // - `part`: which one of several of that name (an issue, an episode). Left out, it is another thing: the whole of it.
@@ -140,8 +161,8 @@ export async function start() {
     ["bundle", "bundle", "Bundle", []],
     // Link (Bookmarks: an address outside this app — a Freenet site, a page of the web — its name the title: `links`)
     ["link", "link", "Link", ["url"], ["tag"]],
-    // Template (Builder: a website, a layout or a section to begin from — `meta.what`; itself in its file: `site-template`)
-    ["template", "template", "Website template", [], ["tag"]],
+    // Template (Templates: something to begin from, in one of the apps — `TEMPLATES`; itself in its file, that app's own)
+    ["template", "template", "Template", [], ["tag"]],
     // Note (Notes: a card of text, its own domain — its own policy)
     ["note", "note", "Note", []],
     // Doc (Docs: a document written together, live — its text the merge of its editors' changes, `codoc`)
@@ -251,6 +272,8 @@ export async function start() {
   const sentTo = k => SENT.has(byKind.get(k)?.domain ?? k);
   return {
     sentTo,
+    templates: () => TEMPLATES,
+    templateOf,
     LEVELS_OPEN,
     FADES,
     LEAVES,

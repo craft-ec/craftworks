@@ -24,7 +24,8 @@ export const start = async ctx => {
       })(), () => null)));
       return names.filter(Boolean);
     }
-    async function save(what, thing, title) {
+    // (`of`: the one of yours this is the draft of, whose place it takes unless another is chosen.)
+    async function save(what, thing, title, of = null) {
       const [audience, publisher] = await Promise.all(["audience", "publisher"].map(n => ctx.require(n)));
       const got = T.holds(our.site, what, thing);
       const who = await audience.picker({ space: null, kind: "template" });
@@ -49,13 +50,14 @@ export const start = async ctx => {
         if (it) (name.value = it.title), (about.value = it.body ?? ""), (tags.tags.value = (it.meta?.tags ?? []).filter(t => t !== "nsfw").join(", ")), (tags.nsfw.checked = !!it.meta?.tags?.includes("nsfw")), (go.textContent = "Replace it");
         else words = theme.publishes(go, who);
       };
+      if (mine.some(it => it.ref === of)) (over.value = of), over.onchange();
       const run = theme.action(go, async () => {
         const file = await T.pack(our.site, what, thing, id => sites.picture(our.id, id));
         return T.keep({ title: name.value.trim(), body: about.value.trim(), tags: tags.value(), file, what, who, over: chosen(), colors: got.made.colors.map(c => c.v) });
       }, () => (chosen() ? { busy: "Replacing…", done: "Replaced ✓" } : words()));
       const done = async ref => {
         const at = (await ctx.require("items")).pageOf(ref, "template");
-        dialog(`<h2>The template is saved</h2><p>It is under “Your templates” in Builder${(chosen()?.private ?? who.value() === "private") ? ". Only you see it." : ", where you can share it."}</p><div class="acts"><a class="cw-btn primary" href="${B.esc(at)}">See it</a><button data-do="close">Close</button></div>`);
+        dialog(`<h2>The template is saved</h2><p>It is under “Your templates” in the Templates app. ${(chosen()?.private ?? who.value() === "private") ? "Only you see it." : "There you can share it, change what you say of it, and see its votes and comments."}</p><div class="acts"><a class="cw-btn primary" href="${B.esc(at)}">See it</a><button data-do="close">Close</button></div>`);
       };
       dialog(`<h2>Save ${WORDS[what]} as a template</h2>`);
       dlg.append(f);
@@ -63,25 +65,44 @@ export const start = async ctx => {
       const names = await closed(got.items);
       if (names.length) f.querySelector(".note").after(h("p", { className: "note new", textContent: `Not everyone can see ${only(names.map(n => `“${n}”`))} in Craftworks. What ${names.length === 1 ? "it says" : "they say"} goes into the template too.` }));
     }
-    const saveSite = () => save("site", null, our.site.name);
+    // (The draft of a template: a layout's is a site with that layout, a section's one with that section on its page.)
+    async function saveSite() {
+      const of = our.site.template;
+      const it = of && (await ctx.optional("builder: the template of this draft", (async () => (await ctx.require("items")).get(of))(), () => null));
+      const what = it ? T.whatOf(it) : "site";
+      if (what === "site") return save("site", null, our.site.name, of);
+      if (what === "layout") return save("layout", our.site.layouts[0], our.site.name, of);
+      const kids = our.M.slotOf(our.site.pages[0]).kids;
+      return save("section", kids.length === 1 ? kids[0] : B.N("box", { layout: "stack" }, {}, kids), our.site.name, of);
+    }
     const saveLayout = () => save("layout", page(), page().name);
     const saveThing = () => save("section", node(), node().name ?? nameOf(node()).replace(/^Section: .*/, "Section"));
 
-    // ── ONE PUT IN ── yours, those you saved, then everyone's.
+    // ── ONE PUT IN ── yours, those you saved, then everyone's, the best liked first; one pressed is seen whole, with its
+    // votes and comments, before it is put in.
     async function choose(what) {
       const word = what === "layout" ? "layout" : "section";
       dialog(`<h2>A ${word} from a template</h2>`);
       const host = h("div", { className: "from" }, theme.loading("Looking for templates…"));
-      dlg.append(host, h("div", { className: "acts" }, h("button", { type: "button", textContent: "Close", onclick: () => dlg.close() })));
+      const acts = h("div", { className: "acts" });
+      const shut = h("button", { type: "button", textContent: "Close", onclick: () => dlg.close() });
+      dlg.append(host, acts), acts.append(shut);
       const read = src => ctx.optional("builder: templates", T.lists(src, what), () => []);
       const [mine, saved, all] = await Promise.all([read({ yours: true }), read({ saved: true }), read({ home: true })]);
       const had = new Set();
       const part = (title, list) => {
         const l = list.filter(it => !had.has(it.ref) && had.add(it.ref));
-        return l.length ? [h("h3", { textContent: title }), look.tiles(l, { pick: it => ctx.background("builder: a template put in", put(it)), by: title !== "Yours" })] : [];
+        return l.length ? [h("h3", { textContent: title }), look.tiles(l, { pick: it => ctx.background("builder: a template looked at", seen(it)), by: title !== "Yours" })] : [];
       };
-      const list = [...part("Yours", mine), ...part("Saved", saved), ...part("Everyone’s", all)];
-      host.replaceChildren(...(list.length ? list : [h("p", { textContent: what === "layout" ? "There are none yet. To make one, open a layout and press “Save as a template”." : "There are none yet. To make one, select something on a page and press “Save as a template”." })]));
+      const list = [...part("Yours", mine), ...part("Saved", saved), ...part("Everyone’s", look.wellLiked(all))];
+      if (!list.length) list.push(h("p", { textContent: what === "layout" ? "There are none yet. To make one, open a layout and press “Save as a template”." : "There are none yet. To make one, select something on a page and press “Save as a template”." }));
+      const lists = () => (host.replaceChildren(...list), acts.replaceChildren(shut));
+      async function seen(it) {
+        const page = await look.one(it);
+        host.replaceChildren(page), (host.scrollTop = 0);
+        acts.replaceChildren(h("button", { type: "button", className: "go", textContent: `Add this ${word}`, onclick: () => ctx.background("builder: a template put in", put(it)) }), h("button", { type: "button", textContent: "Back to the list", onclick: lists }), shut);
+      }
+      lists();
     }
     const put = it => (dlg.close(), our.busy("Adding it…", async () => {
       const got = await T.open(it);

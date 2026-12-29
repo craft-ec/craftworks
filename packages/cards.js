@@ -440,11 +440,11 @@ export async function start(ctx) {
     t ? t.after(to) : c.querySelector(".in > .meta").after(to);
     return c;
   }
-  // A TEMPLATE (Builder): what it is for, said; how it looks is its page's (`template-view`).
+  // A TEMPLATE: what it is and whose app's, said; how it looks is its page's (`template-view`).
   function template(it, o) {
     const c = text({ ...it, files: [] }, o);
-    const what = { layout: "A layout", section: "A section" }[it.meta?.what] ?? "A website";
-    (c.querySelector(".in > h3, .in > h1") ?? c.querySelector(".in > .meta")).after(h("p", { className: "s", style: "margin:0;color:var(--cw-muted);font-size:var(--cw-text-sm)", textContent: `${what} to begin from, in Builder` }));
+    const t = kinds.templateOf(it);
+    (c.querySelector(".in > h3, .in > h1") ?? c.querySelector(".in > .meta")).after(h("p", { className: "s", style: "margin:0;color:var(--cw-muted);font-size:var(--cw-text-sm)", textContent: t ? `${t.name} template for ${t.appName}` : "A template this version cannot show yet" }));
     return c;
   }
   const LOOKS = { template, video: media, audio: media, book, note, file, image: file, document: file, text, caption, paste, wiki: text, vote: text, bundle: text, link };

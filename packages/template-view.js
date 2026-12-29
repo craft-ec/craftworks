@@ -1,94 +1,86 @@
-// TEMPLATE VIEW, a component: HOW A TEMPLATE LOOKS (`site-template`) — a small picture of it in a list, and it large, page by
-// page. Not an image: the site itself, drawn by the code that publishes one, read once it comes into view.
+// TEMPLATE VIEW, a component: TEMPLATES AS THEY ARE SHOWN TO CHOOSE FROM, whatever app they are for (`kinds.templates`) — a
+// list of them with what says whether one is any good (whose, its votes, its comments, how many kept it), and one by itself
+// with all of that, large. The Templates app's lists, and what an app that uses them shows as one is chosen.
+// How one LOOKS is its own app's to draw (`LOOKS`: `small`, `large`, `facts`).
 //
-//   const look = await ctx.require("template-view");
-//   look.tiles(list, { href: it => "#/…" | pick: it => …, by })   // by: whose each is, said
-//   look.large(it)                                                 // the whole of it, with its pages to choose from
-//   look.nameOf(it)                                                // "Website", "Layout" or "Section"
+//   const view = await ctx.require("template-view");
+//   view.tiles(list, { href: it => "#/…" | pick: it => …, by, tools: it => [elements] })   // by: whose each is, said
+//   view.large(it)     // it large (an app this version does not know: said so)
+//   view.facts(it)     // an element: what is in it, in short
+//   view.label(it)     // "Website for Builder"
+//   await view.one(it, { acts: [elements] })   // all of it: its name, votes, what it is for, itself large, its comments
+//   view.wellLiked(list)                       // the same list, the best liked first
 export async function start(ctx) {
-  const [B, T, theme, directory] = await Promise.all(["site-build", "site-template", "theme", "directory"].map(n => ctx.require(n)));
-  const { h } = theme;
+  const [theme, kinds, directory, items] = await Promise.all(["theme", "kinds", "directory", "items"].map(n => ctx.require(n)));
+  const { h, icon, head } = theme;
+  const LOOKS = { builder: () => ctx.require("site-preview") };
   const css = document.createElement("style");
   css.textContent = `@layer components {
     .cw-templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: var(--cw-space-5) var(--cw-space-4); }
-    .cw-templates > * { display: grid; gap: 4px; align-content: start; text-align: left; color: inherit; text-decoration: none; padding: 0; border: 0; background: none; font: inherit; min-width: 0; cursor: pointer; }
-    .cw-templates b { overflow-wrap: anywhere; line-height: 1.3; margin-top: 6px; } .cw-templates small { color: var(--cw-muted); font-size: var(--cw-text-sm); font-weight: 400; }
-    .cw-templates > :hover b { color: var(--cw-accent); }
-    .cw-tpic { position: relative; overflow: hidden; aspect-ratio: 4 / 3; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-bg-sunken); display: block; }
-    .cw-tpic.large { aspect-ratio: auto; height: 60vh; max-height: min(68vh, 720px); overflow: auto; }
-    .cw-tpic > .in { position: absolute; left: 0; top: 0; width: 1200px; transform-origin: 0 0; color-scheme: light; background: #fff; }
-    .cw-tpic > .none { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--cw-space-3); color: var(--cw-muted); font-size: var(--cw-text-sm); text-align: center; }
-    .cw-tpages { display: flex; gap: 6px; overflow-x: auto; padding: 2px; } .cw-tpages button { flex: none; padding: 5px 12px; font-weight: 600; font-size: var(--cw-text-sm); } .cw-tpages [aria-pressed=true] { background: var(--cw-accent-soft); color: var(--cw-accent); }
+    .cw-templates > div { display: grid; gap: 6px; align-content: start; min-width: 0; }
+    .cw-templates .pick { display: grid; gap: 4px; align-content: start; text-align: left; color: inherit; text-decoration: none; padding: 0; border: 0; background: none; font: inherit; min-width: 0; width: 100%; cursor: pointer; }
+    .cw-templates .pic { display: block; } .cw-templates .pic > .plain { display: grid; place-items: center; aspect-ratio: 4 / 3; border-radius: var(--cw-radius); background: var(--cw-chrome); color: var(--cw-muted); font-size: 2rem; }
+    .cw-templates b { overflow-wrap: anywhere; line-height: 1.3; margin-top: 6px; } .cw-templates .pick:hover b { color: var(--cw-accent); }
+    .cw-templates small { color: var(--cw-muted); font-size: var(--cw-text-sm); font-weight: 400; overflow-wrap: anywhere; }
+    .cw-templates .for { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--cw-fg); }
+    .cw-templates .nums { display: flex; flex-wrap: wrap; gap: 2px 12px; } .cw-templates .nums span { display: inline-flex; align-items: center; gap: 4px; } .cw-templates .nums .cw-i { width: 1.1em; height: 1.1em; }
+    .cw-templates .tools { display: flex; flex-wrap: wrap; gap: 6px; }
+    .cw-tone { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-4); }
+    .cw-tone > .who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--cw-muted); font-size: var(--cw-text-sm); } .cw-tone > .who .by { color: var(--cw-fg); font-weight: 600; }
+    .cw-tone p { margin: 0; } .cw-tone > .about { max-width: 70ch; overflow-wrap: anywhere; }
+    .cw-tfacts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none; color: var(--cw-muted); font-size: var(--cw-text-sm); } .cw-tfacts:empty { display: none; }
+    .cw-tone details > summary { cursor: pointer; font-weight: 600; } .cw-tone details[open] > summary { margin-bottom: var(--cw-space-3); }
   }`;
   document.head.append(css);
-  const NAMES = { site: "Website", layout: "Layout", section: "Section" };
-  const nameOf = it => NAMES[T.whatOf(it)];
-  const MORE = `.root *{animation:none!important}.slot{display:grid;place-items:center;min-height:220px;margin:10px;border:2px dashed #7a7a7a80;border-radius:12px;opacity:.7;font:500 20px/1.4 system-ui,sans-serif}`;
 
-  // (Its pictures as addresses the page can show, made once for each template; its fonts, once each.)
-  const shown = new Map();
-  const ready = it => ctx.cache(shown, it.ref + (it.edited ?? ""), async () => {
-    const { what, site, blobs } = await T.open(it);
-    for (const f of site.files) await ctx.optional("a template's font", (async () => document.fonts.add(await new FontFace(f.name, await blobs[f.id].arrayBuffer()).load()))(), () => null);
-    return { what, site: { ...site, media: Object.fromEntries(Object.keys(site.media).map(k => [k, URL.createObjectURL(blobs[k])])) } };
-  });
-  function picture(it, { large = false } = {}) {
-    const inside = h("div", { className: "in", inert: true, ariaHidden: "true" });
-    const box = h("span", { className: `cw-tpic${large ? " large" : ""}` }, inside);
-    const shadow = inside.attachShadow({ mode: "open" });
-    // (Large, as high as it is; a section, in the middle of its picture.)
-    let middle = false;
-    const fit = () => {
-      const k = box.clientWidth / 1200;
-      const high = inside.offsetHeight * k;
-      inside.style.transform = `scale(${k})`;
-      inside.style.top = middle ? `${Math.max(0, (box.clientHeight - high) / 2)}px` : "0";
-      if (large && high) box.style.height = `${high + 2}px`;
-    };
-    const size = new ResizeObserver(fit);
-    size.observe(box), size.observe(inside);
-    const none = text => box.append(h("span", { className: "none", textContent: text }));
-    async function draw(page = 0) {
-      const { what, site } = await ready(it);
-      const g = what === "layout" ? site.layouts[0] : (site.pages[page] ?? site.pages[0]);
-      B.drawIn(shadow, site, g, MORE + (what === "section" ? ".root{min-height:0}" : ""));
-      if (what !== "site") shadow.querySelector(".root > footer:last-child").remove();
-      middle = what === "section" && !large;
-      fit();
-      return site;
-    }
-    const failed = async e => none((await ctx.say(e)) ?? "It can’t be shown.");
-    return { box, draw, failed };
+  const lookOf = async it => {
+    const t = kinds.templateOf(it);
+    if (!t) throw Object.assign(new Error("This template was made with a newer Craftworks. Reload to get the latest version, then open it again."), { kind: "refused-expected" });
+    return LOOKS[t.app]();
+  };
+  const label = (it, app = true) => {
+    const t = kinds.templateOf(it);
+    return !t ? "Template" : app ? `${t.name} for ${t.appName}` : t.name;
+  };
+  const some = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  // (Filled as it comes: the list stands at once.)
+  const later = (what, el, make, failed) => (ctx.background(what, make().then(x => el.replaceChildren(...[x].flat()), async e => el.replaceChildren(failed((await ctx.say(e)) ?? "It can’t be shown.")))), el);
+  const small = it => later("a template's picture", h("span", { className: "pic" }), async () => (await lookOf(it)).small(it), title => h("span", { className: "plain", title }, icon("templates")));
+  const large = it => later("a template, large", h("div"), async () => (await lookOf(it)).large(it), textContent => h("p", { className: "cw-state", textContent }));
+  const facts = it => later("what is in a template", h("ul", { className: "cw-tfacts" }), async () => (await (await lookOf(it)).facts(it)).map(textContent => h("li", { textContent })), () => "");
+
+  // WHAT OTHERS THINK OF IT, in one line: only what there is.
+  function numbers(it) {
+    const kept = it.counts?.save ?? 0;
+    const list = [it.score ? ["arrowup", it.score, some(it.score, "vote")] : null, it.comments ? ["comment", it.comments, some(it.comments, "comment")] : null, kept ? ["star", kept, `Saved by ${some(kept, "person").replace("persons", "people")}`] : null].filter(Boolean);
+    return list.length ? h("small", { className: "nums" }, ...list.map(([pic, n, title]) => h("span", { title, ariaLabel: title, role: "img" }, icon(pic), String(n)))) : null;
   }
-  // (Read as it comes into view: a page of them is a page of websites.)
-  const seen = new IntersectionObserver(list => {
-    for (const { target, isIntersecting } of list) if (isIntersecting) seen.unobserve(target), target.show();
-  }, { rootMargin: "300px" });
-  function small(it) {
-    const p = picture(it);
-    p.box.show = () => ctx.background("a template's picture", p.draw().then(null, p.failed));
-    seen.observe(p.box);
-    return p.box;
+  function tiles(list, { href = null, pick = null, by = true, tools = null } = {}) {
+    // (Which app each is for: said once there are several.)
+    const app = Object.keys(kinds.templates()).length > 1;
+    return h("div", { className: "cw-templates" }, ...list.map(it => h("div", {},
+      h(pick ? "button" : "a", { className: "pick", ...(pick ? { type: "button", onclick: () => pick(it) } : { href: href(it) }) },
+        small(it), h("b", { textContent: it.title || "Untitled" }), h("small", {}, label(it, app), ...(by ? [" by ", directory.nameEl(it.by)] : []), it.private ? " · only you" : ""),
+        it.body ? h("small", { className: "for", textContent: String(it.body).replace(/[*_#`>]/g, "").slice(0, 200) }) : null, numbers(it)),
+      tools ? h("div", { className: "tools" }, ...tools(it)) : null)));
   }
-  function tiles(list, { href = null, pick = null, by = true } = {}) {
-    return h("div", { className: "cw-templates" }, ...list.map(it => h(pick ? "button" : "a", pick ? { type: "button", onclick: () => pick(it) } : { href: href(it) },
-      small(it), h("b", { textContent: it.title }), h("small", {}, nameOf(it), ...(by ? [" by ", directory.nameEl(it.by)] : []), it.private ? " · only you" : ""))));
+
+  // ONE, WITH ALL THAT HELPS TO CHOOSE: for an app that uses it. (Its own page, in Templates, is `item-page`'s.)
+  async function one(it, { acts = [] } = {}) {
+    const [actions, markdown, person] = await Promise.all(["actions", "markdown", "person"].map(n => ctx.require(n)));
+    const outside = await items.outsideOf(it.ref);
+    const n = it.comments ?? 0;
+    const talk = h("details", {}, h("summary", { textContent: n ? some(n, "comment") : "Comments" }));
+    talk.addEventListener("toggle", () => talk.open && ctx.background("a template's comments", (async () => {
+      const thread = await (await ctx.require("comments")).create({ item: it, outside, app: "templates" });
+      talk.append(thread.el);
+    })()), { once: true });
+    return h("div", { className: "cw-tone" },
+      head(it.title || "Untitled", { sub: label(it), acts }),
+      h("div", { className: "who" }, actions.votes(it, { outside, row: true }), h("span", {}, "by ", directory.nameEl(it.by, "span", { className: "by", onclick: e => person.open(e.currentTarget, it.by) })), h("span", { textContent: theme.when(it.at) }), it.private ? h("span", { textContent: "only you" }) : null, h("a", { href: items.pageOf(it.ref, "template"), textContent: "See it in Templates" })),
+      it.body ? h("div", { className: "about" }, markdown.render(it.body, [], { item: it.ref, tags: items.tagsOf(it) })) : null,
+      facts(it), large(it), talk);
   }
-  function large(it) {
-    const p = picture(it, { large: true });
-    const pages = h("div", { className: "cw-tpages", role: "group", ariaLabel: "Its pages" });
-    const show = i => {
-      pages.childNodes.forEach((b, j) => (b.ariaPressed = String(i === j)));
-      p.box.scrollTop = 0;
-      return p.draw(i);
-    };
-    ctx.background("a template, large", (async () => {
-      const site = await p.draw();
-      if (T.whatOf(it) !== "site" || site.pages.length < 2) return;
-      pages.append(...site.pages.map((g, i) => h("button", { type: "button", textContent: g.name, onclick: () => ctx.background("a template's page", show(i).then(null, p.failed)) })));
-      pages.firstChild.ariaPressed = "true";
-    })().then(null, p.failed));
-    return h("div", { style: "display:grid;gap:10px" }, pages, p.box);
-  }
-  return { tiles, large, nameOf };
+  const wellLiked = list => [...list].sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || (b.counts?.save ?? 0) - (a.counts?.save ?? 0) || b.at - a.at);
+  return { tiles, large, facts, label, one, wellLiked };
 }

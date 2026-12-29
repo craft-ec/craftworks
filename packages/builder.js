@@ -1,8 +1,8 @@
 // BUILDER, an app (`#/builder`): A PERSON'S OWN WEBSITES, made without code and published on Freenet, each at an address
 // of its own. This page is the list of them and a new one — empty, or a copy of a sample or a template; one opened fills the
 // app (`builder-editor`). What is saved, and publishing, are `sites`.
-// TEMPLATES (`site-template`) are the app's items: yours, those of who you follow, everyone's — each with a page of its own
-// (`item-page`, how it looks above it), and used by copying: what is made from one is one's own, and changes by itself.
+// TEMPLATES (`site-template`) are used here (`builder-from`) and made here (`builder-templates`); looking for one, and
+// looking after yours, is the Templates app's.
 const picture = data => new Blob([Uint8Array.from(atob(data.split(",")[1]), c => c.charCodeAt(0))], { type: "image/webp" });
 
 const notYet = n => (n ? ` · ${n === 1 ? "1 picture" : `${n} pictures`} not saved yet, keep this page open` : "");
@@ -20,10 +20,7 @@ function fromFile(ctx, h, start, begin) {
   return [make, input];
 }
 
-export async function mount(ctx, el) {
-  const [theme, where, sites, kit, text] = await Promise.all(["theme", "where", "sites", "site-kit", "site-text"].map(n => ctx.require(n)));
-  const { h, icon, head, state } = theme;
-  el.innerHTML = `<style>@layer apps {
+const CSS = `<style>@layer apps {
     .bl { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--cw-space-5); padding: var(--cw-space-5) var(--cw-gutter); max-width: var(--cw-page); margin-inline: auto; box-sizing: border-box; width: 100%; }
     .bl.on { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 0; max-width: none; gap: 0; height: 100%; }
     .bl .site { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px var(--cw-space-3); padding: var(--cw-space-3) 0; border-bottom: 1px solid var(--cw-line); }
@@ -34,14 +31,24 @@ export async function mount(ctx, el) {
     .bl .starts button { display: grid; gap: 4px; align-content: start; text-align: left; padding: var(--cw-space-4); border-radius: var(--cw-radius); } .bl .starts b { font-size: 1rem; } .bl .starts span { color: var(--cw-muted); font-size: var(--cw-text-sm); font-weight: 400; }
     .bl .starts i { display: flex; height: 54px; border-radius: var(--cw-radius-sm); overflow: hidden; margin-bottom: 6px; border: 1px solid var(--cw-line); } .bl .starts i > u { flex: 1; } .bl .starts i > u:first-child { flex: 3; }
     .bl-said { color: var(--cw-danger); margin: 0 auto; width: 100%; max-width: var(--cw-page); box-sizing: border-box; padding: var(--cw-space-5) var(--cw-gutter) 0; } .bl-said:empty { display: none; }
+    .bl .use { display: flex; flex-wrap: wrap; align-items: end; gap: var(--cw-space-3); } .bl .use .cw-field { flex: 0 1 320px; }
   }</style>`;
+// (Templates had their lists and pages here for a while: a link to one of those goes where they are now.)
+const movedTo = ({ who, sub, base }) =>
+  who === "mine" && !/^(p\/.+|templates|saved|shared|following|friends)$/.test(sub) ? null : `${base.replace(/\/builder(?=\/|$)/, "/templates")}${sub && sub !== "templates" ? `/${sub}` : ""}`;
+
+export async function mount(ctx, el) {
+  const [theme, where, sites, kit, text] = await Promise.all(["theme", "where", "sites", "site-kit", "site-text"].map(n => ctx.require(n)));
+  const { h, icon, head, state } = theme;
+  el.innerHTML = CSS;
   const root = h("div", { className: "bl" });
   const said = h("p", { className: "said bl-said", role: "alert" }); // (over the screens, never in one: a screen built again is thrown away when it is the same)
   el.append(said, root);
   const fail = async e => ((said.textContent = (await ctx.say(e)) ?? ""), said.scrollIntoView({ block: "nearest" }));
   let at = null;
   const sub = () => (ctx.sub ?? "").replace(/^\//, "");
-  const menu = () => at.tabs([{ label: "Your templates", icon: "grid", href: "#/builder/templates", on: at.sub === "templates" }], { yoursOn: !at.sub, create: { label: "New website", href: "#/builder/new", on: at.sub === "new" } });
+  const menu = () =>
+    where.menu(at.guest ? [] : [{ label: "Your websites", icon: "home", href: "#/builder", on: !at.sub }, { label: "New website", icon: "plus", href: "#/builder/new", on: at.sub === "new" }, { label: "Templates", icon: "templates", href: "#/discover/templates" }], "/builder");
 
   const samples = async () => JSON.parse(new TextDecoder().decode(await ctx.require("site-samples")));
   const units = async site => (await ctx.require("builder-editor")).partsOf(site);
@@ -68,10 +75,10 @@ export async function mount(ctx, el) {
     return h("div", { style: "display:contents" }, theme.back("#/builder", "Your websites"), head("New website"), theme.field("Its name", name), h("div", { className: "starts" },
       start("Empty", "One page with a top bar and a bottom bar. Build the rest yourself.", ["#ffffff", "#e9e4d4", "#1b1c1f"], () => begin(kit.emptySite(name.value.trim() || "My website"))),
       ...list.map(s => start(s.name, s.about, s.site.colors.slice(1, 5).map(c => c.v), () => copyOf({ ...s, site: name.value.trim() ? named(s.site) : s.site }))), ...fromFile(ctx, h, start, (site, blobs) => begin(named(site), blobs))),
-      ...(await templates.toBegin(() => name.value.trim())));
+      ...templates.toBegin());
   }
 
-  const templates = (await ctx.require("builder-browse")).pages({ said, fail, begin, at: () => at, again: () => view.refresh() });
+  const templates = (await ctx.require("builder-from")).pages({ said, fail, begin });
 
   // ── THE LIST ──
   function one(s) {
@@ -102,15 +109,18 @@ export async function mount(ctx, el) {
       editor = null;
       await was.close();
     }
-    at = await where.of({ kind: "template", app: "builder", yours: "Your websites" });
+    at = await where.of({ kind: "template", app: "builder", yours: "Your websites", saves: false });
     menu();
     root.classList.toggle("on", !!id);
     el.classList.toggle("cw-fill", !!id);
     if (said.dataset.at !== sub()) (said.textContent = ""), (said.dataset.at = sub()); // (what was said here stays when this is drawn again)
     if (!id) {
-      const ref = /^p\/(.+)$/.exec(at.sub)?.[1];
-      if (ref) return still(await templates.one(decodeURIComponent(ref)));
-      if (at.who !== "mine" || at.sub === "templates" || at.saved || at.shared || at.following || at.friends) return templates.list();
+      const to = movedTo(at);
+      if (to) return (location.hash = to), theme.loading("Opening Templates…");
+      const [, page, ref] = /^(from|edit)\/(.+)$/.exec(at.sub) ?? [];
+      if (page === "from") return still(await templates.use(decodeURIComponent(ref)));
+      if (at.guest) return state("Make a website of your own, without code, and publish it on Freenet.", { act: h("button", { type: "button", className: "cw-btn primary", textContent: "Log in to make one", onclick: async () => (await ctx.require("space")).loginNeeded() }), icon: "builder" });
+      if (page === "edit") return still(await templates.edit(decodeURIComponent(ref)));
       return at.sub === "new" ? still(await fresh()) : home();
     }
     host = still(h("div", { style: "display:contents" }));

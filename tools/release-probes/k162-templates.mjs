@@ -1,7 +1,10 @@
-// TEMPLATES IN BUILDER (`site-template`, `builder-templates`, `builder-browse`, `template-view`): a site, a layout and a section
-// saved as templates; the section and the layout put into a site; the lists; a private one said to be so, and its file
-// without the item that was inserted; a visitor on the other node (17692) sees the shared ones drawn, never the private one;
-// a website made from one, and from its file; one that was tampered with refused, nothing asked from outside.
+// TEMPLATES (the Templates app: `templates`, `template-view`, `template-form`; Builder's side: `site-template`, `builder-templates`,
+// `builder-from`, `site-preview`): a site, a layout and a section saved as templates; the section and the layout looked at, then
+// put into a site; a private one said to be so, and its file without the item that was inserted; a visitor on the other node
+// (17692) sees the shared ones drawn, never the private one, from Builder's old address too; someone else there votes and
+// comments, and both are seen where one is chosen; a website made from one, and from its file on this device; one renamed, changed in Builder and saved in its
+// own place, deleted; one of an app not known here listed, never a broken page; one tampered with refused, nothing asked
+// from outside.
 //   node k162-templates.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, traced, traceDir, pageReady, until, register } = await import(new URL("./trace.mjs", import.meta.url));
@@ -13,9 +16,11 @@ const fails = [];
 const check = (what, ok, got) => (say(ok ? "PASS" : "FAIL", what, ok ? "" : JSON.stringify(got)?.slice(0, 600)), ok || fails.push(what));
 const NAME = `Bikes ${fresh}`;
 const NAMES = { site: `Workshop ${fresh}`, layout: `Way back ${fresh}`, section: `Three cards ${fresh}` };
+// (SHOTS=<folder>: pictures of it, as it goes.)
+const shot = (pg, name) => process.env.SHOTS && pause(1500).then(() => pg.screenshot({ path: `${process.env.SHOTS}/${name}.png` }));
 const pause = ms => new Promise(r => setTimeout(r, ms));
 
-const ctx = await b.newContext({ viewport: { width: 1400, height: 900 } });
+const ctx = await b.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: process.env.SHOTS ? 2 : 1 });
 const p = await ctx.newPage();
 await traced(p, "17691", TRACE);
 p.on("pageerror", e => check("no error on the page", false, e.message));
@@ -74,10 +79,14 @@ const had = await sections();
 await tab("blocks");
 await a.locator("[data-do=sectionfrom]").click();
 await dlg().locator(".cw-templates button", { hasText: NAMES.section }).first().click({ timeout: 60000 });
+check("seen whole before it is put in", await dlg().locator(".cw-tone .cw-votes").waitFor({ timeout: 30000 }).then(() => true, () => false), await dlg().innerText());
+await shot(p, "chooser-one");
+await dlg().getByText("Add this section", { exact: true }).click();
 check("a section from a template", await until("the section", async () => (await sections()) > had, 60000).catch(() => false));
 await tab("site");
 await a.locator("[data-do=layoutfrom]").click();
 await dlg().locator(".cw-templates button", { hasText: NAMES.layout }).first().click({ timeout: 60000 });
+await dlg().getByText("Add this layout", { exact: true }).click({ timeout: 30000 });
 check("a layout from a template", await until("the layout", async () => (await a.locator("#pn").inputValue({ timeout: 1000 }).catch(() => "")) === NAMES.layout, 60000).catch(() => false));
 // ── A PRIVATE ONE, with a private item in it ──
 const note = await page().evaluate(async t => (await app.require("items")).submit({ kind: "note", title: t, body: "The shed's code is 1234", audience: "private" }), `Secret ${fresh}`);
@@ -101,7 +110,7 @@ check("it does not say which item was inserted", !kept.text.includes(note.split(
 await until("the draft saved", async () => /^Saved/.test(await a.locator(".kept").textContent()), 60000);
 
 // ── A VISITOR, on the other node ──
-const v = await (await b.newContext({ viewport: { width: 1200, height: 900 } })).newPage();
+const v = await (await b.newContext({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: process.env.SHOTS ? 2 : 1 })).newPage();
 const outside = [];
 for (const x of [p, v]) x.on("request", r => /^https?:\/\/(?!127\.0\.0\.1)/.test(r.url()) && outside.push(r.url()));
 await v.goto(`http://127.0.0.1:17692/v1/contract/web/${SITE}/?fresh=${fresh}#/discover/builder`);
@@ -109,14 +118,37 @@ const seen = async f => { for (const x of v.frames()) { const r = await Promise.
 const list = await until("the shared ones, drawn", async () => { const l = await seen(() => { const t = [...document.querySelectorAll(".cw-templates > *")]; return t.length ? t.map(x => [x.innerText, x.querySelector(".in")?.shadowRoot?.textContent.length ?? 0]) : null; }); return Object.values(NAMES).every(n => l?.some(([t, drawn]) => t.includes(n) && drawn > 500)) ? l : null; }, 240000, { every: 3000 }).catch(() => null);
 check("a visitor sees the shared ones, drawn", !!list);
 check("… and not the private one", !!list && !list.some(([t]) => t.includes(`Mine ${fresh}`)), list);
+await shot(v, "catalog");
+check("Builder's old address led to Templates", /#\/discover\/templates/.test(await v.evaluate(() => location.hash).catch(() => "")) || v.frames().some(f => /#\/discover\/templates/.test(f.url())), v.frames().map(f => f.url().slice(-60)));
+
+// ── SOMEONE ELSE, there: a vote and a comment ──
+const site = (await page().evaluate(async t => (await (await app.require("items")).feed({ yours: true }, { kinds: ["template"], sort: "new", window: "all" })).find(x => x.title === t)?.ref, NAMES.site));
+const vpage = () => v.frames().find(x => x !== v.mainFrame() && x.url() !== "about:srcdoc");
+const vgo = async hash => (await v.goto("about:blank"), await v.goto(`http://127.0.0.1:17692/v1/contract/web/${SITE}/?fresh=${fresh}#${hash}`), await pageReady(v));
+await vgo("/chat");
+await register({ p: v, f: v.frameLocator("#app"), ev: (fn, arg) => vpage().evaluate(fn, arg) }, `${fresh}-Ben`, { say, called: "Ben" });
+await vgo(`/discover/templates/p/${site}`);
+const inV = css => until(css, async () => { for (const f of v.frames()) if (await Promise.race([f.locator(css).count().catch(() => 0), pause(2000)])) return f; return null; }, 90000, { every: 300 });
+let w = await inV(".cw-page .cw-votes .up");
+await until("his to vote on", async () => !(await w.locator(".cw-page .cw-votes .up").first().isDisabled()), 60000);
+await w.locator(".cw-page .cw-votes .up").first().click();
+await w.locator(".thread :is(textarea:not([hidden]), [contenteditable=true])").first().click();
+await v.keyboard.type("Just what I needed");
+await w.locator(".thread button", { hasText: /^(Comment|Send|Post)$/ }).first().click();
+check("he comments", await until("his comment", async () => (await w.locator(".thread").innerText()).includes("Just what I needed"), 60000).catch(() => false));
+await pause(3000);
+await shot(v, "one");
 await v.context().close();
 
-// ── A WEBSITE FROM ONE, and one tampered with ──
-await go("/builder/templates");
-a = await within(".cw-templates a");
-await a.locator(".cw-templates a", { hasText: NAMES.site }).first().click();
-a = await within(".cw-tpic.large");
-await a.locator("button", { hasText: "Make a website from it" }).click();
+// ── WHERE ONE IS CHOSEN: what others think of it, then a website made from it ──
+const loud = await until("the vote and the comment", async () => { await go(`/builder/from/${site}`); a = await within(".cw-tone .cw-tpic.large"); const t = await a.locator(".cw-tone").innerText(); return (await a.locator(".cw-tone .cw-votes .n").innerText()) === "1" && /1 comment/i.test(t) ? t : null; }, 180000, { every: 5000 }).catch(() => null);
+check("Builder shows its vote and its comment", !!loud, await a.locator(".cw-tone").innerText());
+check("… and what is in it", await until("the facts", async () => /\d+ pages/.test(await a.locator(".cw-tfacts").innerText()), 20000).catch(() => false));
+await a.locator(".cw-tone > details > summary").click();
+check("… and the comment itself", await until("the comment", async () => (await a.locator(".cw-tone").innerText()).includes("Just what I needed"), 60000).catch(() => false));
+await shot(p, "from");
+await a.locator(".use input").fill(`Made ${fresh}`);
+await a.locator(".use .go").click();
 a = await within(".bd .right h2");
 check("a website made from it", (await a.locator(".canvas").evaluate(e => e.shadowRoot.textContent)).includes("Tove"));
 // ── THE SAME FROM ITS FILE on this device, under a name of its own; another file is refused. ──
@@ -153,6 +185,53 @@ await go(madeAt);
 a = await within(".bd .right h2");
 await pause(2000);
 check("opened again, nothing of it is missing", !(await a.locator(".dlg[open]").count()), await a.locator(".dlg").innerText().catch(() => ""));
+
+// ── YOURS, LOOKED AFTER ──
+await go(`/templates/edit/${site}`);
+a = await within(".tp form input");
+await a.locator(".tp form input").first().fill(`${NAMES.site} two`);
+await a.locator(".tp form textarea").first().fill("For anyone who mends things.");
+await shot(p, "edit");
+await a.locator(".tp form .go").click();
+a = await within(".tp .cw-tpic.large");
+check("renamed", await until("the name", async () => (await a.locator(".tp").innerText()).includes(`${NAMES.site} two`), 60000).catch(() => false));
+const before = await page().evaluate(async r => { const it = await (await app.require("items")).get(r); return { root: it.files[0].root ?? it.files[0].inline, body: it.body, app: it.meta.app, what: it.meta.what }; }, site);
+check("its words kept, and what it is", before.body === "For anyone who mends things." && before.app === "builder" && before.what === "site", before);
+await go(`/builder/edit/${site}`);
+a = await within(".bl .cw-btn.go");
+await a.locator(".bl .cw-btn.go").click();
+a = await within(".bd .right h2");
+await tab("page");
+await a.locator("#pn").fill("Front");
+await a.locator("#pn").press("Tab");
+await tab("site");
+await a.locator("[data-do=savesite]").click();
+await ready();
+check("saved in its own place, unless told otherwise", (await dlg().locator(".go").innerText()) === "Replace it", await dlg().innerText());
+await dlg().locator(".go").click();
+await dlg().getByText("See it", { exact: true }).waitFor({ timeout: 120000 });
+const after = await page().evaluate(async r => { const it = await (await app.require("items")).get(r); return { root: it.files[0].root ?? it.files[0].inline, body: it.body, text: await (await (await app.require("files")).get(it.files[0])).text() }; }, site);
+check("the same template, changed", after.root !== before.root && after.body === before.body && after.text.includes('"Front"') && !after.text.includes(site), { ...after, text: after.text.length });
+await until("the draft saved", async () => /^Saved/.test(await a.locator(".kept").textContent()), 60000);
+await go(`/builder/edit/${site}`);
+a = await within(".bl .cw-btn.go");
+const drafts = () => page().evaluate(async () => (await (await app.require("sites")).list()).length);
+const were = await drafts();
+await a.locator(".bl .cw-btn.go").click();
+a = await within(".bd .right h2");
+check("its draft opened again, not another made", (await drafts()) === were, were);
+await page().evaluate(async t => (await app.require("items")).submit({ kind: "template", title: t, body: "Of an app of later", files: [], audience: "private", meta: { app: "later", what: "thing" } }), `Later ${fresh}`);
+await go("/templates");
+a = await within(".cw-templates a");
+check("one of an app not known here is listed", await until("it", async () => (await a.locator(".tp").innerText()).includes(`Later ${fresh}`), 60000).catch(() => false));
+const tile = a.locator(".cw-templates > div", { hasText: `Mine ${fresh}` });
+await shot(p, "yours");
+await tile.getByText("Delete", { exact: true }).click();
+await a.locator(".cw-ask button[type=submit]").click();
+check("deleted", await until("gone", async () => !(await a.locator(".tp").innerText()).includes(`Mine ${fresh}`), 60000).catch(() => false));
+await a.locator(".cw-templates a", { hasText: `Later ${fresh}` }).click();
+check("… and its page says why it is not drawn", await until("the words", async () => { for (const f of p.frames()) if (/newer Craftworks/.test(await Promise.race([f.locator(".tp").innerText({ timeout: 1000 }).catch(() => ""), pause(1500).then(() => "")]))) return true; return false; }, 60000).catch(() => false));
+// ── ONE TAMPERED WITH ──
 await go("/");
 const bad = await page().evaluate(async title => {
   const [items, files] = [await app.require("items"), await app.require("files")];

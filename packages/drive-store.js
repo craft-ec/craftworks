@@ -99,7 +99,7 @@ export async function start(ctx) {
   const MEDIA = new Set(kinds.media().map(m => m.domain));
   // (Read by anyone: a profile's item unless private; a space's only when it is public there.)
   const isOpen = it => (it.board ? !!it.pub : !it.private);
-  // (A template's file is Builder's own writing, nothing to open here.)
+  // (A template's file is its app's own writing, nothing to open here.)
   const VIEWED = [...kinds.all()].filter(k => !["file", "folder", "template"].includes(k));
   const viewsOf = its => rowsOf(its, { kinds, items, typeFolder, isOpen, isMedia: d => MEDIA.has(d) });
   // YOURS: what you made in ANY place, a space's too (12-29: only your own profile was read, so a picture posted in a space
