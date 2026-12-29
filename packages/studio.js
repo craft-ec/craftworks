@@ -40,7 +40,7 @@ export async function mount(ctx, el) {
       .st .up > div a { display: flex; align-items: center; gap: 10px; padding: 9px 12px; color: var(--cw-fg); text-decoration: none; border-radius: var(--cw-radius-sm); }
       .st .up > div a:hover { background: var(--cw-hover); }
       /* THE LIST: a line each; its columns under their names, on a phone what they say in one line. */
-      .st .line { display: grid; grid-template-columns: 28px minmax(0, 1fr) 130px 104px 64px 78px 64px; gap: var(--cw-space-3); align-items: center; padding: 10px var(--cw-space-2); border-top: 1px solid var(--cw-line); }
+      .st .line { display: grid; grid-template-columns: 28px minmax(0, 1fr) 156px 104px 64px 78px 64px; gap: var(--cw-space-3); align-items: center; padding: 10px var(--cw-space-2); border-top: 1px solid var(--cw-line); }
       .st .line:not(.top):hover { background: var(--cw-hover); }
       .st .line.on { background: var(--cw-accent-soft); }
       .st .line.top { border: 0; padding-block: 0 6px; color: var(--cw-muted); font-size: var(--cw-text-sm); font-weight: 600; }
@@ -233,8 +233,8 @@ export async function mount(ctx, el) {
         h("a", { className: "it", href: editHref(it.ref) }, pic(it), h("span", {},
           h("b", { textContent: it.title || "Untitled" }),
           h("span", { className: "s", textContent: sub }),
-          h("span", { className: "s small", textContent: [seenBy(it), when(it.at), n ? plural(n, "view") : null, it.comments ? plural(it.comments, "comment") : null].filter(Boolean).join(" · ") }))),
-        h("span", { className: "cell", textContent: seenBy(it) }), h("span", { className: "cell" }, theme.time(it.at)),
+          h("span", { className: "s small", textContent: [`Published: ${seenBy(it)}`, when(it.at), n ? plural(n, "view") : null, it.comments ? plural(it.comments, "comment") : null].filter(Boolean).join(" · ") }))),
+        h("span", { className: "cell" }, theme.status("published", seenBy(it))), h("span", { className: "cell" }, theme.time(it.at)),
         ...[n, it.comments ?? 0, it.score ?? 0].map(x => h("span", { className: "num", textContent: String(x) })));
       return row;
     };
@@ -249,7 +249,7 @@ export async function mount(ctx, el) {
       if (!list.length) return [state("Nothing you uploaded matches that.", { act: button("Show everything", () => (Object.assign(want, { q: "", seen: "", place: "", lacks: "" }), draw())) })];
       const every = list.every(it => chosen.has(it.ref));
       return [
-        h("div", { className: "line top" }, tick(every, every ? "Choose none" : `Choose all ${list.length}`, () => (list.forEach(it => (every ? chosen.delete(it.ref) : chosen.add(it.ref))), paint())), h("span", { textContent: list.length === all.length ? plural(all.length, "upload") : `${list.length} of ${plural(all.length, "upload")}` }), ...["Who sees it", "Uploaded"].map(t => h("span", { className: "cell", textContent: t })), ...["Views", "Comments", "Votes"].map(t => h("span", { className: "num", textContent: t }))),
+        h("div", { className: "line top" }, tick(every, every ? "Choose none" : `Choose all ${list.length}`, () => (list.forEach(it => (every ? chosen.delete(it.ref) : chosen.add(it.ref))), paint())), h("span", { textContent: list.length === all.length ? plural(all.length, "upload") : `${list.length} of ${plural(all.length, "upload")}` }), ...["Status", "Uploaded"].map(t => h("span", { className: "cell", textContent: t })), ...["Views", "Comments", "Votes"].map(t => h("span", { className: "num", textContent: t }))),
         ...list.slice(0, shown).map(line),
         list.length > shown ? button(`Show ${Math.min(PAGE, list.length - shown)} more`, () => ((shown += PAGE), paint()), " more") : null,
       ].filter(Boolean);
@@ -343,7 +343,7 @@ export async function mount(ctx, el) {
     if (at && !sp) return [theme.back("#/studio", "Studio"), state(`The space this goes to${draft?.space?.name ? `, ${draft.space.name},` : ""} is not here: you left it, or this device has not received it yet.`)];
     const asked = how === "for" ? await ctx.optional("studio: the request", (await ctx.require("requests")).one(id), () => null) : null;
     const f = await (await ctx.require("publisher")).form({ domain: type, space: sp, app: type, many: true, page: `${sp ? `#/s/${sp.id}` : "#"}/${type}/p/`, asked, draft: how === "draft" ? id : null });
-    return [theme.back("#/studio", "Studio"), head(draft ? `Continue “${draft.title}”` : `Upload ${{ video: "videos", audio: "audio", image: "images", book: "books" }[type]}`, { sub: sp ? `To ${space.shown(sp)}` : null }), f];
+    return [theme.back("#/studio", "Studio"), head(draft ? draft.title || "Untitled" : `Upload ${{ video: "videos", audio: "audio", image: "images", book: "books" }[type]}`, { sub: sp ? `To ${space.shown(sp)}` : null, status: f.status }), f];
   }
 
   // DRAFTS (`publishing.drafts`): what was chosen and is not published yet, on any device of this person's.
@@ -357,17 +357,18 @@ export async function mount(ctx, el) {
       if (now === last) return;
       last = now;
       box.hidden = !list.length;
-      box.replaceChildren(h("h2", { textContent: "Drafts" }), h("p", { className: "s", textContent: "Not published yet. Only you see them." }), said, ...list.map(d => {
+      box.replaceChildren(h("h2", { textContent: "Drafts" }), h("p", { className: "s", textContent: "Only you see these until they are published." }), said, ...list.map(d => {
         const pct = Math.round(d.sent * 100);
         const drop = button("Delete", async () => {
           if (!(await theme.ask(drop, { text: `Delete the draft “${d.title}”?`, ok: "Delete" }))) return;
           await publishing.remove(d.id).then(() => paint(), async e => (said.textContent = (await ctx.say(e)) ?? ""));
         }, " danger");
-        const how = d.said ? `Not published: ${d.said}` : d.begun ? `Upload not finished · ${pct}% sent` : "Not uploaded yet";
+        const how = d.said ? d.said : d.begun ? `Upload not finished · ${pct}% sent` : "Not uploaded yet";
         return h("div", { className: "draft" },
           h("span", { className: `pic ${d.domain}` }, d.thumb ? h("img", { src: d.thumb, alt: "" }) : blank(d.domain)),
           h("div", { className: "what" },
             h("b", { textContent: d.replace ? `New file for “${d.title}”` : d.title }),
+            d.replace ? null : theme.status(d.said ? "failed" : "draft", d.who),
             h("span", { className: d.said ? "said" : "s", textContent: how }),
             h("span", { className: "s", textContent: [kinds.of(d.kind)?.label, d.space?.name ? `In ${d.space.name}` : null, d.name, when(d.at)].filter(Boolean).join(" · ") }),
             d.sent ? h("div", { className: "bar" }, h("i", { style: `width:${pct}%` })) : null),
@@ -468,7 +469,7 @@ export async function mount(ctx, el) {
     const old = it.edited ? (await ctx.require("history")).button(it.ref, { current: it, restored: () => draw() }) : null;
     return [
       back,
-      head(it.title || "Untitled", { sub: [placeName(it) ? `In ${placeName(it)}` : null, `uploaded ${when(it.at)}`, it.edited ? `changed ${when(it.edited)}` : null].filter(Boolean).join(" · "), acts: [h("a", { className: "cw-btn", href: items.pageOf(it.ref, it.kind), textContent: "Open its page" })] }),
+      head(it.title || "Untitled", { status: theme.status("published", seenBy(it)), sub: [placeName(it) ? `In ${placeName(it)}` : null, `uploaded ${when(it.at)}`, it.edited ? `changed ${when(it.edited)}` : null].filter(Boolean).join(" · "), acts: [h("a", { className: "cw-btn", href: items.pageOf(it.ref, it.kind), textContent: "Open its page" })] }),
       going, said,
       h("div", { className: "one" }, f, h("aside", {},
         h("section", {}, h("h2", { textContent: "How it is doing" }), nums(numbers(it)), it.comments ? h("a", { href: "#/studio/comments", textContent: "Read the comments" }) : null),

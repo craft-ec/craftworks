@@ -88,7 +88,10 @@ await u.p.waitForTimeout(1500);
 check("one never begun waits for Publish", (await words(u, ".cw-up button.go")) === "Publish");
 
 // 2. CUT OFF BY A REFRESH.
-const sent = async pct => until(`${pct}% sent`, () => u.ev(async p => (await (await app.require("files")).uploads()).some(x => x.draft && x.done * 100 >= p), pct), 240000, { every: 200 });
+const sent = async pct => until(`${pct}% sent`, () => u.ev(async p => (await (await app.require("files")).uploads()).some(x => x.draft && x.done * 100 >= p), pct), 240000, { every: 200 }).catch(async e => {
+  say("SO FAR", JSON.stringify(await u.ev(async () => ({ list: await (await app.require("publishing")).list(), uploads: await (await app.require("files")).uploads(), drafts: (await (await app.require("publishing")).drafts()).map(d => [d.title, d.sent, d.said]) })).catch(x => x.message), (k, v) => (k === "thumb" ? undefined : v)).slice(0, 900), await words(u, ".st-up"));
+  throw e;
+});
 dialogs.length = 0;
 await (await within(u, ".cw-up button.go")).click();
 await sent(35);
@@ -101,10 +104,14 @@ check("stopped, it is in Studio with how much is sent", d.length === 1 && d[0].b
 await shot(u, "1-studio-drafts");
 await (await within(u, ".st .draft a.primary")).click();
 await within(u, ".cw-up .anew");
+const status = async (what, x, sel, re) => { const got = await says(x, sel, re, 15000).then(() => null, () => words(x, sel)); check(`its status ${what}`, got === null, got ?? undefined); };
+await status("on the page that continues it", u, ".st-up .cw-status", /^Draft, not published yet Your friends will see it$/);
+await status("... which says that it is published by itself", u, ".cw-up .foot", /It is published automatically when the upload finishes/);
 await shot(u, "2-continue");
 await (await input(u, ".cw-up .anew input[type=file]")).setInputFiles(one);
 const on = await says(u, ".cw-up .going", /(?:2[5-9]|[3-9]\d)%/, 8000).then(m => m[0], () => null);
 check("its file chosen, it goes on at once, from where it was", !!on, on);
+await status("while it is sent", u, ".st-up .cw-status", /^Uploading Your friends will see it$/);
 await shot(u, "3-going-on");
 await sent(60);
 
@@ -127,6 +134,7 @@ await says(v, ".cw-up .foot", /started this one before/).catch(() => {});
 check("the same file picked anew finds its draft", (await value(v, ".cw-up input[name=title]")) === "Evening boats in the harbour" && /Continue upload/.test(await words(v, ".cw-up .foot")), await words(v, ".cw-up .foot"));
 await (await within(v, ".cw-up button.go")).click();
 await says(v, ".cw-up .going", /Published/, 240000);
+await status("once it is up", v, ".st-up .cw-status", /^Published Your friends see it$/);
 await shot(v, "4-published");
 const it = await v.ev(async () => {
   const items = await app.require("items");
@@ -150,10 +158,25 @@ for (const [type, name] of [["image", "Harbour lights.png"], ["audio", "Low tide
 await v.p.waitForTimeout(1500);
 await goTo(v, "#/studio");
 await until("three drafts", async () => /Harbour/.test(await words(v, ".st .drafts")) && /Low tide/.test(await words(v, ".st .drafts")), 20000).catch(() => {});
+await status("in Studio's list, a draft", v, ".st .draft .cw-status", /^Draft, not published yet /);
+await status("in Studio's list, a published one", v, ".st .line:not(.top) .cw-status", /^Published Your friends see it$/);
 await shot(v, "5-all-kinds");
 await v.p.setViewportSize({ width: 390, height: 844 });
 await shot(v, "6-phone");
 await v.p.setViewportSize({ width: 1280, height: 900 });
+const kinds3 = await kept(v);
+for (const d of kinds3) {
+  await goTo(v, `#/studio/up/${d.domain}/draft/${d.id}`);
+  await until("its page", async () => (await value(v, ".cw-up input[name=title]").catch(() => "")) === d.title, 15000).catch(() => {});
+  await status(`of a draft: ${d.domain}`, v, ".st-up .cw-status", /^Draft, not published yet \S.* will see it$/);
+  if (d.domain === "book") await shot(v, "7-book");
+}
+await goTo(v, "#/studio");
+await (await within(v, ".st .line a.it")).click();
+await status("on the page that edits it", v, ".st .cw-head .cw-status", /^Published Your friends see it$/);
+await shot(v, "8-edit");
+await goTo(v, "#/studio");
+await within(v, ".st .draft button.danger");
 const n = (await kept(v)).length;
 await (await within(v, ".st .draft button.danger")).click();
 await (await within(v, "dialog button:has-text('Delete'), .cw-ask button:has-text('Delete')", 8000).catch(() => within(v, "button:has-text('Delete'):not(.danger)", 5000))).click();

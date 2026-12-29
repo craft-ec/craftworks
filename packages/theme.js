@@ -404,6 +404,12 @@ export async function start(ctx) {
     .cw-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-2) var(--cw-space-4); margin: 0; }
     .cw-head > div { flex: 1 1 12rem; min-width: 0; }
     .cw-head h1 { margin: 0; }
+    .cw-titled { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-1) var(--cw-space-3); }
+    .cw-status { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px var(--cw-space-2); color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-status > b { padding: 2px 10px; border-radius: 999px; background: var(--cw-hover); color: var(--cw-fg); font-weight: 600; white-space: nowrap; }
+    .cw-status[data-is="uploading"] > b { background: var(--cw-accent-soft); color: var(--cw-accent); }
+    .cw-status[data-is="published"] > b { background: color-mix(in srgb, var(--cw-ok) 12%, transparent); color: var(--cw-ok); }
+    .cw-status[data-is="failed"] > b { background: color-mix(in srgb, var(--cw-danger) 12%, transparent); color: var(--cw-danger); }
     .cw-head p { margin: 2px 0 0; color: var(--cw-muted); }
     /* (A phone: the main button beside the title, the others on the line under it.) */
     @media (max-width: 640px) {
@@ -495,8 +501,19 @@ export async function start(ctx) {
   const setting = (name, note, to) => (to.classList.add("to"), h("label", { className: "cw-setting" }, h("b", {}, name), note ? h("p", { textContent: note }) : null, to));
   // THE WAY BACK from a page inside an app: where to, by its name.
   const back = (href, name) => h("a", { className: "cw-back", href }, icon("back"), name);
-  // A PAGE's HEAD: its title, a line under it (`sub`), and its actions (`acts`: elements).
-  const head = (title, { sub = null, acts = [] } = {}) => h("header", { className: "cw-head" }, h("div", {}, h("h1", { textContent: title }), sub ? h("p", { textContent: sub }) : null), ...acts);
+  // WHETHER A THING IS PUBLISHED, in the same words wherever it is said, and who sees it, or will (`who`: "Everyone", "Your
+  // friends", as `audience`'s choices are named; null: not said).
+  const STATUS = { draft: "Draft, not published yet", uploading: "Uploading", failed: "Not published", published: "Published" };
+  function status(is, who = null) {
+    const them = who?.replace(/ \(.*\)$/, "").replace(/^This space's members$/, "Members").replace(/^(.+) only$/, "Only $1");
+    const sees = them && (is !== "published" ? `${them} will see it` : `${them} ${them === "Everyone" ? "sees" : "see"} it`);
+    const s = h("span", { className: "cw-status" }, h("b", { textContent: STATUS[is] }), sees ? h("span", { textContent: sees }) : null);
+    s.dataset.is = is;
+    return s;
+  }
+  // A PAGE's HEAD: its title, beside it whether it is published (`status`), a line under it (`sub`), and its actions
+  // (`acts`: elements).
+  const head = (title, { sub = null, acts = [], status = null } = {}) => h("header", { className: "cw-head" }, h("div", {}, status ? h("div", { className: "cw-titled" }, h("h1", { textContent: title }), status) : h("h1", { textContent: title }), sub ? h("p", { textContent: sub }) : null), ...acts);
   // A FIELD: its name over it, always there to read (a hint inside it is gone once something is written), a note under it.
   // `input`: the control, or a part holding several (then the part has the name, not a label's one control).
   const field = (name, input, note = null) => {
@@ -721,5 +738,5 @@ export async function start(ctx) {
   const state = (text, { failed = false, act = null, icon: pic = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, pic ? h("span", { className: "round" }, blank(pic)) : null, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, field, make, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask, save, print, RELY_ON, relyOn };
+  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, status, field, make, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask, save, print, RELY_ON, relyOn };
 }

@@ -104,9 +104,7 @@ await step("several at once", async () => {
 // 3. A FILE REPLACED, cut off.
 await step("a file replaced", async () => {
   const edit = await u.ev(async r => (await app.require("items")).get(r).then(x => JSON.stringify(x.files)), film1);
-  await goTo(u, "#/studio");
-  await (await within(u, ".st a[href*='studio/e/']")).waitFor();
-  await (await within(u, ".st a[href*='studio/e/']")).click();
+  await goTo(u, `#/studio/e/${encodeURIComponent(film1)}`);
   await (await input(u, '.st [name="replace"]')).setInputFiles(second);
   await sent(25);
   await again(u);

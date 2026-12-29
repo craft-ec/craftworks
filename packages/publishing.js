@@ -18,7 +18,7 @@
 //       // page: the address its item's reference is added to ("#/video/p/")
 //       // draft: the draft it was (its id is then the job's)
 //   const ids = await publishing.saveDraft([the same])   // kept, not begun; `draft`: that one, as it is now
-//   await publishing.drafts()     // [{ id, domain, kind, title, name, size, thumb, replace, space, at, begun, sent: 0 to 1 }]
+//   await publishing.drafts()     // [{ id, domain, kind, title, name, size, thumb, replace, space, at, begun, sent: 0 to 1, who }]
 //                                 //    newest first, those under way in this page left out
 //   await publishing.one(id)      // all of it: { …, body, meta, audience, write, cover, keepOriginal, subtitles: [File] }
 //   await publishing.check(id, file)   // whether it is that draft's file; without an id: the draft whose file it is, or null
@@ -51,7 +51,7 @@ export async function start(ctx) {
   const [kinds, items, files, tasks, catalog, kept] = await Promise.all(["kinds", "items", "files", "tasks", "media-catalog", "upload-drafts"].map(n => ctx.require(n)));
   const jobs = new Map(); // id → the job
   const fns = new Set();
-  const view = j => ({ id: j.id, replace: j.replace ?? null, domain: j.domain, title: j.title, state: j.state, said: j.said, p: j.p, href: j.href });
+  const view = j => ({ id: j.id, replace: j.replace ?? null, who: j.who ?? null, domain: j.domain, title: j.title, state: j.state, said: j.said, p: j.p, href: j.href });
   const all = () => [...jobs.values()].map(view);
   let owed = null;
   const told = (now = true) => {

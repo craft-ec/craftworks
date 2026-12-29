@@ -58,9 +58,9 @@ export async function start(ctx) {
       for (const [i, v] of ps.entries()) await put(`d/${id}/${name}/${i}`, JSON.stringify({ made: true, v }));
     }
     const mark = was && was.name === x.file.name && was.size === x.file.size && was.modified === x.file.lastModified ? was.mark : await markOf(x.file);
-    const { domain, kind, title, meta = {}, audience, write = null, keepOriginal = false, app = null, page = null, replace = null, keepCover = false } = x;
+    const { domain, kind, title, meta = {}, audience, write = null, keepOriginal = false, app = null, page = null, replace = null, keepCover = false, who = null } = x;
     const sp = x.outside ?? x.space;
-    const head = { made: true, domain, kind, title, meta, audience, write, keepOriginal, app, page, replace, keepCover, outside: !!x.outside, space: sp ? { id: sp.id, name: sp.name ?? null } : null, name: x.file.name, size: x.file.size, modified: x.file.lastModified, mark, subs: subs.map(s => s.name), parts, begun: begun || !!was?.begun };
+    const head = { made: true, domain, kind, title, meta, audience, write, keepOriginal, app, page, replace, keepCover, who, outside: !!x.outside, space: sp ? { id: sp.id, name: sp.name ?? null } : null, name: x.file.name, size: x.file.size, modified: x.file.lastModified, mark, subs: subs.map(s => s.name), parts, begun: begun || !!was?.begun };
     const { at: _at, ...before } = was ?? {};
     if (JSON.stringify(before) !== JSON.stringify(head)) await put(`d/${id}`, JSON.stringify({ ...head, at: Date.now() }));
     for (const key of now.keys()) if (key !== `d/${id}` && !rows.has(key)) await t.remove(key);
@@ -74,7 +74,7 @@ export async function start(ctx) {
         // (How much is stored: of what goes up for it, the largest is the file itself.)
         const up = ups.filter(u => u.draft === d.id).sort((a, b) => b.size - a.size)[0];
         const { id, domain, kind, title, name, size, replace, space, page, begun } = d;
-        return { id, domain, kind, title, name, size, replace, space, page, begun, at: Math.max(d.at ?? 0, up?.at ?? 0), sent: up?.done ?? 0, thumb: d.parts?.cover || d.parts?.thumb ? partOf(t, id, d.parts.cover ? "cover" : "thumb", d.parts.cover ?? d.parts.thumb) : null };
+        return { id, domain, kind, title, name, size, replace, space, page, begun, who: d.who ?? null, at: Math.max(d.at ?? 0, up?.at ?? 0), sent: up?.done ?? 0, thumb: d.parts?.cover || d.parts?.thumb ? partOf(t, id, d.parts.cover ? "cover" : "thumb", d.parts.cover ?? d.parts.thumb) : null };
       })
       .sort((a, b) => b.at - a.at);
   }

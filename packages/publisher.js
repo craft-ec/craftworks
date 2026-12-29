@@ -76,7 +76,7 @@ export async function start(ctx) {
     .cw-up aside b { font-weight: 600; color: var(--cw-fg); }
     /* (What is done here, in reach however long the details are.) */
     .cw-up .foot { position: sticky; margin-top: calc(-1px - var(--cw-space-4)); bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; padding: var(--cw-space-3) 0; background: var(--cw-bg); border-top: 1px solid var(--cw-line); }
-    .cw-up .foot .said { flex: 1 0 100%; }
+    .cw-up .foot :is(.said, .all) { flex: 1 0 100%; }
     .cw-up .foot .go { min-width: 140px; }
     .cw-up .foot .seen { display: inline-flex; align-items: center; gap: var(--cw-space-1); min-height: 32px; border: 0; background: none; padding: 0 var(--cw-space-1); font: inherit; font-size: var(--cw-text-sm); color: var(--cw-fg); text-align: left; }
     .cw-up .foot button.seen { cursor: pointer; }
@@ -422,7 +422,11 @@ export async function start(ctx) {
     const seenBy = h("span", {});
     const seen = outside ? h("span", { className: "seen" }, icon("people"), seenBy) : h("button", { type: "button", className: "seen", title: "Change who sees it", onclick: () => (whoSel().scrollIntoView({ block: "center" }), whoSel().focus()) }, icon("people"), seenBy);
     const whoSel = () => who.el.querySelector("select");
-    const saySeen = () => (seenBy.textContent = `Who sees it: ${outside ? "Everyone (public)" : whoSel().selectedOptions[0]?.textContent ?? ""}`);
+    const whoIs = () => (outside ? "Everyone (public)" : (whoSel().selectedOptions[0]?.textContent ?? ""));
+    // WHETHER IT IS PUBLISHED, and who sees it or will: `el.status`, which the page this form is on has beside its title.
+    const status = (el.status = h("span", { hidden: true, role: "status" }));
+    const showStatus = (is, who) => ((status.hidden = !is), is ? status.replaceChildren(theme.status(is, who)) : status.replaceChildren());
+    const saySeen = () => ((seenBy.textContent = `Who sees it: ${whoIs()}`), el.dataset.at === "details" && showStatus("draft", whoIs()));
     whoBox.addEventListener("change", () => setTimeout(saySeen));
     // KEPT AS IT IS FILLED IN: a draft of each, in Studio, from the moment its file is chosen (`publishing`).
     const kept = h("span", { className: "s" });
@@ -456,7 +460,7 @@ export async function start(ctx) {
           ),
           one ? preview(one) : null,
         ),
-        h("div", { className: "foot" }, said, go, h("button", { type: "button", className: "cw-btn big", textContent: chosen.some(x => x.was) ? "Later" : "Cancel", onclick: () => (clearTimeout(soon), thrown(chosen.filter(x => !x.was)), letGo(), onCancel ? onCancel() : pick()) }), seen, kept),
+        h("div", { className: "foot" }, said, go, h("button", { type: "button", className: "cw-btn big", textContent: chosen.some(x => x.was) ? "Later" : "Cancel", onclick: () => (clearTimeout(soon), thrown(chosen.filter(x => !x.was)), letGo(), onCancel ? onCancel() : pick()) }), seen, kept, h("p", { className: "s all", textContent: `${one ? "It is" : "They are"} published automatically when the upload finishes.` })),
       );
       keepSoon();
     }
@@ -504,8 +508,10 @@ export async function start(ctx) {
       const failed = shown.filter(j => j.state === "failed").length;
       const n = shown.length;
       heading.textContent = left ? (n > 1 ? `Uploading ${left} of ${n}` : "Uploading") : failed ? (n > 1 ? `${failed} of ${n} not published` : "Not published") : n > 1 ? "All published" : "Published";
-      note.textContent = left ? "You can leave this page and use other apps. Keep this browser tab open until it is done." : "";
+      heading.hidden = n === 1 && status.isConnected; // (said beside the title)
+      note.textContent = left ? `${n > 1 ? "They are" : "It is"} published automatically when the upload finishes. You can use other apps meanwhile, but keep this browser tab open.` : "";
       note.hidden = !left;
+      showStatus(left ? "uploading" : failed ? "failed" : "published", new Set(shown.map(j => j.who)).size === 1 ? shown[0].who : null);
       after.hidden = !!left;
       if (onPublished && !ended && ids.length && ids.every(id => shown.find(j => j.id === id)?.state === "done")) {
         ended = true;
@@ -521,6 +527,7 @@ export async function start(ctx) {
     }
     function pick() {
       el.dataset.at = "pick";
+      showStatus(null);
       el.replaceChildren(...(want ? [h("p", { className: "s" }, "For a request: ", h("b", { textContent: want.title }), ". Its details are filled in once you choose the file.")] : []), drop, said, jobsBox);
       ctx.background("publisher: jobs", refresh());
     }
@@ -559,6 +566,7 @@ export async function start(ctx) {
         space,
         outside,
         audience: outside ? "public" : who.value(),
+        who: whoIs(),
         write: outside ? null : who.write(),
         kind,
         title: x.title.value.trim(),
