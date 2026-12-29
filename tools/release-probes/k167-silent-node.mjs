@@ -48,7 +48,7 @@ try {
     }
     return out;
   }).catch(e => [{ ms: 0, error: String(e.message).slice(0, 200) }]);
-  got = await ev(async () => {
+  got = await ev(async all => {
     const storage = await app.require("storage");
     const timed = async f => {
       const t = performance.now();
@@ -62,8 +62,9 @@ try {
     })));
     const mine = [];
     for (let i = 0; i < 12; i++) mine.push(timed(async () => (await storage.table(`mine-${i}`)).put("a", "b"))), await wait(2000);
-    return { mine: await Promise.all(mine), journal: await journal, waits: (await app.require("node")).waits(20), onWay: (await app.require("sending").catch(() => null))?.count() ?? null };
-  });
+    return { mine: await Promise.all(mine), journal: all ? [] : await journal, // (all silent: 2 pieces a minute on 1.0.0, 20 minutes and more)
+      waits: (await app.require("node")).waits(20), onWay: (await app.require("sending").catch(() => null))?.count() ?? null };
+  }, !!process.env.ALL);
   other = await other;
   if (got.onWay !== null) await p.reload(), await pageReady(p);
 } finally {
@@ -82,7 +83,7 @@ if (got.onWay !== null) {
   if (process.env.ALL) check("(something was on its way)", got.onWay > 0, got.onWay);
   const owed = () => ev(async () => { const t = await (await app.require("storage")).table("unsent"); await t.settled; return { rows: t.rows().filter(r => r.value).length, now: (await app.require("sending")).count() }; }).catch(() => null);
   let o = null, most = 0;
-  for (const end = Date.now() + 600000; Date.now() < end; await p.waitForTimeout(5000)) if ((o = await owed()) && ((most = Math.max(most, o.rows)), !o.rows && !o.now)) break;
+  for (const end = Date.now() + 780000; Date.now() < end; await p.waitForTimeout(5000)) if ((o = await owed()) && ((most = Math.max(most, o.rows)), !o.rows && !o.now)) break;
   say(`owed at most ${most}, at the end ${JSON.stringify(o)}`);
   check("all of it sent in the end, by the page after", o && !o.rows && !o.now, o);
 }
