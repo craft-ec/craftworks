@@ -20,7 +20,7 @@ const ONE = [
     // a tree block, a file piece: never changes, read once per page; blocks and files read through it, the sweep's
     // batch 4, 10-17); index, storage, upkeep: the frames each
     // hands the door. (The loader's newest version: through the door.)
-    { "node.js": 2, "bags.js": 1, "storage.js": 1, "upkeep.js": 1 },
+    { "node.js": 2, "bags.js": 1, "storage-tail.js": 1, "upkeep.js": 1 },
     "a GET built outside the door (`node.contract`)",
   ],
   // (node: `changed`, and `letGo` — a GET made for the delegate, of a contract this page does not read.)
@@ -55,7 +55,7 @@ const CLOCK_HOMES = {
   "node.js": 3, // the door: a HELD copy's freshness, an ABSENT contract's one backoff, a failed GET's (R6)
   "keep.js": 1, // its schedule: a table kept again a DAY on
   "blog-press.js": 1, // scheduled posts: due by their time (checked at most once a minute)
-  "storage.js": 1, // the reopen event, at most every 30 s (a redraw's pace, not a read)
+  "storage-keys.js": 1, // the reopen event, at most every 30 s (a redraw's pace, not a read)
   "doc-editor.js": 2, "sheet-grid.js": 1, "slide-deck.js": 1, // typing in progress; an undo step's grouping
   "now-playing.js": 5, // what plays: its place between two tellings, how often a place is told or kept
   "usage.js": 1, // a view's clock (time on the page)
@@ -64,7 +64,7 @@ const CLOCK_HOMES = {
   "video-studio.js": 4, // an encode lease: quiet for LEASE_QUIET, another device takes it; progress said every 5 s
 };
 const CLOCK_NOT_YET = {
-  "storage.js": 2, // an undecided tail not read again within a minute; a forked write's step polled FORK_WAIT — restored 11-01 (its rework broke k87-three)
+  "storage-tail.js": 2, // an undecided tail not read again within a minute; a forked write's step polled FORK_WAIT — restored 11-01 (its rework broke k87-three)
   };
 // A READ's OWN TIMER, by name: `card_due` (a card's re-read by clock, A1) — page and node.
 const NAMED = [[/\bcard_due\(/g, {}, "a card read again by a clock (`card_due`): the door follows it (R6)"]];

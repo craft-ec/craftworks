@@ -1,7 +1,7 @@
 // THE JOURNAL, a part of `lifecycle` (packages/lifecycle.js): the moves of the machines marked `journal`, kept in the
 // account's tables of their day, carried over the login's reload, and read back.
-export const start = ctx => st => {
-  const { repeats } = st;
+export const start = ctx => our => {
+  const { repeats } = our;
 
   // THE JOURNAL: moves of `journal` machines, batched — APPENDED to the account's table of their DAY (`moves-<yyyymmdd>`),
   // never removed: a rolling window (each move a row put and the oldest removed) cost 2.4× the tree blocks and 2.85× the
@@ -14,7 +14,7 @@ export const start = ctx => st => {
   const movesOf = async day => (await ctx.require("storage")).table(`moves-${day}`);
   let capSaid = null;
   const pending = [];
-  st.flushing = null;
+  our.flushing = null;
   // THE JOURNAL's ONE WRITE AT A TIME (`flush`): a batch taken out of `pending` is in flight until `keep` settles, and
   // the next flush waits for it — so `keepNow` (which awaits `flush`) never says "kept" while an earlier batch is still
   // being written. (12-12, gate on d547f8c: the 30 s retry took B's backlog — its login's `retired` among it — out of
@@ -36,17 +36,17 @@ export const start = ctx => st => {
     globalThis.name = "";
   }
   const cameFromLogin = !!carried;
-  st.owner = null; // the DID of the session open now (`session` machine, its "open" move)
+  our.owner = null; // the DID of the session open now (`session` machine, its "open" move)
   function adopt(did) {
-    st.owner = did ?? null;
+    our.owner = did ?? null;
     const c = carried;
     carried = null;
-    if (!st.owner || c?.did !== st.owner) return;
+    if (!our.owner || c?.did !== our.owner) return;
     called ??= c.called ?? null;
     if (!c.moves?.length) return;
     pending.unshift(...c.moves);
     ctx.log("lifecycle", { what: `${c.moves.length} move(s) carried over the login's reload` });
-    st.flushing ??= setTimeout(flush, 3000);
+    our.flushing ??= setTimeout(flush, 3000);
   }
   // THE NAME CHOSEN AT SIGN-UP (public: it goes on their card), the same way: `login` gives it, `header` puts it on the
   // card once the account is open, and gives it up (null) when it is there.
@@ -54,10 +54,10 @@ export const start = ctx => st => {
   const chosenName = (...given) => (given.length && (called = given[0] || null), called);
   // …named just before that reload (`login`).
   function carry() {
-    if (st.owner) globalThis.name = CARRY + JSON.stringify({ did: st.owner, moves: [...inFlight, ...pending], ...(called ? { called } : {}) });
+    if (our.owner) globalThis.name = CARRY + JSON.stringify({ did: our.owner, moves: [...inFlight, ...pending], ...(called ? { called } : {}) });
   }
   function flush() {
-    st.flushing = null;
+    our.flushing = null;
     const run = writing.then(async () => {
       const batch = (inFlight = pending.splice(0));
       if (!batch.length) return;
@@ -70,7 +70,7 @@ export const start = ctx => st => {
         // left to the next flush trigger, a login's retirement was never written — release100, gate 1.)
         pending.unshift(...batch);
         ctx.log("lifecycle", { what: `${batch.length} move(s) not kept in the journal yet (tried again in ${retryMs / 1000} s): ${e?.message ?? e}` });
-        st.flushing ??= setTimeout(flush, retryMs);
+        our.flushing ??= setTimeout(flush, retryMs);
         retryMs = Math.min(retryMs * 2, 30000);
       } finally {
         inFlight = [];
@@ -141,8 +141,8 @@ export const start = ctx => st => {
   // a write that does not settle says "not kept yet" and the caller decides.)
   const KEEP_WAIT_MS = 20000;
   async function keepNow() {
-    clearTimeout(st.flushing);
-    st.flushing = null;
+    clearTimeout(our.flushing);
+    our.flushing = null;
     let timer;
     const settled = await Promise.race([flush().then(() => true), new Promise(r => (timer = setTimeout(() => r(false), KEEP_WAIT_MS)))]);
     clearTimeout(timer);
@@ -179,5 +179,5 @@ export const start = ctx => st => {
     return pending.map(e => ({ ...e, device }));
   }
 
-  Object.assign(st, { pending, cameFromLogin, adopt, chosenName, carry, flush, clearOldMoves, keepNow, journal });
+  Object.assign(our, { pending, cameFromLogin, adopt, chosenName, carry, flush, clearOldMoves, keepNow, journal });
 };

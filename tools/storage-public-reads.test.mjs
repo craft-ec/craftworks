@@ -6,6 +6,7 @@
 // `STORAGE_JS`: another copy of the file (the negative control: 4abc5ed's — every bag writer's public table read by
 // name, named or not — fails the first test).
 import test from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -74,6 +75,8 @@ const ctx = {
   least: states => states[0],
   cache: (m, k, f) => (m.has(k) ? m.get(k) : (m.set(k, f()), m.get(k))),
   require: async name => {
+    const p = await part(name, ctx);
+    if (p) return p;
     if (name === "fault") return fault;
     if (name === "node") return node;
     if (name === "index") return index;

@@ -571,8 +571,8 @@ test("a write to a space this account was put out of is refused at once, asking 
   assert.ok(!r.asked.includes("frames_decide"), "its node not asked");
 });
 test("control — no such rule: the write to a space put out of asks its node", async () => {
-  const storage = mutant("storage", 'if (t.sealing?.space && (await ctx.require("lifecycle")).state("group", spaceKey(t.sealing.space))?.s === "REMOVED")', "if (false)");
-  const r = await livePage({ storage }, { owner: true, write: "removed" });
+  const storage = mutant("storage-tail", 'if (t.sealing?.space && (await ctx.require("lifecycle")).state("group", spaceKey(t.sealing.space))?.s === "REMOVED")', "if (false)");
+  const r = await livePage({ "storage-tail": storage }, { owner: true, write: "removed" });
   console.log(`CONTROL write after removal, no rule: ${JSON.stringify(r.asked)}; the write: ${r.said.slice(0, 140)}`);
   assert.ok(r.asked.includes("frames_decide"), "the control fires: its node asked");
 });
@@ -636,9 +636,9 @@ const CONTROLS = [
   ["one ask twice", "storage: a page already asked joins the one in flight (and identity's key holder)", { storage: () => mutant("storage", "if (pagesAsked.has(k)) return pagesAsked.get(k);", ""), identity: () => mutant("identity", "if (h && h.era === at) return h.p;", "") }],
   ["no read in case", "directory: the devices contract read without the card's mark", { directory: () => mutant("directory", "const marked = !!c?.hasDevices || made > 0;", "const marked = true;") }],
   ["no read in case", "directory: a marked contract answered NOT THERE asked again under the same card", { directory: () => mutant("directory", "devicesAbsent.get(k) !== under && ", "") }],
-  ["once per change", "storage: a read answering the same tells its readers", { storage: () => mutant("storage", "if (same) return;", "") }],
+  ["once per change", "storage: a read answering the same tells its readers", { "storage-tail": () => mutant("storage-tail", "if (same) return;", "") }],
   ["once per change", "lifecycle: a step repeated with the same reason journaled again", { lifecycle: () => mutant("lifecycle", 'if (steps.get(event) === String(why ?? "")) return true;', "") }],
-  ["idle costs nothing", "storage: a page's epoch key not kept by the core (and identity's key holder)", { storage: () => mutant("storage", "core.tail_epoch_key(bytes(idHex), e, k.key ? bytes(k.key) : new Uint8Array(0), false);", ""), identity: () => mutant("identity", "if (h && h.era === at) return h.p;", "") }],
+  ["idle costs nothing", "storage: a page's epoch key not kept by the core (and identity's key holder)", { "storage-keys": () => mutant("storage-keys", "core.tail_epoch_key(bytes(idHex), e, k.key ? bytes(k.key) : new Uint8Array(0), false);", ""), identity: () => mutant("identity", "if (h && h.era === at) return h.p;", "") }],
 ];
 for (const [check, what, mods] of CONTROLS)
   test(`control — ${what}: "${check}" fires`, async () => {

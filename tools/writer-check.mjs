@@ -15,7 +15,7 @@ const pkgs = join(root, "packages");
 // Where an account's devices may be looked up, and why: directory (their one resolution), storage (the one map),
 // moderation (recording departed writers), space (a leave act naming its own devices), roles (from outside: whose
 // departed record to read).
-const ALLOWED = new Set(["directory.js", "storage.js", "moderation.js", "space.js", "roles.js"]);
+const ALLOWED = new Set(["directory.js", "storage.js", "storage-writers.js", "moderation.js", "space.js", "roles.js"]);
 const RULES = [
   [/\.devices(?:\.strict)?\(/g, "an account's devices looked up to map writers: `storage.writersOf` (the one map)"],
   [/\bcore\.account_(?:devices|members)\(|craftworks_devices_contract::current\(/g, "devices resolved by hand: `directory.devices` (`craftworks_account::devices`)"],

@@ -70,14 +70,15 @@ two ways of showing the same posts.
 
 **A package in several files.** A package that has outgrown one file is cut into *parts*: `lifecycle.js` with
 `lifecycle-machines.js` and `lifecycle-journal.js`. A part is a package only its own package asks for. What they share is
-one plain object, `st`, made in the main file, which runs the parts in order:
+one plain object, `our`, made in the main file, which runs the parts in order:
 
-- a part takes what was made before it at its top (`const { pending, flush } = st;`) and puts what it makes on `st` at its
-  end (`Object.assign(st, { … })`), so the first and last lines of a part say what goes in and out;
-- a value that is *replaced* while the page runs is never taken out, always read and set as `st.owner`;
-- `st.name(…)` for anything else means: made by a part that runs later.
+- a part takes what was made before it at its top (`const { pending, flush } = our;`) and puts what it makes on `our` at its
+  end (`Object.assign(our, { … })`), so the first and last lines of a part say what goes in and out;
+- a value that is *replaced* while the page runs is never taken out, always read and set as `our.owner`;
+- `our.name(…)` for anything else means: made by a part that runs later.
 
-A new part is also listed in `publish/src/main.rs` and, for the tests, in `tools/parts.mjs`.
+A new part is also listed in `publish/src/main.rs` and, for the tests, in `tools/parts.mjs`. `tools/parts-check.mjs`
+(the build runs it) names what a part takes and nobody gives.
 
 Each app runs in a frame of its own and can call only what `publish/src/main.rs` lists for it (`framed`). If a new call
 works in a test and fails in the app, look there first.
@@ -90,7 +91,7 @@ The best first hour in this code. Read these in order, only the function named:
 2. `packages/publisher.js`, `form`: title, text, tags, who sees it. It calls `items.submit`.
 3. `packages/items.js`, `submit`: checks it, and picks where it is stored: the person's own profile, or a space.
 4. `packages/content.js`, `post`: makes it a row of a table, with an id, a time and an author.
-5. `packages/storage.js`, `writeRows`: puts the row in this device's own feed of that table. The core seals it, and the
+5. `packages/storage-merged.js`, `writeRows`: puts the row in this device's own feed of that table. The core seals it, and the
    login program is asked to sign the step (`auth.identity.sign`).
 6. `identity/src/lib.rs`, `serve_for`: the login program answers. It alone has the key.
 7. `core/src/tails.rs` and `tree.rs` (what the page calls is in `core/src/js/`): the signed step becomes the message the node takes.

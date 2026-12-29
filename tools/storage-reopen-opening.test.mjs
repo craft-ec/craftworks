@@ -6,6 +6,7 @@
 // it anew. The write's caller kept the first table, and its `sealNewest(idHex)` sealed `live.get(idHex)` — the NEW one —
 // so the write's own table never got the generation the node marked: "not saved, no generation to write with" for good.
 import test from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -77,6 +78,8 @@ const ctx = {
   total: (w, fb, f) => f,
   least: states => states[0],
   require: async name => {
+    const p = await part(name, ctx);
+    if (p) return p;
     if (name === "fault") return fault;
     if (name === "node") return node;
     if (name === "access") return access;

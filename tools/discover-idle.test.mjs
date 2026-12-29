@@ -6,6 +6,7 @@
 //   node --test tools/discover-idle.test.mjs
 // `ITEMS_JS`, `STORAGE_JS`: other copies of the files (the negative control: 361673d3's fail one test each).
 import test from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -62,7 +63,7 @@ const parts = {
   "feed-glue": { default: async () => {}, named_behind_feeds: () => [], merge_feeds: feeds => feeds.map(([o]) => o) },
   lifecycle: { on: () => {}, transition: () => {} },
 };
-const ctx = { log: () => {}, failed: () => {}, apps: [], require: async n => parts[n] ?? proxied({}) };
+const ctx = { log: () => {}, failed: () => {}, apps: [], require: async n => parts[n] ?? (await part(n, ctx)) ?? proxied({}) };
 runtime.install(ctx, { handled: () => "transient", stateOf: () => "failed", theme: async () => proxied({}) });
 parts.fault = await faultMod.start(ctx);
 parts.fault.reportTo(() => {});

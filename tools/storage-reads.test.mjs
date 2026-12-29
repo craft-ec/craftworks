@@ -6,6 +6,7 @@
 // The node, the core and the identity are stand-ins: the core's answers are what the test sets, and the identity's key
 // for a page's epoch answers only when the test lets it (a busy identity).
 import test from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -71,6 +72,8 @@ const ctx = {
   total: (w, fb, f) => f,
   least: states => states[0],
   require: async name => {
+    const p = await part(name, ctx);
+    if (p) return p;
     if (name === "fault") return fault;
     if (name === "node") return node;
     if (name === "access") return access;

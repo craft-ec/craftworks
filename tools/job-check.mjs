@@ -27,10 +27,10 @@ const SLEEP_HOMES = {
   "node.js": 2, // the door's reconnect; its deadline race (`within`)
   "files.js": 1, // piece rounds (`files::ASK_ROUNDS`, the node's too): pieces are content-addressed, never pushed
   "loader.js": 3, // the busy mark's cap (the machinery); how long a pack is waited for alone (a deadline, never a retry); how long a report waits on what may hang (the same)
-  "storage.js": 1, // A WRITE IS SPACED: a step held to freenet's 100 ms gap (a deadline, never a retry — FOUNDATION)
+  "storage-tail.js": 1, // A WRITE IS SPACED: a step held to freenet's 100 ms gap (a deadline, never a retry — FOUNDATION)
 };
 const SLEEP_NOT_YET = {
-  "storage.js": 2, // a forked write's step polled; a jittered retry — restored 11-01 (its rework broke k87-three)
+  "storage-tail.js": 2, // a forked write's step polled; a jittered retry — restored 11-01 (its rework broke k87-three)
 };
 for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
   const src = code(readFileSync(join(pkgs, f), "utf8"));

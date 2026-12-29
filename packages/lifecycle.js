@@ -15,14 +15,14 @@
 //   life.procs()  life.putAway(ids)                     // what is running and how it ended (`tasks` says it)
 //   life.on("account", (key, to, from, event) => …)
 export async function start(ctx) {
-  // What the parts share: each puts what it makes on `st`, and takes from it what the ones before it made.
-  const st = {};
+  // What the parts share: each puts what it makes on `our`, and takes from it what the ones before it made.
+  const our = {};
   const [machines, journalPart] = await Promise.all(["lifecycle-machines", "lifecycle-journal"].map(n => ctx.require(n)));
   const fault = await ctx.require("fault");
   const { Fault, met } = fault;
-  Object.assign(st, { repeats });
-  machines(st);
-  const { accountsOf, names, MACHINES } = st;
+  Object.assign(our, { repeats });
+  machines(our);
+  const { accountsOf, names, MACHINES } = our;
 
   // THE GROUP's STEPS from the one list (`rules::steps::ALL`, the node's names: `core.group_steps`).
   const { glue } = await ctx.require("node");
@@ -30,8 +30,8 @@ export async function start(ctx) {
     MACHINES.group.events[name] ??= { from: "*" };
     if (quiet) MACHINES.group.quiet.push(name);
   }
-  journalPart(st);
-  const { pending, cameFromLogin, adopt, chosenName, carry, flush, clearOldMoves, keepNow, journal } = st;
+  journalPart(our);
+  const { pending, cameFromLogin, adopt, chosenName, carry, flush, clearOldMoves, keepNow, journal } = our;
 
   const states = new Map(); // `${machine}|${key}` → { s, since, event, detail }
   const listeners = new Map(); // machine → [fn]
@@ -152,12 +152,12 @@ export async function start(ctx) {
     states.set(`${machine}|${key}`, { s: to, since: Date.now(), event, detail: ev.to ? detail : at(machine, key).detail });
     // (Whose session is open: owed moves are kept, and taken back, as that account's.)
     if (machine === "session" && to === "OPEN" && from !== "OPEN") adopt(detail.did);
-    if (machine === "session" && to !== "OPEN") st.owner = null;
+    if (machine === "session" && to !== "OPEN") our.owner = null;
     if (m.journal) {
       // (Its ROW named as it is made — `row`: a batch written again after a failure puts the same rows, never a second.)
       const at = Date.now();
       pending.push({ row: `${at.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, m: machine, key: String(key), from, to, event, at, v: String(ctx.shaOf?.(machine === "group" ? "keys" : "lifecycle") ?? "").slice(0, 12), ...detail });
-      st.flushing ??= setTimeout(flush, 3000);
+      our.flushing ??= setTimeout(flush, 3000);
     }
     if (!m.quiet?.includes(event)) {
       // (WITH ITS WHY — 10-31: a space's keys "refused / unmapped / not placed" for 10 minutes, and no line said why.)

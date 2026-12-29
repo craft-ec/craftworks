@@ -4,6 +4,7 @@
 // Run with no node and no page:   node --test tools/storage-full.test.mjs
 // `STORAGE_JS`: another copy of the file (the negative control: 83d67211's — all but the last test fail).
 import test, { after } from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -85,6 +86,8 @@ const ctx = {
   total: (w, fb, f) => f,
   least: states => states[0],
   require: async name => {
+    const p = await part(name, ctx);
+    if (p) return p;
     if (name === "fault") return fault;
     if (name === "node") return node;
     if (name === "access") return access;

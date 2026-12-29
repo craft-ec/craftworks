@@ -19,8 +19,8 @@ const ONE = [
   // (`node.versioned`); ONE WRITE — a step's copy put only by the one step (`storage`'s `step`).
   [/\.versioned_wanted\(/g, "node.js", 1, "a versioned copy asked outside the one read rule (`node.versioned`)"],
   [/\.versioned_take\(/g, "node.js", 1, "a versioned copy taken outside the one read rule (`node.versioned`)"],
-  [/\.tail_versioned_put\(/g, "storage.js", 1, "a step's versioned copy put outside the one write (`storage` `step`)"],
-  [/\.named_behind_feeds\(/g, "storage.js", 1, "a feed judged behind outside the merge (`storage` `remerge`, `feed::named_behind`)"],
+  [/\.tail_versioned_put\(/g, "storage-tail.js", 1, "a step's versioned copy put outside the one write (`storage` `step`)"],
+  [/\.named_behind_feeds\(/g, "storage-merged.js", 1, "a feed judged behind outside the merge (`storage` `remerge`, `feed::named_behind`)"],
   // …and of SETS and BAGS (G2c 3c/3d.7): asked and taken only by the door (`node.versionedElement`), put only by the
   // door's one set write (`node.setCopies`).
   [/\.versioned_wanted_element\(/g, "node.js", 1, "a set's versioned copy asked outside the one read rule (`node.versionedElement`)"],

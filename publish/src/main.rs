@@ -610,7 +610,7 @@ async fn main() -> Result<()> {
 
     // 2. Packages, immutable.
     let built = app.join("packages/build");
-    let packages: [(&str, &str, PathBuf); 179] = [
+    let packages: [(&str, &str, PathBuf); 183] = [
         // The look: design tokens and base styles, applied by the loader before anything mounts.
         ("theme", "service", app.join("packages/theme.js")),
         ("header", "module", app.join("packages/header.js")),
@@ -698,6 +698,10 @@ async fn main() -> Result<()> {
         // Tree blocks: the one door (fetch raced against parity, put).
         ("blocks", "service", app.join("packages/blocks.js")),
         ("storage", "service", app.join("packages/storage.js")),
+        ("storage-keys", "service", app.join("packages/storage-keys.js")),
+        ("storage-tail", "service", app.join("packages/storage-tail.js")),
+        ("storage-writers", "service", app.join("packages/storage-writers.js")),
+        ("storage-merged", "service", app.join("packages/storage-merged.js")),
         // EDGE (pins, labels) and its two components.
         ("edge", "service", app.join("packages/edge.js")),
         ("pin-drag", "service", app.join("packages/pin-drag.js")),

@@ -5,6 +5,7 @@
 // `STORAGE_JS`: another copy of the file (the negative control: 67d5390's — no `putRows`; its rows put one by one,
 // 167 steps — fails).
 import test, { after } from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -72,6 +73,8 @@ const ctx = {
   total: (w, fb, f) => f,
   least: states => states[0],
   require: async name => {
+    const p = await part(name, ctx);
+    if (p) return p;
     if (name === "fault") return fault;
     if (name === "node") return node;
     if (name === "access") return access;

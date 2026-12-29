@@ -8,6 +8,7 @@
 // CONTROL in the file: an own table of the same account read with a tree under another key IS sealed over (the harness
 // sees a flush where one happens).
 import test from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -65,6 +66,8 @@ const ctx = {
   total: (w, fb, f) => f,
   least: states => states[0],
   require: async name => {
+    const p = await part(name, ctx);
+    if (p) return p;
     if (name === "fault") return fault;
     if (name === "node") return node;
     if (name === "access") return access;

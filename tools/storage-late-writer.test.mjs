@@ -8,6 +8,7 @@
 // taken for "not there", nothing said — fails the first test). The door's own half (an unanswered followed read asked
 // again) is `tools/node-door-silent.test.mjs`.
 import test from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -105,6 +106,8 @@ const ctx = {
   least: states => states[0],
   cache: (m, k, f) => (m.has(k) ? m.get(k) : (m.set(k, f()), m.get(k))),
   require: async name => {
+    const p = await part(name, ctx);
+    if (p) return p;
     if (name === "fault") return fault;
     if (name === "node") return node;
     if (name === "index") return index;

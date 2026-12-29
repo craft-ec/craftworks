@@ -4,6 +4,7 @@
 // history being kept, and a save refused ×12 was reported with nothing of why.
 // Run with no node and no page:   node --test tools/storage-history.test.mjs
 import test, { after } from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 
 globalThis.addEventListener ??= () => {};
@@ -85,6 +86,8 @@ const ctx = {
   total: (w, fb, f) => f,
   least: states => states[0],
   require: async name => {
+    const p = await part(name, ctx);
+    if (p) return p;
     if (name === "fault") return fault;
     if (name === "node") return node;
     if (name === "access") return { allowed: async () => true, key: async () => ({ key: "k" }), keyAt: async () => ({ epoch: 1, key: "k" }) };

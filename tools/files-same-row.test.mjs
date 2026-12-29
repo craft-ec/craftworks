@@ -5,6 +5,7 @@
 // done. 12-28, Freenet 1.0.0, two runs of two. Run with no node and no page:   node --test tools/files-same-row.test.mjs
 // `FILES_JS`, `STORAGE_JS`: other copies (the negative control: 10bb91dc's files.js — the old key back).
 import test, { after } from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -113,7 +114,7 @@ const ctx = {
   total: (_w, _fb, f) => f,
   least: states => states[0],
   cache: (m, k, f) => (m.has(k) ? m.get(k) : (m.set(k, f()), m.get(k))),
-  require: async name => mods[name] ?? proxied({}),
+  require: async name => mods[name] ?? (await part(name, ctx)) ?? proxied({}),
 };
 mods.fault = await faultMod.start(ctx);
 mods.fault.reportTo(() => {});

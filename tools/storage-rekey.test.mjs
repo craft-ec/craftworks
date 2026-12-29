@@ -7,6 +7,7 @@
 // (as `data::Open` does — a read again alone never opens it), and the identity's key for the epoch is held from when the
 // test says (`held`); its answers wait on `gate` while the test holds them (a busy identity).
 import test from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -92,6 +93,8 @@ const ctx = {
   total: (w, fb, f) => f,
   least: states => states[0],
   require: async name => {
+    const p = await part(name, ctx);
+    if (p) return p;
     if (name === "fault") return fault;
     if (name === "node") return node;
     if (name === "access") return access;

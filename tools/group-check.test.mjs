@@ -162,10 +162,10 @@ test("node.js and storage.js as they were before 3c/3d.6 (c32cb9e): no read rule
   const show = f => execFileSync("git", ["-C", root, "show", `c32cb9e:packages/${f}`], { encoding: "utf8" });
   const r = run(d => {
     writeFileSync(join(d, "packages", "node.js"), show("node.js"));
-    writeFileSync(join(d, "packages", "storage.js"), show("storage.js"));
+    writeFileSync(join(d, "packages", "storage-tail.js"), show("storage.js")); // (its part now)
   });
   assert.equal(r.code, 1, r.out);
-  for (const what of [/node\.js: 0 sites, the one implementation is 1 — a versioned copy asked outside the one read rule/, /storage\.js: 0 sites, the one implementation is 1 — a step's versioned copy put outside the one write/]) assert.match(r.out, what, `named: ${what}`);
+  for (const what of [/node\.js: 0 sites, the one implementation is 1 — a versioned copy asked outside the one read rule/, /storage-tail\.js: 0 sites, the one implementation is 1 — a step's versioned copy put outside the one write/]) assert.match(r.out, what, `named: ${what}`);
 });
 
 test("a mutant reading a versioned copy outside the door fails the build", () => {
