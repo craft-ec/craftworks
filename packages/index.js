@@ -55,7 +55,7 @@ export async function start(ctx) {
     if (!card?.inbox) throw new Error("that person has no card with an inbox yet");
     if (NOTICES.has(item.kind)) item = { ...item, ...(await signed(did, item)) };
     const sealed = Core.seal_to(bytes(card.inbox), enc.encode(JSON.stringify(item)), crypto.getRandomValues(new Uint8Array(32)));
-    await drop(Core.inbox_address(didBytes(did)), sealed, "sending to an inbox");
+    await drop(Core.inbox_address(didBytes(did)), sealed, "sending to an inbox", { sure: true });
   }
 
   const NOTICES = new Set(["friend", "friend-yes", "unfriend", "follow", "unfollow"]);
@@ -88,7 +88,7 @@ export async function start(ctx) {
   // key held here. A person's own inbox is `send` / `inbox` (their key is their identity's).
   async function sendTo(address, boxPublic, item) {
     const sealed = Core.seal_to(boxPublic, enc.encode(JSON.stringify(item)), crypto.getRandomValues(new Uint8Array(32)));
-    await drop(address, sealed, "sending to an inbox");
+    await drop(address, sealed, "sending to an inbox", { sure: true });
   }
   async function inboxWith(address, seed, { show = false } = {}) {
     const payloads = await read(address, "an inbox", { show });

@@ -31,11 +31,13 @@ export async function start(ctx) {
   // copy of the bag lacks a writer that wrote reads it from there — sim enter seed 36). Only where a reader can name the
   // element: the node's history asks and answers name theirs in its key operations (`history_round::ASK_ROW`); a page's
   // own sends here (a friend, an invite, a circle's credential) are named nowhere yet — no copy (FOUNDATION, residual).
-  async function drop(address, payload, what, { copy = null } = {}) {
+  async function drop(address, payload, what, { copy = null, sure = false } = {}) {
     // INTO A LIST READ HERE AND NEAR FULL: read again first when its copy is gone (each write of this page drops it), so
     // the entry is made over what the list holds (`bags::over`). (12-27, live: of 8 listings put back in a row, the
     // first knew the list was full; 4 of the others went with the least work, and one went in a second time.)
-    if (nearFull.has(Core.bag_id(bagCode, address))) await read(address, what);
+    // `sure`: an item for a PERSON (an invite, a notice): their inbox read first, whatever is known of it. (12-29: one full
+    // by its bytes, 256 KB of long history answers — the node refused every invite, or took it and dropped it unsaid.)
+    if (sure || nearFull.has(Core.bag_id(bagCode, address))) await read(address, what);
     let [idHex, frames, state] = core.bag_add(bagCode, address, payload);
     const name = Core.id_name(bytes(idHex));
     if (copy && payload.length) {
@@ -44,13 +46,10 @@ export async function start(ctx) {
     }
     const put = () => ask(frames, x => (x.kind === "put" && x.key === name) || x.kind === "refused", what, 60000);
     let said = await put();
-    // REFUSED: a bag FULL BY ITS BYTES, which this page had not read (12-29: a person's inbox of some 16 long history
-    // answers, 256 KB — every invite to them refused for good, each made with the least work, as for a bag with room).
-    // Read, and sent once more over what it holds.
+    // REFUSED: most likely FULL BY ITS BYTES, which this page had not read. Read, and sent once more over what it holds.
     if (said.kind === "refused" && payload.length) {
-      const id = Core.bag_id(bagCode, address);
-      await read(address, what);
-      if (core.bag_payloads(address, id)?.length) {
+      wrote(idHex);
+      if ((await read(address, what)).length) {
         [idHex, frames, state] = core.bag_add(bagCode, address, payload);
         if (copy) setCopies(idHex, copy.kind, copy.params, state, what);
         said = await put();

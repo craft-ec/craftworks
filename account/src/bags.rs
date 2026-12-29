@@ -4,7 +4,7 @@
 //! held, and changes nothing. One rule, the page's (`core::bag_add`) and the node's (the delegate's `door`).
 use blake3::hazmat::{hash_derive_key_context, left_subtree_len, merge_subtrees_non_root, merge_subtrees_root, ChainingValue, ContextKey, HasherExt, Mode};
 use blake3::CHUNK_LEN;
-use craftworks_bag_contract::{encode, payload, read, work, ITEMS_MAX, MAGIC, MIN_WORK, STATE_MAX};
+use craftworks_bag_contract::{encode, payload, read, work, ITEMS_MAX, ITEM_MAX, MAGIC, MIN_WORK, STATE_MAX};
 
 /// The context an entry is hashed under (the contract's `hash`).
 const ITEM_CONTEXT: &str = "craftworks 2026-09-28 bag item";
@@ -12,20 +12,28 @@ const ITEM_CONTEXT: &str = "craftworks 2026-09-28 bag item";
 /// The work given at most: 2^18 tries. (A bag's least work rises by one as it is written twice over: this is past 60,000
 /// entries.) What a try costs grows with the entry (`Tries`): for one of 10 KB, seconds — the node finds it in parts.
 pub const WORK_MOST: u32 = 18;
-/// …a SHORT entry (an invite, a notice: under `SHORT` bytes), whose tries cost little: past every long one's. (12-29: an
-/// inbox filled by long history answers, each two past the least held, comes to rest with all of them at `WORK_MOST` —
-/// nothing more got in but by luck, an invite neither.)
+/// …a page's SHORT entry (an invite, a notice: under `SHORT` bytes) into a bag FULL BY ITS BYTES or nearly: past every
+/// long one's, those still to come too. (12-29: an inbox filled by long history answers, each two past the least held,
+/// comes to rest with all of them at `WORK_MOST` — nothing more got in but by luck, an invite neither; and one that got
+/// in while there was room was pushed out by the next.) The node's own writes keep to `WORK_MOST`: it makes many.
 pub const WORK_SHORT: u32 = 20;
 const SHORT: usize = 2048;
-fn most(payload: &[u8]) -> u32 {
-    if payload.len() < SHORT { WORK_SHORT } else { WORK_MOST }
-}
 /// How far past the least held.
 const OVER: u32 = 2;
 
-/// `state` (the entries a write carries, for the bag at `address`) as it goes into the bag held as `held`.
+/// `state` (the entries a write carries, for the bag at `address`) as it goes into the bag held as `held` — a page's.
 pub fn over(address: &[u8], held: &[u8], state: &[u8]) -> Vec<u8> {
-    over_by(address, held, state, &mut |p, want| Some(ground(address, p, want))).expect("each found")
+    let near = |p: &[u8]| p.len() < SHORT && held.len() + 4 * (4 + ITEM_MAX) > STATE_MAX;
+    let least = || read(address, held).and_then(|h| h.iter().map(|i| work(address, i)).min()).unwrap_or(0);
+    let state = match read(address, state) {
+        Some(more) if more.iter().any(|i| near(payload(i))) => {
+            let want = (least() + OVER).clamp(WORK_MOST + 1, WORK_SHORT);
+            let had = read(address, held).unwrap_or_default();
+            encode(address, &more.iter().map(|i| if near(payload(i)) && work(address, i) < want && !had.iter().any(|h| payload(h) == payload(i)) { ground(address, payload(i), want) } else { i.clone() }).collect::<Vec<_>>())
+        }
+        _ => state.to_vec(),
+    };
+    over_by(address, held, &state, &mut |p, want| Some(ground(address, p, want))).expect("each found")
 }
 /// `over`, each entry's work found by `find` (its payload, the work wanted): `None` where one is not found yet.
 pub fn over_by(address: &[u8], held: &[u8], state: &[u8], find: &mut dyn FnMut(&[u8], u32) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
@@ -33,13 +41,13 @@ pub fn over_by(address: &[u8], held: &[u8], state: &[u8], find: &mut dyn FnMut(&
     let fresh = |i: &Vec<u8>| !held.iter().any(|h| payload(h) == payload(i));
     let n = held.len() + more.iter().filter(|i| fresh(i)).count();
     let bytes = MAGIC.len() + 2 + held.iter().chain(more.iter().filter(|i| fresh(i))).map(|i| 4 + i.len()).sum::<usize>();
-    let want = if n > ITEMS_MAX || bytes > STATE_MAX { held.iter().map(|i| work(address, i)).min().unwrap_or(0) + OVER } else { 0 };
+    let want = if n > ITEMS_MAX || bytes > STATE_MAX { (held.iter().map(|i| work(address, i)).min().unwrap_or(0) + OVER).min(WORK_MOST) } else { 0 };
     let items: Vec<Vec<u8>> = more
         .iter()
         .map(|i| match held.iter().find(|h| payload(h) == payload(i)) {
             Some(h) => Some(h.clone()),
-            None if want == 0 || work(address, i) >= want.min(most(payload(i))) => Some(i.clone()),
-            None => find(payload(i), want.min(most(payload(i)))),
+            None if want == 0 || work(address, i) >= want => Some(i.clone()),
+            None => find(payload(i), want),
         })
         .collect::<Option<_>>()?;
     Some(encode(address, &items))
@@ -122,28 +130,35 @@ mod tests {
     use craftworks_bag_contract::merge;
     const A: [u8; 32] = [7; 32];
 
-    /// AN INBOX FULL OF LONG ANSWERS at the most work they are given (12-29): a short entry — an invite — is kept at its
-    /// first try, whichever it is; one more long answer is kept by luck alone. CONTROL: the short one at the long ones' most.
+    /// AN INBOX FULL OF LONG ANSWERS at the most work they are given (12-29): a page's short entry — an invite — is kept,
+    /// and still there after more long answers; one put in while there is a little room too. CONTROL: with the least work
+    /// it is lost.
     #[test]
-    fn a_short_entry_is_kept_in_a_bag_full_of_long_ones() {
-        let mut held: Vec<Vec<u8>> = (0..16u8).map(|n| ground(&A, &[n; 16_000], WORK_MOST)).collect();
-        held = merge(&A, &[], &held);
-        let state = encode(&A, &held);
-        let room = STATE_MAX - state.len();
-        held.push(ground(&A, &vec![99; room - 12], WORK_MOST));
-        let state = encode(&A, &merge(&A, &[], &held));
-        assert!(state.len() + 300 > STATE_MAX, "full by its bytes");
-        let kept = |one: &[u8]| {
-            let items = read(&A, one).unwrap();
-            merge(&A, &read(&A, &state).unwrap(), &items).contains(&items[0])
-        };
-        let mut lost = 0;
-        for i in 0..4u8 {
-            let one = encode(&A, &[grind(&A, &[i ^ 0x55; 300])]);
-            assert!(kept(&over(&A, &state, &one)), "the invite is kept");
-            lost += usize::from(!kept(&encode(&A, &[ground(&A, &[i ^ 0x55; 300], MIN_WORK)])));
+    fn a_short_entry_stays_in_a_bag_full_of_long_ones() {
+        let long = |n: u8, len: usize| ground(&A, &vec![n; len], WORK_MOST);
+        let many: Vec<Vec<u8>> = (0..16u8).map(|n| long(n, 16_000)).collect();
+        // (`last`: bytes of one more long entry — what is left after it: 328 or 1,928.)
+        for last in [5_600, 4_000] {
+            let held = merge(&A, &many, &[long(99, last)]);
+            let state = encode(&A, &held);
+            let after = |one: &[u8]| {
+                let mine = read(&A, one).unwrap().remove(0);
+                let mut now = merge(&A, &held, &[mine.clone()]);
+                // MORE ANSWERS, as the node writes them.
+                for n in 100..104u8 {
+                    let more = over_by(&A, &encode(&A, &now), &encode(&A, &[grind(&A, &vec![n; 1_700])]), &mut |p, want| Some(ground(&A, p, want))).unwrap();
+                    now = merge(&A, &now, &read(&A, &more).unwrap());
+                }
+                now.contains(&mine)
+            };
+            let mut lost = 0;
+            for i in 0..3u8 {
+                let one = encode(&A, &[grind(&A, &[i ^ 0x55; 400])]);
+                assert!(after(&over(&A, &state, &one)), "the invite is kept ({last})");
+                lost += usize::from(!after(&encode(&A, &[ground(&A, &[i ^ 0x55; 400], MIN_WORK)])));
+            }
+            assert!(lost > 0, "control: with the least work it is not ({last})");
         }
-        assert!(lost > 0, "control: with the least work it is not");
     }
 
     /// A full bag of entries of the usual work: one more, written as before, is lost or not by chance, and pushes one out
