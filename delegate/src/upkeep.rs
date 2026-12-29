@@ -375,9 +375,56 @@ fn start_with<H: Host>(h: &mut H, member: [u8; 32], space: [u8; 32]) -> Vec<Io> 
 }
 
 fn round<H: Host>(h: &H) -> Option<Round> {
-    LIVE.with(|l| crate::live::get(l, h, ROUND))
+    let mut r = LIVE.with(|l| crate::live::get(l, h, ROUND))?;
+    if let (Step::Keys { waiting, .. }, Some(o)) = (&mut r.step, out(h)) {
+        waiting.retain(|id| o.ids.contains(id));
+        (r.moved, r.moved_ms) = (r.moved.max(o.moved), r.moved_ms.max(o.moved_ms));
+    }
+    Some(r)
+}
+/// THE ROUND's WRITES STILL OUT, beside it (`Step::Keys`' `waiting`, the round's own as of when it was last kept): an
+/// answer that is not the last takes its contract off here, the round — every feed it read — neither read nor written.
+/// (29 Dec 2026: a key change of a space 140 generations deep is 142 writes, freenet answers each in a run of its own,
+/// and each run decoded and wrote 2.7 MB: that node answered nobody for 40 to 150 s.)
+const OUT: &[u8] = b"identity_upkeep/round-out";
+#[derive(Default, Serialize, Deserialize)]
+struct Out {
+    ids: Vec<[u8; 32]>,
+    moved: u64,
+    moved_ms: u64,
+}
+fn out<H: Host>(h: &H) -> Option<Out> {
+    h.get_secret(OUT).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok())
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (c1137d0d): every answer steps the whole round.
+    pub(crate) static NO_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// One of the round's writes answered, others still out: taken off, and nothing else to do.
+fn landed<H: Host>(h: &mut H, reply: &Reply, now_ms: u64) -> bool {
+    #[cfg(test)]
+    if NO_OUT.with(|f| f.get()) {
+        return false;
+    }
+    let (Reply::Put { id, ok: true } | Reply::Updated { id, ok: true }) = reply else { return false };
+    let Some(mut o) = out(h).filter(|o| o.ids.len() > 1) else { return false };
+    let Some(at) = o.ids.iter().position(|x| x == id) else { return false };
+    o.ids.remove(at);
+    (o.moved, o.moved_ms) = (identity::upkeep_wakeups(h), now_ms);
+    h.set_secret(OUT, &bincode::serialize(&o).expect("ids encode"));
+    true
 }
 pub(crate) fn keep<H: Host>(h: &mut H, r: Option<&Round>) {
+    match r {
+        Some(Round { step: Step::Keys { waiting, .. }, moved, moved_ms, .. }) if !waiting.is_empty() => {
+            h.set_secret(OUT, &bincode::serialize(&Out { ids: waiting.clone(), moved: *moved, moved_ms: *moved_ms }).expect("ids encode"));
+        }
+        _ if h.get_secret(OUT).is_some_and(|b| !b.is_empty()) => {
+            h.set_secret(OUT, &[]);
+        }
+        _ => {}
+    }
     LIVE.with(|l| crate::live::keep(l, h, ROUND, r));
 }
 /// (The round held while one pump steps it: `live`.)
@@ -1125,6 +1172,9 @@ pub fn replied<H: Host>(h: &mut H, reply: Reply, now_ms: u64) -> Vec<Io> {
 }
 
 fn follow_replied<H: Host>(h: &mut H, reply: Reply, now_ms: u64) -> Vec<Io> {
+    if landed(h, &reply, now_ms) {
+        return Vec::new();
+    }
     let Some(mut r) = round(h) else { return Vec::new() };
     let Some(c) = Held::of(h) else { return Vec::new() };
     let Some(m) = mandate(h, &r) else {
@@ -1308,6 +1358,48 @@ mod running_mark_tests {
         assert_eq!(old, Vec::new(), "negative control: 8476bff's rule marks nothing — the change after the read is lost");
         notified_by(&mut h, &bag);
         assert_eq!(dirty_for_tests(&h), vec![(member, space)], "the change after the running round's read marks its space");
+    }
+
+    /// A KEY CHANGE's WRITES ANSWERED ONE BY ONE: an answer that is not the last takes its contract off beside the round
+    /// (`OUT`) — the round's own bytes, every feed it read, are not written; the round reads as if it had been. A
+    /// contract it does not wait on changes nothing; a round kept anew says its own. CONTROL (`NO_OUT`): each writes it.
+    #[test]
+    fn an_answer_that_is_not_the_last_does_not_write_the_round() {
+        let mut h = crate::testhost::Map::default();
+        for (k, v) in [(identity::UPKEEP_TAIL, TAIL), (identity::UPKEEP_BAG, crate::testnet::BAG), (identity::UPKEEP_SEALED, SEALED), (identity::UPKEEP_PIECE, crate::testnet::PIECE)] {
+            h.set_secret(k, v);
+        }
+        let c = Held::of(&h).expect("codes held");
+        let (member, space, ids) = ([0xA1u8; 32], [0x5Au8; 32], [[1u8; 32], [2; 32], [3; 32]]);
+        let (reading, _) = members_read(&h, &member, &c.codes(), space, std::collections::BTreeMap::new(), &[], &["acts"]);
+        let step = |waiting: &[[u8; 32]]| Step::Keys { table: "pub-keyops".into(), rows: Vec::new(), waiting: waiting.to_vec(), blocks: false };
+        let mut r = Round { member, me: String::new(), space, rest: Vec::new(), reading, step: step(&ids), moved_ms: 5, moved: 0, by_list: false, files_unread: Vec::new(), listing: Vec::new(), inputs: Vec::new(), then: Vec::new() };
+        let waits = |h: &crate::testhost::Map| match round(h).expect("a round").step {
+            Step::Keys { waiting, .. } => waiting,
+            _ => panic!("its writes out"),
+        };
+        keep(&mut h, Some(&r));
+        let stored = h.get_secret(ROUND);
+        let put = |id, ok| Reply::Put { id, ok };
+        assert!(!landed(&mut h, &put([9; 32], true), 70), "a write it does not wait on");
+        assert!(!landed(&mut h, &put(ids[1], false), 70), "a refusal is the round's");
+        assert!(landed(&mut h, &put(ids[1], true), 70));
+        assert!(!landed(&mut h, &put(ids[1], true), 80), "answered twice: once");
+        assert_eq!((waits(&h), round(&h).unwrap().moved_ms), (vec![ids[0], ids[2]], 70));
+        assert!(landed(&mut h, &Reply::Updated { id: ids[0], ok: true }, 90));
+        assert!(!landed(&mut h, &put(ids[2], true), 95), "the last is the round's");
+        assert_eq!((waits(&h), h.get_secret(ROUND)), (vec![ids[2]], stored.clone()), "the round's own bytes as they were");
+        r.step = step(&ids[..2]);
+        keep(&mut h, Some(&r));
+        assert_eq!(waits(&h), ids[..2], "kept anew: its own");
+        r.step = Step::Acts;
+        keep(&mut h, Some(&r));
+        assert!(out(&h).is_none() && !landed(&mut h, &put(ids[0], true), 99));
+        keep(&mut h, None);
+        NO_OUT.with(|f| f.set(true));
+        let control = landed(&mut h, &put(ids[0], true), 99);
+        NO_OUT.with(|f| f.set(false));
+        assert!(!control);
     }
 
     /// A PAGE's FIRST-SALT ASK DURING ITS OWN SPACE's RUNNING ROUND (sim first-salt seed 131): that round's read began
