@@ -16,12 +16,12 @@ const bad0 = s => bad.push(s);
 const OS = new Set(["header", "login-page", "places-side", "footer", "home", "settings", "account", "spaces-app", "space-home", "store", "tag", "contact", "chat", "mail", "reports", "about-page"]);
 // APPS NOT YET IN THEIR FRAMES (10-15): only ever shorter.
 const NOT_YET = new Set([]);
-// FRAMED BY THE FRAME RUNTIME (FOUNDATION §3): the manifest's `framed` (the publisher's) — the app keeps its
+// FRAMED BY THE FRAME RUNTIME (FOUNDATION §3): the manifest's `framed` (publish/src/apps.json) — the app keeps its
 // `mount(ctx, el)`, run in its frame with its grants.
-const pub = readFileSync(join(root, "publish/src/main.rs"), "utf8");
-const framedSrc = pub.match(/\\"framed\\": \{\{(.*?)\}\}/)?.[1] ?? "";
-const FRAMED = new Set([...framedSrc.matchAll(/\\"([a-z0-9-]+)\\": \[/g)].map(m => m[1]));
-if (!FRAMED.size) bad0("publish/src/main.rs: no `framed` map found (the check must see one)");
+const appsFile = join(root, "publish/src/apps.json");
+const manifestApps = JSON.parse(readFileSync(appsFile, "utf8"));
+const FRAMED = new Set(Object.keys(manifestApps.framed ?? {}));
+if (!FRAMED.size) bad0("publish/src/apps.json: no `framed` map found (the check must see one)");
 for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
   const name = f.slice(0, -3);
   const src = readFileSync(join(pkgs, f), "utf8");
@@ -209,13 +209,21 @@ const frameRules = (grants) => {
     if (!READS.has(meth) && !WRITES_.has(meth)) bad.push(`${g}: neither a READ nor a WRITE in packages/apphost.js — classify it`);
   }
 };
-const framedMap = Object.fromEntries([...framedSrc.matchAll(/\\"([a-z0-9-]+)\\": \[([^\]]*)\]/g)].map(m => [m[1], [...m[2].matchAll(/\\"([a-z0-9.A-Z_-]+)\\"/g)].map(x => x[1]).sort()]));
+const framedMap = Object.fromEntries(Object.entries(manifestApps.framed ?? {}).map(([a, g]) => [a, [...g].sort()]));
 const want = Object.fromEntries(Object.keys(framedMap).map(a => [a, grantsOf(a)]));
 for (const x of syncReads) bad.push(x);
 frameRules(new Set(Object.values(want).flat()));
 if (process.argv.includes("--fix")) {
-  const inner = Object.entries(want).map(([a, g]) => `\\"${a}\\": [${g.map(x => `\\"${x}\\"`).join(", ")}]`).join(", ");
-  writeFileSync(join(root, "publish/src/main.rs"), pub.replace(/\\"framed\\": \{\{.*?\}\}/, `\\"framed\\": {{ ${inner} }}`));
+  // (As the file is laid out: an app's grants wrapped, so a change to one is a change to a line or two.)
+  const wrap = l => l.reduce((rows, x, i) => {
+    const t = JSON.stringify(x) + (i < l.length - 1 ? "," : "");
+    if (rows.length && rows.at(-1).length + 1 + t.length <= 118) rows[rows.length - 1] += ` ${t}`;
+    else rows.push(`      ${t}`);
+    return rows;
+  }, []).join("\n");
+  const inner = Object.entries(want).map(([a, g]) => `    ${JSON.stringify(a)}: [\n${wrap(g)}\n    ]`).join(",\n");
+  const text = readFileSync(appsFile, "utf8");
+  writeFileSync(appsFile, text.replace(/ {2}"framed": \{\n[\s\S]*?\n {2}\}/, () => `  "framed": {\n${inner}\n  }`));
   console.log("app-check: the publisher's framed grants written");
   process.exit(0);
 }

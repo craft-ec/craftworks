@@ -49,7 +49,7 @@ follows, so they are the easiest Rust here to read and to test.
 | Folder | What it is |
 |---|---|
 | `sdk/` | The layer under all this. `freenet-prolly` is the tree a table is stored in; `freenet-contracts` the two basic contracts; `craftworks-sdk` the message format (`wire`), the write pipeline (`engine`) and its use by a page (`page`, `page-io`), which today publishes the app |
-| `publish/` | The tool that puts a release on the network. The list of apps and packages is in its `main.rs` |
+| `publish/` | The tool that puts a release on the network. The packages are listed in its `packages.rs`, the apps in its `apps.json` |
 | `contracts/` | The built contracts a release uses, with their checksums |
 | `tools/` | Checks, tests of the JavaScript, browser tests (`release-probes/`), a private test network (`cloud/`) |
 | `vendor/` | Other people's code, copied in. Not ours to tidy |
@@ -77,10 +77,10 @@ one plain object, `our`, made in the main file, which runs the parts in order:
 - a value that is *replaced* while the page runs is never taken out, always read and set as `our.owner`;
 - `our.name(…)` for anything else means: made by a part that runs later.
 
-A new part is also listed in `publish/src/main.rs` and, for the tests, in `tools/parts.mjs`. `tools/parts-check.mjs`
+A new part is also listed in `publish/src/packages.rs` and, for the tests, in `tools/parts.mjs`. `tools/parts-check.mjs`
 (the build runs it) names what a part takes and nobody gives.
 
-Each app runs in a frame of its own and can call only what `publish/src/main.rs` lists for it (`framed`). If a new call
+Each app runs in a frame of its own and can call only what `publish/src/apps.json` lists for it (`framed`; `node tools/app-check.mjs --fix` writes it). If a new call
 works in a test and fails in the app, look there first.
 
 ## Follow one post

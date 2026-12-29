@@ -529,7 +529,7 @@ so on every page opened later, since its quiet flush waits for a write there. So
 **flushes and is made again, once**; several rows over the limit on an empty tail go in halves. Nothing that waited is
 dropped, and a table a page left full takes its next save. Gate `tools/storage-full.test.mjs`.
 
-**The publisher** (`put_all`, publish/src/main.rs) holds itself to 64, under the 68 the node takes. That was not enough
+**The publisher** (`put_all`, publish/src/sending.rs) holds itself to 64, under the 68 the node takes. That was not enough
 when the node's peers went silent: a large PUT holds its place for the 60 s the node waits for a peer, the publisher gave
 up after the same 60 s and sent 64 again on top of what was still queued. Four empty 0.2.180 nodes, three of them stopped
 for 75 s: 5 minutes, 5 of 1,527 pieces lost. So each try is **a connection of its own** (the earlier queue goes with
@@ -2229,7 +2229,7 @@ anywhere fails the build.
 
 ### Apps are installed, not built in
 
-Today the 20 apps are one list written into the publisher (publish/src/main.rs:700), served as one site in one page
+Today the 20 apps are one list written into the publisher (publish/src/apps.json), served as one site in one page
 with one combined `uses` and full trust in each other. The permission boundary already exists one level up: the identity
 delegate grants data per **(site, table)** (identity/src/lib.rs:989-997, `access.js`), and a site outside the home asks.
 
