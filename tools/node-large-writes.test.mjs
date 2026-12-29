@@ -96,11 +96,11 @@ const put = (id, size, opts) =>
   node.ask([{ id, byteLength: size }], x => (x.kind === "put" && x.key === id) || x.kind === "refused", id, 1000, null, opts).then(x => x.kind, e => e.kind);
 const pieces = (name, n) => Array.from({ length: n }, (_, i) => put(`${name}${i}`, 90000, { bulk: true }));
 
-test("144 pieces at once: every one stored, none refused, never more than 32 with the node", async () => {
+test("144 pieces at once: every one stored, none refused, never more than it runs on three connections", async () => {
   const said = await Promise.all(pieces("a", 144));
   assert.deepEqual([...new Set(said)], ["put"]);
   assert.equal(refusals, 0);
-  assert.ok(most <= 32, `${most} at once`);
+  assert.ok(most <= 12, `${most} at once`);
 });
 
 test("a table made during an upload goes ahead of the pieces not sent yet", async () => {
@@ -144,6 +144,7 @@ test("four silent ones hold the main connection: the next goes over a side one, 
   const stuck = names.map(n => put(n, 90000));
   assert.equal(await put("through", 90000), "put");
   assert.equal(socks.filter(s => !s.closed).length, 3);
+  assert.ok(socks.every(s => !s.queue.length), "none waits in the node, its clock running");
   assert.deepEqual([...new Set(await Promise.all(stuck))], ["transient"]);
 });
 
