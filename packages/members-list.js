@@ -10,7 +10,7 @@
 //   const l = ml.list(); host.append(l.el)             // the list alone, for people who are not a space's:
 //   l.fill([{ title, face, name, words, you, role, mark, chips, acts, open }])
 //        // `face`, `name`, `mark` (beside the name), `chips` (a line of their own), `acts`: elements; `role`: words, at the
-//        // end of the line; `words`: more to find them by; `open(anchor)`: a click on the row, their card
+//        // end of the line, with "You" on one's own, which is first; `words`: more to find them by; `open(anchor)`: a click on the row, their card
 //   ml.account(did, sp)                                // a row's title, face, name and card, of an account
 //   ml.act(label, run, title)                          // one of a row's `acts`: `run(button)`
 export async function start(ctx) {
@@ -43,11 +43,11 @@ export async function start(ctx) {
   const act = (label, run, title = "") => h("button", { type: "button", textContent: label, title, onclick: e => (e.stopPropagation(), run(e.currentTarget)) });
   // ONE LINE: face, name, what they are here; the whole of it opens their card, what is on it does its own.
   const line = ({ title = "", face, name, you, role, mark, chips = [], acts = [], open }) => {
-    const [more, does] = [chips.filter(Boolean), acts.filter(Boolean)];
+    const [more, does, is] = [chips.filter(Boolean), acts.filter(Boolean), [role, you && "You"].filter(Boolean).join(" · ")];
     Object.assign(name, { tabIndex: 0, role: "button", onkeydown: e => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), open(name)) });
     const row = h("div", { className: "m", title }, face,
-      h("span", { className: "w" }, name, you ? h("span", { className: "q", textContent: "you" }) : null, mark ?? null),
-      role ? h("span", { className: "q role", textContent: role, title: role }) : null,
+      h("span", { className: "w" }, name, mark ?? null),
+      is ? h("span", { className: "q role", textContent: is, title: is }) : null,
       does.length ? h("span", { className: "acts" }, ...does) : null,
       more.length ? h("span", { className: "chips" }, ...more) : null);
     row.onclick = e => e.target.closest("button, label, input") || open(name);
@@ -65,7 +65,8 @@ export async function start(ctx) {
       none.hidden = !t || rows.some(r => !r.row.hidden);
     };
     const fill = (people, ...after) => {
-      rows = people.map(p => ({ words: p.words ?? "", row: line(p) }));
+      // (Oneself first: nobody looks for their own line.)
+      rows = [...people].sort((a, b) => !!b.you - !!a.you).map(p => ({ words: p.words ?? "", row: line(p) }));
       if (rows.length < 10 && !seek.value) seek.remove();
       else if (seek.parentNode !== box) box.prepend(seek);
       for (const x of [...box.children]) if (x !== seek) x.remove();
