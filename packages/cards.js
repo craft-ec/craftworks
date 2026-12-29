@@ -477,7 +477,8 @@ export async function start(ctx) {
     const show = async it => {
       const main = MEDIA.has(kinds.domain(it.kind)) ? (it.files?.find(x => x.type === MANIFEST || /^(video|audio)\//.test(x.type ?? "")) ?? null) : null;
       if (main) return ph.replaceChildren((await ctx.require("markdown")).fileView(main, { item: it.ref, alt: it.title }), card(it, { by: true }));
-      ph.replaceChildren(card(it, { by: true }));
+      // (A PICTURE is shown as one, and opens its page; its file's card named the file alone.)
+      ph.replaceChildren(kinds.domain(it.kind) === "image" ? picture(it) : card(it, { by: true }));
     };
     draw();
     items.onChange(() => !shown && draw());

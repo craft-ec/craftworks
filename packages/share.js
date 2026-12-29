@@ -21,12 +21,16 @@
 //   share.parentId(group)                         // the space a group's item is in (its key), or null: a person's
 // IN A SPACE its setting rules (`share`/`with`, The space): shared with its MEMBERS only (the default — and anyone who
 // leaves the space taken off by the share owner's NODE: `acts::kept`, G2c 4a), or with people outside it too. Only its author or the space's admins share it.
-//   share.button(it)               // the bar's "👥 Share with…" (`actions`): opens the dialog — people, roles, add,
+//   share.follow(from, to)         // the page showing an item that moved (its ref changed) shows it where it is
+//   share.button(it)               // Share's "Share with people…" (`actions`): opens the dialog — people, roles, add,
 //                                  // remove, hand on (`share.open(ref)`: drawn by the host, in an app's frame too)
 // THE BUTTON, the same in the page and in an app's frame (FOUNDATION §3: a host capability's frame helper): it asks
 // the host to open the dialog — what crosses is the item's ref, never the page.
-const buttonOf = open => it => {
-  const b = Object.assign(document.createElement("button"), { type: "button", textContent: "Share with…" });
+// MEDIA goes to a person in a message (`send-panel`; `kinds.sentTo`): there it is "Who sees it…", with the people only
+// where it has some already.
+const buttonOf = (open, sentTo) => it => {
+  const media = sentTo(it.kind);
+  const b = Object.assign(document.createElement("button"), { type: "button", textContent: media ? "Who sees it…" : "Share with people…", media });
   b.onclick = e => (e.stopPropagation(), e.preventDefault(), open(it.ref));
   return b;
 };
@@ -35,11 +39,12 @@ const buttonOf = open => it => {
 const KEY = "item:";
 const parentIdBy = homeIdOf => g => (String(g?.group ?? "").startsWith(KEY) ? homeIdOf(g.group) : null);
 export async function frame(cap, ctx) {
-  return { button: buttonOf(ref => cap.open(ref)), parentId: parentIdBy((await ctx.require("items")).homeIdOf) };
+  return { button: buttonOf(ref => cap.open(ref), (await ctx.require("kinds")).sentTo), parentId: parentIdBy((await ctx.require("items")).homeIdOf) };
 }
 
 export async function start(ctx) {
   const [space, roles, items, groups, directory] = await Promise.all(["space", "roles", "items", "groups", "directory"].map(n => ctx.require(n)));
+  const { sentTo } = await ctx.require("kinds");
   const ROLE = "editor";
   const spaceOf = ref => (String(ref).startsWith("space:") ? String(ref).slice(6, String(ref).indexOf("/")) : null);
   const mine = async () => (await space.mine.strict()).filter(s => s.group?.startsWith(KEY));
@@ -234,6 +239,8 @@ export async function start(ctx) {
   const h = (await ctx.require("theme")).h;
   async function open(first) {
     const me = await space.me.strict();
+    const sent = sentTo((await items.get(first))?.kind);
+    const heading = h("h4", { textContent: "People", style: "margin:0" });
     const d = h("dialog", { className: "cw-share" });
     const said = h("p", { className: "said" });
     const list = h("div", { style: "display:grid;gap:6px;max-height:50vh;overflow:auto" });
@@ -241,6 +248,8 @@ export async function start(ctx) {
     const fail = e => (said.textContent = ctx.say(e));
     const draw = async () => {
       const ps = (await people(ref)) ?? [{ did: me, role: "owner" }];
+      heading.hidden = list.hidden = add.hidden = sent && ps.length < 2;
+      if (heading.hidden) return;
       const owner = ps.find(p => p.role === "owner")?.did;
       const mayManage = owner === me;
       list.replaceChildren(
@@ -288,9 +297,9 @@ export async function start(ctx) {
         await setAudience(ref, pick.value()).then(at2 => (at2 !== ref && follow(ref, at2), (ref = at2), (said.textContent = "Who sees it: changed"), drawWho(), draw()), fail);
         save.disabled = false;
       } });
-      whoBox.replaceChildren(h("h4", { textContent: "Who sees it", style: "margin:0" }), pick.el, save);
+      whoBox.replaceChildren(sent ? "" : h("h4", { textContent: "Who sees it", style: "margin:0" }), pick.el, save);
     };
-    d.append(h("h3", { textContent: "Share" }), whoBox, h("h4", { textContent: "People", style: "margin:0" }), list, add, said, h("form", { method: "dialog" }, h("button", { textContent: "Done" })));
+    d.append(h("h3", { textContent: sent ? "Who sees it" : "Share" }), whoBox, heading, list, add, said, h("form", { method: "dialog" }, h("button", { textContent: "Done" })));
     document.body.append(d);
     d.addEventListener("close", () => d.remove());
     d.showModal();
@@ -301,5 +310,5 @@ export async function start(ctx) {
   // NODE (`acts::kept`, G2c 4a — its mandate names the share's group key; its space's round keeps the list it is kept
   // to). No page keeps one.
 
-  return { with: shareWith, privateIn, moveTo, setAudience, parentId, people, revoke, setRole, handOn, groups: mine, isShared, open, button: buttonOf(open) };
+  return { with: shareWith, privateIn, moveTo, setAudience, parentId, people, revoke, setRole, handOn, groups: mine, isShared, open, follow, button: buttonOf(open, sentTo) };
 }
