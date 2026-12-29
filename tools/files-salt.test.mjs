@@ -113,7 +113,9 @@ test("a file attached in a shared space asks its node for the space's first salt
     const got = await f.files.adopt(ref, sp, { app: "drive", pub });
     await new Promise(r => setTimeout(r, 10));
     assert.equal(got.in, sp.id);
-    assert.deepEqual([f.puts[0][0], JSON.parse(f.puts[0][1]).n], ["k/bb", -2], "listed, its copy due");
+    const said = f.puts[0][1](null);
+    assert.equal(f.puts[0][1]("its node's"), "its node's", "re-keyed meanwhile: left as it is");
+    assert.deepEqual([f.puts[0][0], JSON.parse(said).n], ["k/bb", -2], "listed, its copy due");
     assert.deepEqual(f.asked, pub ? [] : [{ salt: true }], `public ${pub}`);
   }
   const has = await filesWith({ s: "present" }, { rows: [{ key: "salt", value: SALT }] });

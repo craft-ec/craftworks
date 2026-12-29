@@ -130,6 +130,8 @@ export async function start(ctx) {
     (await table(sp)).put(`k/${row.id}`, now => {
       const mine = now && parseRow({ key: `k/${row.id}`, value: now });
       const base = mine && (!mine.h || !row.h || mine.h === row.h) && (mine.n ?? -2) >= (row.n ?? -2) ? mine : row;
+      // (All of it said there already: as it is, never a step for nothing.)
+      if (base === mine && Object.entries(fields).every(([k, v]) => mine[k] === v)) return now;
       return written({ ...base, ...fields })[1];
     });
   const inOf = sp => (shared(sp) ? sp.id : null);
@@ -247,7 +249,9 @@ export async function start(ctx) {
     const h = now.h ?? src?.h;
     const id = ref.id ?? ref.root;
     const had = await ctx.optional("files: rowOf", rowOf(sp, id), () => null);
-    if (!had) await setRow(sp, { id, key: now.key, root: now.root, ...(now.b !== undefined ? { b: now.b } : {}), ...(h ? { h } : {}), pub: !!pub, app, n: -2 });
+    // (Its node may re-key it before this page looks at it again: listed then, by a newer row than this one.)
+    const row = { id, key: now.key, root: now.root, ...(now.b !== undefined ? { b: now.b } : {}), ...(h ? { h } : {}), pub: !!pub, app, n: -2 };
+    if (!had) await (await table(sp)).put(`k/${id}`, mine => mine ?? written(row)[1]);
     // (The nodes copy it under this place's salt, its first asked here as an upload asks it — a space where files were only
     // ever attached had none, and the copy waited for good; not waited on. A public copy has no salt.)
     if (!had && !(pub && shared(sp))) ctx.background("files: the salt its copy waits for", salt(sp));

@@ -1,4 +1,53 @@
 // A TABLE, a part of `storage` (packages/storage.js): the merge of its writers' feeds, and this node's own feed to write.
+
+// A WRITE's ROWS KEPT TRACK OF, for `writeRows`. A change to a row (a function of this writer's own) is not always there word
+// for word when this page looks: the node writes the same feed (a file's re-key, seconds after it is listed).
+// - WRITTEN OVER, its change kept: asked of the row as it is now, it changes nothing. That is saved (12-29, a photo let in, 1
+//   of 64 on a busy box: its row said who it was for, under the node's new key; "not saved here" was said).
+// - LOST: where the node wrote several steps at once, the answer names a later one than this page's and says nothing of it.
+//   Made again over the row as it is now, only while it is still the last word on that row: nothing asked of it here since,
+//   no other device's version come over it, not taken out. A choice made later (who may see it, made narrower) is never gone
+//   back over by an earlier one. A value that is no function is never written twice.
+// (`own`: this writer, as the ids of its versions begin.)
+const AGAIN = 4;
+export function following(rows, last, own, mineNow) {
+  const turn = {}; // (this write's own mark: another's is another object)
+  const wrote = new Map(), over = new Map(), change = new Map(), had = new Set();
+  for (const [key, value] of rows) {
+    last.set(key, turn);
+    if (typeof value === "function") change.set(key, value), mineNow(key) !== null && had.add(key);
+  }
+  // (A version of this writer's own, or none: nobody else's.)
+  const theirs = id => (id && !id.startsWith(own) ? id : null);
+  const made = key => {
+    const now = mineNow(key);
+    if (now !== null) had.add(key);
+    wrote.set(key, String(change.get(key)(now)));
+    return wrote.get(key);
+  };
+  const held = ([key, value]) => {
+    const now = mineNow(key), f = change.get(key);
+    if (!f) return value === null ? !now : now === String(value);
+    return now !== null && (now === wrote.get(key) || String(f(now)) === now);
+  };
+  return {
+    rows: rows.map(([key, value]) => [key, change.has(key) ? () => made(key) : value]),
+    named: names => rows.forEach(([key]) => over.set(key, theirs(names.get(key)))),
+    // IS IT ALL HERE, each change made again (`again(keys)`) where it is not? `read()`: the rows as they are now. False: not kept.
+    async kept({ read, namedBy, again }) {
+      for (let n = 0; ; n++) {
+        read();
+        const gone = rows.filter(r => !held(r)).map(([key]) => key);
+        if (!gone.length) return true;
+        if (n === AGAIN || !gone.every(key => change.has(key))) return false;
+        const names = await namedBy(gone);
+        if (!gone.every(key => last.get(key) === turn && theirs(names.get(key)) === over.get(key) && (mineNow(key) !== null || !had.has(key)))) return false;
+        await again(gone);
+      }
+    },
+  };
+}
+
 export const start = async ctx => our => {
   const {
     Fault, access, glue, core, dataChanged, WAIT, within, feed, nodeDoor, bytes, hex, enc, dec, UNGROUPED, problem,
@@ -345,10 +394,10 @@ export const start = async ctx => our => {
       // made (its text, or null), asked again where the step is made again. The node writes the same feed (a file's re-key):
       // its step landing first, a value worked out before it went back over it (12-28: a file attached in a space kept its
       // old key for good).
+      const asked = new Map(); // row key → the last write asked of it here
       const writeRows = async (rows, user = !!navigator.userActivation?.isActive) => {
-        const wrote = new Map();
-        const mineNow = key => own(me).find(r => r.key === key)?.value ?? null;
-        rows = rows.map(([key, value]) => [key, typeof value === "function" ? () => (wrote.set(key, String(value(mineNow(key)))), wrote.get(key)) : value]);
+        const track = following(rows, asked, me.owner, key => own(me).find(r => r.key === key)?.value ?? null);
+        rows = track.rows;
         // (K8.3: no fresh MLS group read before a write — the table's newest key is checked below, its own only.)
         // A newer epoch just learned: the open tails move onto it before this is sealed — the ACCOUNT's tables too
         // (K8.5: a write right after a device was removed went out under the generation before, which the removed
@@ -364,6 +413,7 @@ export const start = async ctx => our => {
           }
           await ctx.background("storage: sealNewest", sealOwn(our.hexOf(me.id), me));
           const names = await namedBy(rows.map(([key]) => key));
+          track.named(names);
           for (const [key, value] of rows) versions.push([key, value, names.get(key)]);
         } catch (e) {
           said?.refused(e);
@@ -373,14 +423,11 @@ export const start = async ctx => our => {
         // THE WRITE ENDS PLACED: merged in from this writer's own feed NOW — never left to a change its feed tells (one
         // told while a merge failed was taken as told already, and the table kept its rows: 11-26, k88 on v459, a kicked
         // member's write resolved and was on no board, its own included). A merge that fails here, or its own feed not
-        // holding what it wrote, is this write's fault — said to whoever wrote, never a success.
-        if (!t.lazy) {
-          remerge();
-          const mine = new Map(own(me).map(r => [r.key, r]));
-          for (const [key, value] of rows)
-            if (value === null ? mine.get(key) : mine.get(key)?.value !== (wrote.get(key) ?? String(value)))
-              throw new Fault("bug", `${name}: written, not in its own feed here`, { message: `${name}: not saved here — what was written does not read back on this device`, d: { app: name } });
-        }
+        // holding what it wrote, is this write's fault — said to whoever wrote, never a success. (A change to a row first
+        // made again: `following`.)
+        const again = gone => versionedRows(me, versions.filter(([key]) => gone.includes(key)), user);
+        if (!t.lazy && !(await track.kept({ read: remerge, namedBy, again })))
+          throw new Fault("bug", `${name}: written, not in its own feed here`, { message: `${name}: not saved here — what was written does not read back on this device`, d: { app: name } });
         return out;
       };
       const write = (key, value, user) => writeRows([[key, value]], user);
