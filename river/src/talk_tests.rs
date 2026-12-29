@@ -6,27 +6,27 @@ use river_core::room_state::configuration::{AuthorizedConfigurationV1, Configura
 use river_core::room_state::member::{AuthorizedMember, Member};
 use river_core::room_state::ChatRoomStateV1Delta;
 
-const NOW: u64 = 1_800_000_000_123;
-fn sk(n: u8) -> SigningKey {
+pub(super) const NOW: u64 = 1_800_000_000_123;
+pub(super) fn sk(n: u8) -> SigningKey {
     SigningKey::from_bytes(&[n; 32])
 }
 fn let_in(owner: &SigningKey, by: &SigningKey, who: &SigningKey) -> AuthorizedMember {
     AuthorizedMember::new(Member { owner_member_id: (&owner.verifying_key()).into(), invited_by: (&by.verifying_key()).into(), member_vk: who.verifying_key() }, by)
 }
-fn bytes<T: serde::Serialize>(t: &T) -> Vec<u8> {
+pub(super) fn bytes<T: serde::Serialize>(t: &T) -> Vec<u8> {
     let mut b = vec![];
     ciborium::ser::into_writer(t, &mut b).unwrap();
     b
 }
-fn room(owner: &SigningKey) -> Vec<u8> {
+pub(super) fn room(owner: &SigningKey) -> Vec<u8> {
     let c = Configuration { owner_member_id: (&owner.verifying_key()).into(), ..Default::default() };
     bytes(&ChatRoomStateV1 { configuration: AuthorizedConfigurationV1::new(c, owner), ..Default::default() })
 }
-fn owners(o: &SigningKey) -> String {
+pub(super) fn owners(o: &SigningKey) -> String {
     IdentityExport { room_owner: o.verifying_key(), signing_key: o.clone(), authorized_member: let_in(o, o, o), invite_chain: vec![], member_info: None, room_name: None, self_nickname: None, invitation_secrets: Default::default() }.to_armored_string()
 }
 /// As River's room program applies it, and then checks the room.
-fn apply(owner: &SigningKey, state: &[u8], delta: &[u8]) -> Vec<u8> {
+pub(super) fn apply(owner: &SigningKey, state: &[u8], delta: &[u8]) -> Vec<u8> {
     use freenet_scaffold::ComposableState;
     let mut s = state_of(state).unwrap();
     let d: ChatRoomStateV1Delta = ciborium::de::from_reader(delta).unwrap();
@@ -35,7 +35,7 @@ fn apply(owner: &SigningKey, state: &[u8], delta: &[u8]) -> Vec<u8> {
     s.verify(&s, &p).unwrap();
     bytes(&s)
 }
-fn done(o: &SigningKey, token: &str, state: &[u8], nick: &str, at: u64, what: Value) -> (String, Vec<u8>) {
+pub(super) fn done(o: &SigningKey, token: &str, state: &[u8], nick: &str, at: u64, what: Value) -> (String, Vec<u8>) {
     let (id, d) = write(token, state, nick, at, &what.to_string()).unwrap();
     let after = apply(o, state, &d);
     took(state, &after, &id).unwrap();
@@ -253,6 +253,21 @@ fn a_room_is_made_and_run() {
         assert_eq!((may(&own, &cy), may(&ann, &bob), may(&ann, &cy), may(&cy, &own), may(&own, &own)), (true, true, false, false, false));
         assert!(write(&cy, &s, "Cy", NOW + 4, &json!({ "do": "out", "id": id(&ann) }).to_string()).is_err());
 
+        // A deputy, named by the owner and by nobody else over everybody; and a name changed, the rest of the record kept.
+        let people = |t: &str, s: &[u8]| read(t, s).unwrap()["people"].as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap().to_string(), p["deputy"] == true, p["mayRemove"] == true)).collect::<Vec<_>>();
+        let row = |n: &str, d: bool, r: bool| (n.to_string(), d, r);
+        assert!(write(&cy, &s, "Cy", NOW + 4, &json!({ "do": "deputy", "id": id(&ann), "on": true }).to_string()).is_err());
+        let (_, named) = done(&o, &own, &s, "Olga", NOW + 4, json!({ "do": "deputy", "id": id(&cy), "on": true }));
+        let (_, named) = done(&o, &own, &named, "Olga", NOW + 4, json!({ "do": "name", "name": "Olga R" }));
+        let (_, named) = done(&o, &cy, &named, "Cy", NOW + 4, json!({ "do": "name", "name": "Cyril" }));
+        assert_eq!((people(&bob, &named)[..2].to_vec(), has(&named, "Cyril")), (vec![row("Olga R", false, false), row("Cyril", true, false)], !private));
+        assert_eq!(people(&cy, &named).iter().filter(|p| p.2).count(), 2);
+        let (_, back) = done(&o, &own, &named, "Olga R", NOW + 4, json!({ "do": "deputy", "id": id(&cy), "on": false }));
+        assert!(people(&cy, &back).iter().all(|p| !p.1 && !p.2));
+        // (One Ann names is a deputy to whom she let in, not to others.)
+        let (_, anns) = done(&o, &ann, &s, "Ann", NOW + 4, json!({ "do": "deputy", "id": id(&cy), "on": true }));
+        assert_eq!([&own, &ann, &bob].map(|t| people(t, &anns).iter().any(|p| p.1)), [false, true, true]);
+
         // Ann out, and Bob, whom she let in.
         let (said, s) = done(&o, &own, &s, "Olga", NOW + 5, json!({ "do": "out", "id": id(&ann) }));
         assert!(said.ends_with(if private { ":1" } else { ":0" }));
@@ -301,4 +316,29 @@ fn a_name_in_anothers_words_is_no_link() {
     let body = format!("ask {}", river_core::mention::encode_mention(me, "Ann"));
     let (_, s) = done(&o, &own, &s, "", NOW + 1, json!({ "do": "say", "body": body }));
     assert_eq!(read(&own, &s).unwrap()["messages"][1]["body"], "ask @Annhttps://x.example");
+}
+/// Whoever's name reads as the owner's or a deputy's is marked, and they themselves are not.
+#[test]
+fn a_name_like_the_owners_is_marked() {
+    let o = sk(1);
+    let own = owners(&o);
+    let joined = |s: &[u8], by: &str, seed: u8, name: &str, at: u64| {
+        let t = accept(&run::invite(by, s, &[seed + 100; 32]).unwrap(), &[seed; 32], name, s).unwrap();
+        let (_, s) = done(&o, &t, s, name, at, json!({ "do": "join" }));
+        (t, s)
+    };
+    let (ann, s) = joined(&room(&o), &own, 11, "Ann", NOW + 1);
+    let (bob, s) = joined(&s, &own, 12, "\u{41e}lga", NOW + 2);
+    let (_, s) = joined(&s, &own, 13, "ANN", NOW + 3);
+    let (_, s) = done(&o, &own, &s, "Olga", NOW + 4, json!({ "do": "name", "name": "Olga" }));
+    let marks = |t: &str, s: &[u8]| -> Vec<(String, Value)> {
+        let mut v: Vec<_> = read(t, s).unwrap()["people"].as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap().to_string(), p["like"].clone())).collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    };
+    let named = |a: [(&str, Value); 4]| a.map(|(n, l)| (n.to_string(), l)).to_vec();
+    assert_eq!(marks(&bob, &s), named([("ANN", json!(null)), ("Ann", json!(null)), ("Olga", json!(null)), ("\u{41e}lga", json!("owner"))]));
+    let id = read(&ann, &s).unwrap()["me"].clone();
+    let (_, s) = done(&o, &own, &s, "Olga", NOW + 5, json!({ "do": "deputy", "id": id, "on": true }));
+    assert_eq!(marks(&bob, &s)[..2], named([("ANN", json!("deputy")), ("Ann", json!(null)), ("", json!(null)), ("", json!(null))])[..2]);
 }

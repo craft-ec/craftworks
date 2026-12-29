@@ -3,7 +3,7 @@ export const start = async ctx => our => {
   const {
     itemRef, index, dated, kindsFor, me, following, followedSpaces, boards, boardRoom, pointersIn, outsideRoom,
     profileSoon, idOf, scored, shape, nodeDoor, within, WAIT, boardPostsOf, sorter, publicSpace, publicSpaces,
-    shownOf, MONTHS, listedAs, homeGone,
+    shownOf, listedAs, homeGone,
   } = our;
 
   // A FEW FROM EACH PLACE (onlyabrak, 12-25: "if media feed follow just a time feed for 20 latest item, it will not cover
@@ -104,8 +104,8 @@ export const start = async ctx => our => {
   // The makers (a person, a public space) the public lists name, the latest first: [{ id, space, refs: [[ref, at, kind]] }].
   async function namedLately(ks) {
     const by = new Map();
-    for (let back = 0; back < MONTHS && by.size < NAMED; back = Math.max(2, back * 2)) {
-      const months = Array.from({ length: Math.min(MONTHS, Math.max(2, back * 2)) - back }, (_, i) => index.monthBefore(index.monthOf(), back + i));
+    for (let back = 0; back < index.monthsKept() && by.size < NAMED; back = Math.max(2, back * 2)) {
+      const months = Array.from({ length: Math.min(index.monthsKept(), Math.max(2, back * 2)) - back }, (_, i) => index.monthBefore(index.monthOf(), back + i));
       for (const p of await pointersIn(ks, months)) {
         const id = p.sp?.id ?? (typeof p.did === "string" && p.ref.startsWith(`${p.did}/`) ? p.did : null);
         if (id) (by.get(id) ?? by.set(id, { id, space: !!p.sp?.id, name: null, refs: [] }).get(id)).refs.push([p.ref, p.at ?? 0, p.kind]);

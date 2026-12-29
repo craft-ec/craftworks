@@ -159,10 +159,21 @@ export async function start(ctx) {
   const pct = p => `${Math.round((p || 0) * 100)}%`;
   async function queued() {
     if (!followed || !(await ctx.require("auth")).current()) return [];
-    const [files, studio] = await Promise.all([ctx.require("files"), ctx.require("video-studio")]);
+    const [files, studio, publishing] = await Promise.all([ctx.require("files"), ctx.require("video-studio"), ctx.require("publishing")]);
+    const drafts = await soon("drafts", ctx.optional("tasks: drafts", publishing.drafts(), () => []), []);
     const [ups, vids] = await Promise.all([soon("uploads", ctx.optional("tasks: files.uploads", files.uploads(), () => []), []), soon("videos", ctx.optional("tasks: studio.queue", studio.queue(), () => []), [])]);
     return [
-      ...ups.map(u => ({ id: `up|${u.name}|${u.size}`, s: "doing", at: u.at ?? 0, what: `Uploading “${u.name}”`, where: `${pct(u.done)} of ${(u.size / 1e6).toFixed(u.size < 1e7 ? 1 : 0)} MB · if it stopped, pick the file again to go on`, ...seenAt(`up|${u.name}|${u.size}`, "Sending the file in pieces") })),
+      // (A draft never begun is no task: nothing is under way for it.)
+      ...drafts.filter(d => d.begun).map(d => ({
+        id: `draft|${d.id}`,
+        s: "doing",
+        at: d.at,
+        what: `Upload not finished: “${d.title}”`,
+        where: `${pct(d.sent)} sent · open it to go on`,
+        href: d.replace ? d.page : `#/studio/up/${d.domain}/draft/${d.id}`,
+        ...seenAt(`draft|${d.id}`, "Sending the file in pieces"),
+      })),
+      ...ups.filter(u => !u.draft).map(u => ({ id: `up|${u.name}|${u.size}`, s: "doing", at: u.at ?? 0, what: `Uploading “${u.name}”`, where: `${pct(u.done)} of ${(u.size / 1e6).toFixed(u.size < 1e7 ? 1 : 0)} MB · if it stopped, pick the file again to go on`, ...seenAt(`up|${u.name}|${u.size}`, "Sending the file in pieces") })),
       ...vids.map(v => ({
         id: `video|${v.ref}`,
         s: "doing",

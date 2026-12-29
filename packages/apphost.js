@@ -12,6 +12,7 @@
 //   pageOf(ref) / linkOf(ref)     → its page here / its link to share
 //   tabs(extra, { create, yoursOn }) — its own entries and its create (Yours, Saved, Discover: the system's); go(hash); copy(text); say(error) → the words for a failure
 //   rows() / put(key, value) / remove… its OWN rows (`appdata`, keys `<app>/…`)
+//   audience(kind, { also, start }) → who sees it, comments, votes: the page's one control (`seen`, `more`, `value()`, `write()`)
 //   lib(name)                     → a pure library's DATA (an allowlist: `highlight`'s languages …)
 //   onRoute(fn), onChange(fn)
 // and `api.ui`: h(tag, props, …kids), loading(text), card(item, { href }), action(button, fn, { busy, done }).
@@ -20,7 +21,7 @@
 // (Light or dark as this person chose, on a frame's root too: the theme there reads it — `theme`.)
 const look = () => (document.documentElement.dataset.look ? ` data-look="${document.documentElement.dataset.look}"` : "");
 export async function start(ctx) {
-  const [storage, items, kinds, { blank, dayOf, when }] = await Promise.all(["storage", "items", "kinds", "theme"].map(n => ctx.require(n)));
+  const [storage, items, kinds, { blank, dayOf, when }, { draw }] = await Promise.all(["storage", "items", "kinds", "theme", "audience"].map(n => ctx.require(n)));
   const APPDATA = "appdata";
   const KEY = /^[a-z0-9][a-z0-9-]{0,31}$/;
   const LIBS = new Set(["highlight"]);
@@ -63,13 +64,22 @@ export async function start(ctx) {
         try { const r = await fn(); btn.textContent = done; return r; } catch (e) { btn.textContent = was; btn.disabled = false; throw e; }
       },
     };
+    // WHO SEES ONE, comments and votes on it: the page's own control (\`audience.draw\`, this very function) on what the page
+    // offers here. \`also\`: a choice of the app's own, [value, words], where everyone is offered; \`start\`: the one it starts on.
+    const draw = ${draw};
+    const audience = async (kind, { also = null, start = null } = {}) => {
+      const o = await call("audience", kind);
+      const open = also && o.who.findIndex(([v]) => v === "public") + 1;
+      if (open) { o.who.splice(open, 0, also); if (start) o.at = start; }
+      return draw(h, o, { people: () => call("people") });
+    };
     // A link in the frame moves the PAGE (the frame has no address of its own).
     addEventListener("click", e => { const a = e.target.closest?.("a[href^='#']"); if (!a) return; e.preventDefault(); call("go", a.getAttribute("href")); }, true);
     const api = {
       where: () => call("where"), read: o => call("read", o ?? {}), get: r => call("get", r), submit: it => call("submit", it),
       edit: (r, b, m) => call("edit", r, b, m), remove: r => call("removeItem", r), pageOf: r => call("pageOf", r), linkOf: r => call("linkOf", r),
       tabs: (t, o) => call("tabs", t, o ?? {}), go: h => call("go", h), copy: t => call("copy", String(t)), say: e => call("say", String(e?.message ?? e)),
-      rows: () => call("rows"), put: (k, v) => call("put", k, v), removeRow: k => call("remove", k), lib: n => call("lib", n),
+      audience, rows: () => call("rows"), put: (k, v) => call("put", k, v), removeRow: k => call("remove", k), lib: n => call("lib", n),
       onRoute: f => routeFns.push(f), onChange: f => changeFns.push(f), ui,
     };
     // ITS HEIGHT, told (the page fits the frame to it).
@@ -151,7 +161,8 @@ export async function start(ctx) {
     // What an app may set on an item: its own fields — never a level, a gate or write rules (the system's).
     const META_DENY = new Set(["level", "gate", "write", "editions", "members"]);
     const cleanMeta = m => Object.fromEntries(Object.entries(m && typeof m === "object" ? m : {}).filter(([k]) => !META_DENY.has(k)).slice(0, 32));
-    const AUDIENCES = new Set(["private", "public", "members"]);
+    const sp = async () => (ctx.space && ctx.space !== "discover" ? ((await (await ctx.require("space")).mine.strict()).find(s => s.id === ctx.space) ?? null) : null);
+    const offered = async kind => (await ctx.require("audience")).offer({ space: await sp(), kind });
     const ofMine = async ref => {
       const it = await items.get.strict(ref);
       if (!it || !mine.has(it.kind)) throw Object.assign(new Error("not one of this app's items"), { kind: "refused" });
@@ -170,10 +181,24 @@ export async function start(ctx) {
       submit: async it => {
         gesture("making an item");
         if (!mine.has(it?.kind)) throw Object.assign(new Error(`this app makes ${[...mine].join(", ") || "nothing"}`), { kind: "refused" });
-        const { kind, title, body, audience, meta } = it;
-        if (audience != null && !AUDIENCES.has(audience)) throw Object.assign(new Error(`who sees it: ${[...AUDIENCES].join(", ")}`), { kind: "refused" });
-        return items.submit({ kind, title, body, audience, meta: cleanMeta(meta), board: ctx.space && ctx.space !== "discover" ? ctx.space : null });
+        const { kind, title, body, audience, meta, write } = it;
+        // (Who sees it, comments and votes on it: only what is offered here; nothing said is as this person's Settings say.)
+        const o = await offered(kind);
+        const [may, rule] = [(list, v) => list.some(([x]) => x === v && v !== "list:new"), { ...o.base }];
+        if (audience != null && !may(o.who, audience)) throw Object.assign(new Error("who sees it: not one of the choices here"), { kind: "refused" });
+        for (const p of o.picks) for (const a of p.of) {
+          const v = write?.[a] ?? "";
+          if (!write || v === (o.base[a] ?? "")) continue;
+          if (!may(p.options, v) || v === "apart") throw Object.assign(new Error(`${p.label}: not one of the choices here`), { kind: "refused" });
+          v ? (rule[a] = v) : delete rule[a];
+        }
+        return items.submit({ kind, title, body, audience, write: Object.keys(rule).length ? rule : null, meta: cleanMeta(meta), board: ctx.space && ctx.space !== "discover" ? ctx.space : null });
       },
+      audience: async kind => {
+        if (!mine.has(kind)) throw Object.assign(new Error(`this app makes ${[...mine].join(", ") || "nothing"}`), { kind: "refused" });
+        return plain(await offered(kind));
+      },
+      people: async () => (gesture("choosing people"), (await sp()) ? (await ctx.require("audience")).people(await sp()) : null),
       edit: async (ref, body, meta) => {
         gesture("changing an item");
         const it = await ofMine(ref);
@@ -278,7 +303,7 @@ export async function start(ctx) {
   // THE TRUST CORE stays here (the node, the keys, the tables, the identity, the spaces and their items): a frame gets
   // it only as proxies, each call checked. EVERYTHING ELSE — UI, pure libraries, an app's own logic — is loaded into the
   // frame by its hash (as a phone's frameworks into an app's process), its own requires resolved the same way there.
-  const HOST = new Set(["node", "storage", "identity", "auth", "keys", "access", "index", "files", "membership", "conversation", "space", "items", "roles", "directory", "lifecycle", "activity", "usage", "upkeep", "edge", "drafts", "installed", "yours", "catalog", "apphost", "places", "login", "blocks", "account", "ordering", "vote-tally", "person", "keep", "video-studio", "moderation", "wiki-pages", "blog-press", "app-settings", "share", "codoc", "publishing", "now-playing", "requests", "bulk"]);
+  const HOST = new Set(["node", "storage", "identity", "auth", "keys", "access", "index", "files", "membership", "conversation", "space", "items", "roles", "directory", "lifecycle", "activity", "usage", "upkeep", "edge", "drafts", "installed", "yours", "catalog", "apphost", "places", "login", "blocks", "account", "ordering", "vote-tally", "person", "keep", "video-studio", "moderation", "wiki-pages", "blog-press", "app-settings", "share", "codoc", "publishing", "now-playing", "requests", "bulk", "send-panel", "drive-store", "uploaded", "insert-panel"]);
   const FRAME_LOCAL = { has: name => !HOST.has(name) };
   const { SOURCE: RUNTIME_CTX } = await ctx.require("frame-runtime");
   // (`bytes`: a module given as it is — a probe's — in place of a package by name.)
@@ -290,12 +315,12 @@ export async function start(ctx) {
     const list = document.createElement("div");
     const close = Object.assign(document.createElement("button"), { type: "button", className: "cw-btn", textContent: "Cancel", onclick: () => sheet.close() });
     let chosen = null;
-    // (`make` { label, run(name) → its value }: a new one, by its name, chosen at once.)
-    const form = make && Object.assign(document.createElement("form"), { style: "display:flex;gap:8px;margin:0 0 8px" });
+    // (`make` { label, who (the audience's picker), run(name) → its value }: a new one, by its name, chosen at once.)
+    const form = make && Object.assign(document.createElement("form"), { style: "display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px" });
     if (form) {
       const name = Object.assign(document.createElement("input"), { className: "field", placeholder: make.label, ariaLabel: make.label, required: true, maxLength: 120, style: "flex:1;min-width:0" });
       const go = Object.assign(document.createElement("button"), { type: "submit", className: "cw-btn primary", textContent: "Create" });
-      form.append(name, go);
+      form.append(name, go, ...(make.who ? [make.who.seen, Object.assign(make.who.more, { style: "flex:1 0 100%" })] : []));
       form.onsubmit = async e => {
         e.preventDefault();
         if (!name.value.trim()) return;
@@ -424,11 +449,13 @@ export async function start(ctx) {
       // (12-25: the public catalogs, `catalog`: the names of one, and which of these items are under a name.)
       "names", "check", "known",
       // (12-27: what people ask for, `requests`: whether it is asked for or here already, one by its reference.)
-      "same", "one"]);
+      "same", "one",
+      // (12-29: a Drive's folders, and the Drives one may pick from, `drive-store`.)
+      "folders", "drives"]);
     // THE WRITES (the person's gesture): every call an app's frame makes that is not a READ is named here — the build's
     // frame rules (`tools/app-check.mjs`) fail a call on neither list, so a read is never refused for want of a name
     // (10-30: \`share.groups\`, \`editions.section\` were). The gate itself: anything not a READ.
-    const WRITES_DECLARED = new Set(["appPage", "playAll", "rename", "approve", "publish", "saveDraft", "setFront", "create", "mark", "set", "splice", "cancelJoin", "joinLevel", "joinOpen", "adopt", "put", "attach", "comment", "editItem", "remove", "signal", "submit", "vote", "watched", "session", "open", "openMention", "moveTo", "track", "trackItem", "make", "createPoll", "setOpen", "copyToMine", "propose", "begin", "retry", "forget", "play", "toggle", "step", "seek", "enqueue", "ask", "withdraw", "notThis", "setAudience", "edit", "seen"]);
+    const WRITES_DECLARED = new Set(["appPage", "playAll", "rename", "approve", "publish", "saveDraft", "setFront", "create", "mark", "set", "splice", "cancelJoin", "joinLevel", "joinOpen", "adopt", "put", "attach", "comment", "editItem", "remove", "signal", "submit", "vote", "watched", "session", "open", "openMention", "moveTo", "track", "trackItem", "make", "createPoll", "setOpen", "copyToMine", "propose", "begin", "retry", "forget", "play", "toggle", "step", "seek", "enqueue", "ask", "withdraw", "notThis", "setAudience", "edit", "seen", "add", "note", "upload", "mkdir", "move"]);
     void WRITES_DECLARED;
     const WRITES = { test: name => !READS.has(name) };
     // The files this frame READ through its door (by their root), and the calls that read one.
@@ -529,7 +556,7 @@ export async function start(ctx) {
       },
       // A SYSTEM PAGE the host draws in the app's place: its SETTINGS in a space (`where.settings`, the same page an
       // app in the page shows) — the frame hidden while the address stays there.
-      system: async (page, { kind, yours, ref, outside = null, q = "", saved = true, item = "", by = null, url = "", text = "" } = {}) => {
+      system: async (page, { kind, yours, ref, outside = null, saved = true, item = "", by = null, url = "", text = "" } = {}) => {
         // WHAT PEOPLE CAN RELY ON (`theme.relyOn`): that one address, in a tab of its own.
         if (page === "rely-on") return gesture("opening a page"), window.open((await ctx.require("theme")).RELY_ON, "_blank", "noopener"), true;
         // A LINK OUT of this app, pressed in the frame: the page asks, showing the whole address (`links.sheet`) — the frame
@@ -556,20 +583,14 @@ export async function start(ctx) {
           gesture("asking a site's name");
           return (await ctx.require("links")).nameOf(String(url));
         }
-        // ONE OF YOURS, PICKED (the editor's Insert): a sheet of the host's — the search the page's editor uses
-        // (`md-editor.findYours`); the app is given the one chosen, never the list.
-        if (page === "pick-item") {
-          const K = await ctx.require("kinds");
-          const finder = await ctx.require("md-editor");
-          return pickSheet(`Insert one of yours into ${app}`, async text => (await finder.findYours(text, 12)).map(it => ({ label: `${K.of(it.kind)?.label ?? it.kind}: ${it.title || String(it.body ?? "").slice(0, 40) || "untitled"}`, value: { ref: it.ref, title: it.title ?? "" } })), String(q ?? ""));
-        }
         // A BUNDLE of yours to add an item to (an item page's "Add to a bundle"), or a new one with it: added here, by the
         // person's choice in the sheet; the app is given its name (null: cancelled).
         if (page === "pick-bundle") {
           const bundles = await ctx.require("bundles");
           const list = (await bundles.mineFor(String(ref))).filter(b => !b.playlist && !b.folder);
-          const run = async title => (await bundles.make(title, null, { members: [String(ref)] }), { title });
-          const got = await pickSheet("Add to a bundle", async () => list.map(b => ({ label: `${b.title} · ${b.n} item${b.n === 1 ? "" : "s"}${b.has ? " ✓" : ""}`, value: b })), null, { label: "New bundle's name", run });
+          const who = await (await ctx.require("audience")).picker({ space: null, kind: "bundle" });
+          const run = async title => (await bundles.make(title, null, { audience: who.value(), write: who.write(), members: [String(ref)] }), { title });
+          const got = await pickSheet("Add to a bundle", async () => list.map(b => ({ label: `${b.title} · ${b.n} item${b.n === 1 ? "" : "s"}${b.has ? " ✓" : ""}`, value: b })), null, { label: "New bundle's name", who, run });
           if (got?.ref && !got.has) await bundles.add(got.ref, String(ref));
           return got?.title ?? null;
         }

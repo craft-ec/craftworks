@@ -62,9 +62,9 @@ export function frame(cap, ctx) {
         s = Date.now() < held && Math.abs(placeAt(given) - at()) > 1 ? { ...given, at: at(), sent: Date.now() } : given;
         m.note = s.note;
       }
-      const next = { mine, paused: m.paused, length: m.duration, volume: m.volume, muted: m.muted, rate: m.playbackRate, steps: JSON.stringify(m.steps), note: m.note };
+      const next = { mine, paused: m.paused, waiting: m.waiting, length: m.duration, volume: m.volume, muted: m.muted, rate: m.playbackRate, steps: JSON.stringify(m.steps), note: m.note };
       const moved = k => next[k] !== last[k];
-      const names = [moved("mine") && "mine", moved("length") && "durationchange", moved("paused") && (next.paused ? "pause" : "play"), (moved("volume") || moved("muted")) && "volumechange", moved("rate") && "ratechange", moved("steps") && "steps", moved("note") && "note"].filter(Boolean);
+      const names = [moved("mine") && "mine", moved("waiting") && (next.waiting ? "waiting" : "playing"), moved("length") && "durationchange", moved("paused") && (next.paused ? "pause" : "play"), (moved("volume") || moved("muted")) && "volumechange", moved("rate") && "ratechange", moved("steps") && "steps", moved("note") && "note"].filter(Boolean);
       last = next;
       if (mine) names.push("progress", "timeupdate");
       tell(...names);
@@ -79,6 +79,7 @@ export function frame(cap, ctx) {
     get("paused", () => !s || s.paused);
     get("duration", () => s?.length || file?.duration || NaN);
     get("steps", () => s?.steps ?? { prev: false, next: false });
+    get("waiting", () => !!s?.waiting);
     get("isConnected", () => !!m.at?.isConnected);
     get("currentTime", at, t => {
       held = Date.now() + 700;
@@ -96,6 +97,7 @@ export function frame(cap, ctx) {
     });
     m.note = "";
     m.play = () => (s ? cap.toggle(true) : cap.play({ file, item, outside }, { at: kept.at || null, list })); // (not begun: from where it was left, `placeOf`)
+    m.again = () => cap.play({ file, item, outside }, { at: at() || null, list }); // (one that stopped by itself: begun anew, from there)
     m.pause = () => run("pause", cap.toggle(false));
     m.step = by => run("step", cap.step(by));
     m.queue = () => run("queue", cap.showQueue());
@@ -213,7 +215,10 @@ export async function start(ctx) {
     const s = state();
     for (const f of [...fns]) if (f(s) === false) fns.delete(f);
     const ms = navigator.mediaSession;
-    if (ms) ms.playbackState = !s ? "none" : s.paused ? "paused" : "playing";
+    if (!ms) return;
+    ms.playbackState = !s ? "none" : s.paused ? "paused" : "playing";
+    // (Where it is, for the lock screen's own line.)
+    if (s?.length) ms.setPositionState?.({ duration: s.length, playbackRate: s.rate, position: Math.min(s.at, s.length) });
   };
   // THE QUEUE changed: what is before and after with it.
   const queued = () => {
@@ -229,7 +234,7 @@ export async function start(ctx) {
     if (!ms || typeof MediaMetadata === "undefined") return;
     ms.metadata = now ? new MediaMetadata({ title: now.title, artist: now.sub, artwork: now.cover ? [{ src: now.cover }] : [] }) : null;
     const s = steps();
-    const on = { play: () => toggle(true), pause: () => toggle(false), previoustrack: s.prev ? () => step(-1) : null, nexttrack: s.next ? () => step(1) : null, seekto: e => seek(e.seekTime) };
+    const on = { play: () => toggle(true), pause: () => toggle(false), previoustrack: s.prev ? () => step(-1) : null, nexttrack: s.next ? () => step(1) : null, seekto: e => seek(e.seekTime), seekbackward: e => seek(el.currentTime - (e.seekOffset || 10)), seekforward: e => seek(el.currentTime + (e.seekOffset || 10)) };
     for (const [k, f] of Object.entries(on)) {
       try {
         ms.setActionHandler(k, now ? f : null);
@@ -248,7 +253,7 @@ export async function start(ctx) {
     const whole = !!it && PLAYS.has(kinds.domain(it.kind));
     const t = file.tags ?? {};
     const out = {
-      title: (whole && it.title) || t.title || String(file.name ?? "Untitled").replace(/\.[^.]+$/, ""),
+      title: (whole && it.title) || kinds.fileTitle(file) || "Untitled",
       sub: (whole && (it.meta?.artist ?? it.meta?.show ?? it.meta?.author)) || t.artist || (whole ? (kinds.of(it.kind)?.label ?? "") : it?.title ? `In “${it.title}”` : ""),
       cover: pictureOf(file.preview), href: it ? await items.pageOf(item, it.kind) : null, kind: whole ? it.kind : null, by: it?.by ?? null,
     };

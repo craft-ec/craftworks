@@ -47,6 +47,7 @@ export async function start(ctx) {
   let me = null;
   let reads = null;
   let onScreen = new Set(); // container ids on screen now
+  let shownAt = null; // the address they were shown at
   let looking = 0; // places being read for the first time
   let scanned = false;
   let lookedAt = null;
@@ -59,9 +60,10 @@ export async function start(ctx) {
       return {};
     }
   };
-  const news = (w, m) => m.by !== me?.id && !QUIET.has(m.kind) && (w.kind !== "board" || m.kind === "comment" || !!kinds.of(m.kind));
+  const news = (w, m) => !m.mine && !w.place?.muted && m.by !== me?.id && !QUIET.has(m.kind) && (w.kind !== "board" || m.kind === "comment" || !!kinds.of(m.kind));
   const now = () => (held ??= work());
-  const readAt = id => Number(now().rows.get(id)?.at) || 0;
+  // (A River room's is River's own row of this account, `river`.)
+  const readAt = id => watched.get(id)?.place?.readAt ?? (Number(now().rows.get(id)?.at) || 0);
   // Unread: newer than the read mark (a board's post or comment: nor opened by itself, `openedAt`), by someone else.
   const openedAt = key => { const r = now().rows.get(`n/${key}`); return r?.r ? r.at : 0; };
   const newIn = w => (w?.room && me ? now().lists.get(w).filter(m => m.at > readAt(w.container.id) && !(w.kind === "board" && openedAt(keyOf(w, m)) >= m.at)) : []);
@@ -72,6 +74,7 @@ export async function start(ctx) {
     const w = watched.get(id);
     if (!w?.room || !reads) return;
     const last = Math.max(0, ...w.room.list().map(m => m.at));
+    if (last > readAt(id) && w.place) return river.markRead(w.place, last);
     if (last > readAt(id)) await ctx.background("activity: reads.put", reads.put(id, JSON.stringify({ at: last })));
   }
   const visible = () => document.visibilityState === "visible";
@@ -85,7 +88,7 @@ export async function start(ctx) {
     told_.add(`${e.key}|${e.id}`);
     const quiet = await ctx.optional("activity: quiet", async () => (await (await ctx.require("edge")).prefs()).get("quiet"), () => null);
     if (quiet?.[kind]) return;
-    const title = titleFor(await directory.name(e.by));
+    const title = titleFor(e.name ?? (await directory.name(e.by)));
     newest.set(tagOf(e.key), e);
     parent.postMessage({ __freenet_shell__: true, type: "notification", title, body: e.text, tag: tagOf(e.key) }, "*");
   }
@@ -93,27 +96,53 @@ export async function start(ctx) {
     w.kind === "board"
       ? `${who} ${m.kind === "comment" ? "commented" : "posted"} in b/${w.serverName}`
       : w.container.kind === "direct"
-        ? who
+        ? w.place ? `${who}, ${w.place.where}` : who
         : w.serverId
           ? `${who} in #${w.container.name} · ${w.serverName}`
           : `${who} in ${w.container.name}`;
   const said = m => markdown.plain(String(m.title || m.body || "")).slice(0, 140);
+
+  // What came since it was last looked at: told, or read where it is on screen.
+  function arrived(w) {
+    const { container } = w;
+    for (const m of w.room.list()) {
+      if (w.seen.has(m.id)) continue;
+      w.seen.add(m.id);
+      if (!news(w, m) || m.at < since) continue;
+      if (onScreen.has(container.id) && visible()) markRead(container.id);
+      else if (m.at > readAt(container.id) && m.tell !== false) ctx.background("activity: notify", notify(itemOf(w, m), titleIn(w, m), toMe(m) ? "mentions" : w.kind === "board" ? "posts" : "messages"));
+    }
+  }
+  // RIVER's ROOMS (`river.places`): each, and each member's direct messages there, a place as any conversation is.
+  let river = null;
+  let asked = 0;
+  async function rivers() {
+    const n = ++asked;
+    const places = me ? await river.places() : [];
+    if (n !== asked) return;
+    held = null;
+    const ids = new Set(places.map(p => p.id));
+    for (const [id, w] of watched) if (w.place && !ids.has(id)) watched.delete(id);
+    for (const p of places) {
+      const w = watched.get(p.id) ?? { container: { id: p.id }, kind: "chat", marks: [p.id], seen: new Set(), room: { list: () => w.place.list, hasMore: () => false } };
+      Object.assign(w, { place: p, route: p.route, settled: p.known });
+      Object.assign(w.container, { kind: p.kind, name: p.name });
+      watched.set(p.id, w);
+      if (onScreen.has(p.id) && visible()) markRead(p.id);
+      arrived(w);
+    }
+    fire();
+  }
+  async function beginRivers() {
+    if (!river) (river = await ctx.require("river")).onChange(() => ctx.background("activity: River rooms", rivers()));
+    await rivers();
+  }
 
   async function watch(container, kind, extra) {
     if (watched.has(container.id)) return;
     const w = { container, kind, marks: [container.id], ...extra, seen: new Set(), settled: false };
     watched.set(container.id, w);
     looking += 1;
-    const arrived = () => {
-      for (const m of w.room.list()) {
-        if (w.seen.has(m.id)) continue;
-        w.seen.add(m.id);
-        if (!news(w, m) || m.at < since) continue;
-        if (onScreen.has(container.id) && visible()) markRead(container.id);
-        else if (m.at > readAt(container.id)) ctx.background("activity: notify", notify(itemOf(w, m), titleIn(w, m), mentionOf(m.body) ? "mentions" : w.kind === "board" ? "posts" : "messages"));
-      }
-      fire();
-    };
     try {
       // Only the NEWEST page (phase 3, Reads): what is new is all this counts — never a whole history read at startup.
       // (The one room, `items.room` — the same object Chat draws: nothing read twice.)
@@ -127,8 +156,9 @@ export async function start(ctx) {
     held = null;
     if (onScreen.has(container.id) && visible()) markRead(container.id);
     ctx.background("activity: settled", Promise.resolve(w.room.settled).then(() => ((w.settled = true), fire())));
-    w.room.onChange(arrived);
-    arrived(); // (what came while this place was not watched yet is news too)
+    w.room.onChange(() => (arrived(w), fire()));
+    arrived(w);
+    fire(); // (what came while this place was not watched yet is news too)
   }
 
   // AWAY A WHILE: more came since this person last read here than the newest page holds — the pages before it, back to
@@ -219,6 +249,7 @@ export async function start(ctx) {
     fire(); // (what was kept, at once)
     // Notifications: offered once — the shell asks the person, in its own bar.
     parent.postMessage({ __freenet_shell__: true, type: "notification_enable_prompt" }, "*");
+    ctx.background("activity: River rooms", beginRivers());
     await scan();
     // (Answers to this person's reports, last of the background: it puts itself in the bell.)
     ctx.background("activity: report-desk", ctx.require("report-desk"));
@@ -244,17 +275,20 @@ export async function start(ctx) {
   // Back in view: what is on screen is read.
   document.addEventListener("visibilitychange", () => (visible() ? (onScreen.forEach(id => markRead(id)), atAddress()) : keepNow()));
   // Another page: nothing on screen until it says what it shows.
-  addEventListener("hashchange", () => ((onScreen = new Set()), atAddress()));
+  // (One already there may have said so before this is heard: all it needs was in the page.)
+  addEventListener("hashchange", () => (shownAt !== location.hash && (onScreen = new Set()), atAddress()));
 
   // WHERE a place is, in words (as a notification names it).
   const whereOf = w =>
-    w.kind === "board" ? `b/${w.serverName}` : w.serverId ? `#${w.container.name} · ${w.serverName}` : w.container.kind === "direct" ? "a direct message" : w.container.name;
+    w.place ? w.place.where : w.kind === "board" ? `b/${w.serverName}` : w.serverId ? `#${w.container.name} · ${w.serverName}` : w.container.kind === "direct" ? "a direct message" : w.container.name;
   const MENTIONS = "~mentions"; // the reads row: when this person last looked at their mentions
   const mentionOf = text => {
     if (!me) return false;
     const t = String(text ?? "");
     return t.includes(`(person:${me.id})`) || new RegExp(`@[^\\s@#]*#${me.id.replace(/^did:craftec:/, "").slice(0, 6)}(?![1-9A-HJ-NP-Za-km-z])`).test(t);
   };
+  // (A message of River says it itself: a mention, or an answer to one's own.)
+  const toMe = m => m.toMe ?? mentionOf(m.body);
   // AN ENTRY's KEY: a conversation's its container; a board's post its reference, and the COMMENTS on a post one entry
   // (a long thread is one line, never forty).
   const refOf = (w, m) => `space:${w.serverId}/${m.id}`;
@@ -264,7 +298,7 @@ export async function start(ctx) {
     const root = rootOf(w, m);
     const post = w.kind === "board" ? w.room.list().find(x => root.endsWith(`/${x.id}`)) : null;
     const at = w.kind === "board" ? { ref: refOf(w, m), root, kind: post?.kind, on: m.kind === "comment" ? markdown.plain(post?.title ?? "").slice(0, 60) : "" } : {};
-    return { key: keyOf(w, m), id: m.id, at: m.at, by: m.by, text: said(m), where: whereOf(w), route: w.route, scope: w.scope, marks: w.marks, ...at };
+    return { key: keyOf(w, m), id: m.id, at: m.at, by: m.by, ...(m.name ? { name: m.name } : {}), text: said(m), where: whereOf(w), route: w.route, scope: w.scope, marks: w.marks, ...at };
   };
   // EVERYTHING READ NOW: the rows of `reads`, each place's news, and the two lists.
   function work() {
@@ -289,7 +323,7 @@ export async function start(ctx) {
         recent.set(key, { ...itemOf(w, last), id, ref, count: new_.length });
       }
       for (const m of list) {
-        if (!mentionOf(m.body)) continue;
+        if (!toMe(m)) continue;
         const key = w.kind === "board" ? refOf(w, m) : `${w.container.id}/${m.id}`;
         mentions.set(key, { ...itemOf(w, m), key });
       }
@@ -303,9 +337,15 @@ export async function start(ctx) {
       const held_ = ws.flatMap(w => w?.room?.list() ?? []);
       return ws.length > 0 && ws.every(w => w?.settled) && held_.length > 0 && !held_.some(m => m.id === e.id) && ws.every(w => !w.room.hasMore() || e.at >= (w.room.list()[0]?.at ?? 0));
     };
+    // (A River room taken out, or muted, or a message gone from it: not shown from what was kept either.)
+    const notRiver = e => {
+      if (!e.marks?.[0]?.startsWith("river:")) return false;
+      const w = watched.get(e.marks[0]);
+      return !w || w.place.muted || (w.settled && !lists.get(w).some(m => m.id === e.id));
+    };
     for (const [key, e] of rows) {
       const into = key.startsWith("n/") ? recent : key.startsWith("m/") ? mentions : null;
-      if (into && e.at > old && !into.has(key.slice(2)) && !gone(e)) into.set(key.slice(2), { ...e, key: key.slice(2) });
+      if (into && e.at > old && !into.has(key.slice(2)) && !gone(e) && !notRiver(e)) into.set(key.slice(2), { ...e, key: key.slice(2) });
     }
     const list = (of, isRead) =>
       [...of.values()].sort((a, b) => b.at - a.at).slice(0, KEPT.most).map(e => {
@@ -366,6 +406,7 @@ export async function start(ctx) {
     const at = (id, t) => t > Math.max(readAt(id), last.get(id) ?? 0) && last.set(id, t);
     if (of === "mentions") for (const e of mentions) at(MENTIONS, e.at);
     else for (const e of recent) if (!e.read) for (const id of e.marks ?? []) at(id, e.at);
+    for (const [id, t] of last) if (watched.get(id)?.place) last.delete(id), river.markRead(watched.get(id).place, t);
     if (last.size) await reads.putRows([...last].map(([id, t]) => [id, JSON.stringify({ at: t })]), false);
   }
   // THE VERY ITEM, opened: a post (a comment: its post's page, at it), or a message in its room. Where it cannot be, a
@@ -438,6 +479,8 @@ export async function start(ctx) {
     mentions: () => now().mentions.map(shown),
     markAllRead,
     looked: () => looked,
+    // THE FILES THIS PERSON SENT, in the messages and comments held here (`uploaded`): [{ ref, at, app, space }].
+    sent: () => [...watched.values()].flatMap(w => (w.room?.list() ?? []).filter(m => m.by === me?.id && m.files?.length && (w.kind === "chat" || m.kind === "comment")).flatMap(m => m.files.map(ref => ({ ref, at: m.at, app: m.kind === "comment" ? "comment" : w.kind, space: w.scope ?? null })))),
     ready: () => !me || (scanned && !looking),
     unread,
     // PERSONAL only (direct and group conversations): a space's channels count in that space (`of`), never here.
@@ -446,6 +489,7 @@ export async function start(ctx) {
     showing(container) {
       const list = Array.isArray(container) ? container : container ? [container] : [];
       onScreen = new Set(list.map(c => c.id));
+      shownAt = location.hash;
       if (visible()) for (const id of onScreen) markRead(id);
     },
     onChange: f => changed.push(f),

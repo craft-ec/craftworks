@@ -69,7 +69,7 @@ try {
   await A.shot("1-suggested");
   await (await A.at(`.cw-tagin .offer button:text-is("#${T1}")`)).click();
   check("pressed: it takes the place of what was typed", (await field.inputValue()) === `${T1}, `, await field.inputValue());
-  await (await A.at("form.cw-pub .cw-aud > label > select")).selectOption("public");
+  await (await A.at("form.cw-pub select[name=audience]")).selectOption("public");
   await (await A.at("form.cw-pub button.go")).click();
   const mine = await until("the post is there", () => A.ev(async did => (await (await app.require("items")).list({ by: did }, "new", "post", { window: "all" })).find(x => x.title === "Sunday market breakfast") ?? null, A.did), 90000, { every: 1000 });
   check("its tags: the one chosen, and its #words", mine.meta?.tags?.join() === `${T1},slowmornings,market`, mine.meta);

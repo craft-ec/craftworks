@@ -1,7 +1,9 @@
 // STUDIO, a page: where a person MANAGES what they uploaded — videos, audio, images and books, wherever they put them (their
 // own, and each space's) — as Video, Audio, Image and Book are where it is watched, heard and read.
 //   `#/studio`, `#/studio/<video|audio|image|book>`   UPLOADS: every one in a list, found, sorted, several changed at once;
-//                       what is being uploaded now above them
+//                       what is being uploaded now, and every DRAFT, above them
+//   `…/up/<type>`       UPLOAD (owner 12-29: here, not in the app it is watched in): `…/in/<space>` into that one,
+//                       `…/for/<request>` what somebody asks for, `…/draft/<id>` one not finished goes on
 //   `…/e/<ref>`         ONE: its details, cover, who sees it and who may comment; its captions, its file replaced, its numbers
 //   `…/comments`        what people wrote on them, newest first, answered here
 //   `…/stats`           their numbers: the same counts everyone sees. Never who viewed (owner 12-25).
@@ -19,6 +21,8 @@ export async function mount(ctx, el) {
   el.innerHTML = `
     <style>@layer apps {
       .st { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-4); padding: var(--cw-space-3) var(--cw-gutter) var(--cw-space-5); max-width: 1240px; margin-inline: auto; }
+      /* (The upload page: the form has its own look, and none of the list's.) */
+      .st-up { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-4); padding: var(--cw-space-3) var(--cw-gutter) var(--cw-space-5); max-width: 1080px; margin-inline: auto; }
       .st .s { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; overflow-wrap: anywhere; }
       .st .said { color: var(--cw-danger); margin: 0; } .st .said:empty { display: none; }
       .st h2 { margin: 0; font-size: var(--cw-text-lg); }
@@ -36,7 +40,7 @@ export async function mount(ctx, el) {
       .st .up > div a { display: flex; align-items: center; gap: 10px; padding: 9px 12px; color: var(--cw-fg); text-decoration: none; border-radius: var(--cw-radius-sm); }
       .st .up > div a:hover { background: var(--cw-hover); }
       /* THE LIST: a line each; its columns under their names, on a phone what they say in one line. */
-      .st .line { display: grid; grid-template-columns: 28px minmax(0, 1fr) 130px 104px 64px 78px 64px; gap: var(--cw-space-3); align-items: center; padding: 10px var(--cw-space-2); border-top: 1px solid var(--cw-line); }
+      .st .line { display: grid; grid-template-columns: 28px minmax(0, 1fr) 156px 104px 64px 78px 64px; gap: var(--cw-space-3); align-items: center; padding: 10px var(--cw-space-2); border-top: 1px solid var(--cw-line); }
       .st .line:not(.top):hover { background: var(--cw-hover); }
       .st .line.on { background: var(--cw-accent-soft); }
       .st .line.top { border: 0; padding-block: 0 6px; color: var(--cw-muted); font-size: var(--cw-text-sm); font-weight: 600; }
@@ -66,6 +70,10 @@ export async function mount(ctx, el) {
       .st .job > div { display: flex; justify-content: space-between; gap: var(--cw-space-3); }
       .st .bar { height: 6px; border-radius: 3px; overflow: hidden; background: var(--cw-hover); }
       .st .bar i { display: block; height: 100%; background: var(--cw-accent); transition: width .3s; }
+      .st .drafts { display: grid; gap: var(--cw-space-2); padding-bottom: var(--cw-space-3); } .st .drafts[hidden] { display: none; }
+      .st .draft { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; gap: var(--cw-space-3); align-items: center; padding: var(--cw-space-3); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); }
+      .st .draft .what { display: grid; gap: 4px; min-width: 0; } .st .draft .what > b { font-weight: 600; overflow-wrap: anywhere; }
+      .st .draft .pic { box-shadow: 0 0 0 1px var(--cw-line); }
       .st .more { justify-self: center; }
       .st .none { display: grid; justify-items: center; gap: var(--cw-space-3); padding: 48px var(--cw-space-3); text-align: center; }
       .st .none > .round { width: 88px; height: 88px; border-radius: 50%; overflow: hidden; }
@@ -102,6 +110,7 @@ export async function mount(ctx, el) {
         .st .line .it { grid-template-columns: 96px minmax(0, 1fr); }
         .st .pic { width: 96px; height: 54px; } .st .pic.audio, .st .pic.image { width: 54px; } .st .pic.book { width: 38px; }
         .st .small { display: block; }
+        .st .draft { grid-template-columns: 96px minmax(0, 1fr); } .st .draft > .row { grid-column: 1 / -1; }
         .st .one { grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-5); } .st .one aside { position: static; }
         .st .chosen { bottom: var(--cw-space-2); }
       }
@@ -224,12 +233,13 @@ export async function mount(ctx, el) {
         h("a", { className: "it", href: editHref(it.ref) }, pic(it), h("span", {},
           h("b", { textContent: it.title || "Untitled" }),
           h("span", { className: "s", textContent: sub }),
-          h("span", { className: "s small", textContent: [seenBy(it), when(it.at), n ? plural(n, "view") : null, it.comments ? plural(it.comments, "comment") : null].filter(Boolean).join(" · ") }))),
-        h("span", { className: "cell", textContent: seenBy(it) }), h("span", { className: "cell" }, theme.time(it.at)),
+          h("span", { className: "s small", textContent: [`Published: ${seenBy(it)}`, when(it.at), n ? plural(n, "view") : null, it.comments ? plural(it.comments, "comment") : null].filter(Boolean).join(" · ") }))),
+        h("span", { className: "cell" }, theme.status("published", seenBy(it))), h("span", { className: "cell" }, theme.time(it.at)),
         ...[n, it.comments ?? 0, it.score ?? 0].map(x => h("span", { className: "num", textContent: String(x) })));
       return row;
     };
-    const NONE = () => empty(type ?? "studio", type ? `You have not uploaded any ${type === "audio" ? "audio" : nameOf(type).toLowerCase()} yet.` : "You have not uploaded anything yet.", uploadButton(type));
+    const waiting = await drafts(d => !type || d.domain === type);
+    const NONE = () => !waiting.hidden ? h("p", { className: "s", textContent: "Nothing published yet." }) : empty(type ?? "studio", type ? `You have not uploaded any ${type === "audio" ? "audio" : nameOf(type).toLowerCase()} yet.` : "You have not uploaded anything yet.", uploadButton(type));
     function lines() {
       const list = found();
       drawPlaces();
@@ -239,7 +249,7 @@ export async function mount(ctx, el) {
       if (!list.length) return [state("Nothing you uploaded matches that.", { act: button("Show everything", () => (Object.assign(want, { q: "", seen: "", place: "", lacks: "" }), draw())) })];
       const every = list.every(it => chosen.has(it.ref));
       return [
-        h("div", { className: "line top" }, tick(every, every ? "Choose none" : `Choose all ${list.length}`, () => (list.forEach(it => (every ? chosen.delete(it.ref) : chosen.add(it.ref))), paint())), h("span", { textContent: list.length === all.length ? plural(all.length, "upload") : `${list.length} of ${plural(all.length, "upload")}` }), ...["Who sees it", "Uploaded"].map(t => h("span", { className: "cell", textContent: t })), ...["Views", "Comments", "Votes"].map(t => h("span", { className: "num", textContent: t }))),
+        h("div", { className: "line top" }, tick(every, every ? "Choose none" : `Choose all ${list.length}`, () => (list.forEach(it => (every ? chosen.delete(it.ref) : chosen.add(it.ref))), paint())), h("span", { textContent: list.length === all.length ? plural(all.length, "upload") : `${list.length} of ${plural(all.length, "upload")}` }), ...["Status", "Uploaded"].map(t => h("span", { className: "cell", textContent: t })), ...["Views", "Comments", "Votes"].map(t => h("span", { className: "num", textContent: t }))),
         ...list.slice(0, shown).map(line),
         list.length > shown ? button(`Show ${Math.min(PAGE, list.length - shown)} more`, () => ((shown += PAGE), paint()), " more") : null,
       ].filter(Boolean);
@@ -310,18 +320,67 @@ export async function mount(ctx, el) {
     return [
       head("Your uploads", { sub: "Everything you uploaded, in one place. Open one to change it, or choose several.", acts: [uploadButton(type)] }),
       h("nav", { className: "types", ariaLabel: "Type" }, ...[["", "All"], ...DOMAINS.map(d => [d, nameOf(d)])].map(([d, name]) => h("a", { href: d ? `#/studio/${d}` : "#/studio", textContent: name, ...(d === (type ?? "") ? { ariaCurrent: "page" } : {}) }))),
-      going, tools, host, bar,
+      going, waiting, tools, host, bar,
     ];
   }
   // AN EMPTY PAGE: a picture, one sentence, one button.
   const empty = (name, text, act = null) => h("div", { className: "none" }, h("span", { className: "round" }, blank(name)), h("p", { textContent: text }), act);
-  // UPLOAD: each app's own page.
+  // UPLOAD: its page here.
   function uploadButton(type) {
-    if (type) return h("a", { className: "cw-btn primary", href: `#/${type}/up` }, icon("upload"), "Upload");
-    const d = h("details", { className: "up" }, h("summary", { className: "cw-btn primary" }, icon("upload"), "Upload"), h("div", {}, ...DOMAINS.map(k => h("a", { href: `#/${k}/up` }, icon(k), kinds.media().find(m => m.domain === k)?.label ?? k))));
+    if (type) return h("a", { className: "cw-btn primary", href: `#/studio/up/${type}` }, icon("upload"), "Upload");
+    const d = h("details", { className: "up" }, h("summary", { className: "cw-btn primary" }, icon("upload"), "Upload"), h("div", {}, ...DOMAINS.map(k => h("a", { href: `#/studio/up/${k}` }, icon(k), kinds.media().find(m => m.domain === k)?.label ?? k))));
     return d;
   }
   document.addEventListener("pointerdown", e => el.querySelectorAll(".up[open]").forEach(d => d.contains(e.target) || (d.open = false)));
+
+  async function upload(rest) {
+    const [type, how, ...more] = rest.split("/");
+    const id = decodeURIComponent(more.join("/"));
+    if (!DOMAINS.includes(type)) return [theme.back("#/studio", "Studio"), state("Choose what to upload.", { act: uploadButton(null) })];
+    const draft = how === "draft" ? await publishing.one(id) : null;
+    const at = draft?.space?.id ?? (how === "in" ? id : null);
+    const sp = at ? ((await space.mine.strict()).find(x => x.id === at) ?? (await items.publicSpace(at, { wait: 30000 }))) : null;
+    if (at && !sp) return [theme.back("#/studio", "Studio"), state(`The space this goes to${draft?.space?.name ? `, ${draft.space.name},` : ""} is not here: you left it, or this device has not received it yet.`)];
+    const asked = how === "for" ? await ctx.optional("studio: the request", (await ctx.require("requests")).one(id), () => null) : null;
+    const f = await (await ctx.require("publisher")).form({ domain: type, space: sp, app: type, many: true, page: `${sp ? `#/s/${sp.id}` : "#"}/${type}/p/`, asked, draft: how === "draft" ? id : null });
+    return [theme.back("#/studio", "Studio"), head(draft ? draft.title || "Untitled" : `Upload ${{ video: "videos", audio: "audio", image: "images", book: "books" }[type]}`, { sub: sp ? `To ${space.shown(sp)}` : null, status: f.status }), f];
+  }
+
+  // DRAFTS (`publishing.drafts`): what was chosen and is not published yet, on any device of this person's.
+  async function drafts(mine) {
+    const box = h("section", { className: "drafts" });
+    const said = h("p", { className: "said", role: "alert" });
+    let last = null;
+    const paint = async () => {
+      const list = (await ctx.optional("studio: drafts", publishing.drafts(), () => [])).filter(mine);
+      const now = JSON.stringify(list);
+      if (now === last) return;
+      last = now;
+      box.hidden = !list.length;
+      box.replaceChildren(h("h2", { textContent: "Drafts" }), h("p", { className: "s", textContent: "Only you see these until they are published." }), said, ...list.map(d => {
+        const pct = Math.round(d.sent * 100);
+        const drop = button("Delete", async () => {
+          if (!(await theme.ask(drop, { text: `Delete the draft “${d.title}”?`, ok: "Delete" }))) return;
+          await publishing.remove(d.id).then(() => paint(), async e => (said.textContent = (await ctx.say(e)) ?? ""));
+        }, " danger");
+        const how = d.said ? d.said : d.begun ? `Upload not finished · ${pct}% sent` : "Not uploaded yet";
+        return h("div", { className: "draft" },
+          h("span", { className: `pic ${d.domain}` }, d.thumb ? h("img", { src: d.thumb, alt: "" }) : blank(d.domain)),
+          h("div", { className: "what" },
+            h("b", { textContent: d.replace ? `New file for “${d.title}”` : d.title }),
+            d.replace ? null : theme.status(d.said ? "failed" : "draft", d.who),
+            h("span", { className: d.said ? "said" : "s", textContent: how }),
+            h("span", { className: "s", textContent: [kinds.of(d.kind)?.label, d.space?.name ? `In ${d.space.name}` : null, d.name, when(d.at)].filter(Boolean).join(" · ") }),
+            d.sent ? h("div", { className: "bar" }, h("i", { style: `width:${pct}%` })) : null),
+          h("div", { className: "row" }, h("a", { className: "cw-btn primary", href: d.replace ? editHref(d.replace) : `#/studio/up/${d.domain}/draft/${encodeURIComponent(d.id)}`, textContent: "Continue" }), drop));
+      }));
+    };
+    await paint();
+    const stop = await publishing.onChange(() => ctx.background("studio: drafts", paint()));
+    const before = quit;
+    quit = () => (before?.(), stop());
+    return box;
+  }
 
   // WHAT IS BEING UPLOADED (`publishing`), until it is done.
   async function jobs(mine, done = () => {}) {
@@ -358,11 +417,11 @@ export async function mount(ctx, el) {
     // WHO SEES IT, and who may comment: the one choice, as when it was made. (With people chosen by name: theirs is Share's.)
     const people = place.group ? ((await share.people(it.ref)) ?? []).length : 0;
     const fixed = place.level ? "Who can open it is set by its level." : people > 1 ? `Shared with ${plural(people - 1, "person", "people")} you chose.` : null;
-    const who = fixed ? null : await audience.picker({ space: place.home, kind: it.kind, initial: place.audience, write: it.meta?.write ?? null });
+    const who = fixed ? null : await audience.picker({ space: place.home, kind: it.kind, initial: place.audience, write: it.meta?.write ?? {} });
     const rule0 = who ? JSON.stringify(who.write()) : null;
-    const box = h("div", { className: "seen" }, who ? who.el : h("p", { className: "s", textContent: fixed }), !who && people > 1 ? button("Change who has it", () => ctx.background("studio: share", share.open(it.ref))) : null);
+    const box = h("div", { className: "seen" }, who ? who.more : h("p", { className: "s", textContent: fixed }), !who && people > 1 ? button("Change who has it", () => ctx.background("studio: share", share.open(it.ref))) : null);
     const f = await D.form([it], {
-      also: { el: box, run: async at => {
+      also: { el: box, seen: who?.seen, run: async at => {
         if (!who) return at;
         if (JSON.stringify(who.write()) !== rule0) await D.change(at, { write: who.write() });
         return who.value() === place.audience ? at : share.setAudience(at, who.value());
@@ -410,7 +469,7 @@ export async function mount(ctx, el) {
     const old = it.edited ? (await ctx.require("history")).button(it.ref, { current: it, restored: () => draw() }) : null;
     return [
       back,
-      head(it.title || "Untitled", { sub: [placeName(it) ? `In ${placeName(it)}` : null, `uploaded ${when(it.at)}`, it.edited ? `changed ${when(it.edited)}` : null].filter(Boolean).join(" · "), acts: [h("a", { className: "cw-btn", href: items.pageOf(it.ref, it.kind), textContent: "Open its page" })] }),
+      head(it.title || "Untitled", { status: theme.status("published", who ? null : seenBy(it)), sub: [placeName(it) ? `In ${placeName(it)}` : null, `uploaded ${when(it.at)}`, it.edited ? `changed ${when(it.edited)}` : null].filter(Boolean).join(" · "), acts: [h("a", { className: "cw-btn", href: items.pageOf(it.ref, it.kind), textContent: "Open its page" })] }),
       going, said,
       h("div", { className: "one" }, f, h("aside", {},
         h("section", {}, h("h2", { textContent: "How it is doing" }), nums(numbers(it)), it.comments ? h("a", { href: "#/studio/comments", textContent: "Read the comments" }) : null),
@@ -506,17 +565,20 @@ export async function mount(ctx, el) {
     drawn = where.key();
     const s = at.sub;
     const type = DOMAINS.includes(s) ? s : null;
+    const up = s === "up" || s.startsWith("up/") ? s.slice(3) : null;
     const ref = s.startsWith("e/") ? decodeURIComponent(s.slice(2)) : null;
     where.menu([
-      { label: "Your uploads", icon: "list", href: "#/studio", on: !ref && !["comments", "stats"].includes(s) },
+      { label: "Your uploads", icon: "list", href: "#/studio", on: !ref && up === null && !["comments", "stats"].includes(s) },
       { label: "Comments", icon: "comment", href: "#/studio/comments", on: s === "comments" },
       { label: "Stats", icon: "chart", href: "#/studio/stats", on: s === "stats" },
       { label: "Your captions", icon: "caption", href: "#/caption", on: false },
     ]);
     if (ref && !root.childElementCount) root.replaceChildren(theme.loading("Opening it…"));
     const key = drawn;
-    const body = await (ref ? one(ref) : s === "comments" ? comments() : s === "stats" ? stats() : uploads(type)).catch(e => [state(ctx.say(e), { failed: true, act: button("Try again", () => draw()) })]);
-    if (key === where.key()) root.replaceChildren(...body.filter(Boolean));
+    const body = await (ref ? one(ref) : up !== null ? upload(up) : s === "comments" ? comments() : s === "stats" ? stats() : uploads(type)).catch(e => [state(ctx.say(e), { failed: true, act: button("Try again", () => draw()) })]);
+    if (key !== where.key()) return;
+    root.className = up === null ? "st" : "st-up";
+    root.replaceChildren(...body.filter(Boolean));
   }
   await draw();
   where.onMove(el, () => where.key() !== drawn && draw(), "/studio");

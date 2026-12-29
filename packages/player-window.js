@@ -18,7 +18,9 @@ export async function start(ctx) {
     .cw-np.cw-np .ctl button, .cw-np.cw-np .top button { display: inline-grid; flex: none; place-items: center; width: 38px; height: 38px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; box-shadow: none; color: var(--cw-fg); font-size: var(--cw-text-lg); cursor: pointer; }
     .cw-np.cw-np .ctl button:hover, .cw-np.cw-np .top button:hover { background: var(--cw-hover); }
     .cw-np.cw-np .ctl button:disabled { opacity: .35; cursor: default; background: none; }
-    .cw-np .ctl button > span > svg:not(.cw-i) { width: 22px; height: 22px; fill: currentColor; }
+    .cw-np.cw-np .ctl button.go.waits { position: relative; } .cw-np .ctl button.go.waits::after { content: ""; position: absolute; inset: -4px; border: 3px solid transparent; border-top-color: var(--cw-accent); border-radius: 50%; animation: cw-np-turn .9s linear infinite; }
+    @keyframes cw-np-turn { to { transform: rotate(1turn); } }
+    .cw-np.long .ctl.play { gap: 4px; } .cw-np.long .ctl.play .way { display: none; }
     .cw-np.cw-np .ctl button.go { width: 42px; height: 42px; background: var(--cw-fg); color: var(--cw-bg); }
     .cw-np.cw-np .ctl button.on, .cw-np-more.cw-np-more button.on { color: var(--cw-accent); }
     @media (min-width: 761px) { .cw-np:not(.big) { cursor: grab; touch-action: none; } .cw-np.moving.moving, .cw-np.moving.moving * { cursor: grabbing; user-select: none; } }
@@ -27,7 +29,7 @@ export async function start(ctx) {
     .cw-np .shot > * { grid-area: 1 / 1; min-width: 0; }
     .cw-np:not(.big) .cw-mv > :not(.cw-pc) { display: none; }
     .cw-np:not(.big) .cw-pc { width: 100%; height: 100%; max-width: none; max-height: none; aspect-ratio: 16 / 9; border-radius: 0; }
-    .cw-np:not(.big) .cw-pc .cw-pc-bar { display: none; }
+    .cw-np:not(.big) .cw-pc.cw-pc :is(.cw-pc-bar, .cw-pc-top, .cw-pc-mid) { display: none; }
     .cw-np:not(.big) .cw-pc .cw-pc-words { bottom: 8px; }
     .cw-np.cw-np button.open { position: relative; z-index: 2; display: grid; place-items: center; width: 100%; height: 100%; min-height: 0; padding: 0; overflow: hidden; border: 0; border-radius: 0; background: none; box-shadow: none; color: #fff; font-size: 3rem; cursor: pointer; }
     .cw-np .open img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
@@ -57,7 +59,7 @@ export async function start(ctx) {
       .cw-np:not(.big) .shot { height: 58px; aspect-ratio: auto; }
       .cw-np:not(.big) .cw-pc { height: 58px; aspect-ratio: auto; }
       .cw-np:not(.big) .ctl { gap: 0; padding: 0; }
-      .cw-np:not(.big) .ctl.line, .cw-np:not(.big) .ctl .way, .cw-np:not(.big) .ctl .prev, .cw-np:not(.big) .ctl.last > :not(.q, .x), .cw-np:not(.big) .top > .big-open { display: none; }
+      .cw-np:not(.big) .ctl.line, .cw-np:not(.big) .ctl .way, .cw-np:not(.big) .ctl :is(.prev, .ten), .cw-np:not(.big) .ctl.last > :not(.q, .x), .cw-np:not(.big) .top > .big-open { display: none; }
       .cw-np.cw-np:not(.big) .ctl button, .cw-np.cw-np:not(.big) .top button { width: 40px; height: 44px; }
       .cw-np.cw-np:not(.big) .ctl button.go { width: 40px; height: 40px; }
       .cw-np:not(.big) .top { display: contents; }
@@ -122,8 +124,7 @@ export async function start(ctx) {
     }
 }`;
   document.head.append(style);
-  const glyph = k => h("span", { style: "display:contents", innerHTML: chrome.ICON[k] });
-  const btn = (name, k, run, cls = "") => h("button", { type: "button", className: cls, title: name, ariaLabel: name, onclick: run }, glyph(k));
+  const btn = (name, k, run, cls = "") => h("button", { type: "button", className: cls, title: name, ariaLabel: name, onclick: run }, chrome.icon(k));
 
   // SHUFFLE, REPEAT, THE QUEUE: the same buttons wherever the controls are (the bar, the opened player, the small window).
   function ways() {
@@ -158,11 +159,9 @@ export async function start(ctx) {
     const w = ways();
     // KEPT as a playlist of one's own, by its name (`bundles`): what is in it, in the order it is in now.
     const keep = h("button", { type: "button", className: "keep", textContent: "Save as playlist", hidden: true, onclick: async () => {
-      const name = await theme.ask(keep, { text: "The playlist's name", value: "", ok: "Save" });
-      if (!name?.trim()) return;
       const refs = now.queue().list.map(e => e.item).filter(Boolean);
       keep.disabled = true;
-      await (await ctx.require("bundles")).make(name, null, { playlist: true, members: refs }).then(() => (keep.textContent = "Saved ✓"), e => theme.ask(keep, { text: ctx.say(e) }));
+      await (await ctx.require("bundle-view")).create(keep, null, { playlist: true, members: refs, ok: "Save" }).then(ref => ref && (keep.textContent = "Saved ✓"), e => theme.ask(keep, { text: ctx.say(e) }));
       keep.disabled = false;
     } });
     ctx.background("player-window: mine", ctx.require("space").then(async s => (keep.hidden = !(await s.me()))));
@@ -255,7 +254,9 @@ export async function start(ctx) {
       m = now.media({ file: x.file, item: x.item, outside: x.outside });
       const go = btn("Pause", "pause", () => (m.paused ? ctx.background("player-window: play", m.play()) : m.pause()), "go");
       const prev = btn("Previous", "prev", () => m.step(-1), "prev");
-      const next = btn("Next", "next", () => m.step(1), "next");
+      const next = btn("Next", "skip", () => m.step(1), "next");
+      // (What is long is gone back and on in, more than from one to the next.)
+      const ten = [btn("Back 10 seconds", "back10", () => (m.currentTime = Math.max(0, m.currentTime - 10)), "ten"), btn("On 10 seconds", "on10", () => (m.currentTime = Math.min(m.duration || 0, m.currentTime + 10)), "ten")];
       const line = h("input", { type: "range", min: 0, max: 1000, value: 0, ariaLabel: "Seek" });
       const [at, of] = [h("time"), h("time")];
       const rate = h("button", { type: "button", className: "rate", title: "Speed", onclick: () => (m.playbackRate = SPEEDS[(SPEEDS.indexOf(m.playbackRate) + 1) % SPEEDS.length]) });
@@ -279,7 +280,7 @@ export async function start(ctx) {
           h(x.href ? "a" : "span", { className: "name", ...(x.href ? { href: x.href, title: "Open its page" } : {}) }, h("b", { textContent: x.title }), sub),
           h("button", { type: "button", className: "big-open", title: "Open the full player", ariaLabel: "Open the full player", onclick: open }, icon("up"))),
         h("div", { className: "ctl line" }, at, line, of),
-        h("div", { className: "ctl" }, w.shuffle, prev, go, next, w.repeat),
+        h("div", { className: "ctl play" }, w.shuffle, prev, ten[0], go, ten[1], next, w.repeat),
         h("div", { className: "ctl last" }, rate, mute, vol, w.queue, h("button", { type: "button", className: "x", title: "Stop and close", ariaLabel: "Stop and close the player", onclick: () => ctx.background("player-window: close", now.close()) }, icon("close"))),
         h("i", { className: "thin" }),
         about,
@@ -288,7 +289,7 @@ export async function start(ctx) {
       let dragging = false;
       line.oninput = () => ((dragging = true), (at.textContent = chrome.clock((line.value / 1000) * m.duration)), line.style.setProperty("--v", `${line.value / 10}%`));
       line.onchange = () => ((dragging = false), (m.currentTime = (line.value / 1000) * m.duration));
-      const put = (b, k, name) => b.dataset.k !== k && ((b.dataset.k = k), b.replaceChildren(glyph(k)), (b.title = b.ariaLabel = name));
+      const put = (b, k, name) => b.dataset.k !== k && ((b.dataset.k = k), b.replaceChildren(chrome.icon(k)), (b.title = b.ariaLabel = name));
       const draw = () => {
         const d = m.duration || 0;
         const p = d ? (100 * m.currentTime) / d : 0;
@@ -296,6 +297,9 @@ export async function start(ctx) {
         if (!dragging) (line.value = 10 * p), line.style.setProperty("--v", `${p}%`), (at.textContent = chrome.clock(m.currentTime));
         of.textContent = chrome.clock(d);
         put(go, m.paused ? "play" : "pause", m.paused ? "Play" : "Pause");
+        go.classList.toggle("waits", !m.paused && m.waiting);
+        el.classList.toggle("long", d >= 300);
+        ten[0].hidden = ten[1].hidden = d < 300;
         put(mute, m.muted || !m.volume ? "muted" : "sound", m.muted ? "Unmute" : "Mute");
         vol.value = m.muted ? 0 : m.volume;
         vol.style.setProperty("--v", `${100 * vol.value}%`);
@@ -304,7 +308,7 @@ export async function start(ctx) {
         next.disabled = !m.steps.next;
         sub.textContent = m.note || x.sub;
       };
-      for (const ev of ["timeupdate", "play", "pause", "durationchange", "volumechange", "ratechange", "steps", "note"]) m.addEventListener(ev, draw);
+      for (const ev of ["timeupdate", "play", "pause", "durationchange", "volumechange", "ratechange", "steps", "note", "waiting", "playing"]) m.addEventListener(ev, draw);
       draw();
     }
 

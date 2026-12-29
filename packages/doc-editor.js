@@ -17,10 +17,10 @@
 // fenced code, a nested list are lines of the style `raw`; a line of the paragraph above it (Markdown's single newline)
 // is `soft`. Everything else is plain text: a `*` typed shows as a star. `create`'s options for it:
 //   without: ["underline"]     // marks the text it is kept as cannot hold: no button, no key
-//   embed: text => Element     // a line that is one embed (`![…](file:…)`): what it shows, drawn under its text (it
+//   embed: (text, nth) => Element     // a line that is one embed (`![…](file:…)`): what it shows, drawn under its text (it
 //                              // holds no text of its own: positions are the text's)
 //   placeholder                // shown while it is empty
-//   ed.value()   ed.insert(md) // its text and marks now; Markdown put on a line of its own after the caret
+//   ed.value()   ed.insert(md)   ed.swap(el, md) // its text and marks now; Markdown put on a line of its own after the caret
 const INLINE = ["bold", "italic", "underline", "strike", "code", "link", "md"];
 const BLOCKS = [
   ["", "Normal text"],
@@ -300,6 +300,7 @@ export async function start(ctx) {
       .de .page .kept { color: var(--cw-muted); }
       .de .page .embed .kept { font-size: 1px; line-height: 0; color: transparent; }
       .de .page .embed .shown { display: block; user-select: none; }
+      .de .page .embed .shown a { pointer-events: none; }
       .de .page .embed .shown > * { max-width: 100%; }
       .de .page.empty > :first-child { position: relative; }
       .de .page.empty > :first-child::before { content: attr(data-placeholder); color: var(--cw-muted); position: absolute; pointer-events: none; }
@@ -350,6 +351,7 @@ export async function start(ctx) {
     // DRAWN from the model: each line an element by its style (lists grouped), its runs as spans.
     function draw() {
       const out = [];
+      const times = new Map(); // (the same thing embedded twice: an element each)
       let list = null;
       for (const line of linesOf(doc.text)) {
         const b = blockOf(doc.marks, line, doc.text);
@@ -366,8 +368,10 @@ export async function start(ctx) {
           node.append(x);
         }
         if (line.start === line.end) node.append(h("br", {}));
-        // (One embed, alone on its line: what it shows under its text — an element with no text in it, never edited.)
-        const what = embed && runs.length === 1 && runs[0].marks.md ? embed(runs[0].text) : null;
+        // (One embed, alone on its line: what it shows under its text, never edited.)
+        const nth = times.get(runs[0]?.text) ?? 0;
+        const what = embed && runs.length === 1 && runs[0].marks.md ? embed(runs[0].text, nth) : null;
+        if (what) times.set(runs[0].text, nth + 1);
         if (what) (node.classList.add("embed"), node.append(h("span", { className: "shown", contentEditable: "false" }, what)));
         if (b === "ul" || b === "ol") {
           if (!list || list.tagName.toLowerCase() !== b) out.push((list = h(b, {})));
@@ -388,7 +392,9 @@ export async function start(ctx) {
       const r = document.createRange();
       r.setStart(line, 0);
       r.setEnd(node, off);
-      return Number(line.dataset.start) + r.toString().length;
+      // (What an embed shows may have words of its own: never past the line's end.)
+      const start = Number(line.dataset.start);
+      return Math.min(start + r.toString().length, linesOf(doc.text).find(l => l.start === start)?.end ?? doc.text.length);
     }
     function selection() {
       const s = page.ownerDocument.getSelection();
@@ -569,6 +575,15 @@ export async function start(ctx) {
       draw();
       place(Math.min(from + md.length + 1, doc.text.length));
     }
+    // WHAT AN EMBED SHOWS (`embed`'s element, in the page) written another way, its line kept; "": the line gone.
+    function swap(el, md) {
+      const start = Number(el.closest("[data-start]")?.dataset.start);
+      const line = linesOf(doc.text).find(l => l.start === start);
+      if (!line) return;
+      splice(line.start, line.end - line.start, md);
+      if (md) mark(line.start, line.start + md.length, "md", null, true);
+      draw();
+    }
     // THE TOOLBAR follows the caret: the line's style, each mark on where it is.
     function sync() {
       const s = selection();
@@ -672,6 +687,7 @@ export async function start(ctx) {
       },
       value: () => ({ text: doc.text, marks: doc.marks.map(m => ({ ...m })) }),
       insert,
+      swap,
       focus: () => page.focus(),
       busy: () => Date.now() - typing < 1500 || !!composing,
       readOnly: on => ((readOnly = on), (page.contentEditable = on ? "false" : "true")),

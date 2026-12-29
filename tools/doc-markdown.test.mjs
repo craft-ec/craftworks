@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { toDoc, toMarkdown, shifted } from "../packages/doc-editor.js";
 
 globalThis.document = { createElement: () => ({}), head: { append() {} } };
-const md = await (await import("../packages/markdown.js")).start({ require: async () => ({ mediaOf: () => null }) });
+const md = await (await import("../packages/markdown.js")).start({ require: async () => ({ mediaOf: () => null, appPage: () => null, parse: () => null, brief: u => u, elsewhere: () => null, read: () => null, isFile: () => false }) });
 const there = body => toMarkdown(toDoc(body));
 
 const CORPUS = {

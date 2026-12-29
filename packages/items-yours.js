@@ -56,7 +56,7 @@ export const start = async ctx => our => {
   async function readYours(list, ks, since) {
     const self = await me();
     const mine = await profileRoom(self);
-    await Promise.all([mine.settled, mine.whenPrivate()]);
+    await Promise.all([mine.settled, mine.whenPrivate?.()]);
     const left = await space.left();
     const read = new Map();
     const sps = await boards();

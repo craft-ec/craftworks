@@ -64,14 +64,14 @@ export async function start(ctx) {
 
   // `extra`: more items, already attributed ({ items(), onChange }: a space's outsiders, `items`) — through the same filter.
   const FIRST = 50; // (a page)
-  async function in_(container, { paged = false, extra = null } = {}) {
+  async function in_(container, { paged = false, extra = null, listed = false } = {}) {
     // PAGED (phase 3, Reads): the table opened LAZY — only the newest page read (`older()` for the next), never the
     // whole history. (A table read from outside: read whole, as before. A person's PUBLIC TAIL: its newest page first, what they
     // reacted to only once it is read whole — `loadAll`.)
     paged = paged && !container?.outside;
     const listsP = ctx.require("moderation").then(m => m.lists());
     ctx.optional("content: lists", listsP, () => null); // (awaited below: a failure is said there)
-    const t = await tableOf(container, { lazy: paged });
+    const t = await tableOf(container, { lazy: paged, ...(listed ? { listed } : {}) });
     // ITS NEWEST PAGE ASKED FOR NOW: what is read beside it (its rules, what this person hides) never holds it up — the
     // page read below joins it, or finds its blocks here.
     if (paged && !t.absent) ctx.optional("content: its first page", t.page({ lo: "t", limit: FIRST }), () => null);
@@ -145,6 +145,7 @@ export async function start(ctx) {
     const loaded = new Map(); // key → row, from pages
     let oldest = null; // the oldest item key read (the next page goes on below it)
     let more = true; // pages left
+    let short = false; // a page was read without a writer's (late: it comes, and is told as a change)
     let wholeAsked = false; // (being read whole: its rows are told once they are all here)
     const rowsNow = () => {
       if (!paged) return t.rows();
@@ -162,7 +163,7 @@ export async function start(ctx) {
     // TAKEN OUT, as read: key → who did (a deletion is a row of its own; a row merely not found is not one — 12-25: nodes
     // that had lost a person's posts made them look deleted).
     const takenBy = new Map();
-    const pageSaid = p => (p.gone?.forEach(g => takenBy.set(g.key, r ? r.author(g) : me)), p.rows.forEach(x => takenBy.delete(x.key)), p);
+    const pageSaid = p => ((short ||= !!p.late), p.gone?.forEach(g => takenBy.set(g.key, r ? r.author(g) : me)), p.rows.forEach(x => takenBy.delete(x.key)), p);
     // (A person's public tail is one feed of plain rows: its page as stored, a removed row empty.)
     const text = new TextDecoder();
     const pageOf = open
@@ -220,10 +221,10 @@ export async function start(ctx) {
     const ownAll = async () => (paged ? t.ownWhole?.() : undefined);
     // CHANGED (a new row, a flush moving rows into the tree): what is held read again, from the newest to the oldest held.
     let refreshing = null;
-    const refresh = () =>
+    const refresh = (from = oldest) =>
       (refreshing ??= ctx.background("content: async", (async () => {
-        if (!paged || !oldest) return;
-        const p = await pageOf({ lo: oldest, limit: 100000 });
+        if (!paged || !from) return;
+        const p = await pageOf({ lo: from, limit: 100000 });
         const whole = await withReactions(p.rows);
         for (const row of whole) loaded.set(row.key, row);
         takeOut(whole);
@@ -349,12 +350,24 @@ export async function start(ctx) {
     // PAGED, while LESS THAN A PAGE is held: the newest page read again on every change — a feed that fills in late
     // (another member's, learned as the group is read, or its pages still coming) may hold items older than the oldest
     // held, which a refresh (what is newer than that) would never bring. Once a page is held, older is "earlier".
+    // A WINDOW READ (`since`) IS READ AGAIN WHOLE: 12-29, a board of 60 posts whose one writer's page came after 1.6 s: the
+    // window counted as read with none of them, the newest page brought 48, and the other 12 were never asked for.
     const repage = async () => {
       oldest = null;
       more = true;
       await older(FIRST);
+      if (!paged || since_ === Infinity) return;
+      const from = timeKey(since_);
+      if (refreshing) await refreshing; // (one under way may start higher)
+      if (more) await refresh(from);
+      if (!oldest || from < oldest) oldest = from;
     };
-    t.onChange(() => (open && wholeAsked && paged ? undefined : paged ? (loaded.size < FIRST ? repage() : refresh()).then(() => changed.forEach(f => f())) : changed.forEach(f => f())));
+    // (A page that lacked a late writer's rows said "nothing older": asked again, now that they came.)
+    const reread = () => {
+      if (short) (short = false), (more = true);
+      return loaded.size < FIRST ? repage() : refresh();
+    };
+    t.onChange(() => (open && wholeAsked && paged ? undefined : paged ? reread().then(() => changed.forEach(f => f())) : changed.forEach(f => f())));
     // PAGED: the newest page read before it is handed out.
     const first = paged ? older(FIRST) : Promise.resolve();
     r?.onChange(() => changed.forEach(f => f()));

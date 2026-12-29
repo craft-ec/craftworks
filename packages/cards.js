@@ -173,14 +173,15 @@ export async function start(ctx) {
     directory.nameEl(did, "span", { className: "by", onclick: e => (e.preventDefault(), e.stopPropagation(), ctx.require("person").then(p => p.open(e.target, did))) });
 
   // VIDEO and AUDIO: a thumbnail (its preview, its length, its kind when not the plain one), its title, who and when.
-  function media(it, { href, actions, by }) {
+  // (`played`: under its player, which has its picture and its length already.)
+  function media(it, { href, actions, by, played = false }) {
     const domain = kinds.domain(it.kind);
     const audio = domain === "audio";
     const f = it.files?.find(x => x.type === MANIFEST || /^(video|audio)\//.test(x.type ?? "")) ?? it.files?.[0] ?? null;
     return h(
       "a",
       { className: "cw-card", href },
-      h(
+      played ? null : h(
         "div",
         { className: `thumb${audio ? " sq" : ""}` },
         f?.preview ? h("img", { src: f.preview, alt: "" }) : blankOf(domain),
@@ -457,30 +458,59 @@ export async function start(ctx) {
   // they may not read is said, never shown); its kind's look: a video or an audio its player, the rest its card.
   // Not there YET (its place still arriving on a page just opened): drawn when it arrives — as every list is, on
   // `items`' changes — until then said not to be available.
+  // Those WAITING are asked again together, once the changes pause, at most once in 2 s, one question for each item however
+  // many places show it; one taken off the page waits no more. (Each asked at every change by itself: a conversation of 24
+  // items, drawn again as its messages arrive, asked thousands of times and the page stopped answering, 12-29.)
+  const waiting = new Set(); // { ph, draw, was } not drawn yet
+  const asking = new Map(); // ref → its read, under way
+  const readOnce = ref => {
+    if (!asking.has(ref)) asking.set(ref, items.get.strict(ref).finally(() => asking.delete(ref)));
+    return asking.get(ref);
+  };
+  let again = null;
+  const askAgain = () => {
+    if (!waiting.size) return;
+    again ??= setTimeout(async () => {
+      for (const w of waiting) {
+        if (w.ph.isConnected) w.was = true;
+        else if (w.was || ++w.off > 30) waiting.delete(w);
+      }
+      await Promise.all([...waiting].map(w => w.draw()));
+      again = null;
+      if (missed) (missed = false), askAgain();
+    }, 2000);
+  };
+  let missed = false;
+  items.onChange(() => (again ? (missed = true) : askAgain()));
   function embed(ref) {
     const ph = h("div", { className: "cw-embed" }, h("span", { className: "s", textContent: "…" }));
     let shown = false;
     const none = () => !shown && ph.replaceChildren(h("span", { className: "s", textContent: "(not available to you)" }));
-    const draw = () =>
-      items
-        .get.strict(ref)
+    const w = { ph, was: false, off: 0 };
+    const draw = (w.draw = () =>
+      readOnce(ref)
         .then(async it => {
           if (shown) return;
           if (!it) return none();
           shown = true;
+          waiting.delete(w);
           // ADULT CONTENT someone chose not to see: said, shown on asking (as its page asks).
           if (items.isNsfw(it) && !(await items.nsfwShown()) && !(await items.visible([it])).length)
             return ph.replaceChildren(h("button", { type: "button", className: "s", textContent: "Adult content, show it", onclick: e => (e.preventDefault(), e.stopPropagation(), show(it)) }));
           await show(it);
         })
-        .catch(none);
+        .catch(none));
     const show = async it => {
       const main = MEDIA.has(kinds.domain(it.kind)) ? (it.files?.find(x => x.type === MANIFEST || /^(video|audio)\//.test(x.type ?? "")) ?? null) : null;
-      if (main) return ph.replaceChildren((await ctx.require("markdown")).fileView(main, { item: it.ref, alt: it.title }), card(it, { by: true }));
-      ph.replaceChildren(card(it, { by: true }));
+      if (main) return ph.replaceChildren((await ctx.require("markdown")).fileView(main, { item: it.ref, alt: it.title }), media(it, { href: items.pageOf(it.ref, it.kind), actions: [], by: true, played: true }));
+      // (A PICTURE is shown as one, and opens its page; its file's card named the file alone.)
+      if (kinds.domain(it.kind) === "image") return ph.replaceChildren(picture(it));
+      // (Shared with chosen people: its group is named as it is, not a place to say.)
+      const at = await ctx.optional("cards: items.placeOf", items.placeOf(it), () => null);
+      ph.replaceChildren(card(it, { by: true, where: !at?.group }));
     };
+    waiting.add(w);
     draw();
-    items.onChange(() => !shown && draw());
     return ph;
   }
   const MEDIA = new Set(["video", "audio"]);

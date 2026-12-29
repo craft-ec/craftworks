@@ -100,6 +100,15 @@ const LINES = {
   repeat: "M4 12V9.5A2.5 2.5 0 0 1 6.5 7H20M17 4l3 3-3 3M20 12v2.5a2.5 2.5 0 0 1-2.5 2.5H4M7 20l-3-3 3-3",
   play: "M7.5 4.5l12 7.5-12 7.5z",
   pause: "M8 5v14M16 5v14",
+  // (A player's: the one before and the one after, ten seconds back and on, from its start again, its sound.)
+  prev: "M6 5v14M19 5.5v13L9.5 12z",
+  skip: "M18 5v14M5 5.5v13l9.5-6.5z",
+  back10: "M12 4.5a8 8 0 1 1-7.6 5.5M12 2L9 4.5 12 7M9.4 10.2v5.6M8.2 11l1.2-.8M13.9 10.2c-1.1 0-1.7 1-1.7 2.8s.6 2.8 1.7 2.8 1.7-1 1.7-2.8-.6-2.8-1.7-2.8z",
+  on10: "M12 4.5a8 8 0 1 0 7.6 5.5M12 2l3 2.5L12 7M9.4 10.2v5.6M8.2 11l1.2-.8M13.9 10.2c-1.1 0-1.7 1-1.7 2.8s.6 2.8 1.7 2.8 1.7-1 1.7-2.8-.6-2.8-1.7-2.8z",
+  again: "M4.5 12a7.5 7.5 0 1 0 2.4-5.5L4.5 8.8M4.5 4.5v4.3h4.3",
+  sound: "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11",
+  muted: "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5",
+  exitfull: "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5",
   folder: "M3.5 6h6l2 2.5h9V19h-17z",
   file: "M6 3.5h8l4.5 4.5v12.5H6zM14 3.5V8h4.5",
   star: "M12 3.8l2.5 5.3 5.7.8-4.1 4 1 5.8-5.1-2.8-5.1 2.8 1-5.8-4.1-4 5.7-.8z",
@@ -374,6 +383,24 @@ export async function start(ctx) {
     .cw-field > :is(input:not([type=checkbox], [type=radio]), select, textarea) { width: 100%; box-sizing: border-box; padding: 9px 12px; }
     .cw-make > .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-2); }
     .cw-make > .foot > .cw-btn { padding: 9px 18px; }
+    /* WHO SEES IT, beside the button that makes it: the one look (theme.seen). On a page the two stay in view. */
+    .cw-seen { flex: 1 1 200px; max-width: 340px; display: flex; align-items: center; gap: var(--cw-space-2); min-width: 0; font-size: var(--cw-text-sm); font-weight: 600; white-space: nowrap; }
+    .cw-seen[hidden] { display: none; }
+    .cw-seen > select[name] { flex: 1; width: auto; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 9px 12px; font-size: .9375rem; font-weight: 400; text-overflow: ellipsis; }
+    span.cw-seen { flex: none; max-width: none; white-space: normal; }
+    .cw-make > .foot:has(.cw-seen) { position: sticky; bottom: 0; z-index: 2; padding: var(--cw-space-3) 0; background: var(--cw-bg); border-top: 1px solid var(--cw-line); }
+    dialog .cw-make > .foot:has(.cw-seen) { position: static; background: none; }
+    @media (max-width: 560px) { .cw-seen { flex: 1 0 100%; max-width: none; } }
+    /* WHO CAN COMMENT, VOTE AND REACT: one quiet line above it (audience.draw). */
+    .cw-aud, .cw-aud .in { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-3); }
+    .cw-aud label { display: grid; gap: 6px; font-size: var(--cw-text-sm); font-weight: 600; }
+    .cw-aud select[name] { width: 100%; box-sizing: border-box; padding: 9px 12px; font-weight: 400; font-size: .9375rem; }
+    .cw-aud[hidden], .cw-aud [hidden] { display: none; }
+    .cw-aud details { scroll-margin: var(--cw-space-3) 0 160px; } /* (over the row that stays in view) */
+    .cw-aud summary { cursor: pointer; font-size: var(--cw-text-sm); color: var(--cw-muted); }
+    .cw-aud summary:hover { color: var(--cw-fg); }
+    .cw-aud .in { padding-top: var(--cw-space-3); }
+    .cw-aud small { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-make > .said { margin: 0; color: var(--cw-danger); }
     .cw-make > .said:empty { display: none; }
     /* A name's code (#abc123: names are not unique): there, and quieter than the name. */
@@ -395,6 +422,12 @@ export async function start(ctx) {
     .cw-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-2) var(--cw-space-4); margin: 0; }
     .cw-head > div { flex: 1 1 12rem; min-width: 0; }
     .cw-head h1 { margin: 0; }
+    .cw-titled { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-1) var(--cw-space-3); }
+    .cw-status { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px var(--cw-space-2); color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-status > b { padding: 2px 10px; border-radius: 999px; background: var(--cw-hover); color: var(--cw-fg); font-weight: 600; white-space: nowrap; }
+    .cw-status[data-is="uploading"] > b { background: var(--cw-accent-soft); color: var(--cw-accent); }
+    .cw-status[data-is="published"] > b { background: color-mix(in srgb, var(--cw-ok) 12%, transparent); color: var(--cw-ok); }
+    .cw-status[data-is="failed"] > b { background: color-mix(in srgb, var(--cw-danger) 12%, transparent); color: var(--cw-danger); }
     .cw-head p { margin: 2px 0 0; color: var(--cw-muted); }
     /* (A phone: the main button beside the title, the others on the line under it.) */
     @media (max-width: 640px) {
@@ -420,6 +453,7 @@ export async function start(ctx) {
       border-radius: var(--cw-radius); box-shadow: var(--cw-shadow-lg); padding: var(--cw-space-3); display: grid; gap: var(--cw-space-2); }
     .cw-ask p { margin: 0; }
     .cw-ask .row { display: flex; gap: var(--cw-space-2); justify-content: flex-end; }
+    .cw-ask > .cw-seen { flex: none; }
     /* A SYSTEM SHEET over an app (an item's editions): the host's, centred. */
     .cw-sheet { width: min(560px, calc(100vw - 32px)); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface);
       color: var(--cw-fg); padding: var(--cw-space-3); display: grid; gap: var(--cw-space-2); }
@@ -486,8 +520,19 @@ export async function start(ctx) {
   const setting = (name, note, to) => (to.classList.add("to"), h("label", { className: "cw-setting" }, h("b", {}, name), note ? h("p", { textContent: note }) : null, to));
   // THE WAY BACK from a page inside an app: where to, by its name.
   const back = (href, name) => h("a", { className: "cw-back", href }, icon("back"), name);
-  // A PAGE's HEAD: its title, a line under it (`sub`), and its actions (`acts`: elements).
-  const head = (title, { sub = null, acts = [] } = {}) => h("header", { className: "cw-head" }, h("div", {}, h("h1", { textContent: title }), sub ? h("p", { textContent: sub }) : null), ...acts);
+  // WHETHER A THING IS PUBLISHED, in the same words wherever it is said, and who sees it, or will (`who`: "Everyone", "Your
+  // friends", as `audience`'s choices are named; null: not said).
+  const STATUS = { draft: "Draft, not published yet", uploading: "Uploading", failed: "Not published", published: "Published" };
+  function status(is, who = null) {
+    const them = who?.replace(/ \(.*\)$/, "").replace(/^This space's members$/, "Members").replace(/^(.+) only$/, "Only $1");
+    const sees = them && (is !== "published" ? `${them} will see it` : `${them} ${them === "Everyone" ? "sees" : "see"} it`);
+    const s = h("span", { className: "cw-status" }, h("b", { textContent: STATUS[is] }), sees ? h("span", { textContent: sees }) : null);
+    s.dataset.is = is;
+    return s;
+  }
+  // A PAGE's HEAD: its title, beside it whether it is published (`status`), a line under it (`sub`), and its actions
+  // (`acts`: elements).
+  const head = (title, { sub = null, acts = [], status = null } = {}) => h("header", { className: "cw-head" }, h("div", {}, status ? h("div", { className: "cw-titled" }, h("h1", { textContent: title }), status) : h("h1", { textContent: title }), sub ? h("p", { textContent: sub }) : null), ...acts);
   // A FIELD: its name over it, always there to read (a hint inside it is gone once something is written), a note under it.
   // `input`: the control, or a part holding several (then the part has the name, not a label's one control).
   const field = (name, input, note = null) => {
@@ -497,20 +542,23 @@ export async function start(ctx) {
     return f;
   };
   // A PAGE THAT MAKES something, or changes it — the one layout, whatever is made: the way `back` ([href, name]), its
-  // head, its `parts` in this order (its title, its content, what else it has, who sees it), then the button that does it
-  // (`go`) and Cancel (`cancel`: where to, or what to do), and what went wrong (`said`). `submit`: Enter or the button.
-  const make = ({ back: to = null, title = null, sub = null, parts = [], go, cancel = null, said = null, submit = null }) => {
-    const f = h("form", { className: "cw-make" }, to ? back(...to) : null, title ? head(title, { sub }) : null, ...parts,
-      h("div", { className: "foot" }, go, !cancel ? null : typeof cancel === "string" ? h("a", { className: "cw-btn", href: cancel, textContent: "Cancel" }) : h("button", { type: "button", className: "cw-btn", textContent: "Cancel", onclick: () => cancel() })), said);
+  // head, its `parts` in this order (its title, its content, what else it has), then WHO SEES IT (`who`: the audience's
+  // picker: its choice beside the button, who may comment and vote folded above), the button that does it (`go`) and Cancel (`cancel`: where to, or what to do), and what went wrong (`said`). `submit`: Enter or the button.
+  const make = ({ back: to = null, title = null, sub = null, parts = [], who = null, go, cancel = null, said = null, submit = null }) => {
+    const f = h("form", { className: "cw-make" }, to ? back(...to) : null, title ? head(title, { sub }) : null, ...parts, who?.more,
+      h("div", { className: "foot" }, who?.seen, go, !cancel ? null : typeof cancel === "string" ? h("a", { className: "cw-btn", href: cancel, textContent: "Cancel" }) : h("button", { type: "button", className: "cw-btn", textContent: "Cancel", onclick: () => cancel() })), said);
     if (submit) f.onsubmit = e => (e.preventDefault(), submit(e));
     return f;
   };
+  // WHO SEES IT, chosen (`by`: its select) or said (`by`: words, where there is nothing to choose) — beside the button that
+  // makes the item, in every app (owner 12-29).
+  const seen = by => (typeof by === "string" ? h("span", { className: "cw-seen", textContent: `Who sees it: ${by}` }) : h("label", { className: "cw-seen" }, "Who sees it", by));
   // ITS BUTTON's WORD, from who sees it (`who`: the audience's picker): "Publish" where others will, "Save" where only
   // you do. Gives the words `action` says while it runs, as they are then.
   const publishes = (btn, who) => {
     const others = () => (who ? who.value() !== "private" : true);
     const say = () => (btn.textContent = others() ? "Publish" : "Save");
-    who?.el.addEventListener("change", say);
+    who?.sel?.addEventListener("change", say);
     say();
     return () => (others() ? { busy: "Publishing…", done: "Published ✓" } : { busy: "Saving…", done: "Saved ✓" });
   };
@@ -588,7 +636,8 @@ export async function start(ctx) {
   // OK or Enter, null on Cancel, Escape or a click outside. The one way a page asks or confirms — never the browser's
   // prompt / confirm / alert (an app's frame has none: a dialog an app could fill with anything).
   let asking = null;
-  function ask(anchor, { text, value = null, ok = "OK", only = false } = {}) {
+  // (`who`: the audience's picker, for what is made by its name alone: over the buttons.)
+  function ask(anchor, { text, value = null, ok = "OK", only = false, who = null } = {}) {
     asking?.(null);
     return new Promise(done => {
       const box = Object.assign(document.createElement("form"), { className: "cw-ask" });
@@ -597,11 +646,11 @@ export async function start(ctx) {
       const no = Object.assign(document.createElement("button"), { type: "button", className: "cw-btn", textContent: "Cancel" });
       const row = Object.assign(document.createElement("div"), { className: "row" });
       row.append(...(only ? [] : [no]), yes); // (`only`: something to read, nothing to turn down)
-      box.append(Object.assign(document.createElement("p"), { textContent: text }), ...(input ? [input] : []), row);
+      box.append(Object.assign(document.createElement("p"), { textContent: text }), ...(input ? [input] : []), ...(who ? [who.more, who.seen].filter(Boolean) : []), row);
       const at = anchor?.getBoundingClientRect?.() ?? { left: innerWidth / 2 - 150, bottom: innerHeight / 3 };
       box.style.left = `${Math.max(8, Math.min(at.left, innerWidth - 316))}px`;
       box.style.top = `${Math.max(8, Math.min(at.bottom + 6, innerHeight - 160))}px`;
-      const outside = e => !box.contains(e.target) && finish(null);
+      const outside = e => !box.contains(e.target) && !e.target.closest?.("dialog.cw-pick") && finish(null); // (that one: people chosen for `who`)
       const finish = v => {
         asking = null;
         box.remove();
@@ -712,5 +761,5 @@ export async function start(ctx) {
   const state = (text, { failed = false, act = null, icon: pic = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, pic ? h("span", { className: "round" }, blank(pic)) : null, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, field, make, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask, save, print, RELY_ON, relyOn };
+  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, status, field, make, seen, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask, save, print, RELY_ON, relyOn };
 }

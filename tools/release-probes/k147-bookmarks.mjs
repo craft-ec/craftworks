@@ -49,12 +49,12 @@ const form = async (url, { title = null, who = null } = {}) => {
   await go(A, "#/bookmarks");
   await press(A, '.bm a.cw-btn[href$="/new"]');
   await (await find(A, ".cw-linkform input[name=url]")).fill(url);
-  await until("who sees it", async () => (await find(A, ".cw-linkform .cw-aud select")).count());
+  await until("who sees it", async () => (await find(A, ".cw-linkform select[name=audience]")).count());
   if (title) await (await find(A, ".cw-linkform input[name=title]")).fill(title);
-  if (who) await (await find(A, ".cw-linkform .cw-aud select")).selectOption(who);
+  if (who) await (await find(A, ".cw-linkform select[name=audience]")).selectOption(who);
 };
 await form("https://freenet.org/about?x=1", { title: "Freenet, the project" });
-const start = await (await find(A, ".cw-linkform .cw-aud select")).inputValue();
+const start = await (await find(A, ".cw-linkform select[name=audience]")).inputValue();
 check("a new link starts at Only you", start === "private", start);
 await shot(A, "form");
 await press(A, ".cw-linkform .go");
@@ -108,7 +108,7 @@ await shot(A, "sheet");
 await press(A, '.cw-linksheet button:has-text("Save link")');
 const got = await (await find(A, ".cw-linksheet input[name=title]")).inputValue();
 check("its words are the name offered", got === "the manual", got);
-await find(A, ".cw-linksheet .cw-aud select");
+await find(A, ".cw-linksheet select[name=audience]");
 await shot(A, "sheet-save");
 await press(A, ".cw-linksheet .go");
 check("saved from there", await shows(A, "It is in Bookmarks."), await text(A));
@@ -126,8 +126,9 @@ await press(A, '.bm .types button:has-text("All")');
 for (const [name, first] of [["the manual", true], ["Good reading", false]]) {
   await press(A, `.bm .line button[aria-label="Add ${name} to a folder"]`);
   if (first) {
-    await (await find(A, '.cw-saving input[placeholder="New folder"]')).fill("Reading list");
-    await press(A, '.cw-saving button[title="Make the folder"]');
+    await press(A, '.cw-saving button:has-text("New folder")');
+    await (await find(A, ".cw-ask input")).fill("Reading list");
+    await press(A, ".cw-ask button[type=submit]");
   } else await press(A, '.cw-saving .into:has-text("Reading list") input');
   await until("it is in", () => A.ev(async ([n]) => (await (await app.require("bundles")).of(null)).find(b => b.title === "Reading list")?.members.length === n, [first ? 1 : 2]), 60000);
   await press(A, '.cw-saving button[title="Close"]');

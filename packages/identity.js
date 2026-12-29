@@ -125,16 +125,17 @@ export async function start(ctx) {
   // (Said by `lifecycle`, the one way a running process shows — before the first page by its loading screen; never waited for.)
   const busy = on => ctx.background("identity: said busy", ctx.require("lifecycle").then(l => (on ? waiting > 0 : waiting === 0) && l.state("login-build", "this").s !== (on ? "BUSY" : "READY") && l.transition("login-build", "this", on ? "busy" : "ready", {})));
   // One question, `ask1` tried until it answers; `busy` once it has lasted `BUSY.said`.
-  async function patiently(what, ask1) {
-    waiting += 1;
+  // (`quiet`: nobody is kept from their page by it.)
+  async function patiently(what, ask1, { quiet = false } = {}) {
+    if (!quiet) waiting += 1;
     let told = false;
-    const t = setTimeout(() => ((told = true), busy(true)), BUSY.said);
+    const t = quiet ? 0 : setTimeout(() => ((told = true), busy(true)), BUSY.said);
     const again = { tries: Infinity, wait: BUSY.again };
     try {
       return await fault.attempt("identity", what, ask1, { policy: { transient: again, "not-yet": again } });
     } finally {
       clearTimeout(t);
-      waiting -= 1;
+      if (!quiet) waiting -= 1;
       if (told && !waiting) busy(false);
     }
   }
@@ -155,24 +156,69 @@ export async function start(ctx) {
   ctx.log("identity", { what: `asking the node whether it holds this build (${thisKey.slice(0, 16)}…)` });
   let silent = 0;
   let refused = 0;
-  await patiently("opening the login build", async () => {
+  // Whether the node LACKS it, asked: `false`, `"said"` by the node, or `"silent"`.
+  async function lacks() {
     // (Silent through two whole waits: registered all the same — a node that answers nothing to a build it lacks.)
     const held = await askWho("asking whether the node holds this identity build").catch(e => {
       if (fault.classify(e).kind !== "transient" || (silent += 1) < 2) throw e;
       return null;
     });
     ctx.log("identity", { what: held?.answer ? `the node answered "identity" after ${secs()}` : held ? `the node answered "delegate-missing" after ${secs()}` : `no answer (${secs()}): registering` });
-    if (held?.answer) return;
     silent = 0;
+    return held?.answer ? false : held ? "said" : "silent";
+  }
+  // (`sure`: the node said it lacks it.)
+  async function register(sure) {
     // (The build's code, 3.2 MB, fetched only here: a node that holds the build is never sent it, so no page brings it.)
     const code = await ctx.require("identity-wasm");
     const r0 = performance.now();
     const reg = await laneAsk("this", core.frames_register_identity(code), s => s.kind === "registered" || s.kind === "refused", "registering the identity delegate", 180000);
     ctx.log("identity", { what: `registering answered "${reg.kind}" after ${((performance.now() - r0) / 1000).toFixed(1)} s` });
     // (Refused again and again by a node that says it lacks the build: not busy, and said as it is.)
-    if (reg.kind !== "registered") throw new fault.Fault(held && (refused += 1) >= 8 ? "refused" : "not-yet", "registering the identity delegate", { message: `the node refused the identity delegate: ${reg.said}` });
-  });
-  ctx.log("identity ready", { what: thisKey.slice(0, 16) + "…" });
+    if (reg.kind !== "registered") throw new fault.Fault(sure && (refused += 1) >= 8 ? "refused" : "not-yet", "registering the identity delegate", { message: `the node refused the identity delegate: ${reg.said}` });
+  }
+  // A NODE THAT LACKS THE BUILD HAS NOBODY LOGGED IN, AND NO PAGE WAITS FOR ITS CODE (12-29, a newcomer's first visit on a
+  // slow network: 4 to 15 s of an empty screen for 3.2 MB only a login uses). `who` says so at once, the page opens for a
+  // visitor, and the code is fetched behind it (`BEHIND`) — or by the first ask that needs the build: every one waits
+  // for it (`call`). A node that says nothing at all may hold a session: its page waits, as before.
+  const NOBODY = { refused: "NoSession" };
+  // After the page is drawn: what it shows comes first. (At 4 s it took the pictures' place on a slow connection: they
+  // came 2 to 8 s later.)
+  const BEHIND = 15000;
+  let here = !(await patiently("opening the login build", async () => {
+    const l = await lacks();
+    if (l === "silent") await register(false);
+    return l === "said";
+  }));
+  let opening = null;
+  const whenHere = []; // told who is logged in, once the build is here: a build dropped by its node keeps its sessions
+  const opened = () =>
+    here ||
+    (opening ??= (async () => {
+      let asked = true;
+      await patiently("fetching the login build", async () => {
+        if (!asked && !(await lacks())) return;
+        asked = false;
+        await register(true);
+      }, { quiet: true });
+      const w = await patiently("asking who is logged in", async () => {
+        const said = await askWho("asking who is logged in");
+        if (said.missing) throw new fault.Fault("not-yet", "the login build", { message: "the node does not have the login build yet" });
+        return said.answer;
+      }, { quiet: true });
+      here = true;
+      ctx.log("identity", { what: `the login build is here after ${secs()}` });
+      for (const f of whenHere) f(w);
+    })().catch(e => ((opening = null), Promise.reject(e))));
+  ctx.log("identity ready", { what: `${thisKey.slice(0, 16)}…${here ? "" : ": not on this node yet, fetched behind the page"}` });
+  if (!here) {
+    let drawn = false;
+    ctx.on?.(e => {
+      if (e.step !== "page ready" || drawn) return;
+      drawn = true;
+      setTimeout(() => ctx.background("identity: the login build fetched", opened()), BEHIND);
+    });
+  }
 
   // Put one of the account's contracts (its key log, a whoami); read one by its 32-byte id (true: the core holds it).
   async function put(p, what) {
@@ -348,6 +394,7 @@ export async function start(ctx) {
   };
   const call = (make, what, ms, { once = false } = {}) =>
     (counted(what), fault.attempt("identity", what, async () => {
+      if (!here) await opened();
       const [id, frames] = typeof make === "function" ? make() : make;
       const said = await laneAsk("this", frames, s => s.kind === "identity" && s.answers.some(a => a.id === id), what, ms);
       return said.answers.find(a => a.id === id).answer;
@@ -589,6 +636,9 @@ export async function start(ctx) {
     // THIS build's key (the delegate's, as `identity_prior` names an earlier one before its `:`): where a member logged
     // in here is held (`auth`'s record of the build holding each account).
     buildKey: () => core.identity_key(),
+    // Whether the node has the build; `f(who)` once one it lacked is there.
+    here: () => here,
+    whenHere: f => void whenHere.push(f),
     accountOf,
     readKeyLog,
     // The id (hex) of an account's key log: what the door follows until it appears (`node.onContract`).
@@ -621,7 +671,9 @@ export async function start(ctx) {
     // This node's member forgotten (key, PIN, grants, group state, every epoch's secret): for a removed node.
     forget: () => changing(null, call(() => core.frames_forget(), "forgetting this node's member")),
     // (Every page waits on it: as patient as the start's, the build may be busy again — `askWho`.)
-    who: () => {
+    // (A build the node lacks: nobody.)
+    who: async () => {
+      if (!here) return NOBODY;
       const what = "asking who is logged in";
       counted(what);
       return patiently(what, async () => {

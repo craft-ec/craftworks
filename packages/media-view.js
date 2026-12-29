@@ -18,7 +18,7 @@
 //   v.on(chrome)           // a video whose controls the caller made (`player-chrome.attach`): its words go there
 //   v.show(cues)           // these lines in place of its captions (the Caption editor's, as they are typed)
 export async function start(ctx) {
-  const [player, subs, kindsCap, chrome, space] = await Promise.all(["video-player", "caption-store", "kinds", "player-chrome", "space"].map(n => ctx.require(n)));
+  const [player, subs, kindsCap, chrome, space, edge] = await Promise.all(["video-player", "caption-store", "kinds", "player-chrome", "space", "edge"].map(n => ctx.require(n)));
   const markdown = await ctx.require("markdown");
   const now_ = await ctx.require("now-playing");
   const style = document.createElement("style");
@@ -31,17 +31,18 @@ export async function start(ctx) {
     .cw-mv .face { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; font-size: 5rem; cursor: pointer; }
     .cw-mv .face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
     .cw-mv .face img.under { inset: -10%; width: 120%; height: 120%; object-fit: cover; filter: blur(18px) brightness(.7); }
-    .cw-mv .cw-pc.audio .cw-pc-menu { position: absolute; left: auto; right: 10px; bottom: 52px; max-width: calc(100% - 20px); box-sizing: border-box; max-height: calc(100% - 64px); }
     .cw-mv .tags { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-mv .cover { position: relative; padding: 0; cursor: pointer; aspect-ratio: 16 / 9; width: min(560px, 100%); overflow: hidden; color: #fff; background: #111;
-      border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); }
+      border: 0; border-radius: var(--cw-radius); }
     .cw-mv .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .cw-mv .cover .ic { font-size: 2rem; position: absolute; inset: 0; display: grid; place-items: center; opacity: 0.6; }
-    .cw-mv .cover .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 56px; height: 40px; border-radius: var(--cw-radius);
-      background: rgba(0, 0, 0, 0.7); color: #fff; display: grid; place-items: center; font-size: var(--cw-text-lg); }
-    .cw-mv .cover:hover .play { background: #e00; }
-    .cw-mv .cover .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 8px; font-size: var(--cw-text-xs); text-align: left; color: #fff;
-      background: linear-gradient(transparent, rgba(0, 0, 0, 0.7)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cw-mv .cover .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 60px; height: 60px; border-radius: 50%;
+      background: rgba(0, 0, 0, .55); color: #fff; display: grid; place-items: center; font-size: 1.6rem; transition: background .15s; }
+    .cw-mv .cover:is(:hover, :focus-visible) .play { background: var(--cw-accent); color: var(--cw-accent-fg); }
+    .cw-mv .cover .cap { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; gap: var(--cw-space-3); padding: 22px 12px 8px; font-size: var(--cw-text-sm); text-align: left; color: #fff;
+      background: linear-gradient(transparent, rgba(0, 0, 0, .72)); }
+    .cw-mv .cover .cap b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cw-mv .cover .cap span { flex: none; font-variant-numeric: tabular-nums; }
     .cw-mv .note { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-said { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-2); min-width: 0; }
     .cw-said:empty { display: none; }
@@ -62,7 +63,7 @@ export async function start(ctx) {
 }`;
   document.head.append(style);
   const { h, icon, pictureOf } = await ctx.require("theme");
-  const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  const { clock } = chrome;
 
   // A LINE's WORDS as elements: its <i>, <b> and <u> kept, who speaks (<v Name>) named, any other tag left out.
   const ENTITY = { amp: "&", lt: "<", gt: ">", nbsp: "\u00a0", lrm: "\u200e", rlm: "\u200f", quot: '"', "#39": "'" };
@@ -96,6 +97,25 @@ export async function start(ctx) {
       await now_.onChange(s => void (s && !s.paused && n != null && s.n > n && !media.paused && media.pause()));
     })()));
   }
+
+  // THE QUALITY CHOSEN, kept for the next video: the account's (`edge.prefs`), one for its phones and one for its computers
+  // (what a computer shows whole would empty a phone's plan); a guest's: this page's.
+  const QUALITY = "quality";
+  const device = Math.min(screen.width, screen.height) < 600 ? "phone" : "computer";
+  let quality; // a height, "data", or null: automatic; not read yet: undefined
+  const choices = async () => ((await space.account()) ? await edge.prefs() : null);
+  async function qualityWanted() {
+    if (quality !== undefined) return quality;
+    const kept = ctx.optional("media-view: quality", choices().then(async p => (await p?.get(QUALITY))?.[device] ?? null), () => null);
+    // (A video never waits long for it: automatic then.)
+    const got = await Promise.race([kept, new Promise(r => setTimeout(() => r(undefined), 1500))]);
+    if (quality === undefined) quality = got;
+    return quality ?? null;
+  }
+  const keepQuality = q => {
+    quality = q;
+    ctx.background("media-view: quality kept", choices().then(async p => p?.set(QUALITY, { ...((await p.get(QUALITY)) ?? {}), [device]: q })));
+  };
 
   function create({ file, item = null, kind = null, cover = false, outside = null, label = null, itemKind = null, onNote = null, onLevel = null, onLevels = null, place = true, begin = null, list = null, own = false } = {}) {
     kind ??= markdown.kindOf(file) === "audio" ? "audio" : "video";
@@ -272,33 +292,41 @@ export async function start(ctx) {
         const made = chrome.attach(box, media, front ? { duration: file?.duration ?? 0, cover: front } : { duration: file?.duration ?? 0, width: file?.width, height: file?.height });
         // (An audio's words are read below it, never over its cover: `c` stays a picture's.)
         if (stage) on(made);
+        else said_(made);
       }
       if (shared) {
         now_.watchSight(media, box, file);
-        media.addEventListener("note", () => (note.textContent = media.note));
-        note.textContent = media.note;
+        media.addEventListener("note", () => tell(media.note));
+        tell(media.note);
         ctx.background("media-view: captions", prepare());
-        if (!media.mine) await media.play().catch(e => (note.textContent = `${file?.name ?? "it"}: ${ctx.say(e)}`));
+        if (!media.mine) await media.play().catch(e => tell(ctx.say(e)));
         return;
       }
       media.autoplay = cover || autoplay; // a click on a cover (or the player's ▶) asked for it to play
       // (Beside the player, never after it: a long video's first half minute was buffered before its captions were asked.)
       if (!fixed) ctx.background("media-view: captions", prepare());
-      try {
-        await player.play(media, file, { onNote: t => ((note.textContent = t), onNote?.(t)), onLevel: onLevel ?? (l => c?.level(l)), onLevels: onLevels ?? ((ls, p) => c?.levels(ls, p)) });
-      } catch (e) {
-        note.textContent = `${file?.name ?? "it"}: ${ctx.say(e)}`;
-      }
+      await load();
     }
-    const on = made => ((c = made), draw(), now(true), ctx.background("media-view: read", read()));
+    // HOW IT GOES, said on the picture (or the cover) once it has controls, under it before.
+    let over = null;
+    const tell = t => ((note.textContent = over ? "" : t), over?.note(t), onNote?.(t));
+    const said_ = made => ((over = made), over.retry(again), over.note(note.textContent), (note.textContent = ""));
+    // (`at`: from there; asked again after it stopped.)
+    async function load(at = 0) {
+      if (at) media.addEventListener("loadedmetadata", () => (media.currentTime = at), { once: true });
+      await player.play(media, file, { onNote: tell, onLevel: onLevel ?? (i => c?.level(i)), want: file?.type === player.MANIFEST ? await qualityWanted() : null, onLevels: (ls, pick, first) => (onLevels ?? ((...a) => c?.levels(...a)))(ls, i => (keepQuality(typeof i === "number" ? ls[i].height : i), pick(i)), first) }).catch(e => tell(ctx.say(e)));
+    }
+    const again = () => ctx.background("media-view: again", shared ? media.again() : load(media.currentTime));
+    const on = made => ((c = made), said_(made), draw(), now(true), ctx.background("media-view: read", read()));
     const show = given => ((fixed = true), (cues = given), (rows = []), now(true));
     if (cover) {
       // A COVER until played: nothing loads before.
-      const c = h("button", { type: "button", className: `cover${kind === "audio" ? " audio" : ""}`, title: `Play ${file?.name ?? kind}` });
+      const name = kindsCap.fileTitle(file);
+      const c = h("button", { type: "button", className: `cover${kind === "audio" ? " audio" : ""}`, title: `Play ${name || kind}` });
       if (kind === "audio") c.append(face());
-      else if (file?.preview) c.append(h("img", { src: file.preview, alt: file?.name ?? "" }));
+      else if (file?.preview) c.append(h("img", { src: file.preview, alt: "" }));
       else c.append(h("span", { className: "ic" }, icon("video")));
-      c.append(h("span", { className: "play", textContent: "▶" }), h("span", { className: "cap", textContent: [file?.name, file?.duration ? clock(file.duration) : ""].filter(Boolean).join(" · ") }));
+      c.append(h("span", { className: "play", }, chrome.icon("play")), h("span", { className: "cap" }, h("b", { textContent: name }), file?.duration ? h("span", { textContent: clock(file.duration) }) : null));
       c.onclick = e => (e.stopPropagation(), play());
       if (kind === "audio") seat.append(c);
       el.append(...[kind === "audio" ? seat : c, caption].filter(Boolean));

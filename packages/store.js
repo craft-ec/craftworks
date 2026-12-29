@@ -45,9 +45,18 @@ export async function mount(ctx, el) {
   };
   // ITS SHELVES, in the side panel (`#/store/<kind of app>`): all of them, or one.
   const where = await ctx.require("where");
-  const SHELF = { Communication: "chat", Media: "play", "Office suite": "docs", Productivity: "tasks", Social: "people", System: "cog" };
-  const shelf = () => decodeURIComponent(ctx.sub ?? "").toLowerCase();
-  const shelves = () => where.menu([{ label: "All apps", icon: "store", href: "#/store", on: !shelf() }, ...byCategory(ctx.apps ?? []).map(([c]) => ({ label: c, icon: SHELF[c] ?? "apps", href: `#/store/${encodeURIComponent(c.toLowerCase())}`, on: shelf() === c.toLowerCase() }))]);
+  const SHELF = { Communication: "chat", Media: "play", Community: "people", Office: "docs", Utilities: "folder", System: "cog" };
+  const cats = byCategory(ctx.apps ?? []);
+  // THE NAMES BEFORE 12-29 (Productivity, Social, Office suite), in a link kept or typed in the search: a shelf's address
+  // opens the one that took its name, or every app if none did — never an empty page.
+  const RENAMED = { social: "community", "office suite": "office" };
+  const ONCE = { Community: "social", Office: "office suite productivity", Utilities: "productivity" };
+  const shelf = () => {
+    const asked = decodeURIComponent(ctx.sub ?? "").toLowerCase();
+    const s = RENAMED[asked] ?? asked;
+    return cats.some(([c]) => c.toLowerCase() === s) ? s : "";
+  };
+  const shelves = () => where.menu([{ label: "All apps", icon: "store", href: "#/store", on: !shelf() }, ...cats.map(([c]) => ({ label: c, icon: SHELF[c] ?? "apps", href: `#/store/${encodeURIComponent(c.toLowerCase())}`, on: shelf() === c.toLowerCase() }))]);
   shelves();
   where.onMove(el, () => (shelves(), narrow()));
   find.oninput = () => narrow();
@@ -57,7 +66,7 @@ export async function mount(ctx, el) {
     draw: haveList => {
       const have = new Set(haveList);
       // BY CATEGORY (`app-icons.byCategory`: the one grouping, Home's too).
-      const box = h("div", {}, ...byCategory(ctx.apps ?? []).map(([c, apps]) => shelved(c, h("section", { style: "margin:0" }, h("h2", { textContent: c }), h(
+      const box = h("div", {}, ...cats.map(([c, apps]) => shelved(c, h("section", { style: "margin:0" }, h("h2", { textContent: c }), h(
         "ul",
         {},
         ...apps.map(a => {
@@ -68,7 +77,7 @@ export async function mount(ctx, el) {
             ? [h("a", { className: "cw-btn open", href: ctx.entryOf(a), textContent: "Open" }), installed.system(a.route) ? null : h("button", { type: "button", className: "off", textContent: "Remove", title: `Remove ${a.name}: what you made with it stays yours`, onclick: () => set(false) })]
             : [h("button", { type: "button", className: "go", textContent: "Install", onclick: () => set(true) })];
           const li = h("li", {}, appIcon(a, 60), h("div", {}, h("b", { textContent: a.name }), h("p", { textContent: a.about ?? "" })), h("div", { className: "do" }, ...act));
-          li.dataset.words = `${a.name} ${c} ${a.about ?? ""}`.toLowerCase();
+          li.dataset.words = `${a.name} ${c} ${ONCE[c] ?? ""} ${a.about ?? ""}`.toLowerCase();
           return li;
         }),
       )))), none);

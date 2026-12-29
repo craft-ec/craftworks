@@ -58,7 +58,7 @@ export async function mount(ctx, el) {
       .sb .way b { font-weight: 600; }
       .sb .way span { color: var(--cw-muted); font-size: var(--cw-text-sm); }
       .sb .fields { display: flex; flex-wrap: wrap; gap: var(--cw-space-3); align-items: end; }
-      .sb .fields label { display: grid; gap: 4px; font-size: var(--cw-text-sm); font-weight: 600; flex: 1 1 140px; min-width: 0; }
+      .sb .fields label:not(.cw-seen) { display: grid; gap: 4px; font-size: var(--cw-text-sm); font-weight: 600; flex: 1 1 140px; min-width: 0; }
       .sb .fields input, .sb .fields select { font-weight: 400; width: 100%; box-sizing: border-box; min-height: 38px; }
       .sb .fields .addit { min-height: 38px; }
       /* THE EDITOR: the player beside the lines; on a phone above them, staying in view. */
@@ -334,7 +334,7 @@ export async function mount(ctx, el) {
     const drop = h("button", { type: "button", className: "way", onclick: () => input.click() }, icon("upload"), h("b", { textContent: "Upload a file" }), h("span", { textContent: ".vtt, .srt or .lrc" }));
     for (const ev of ["dragover", "dragleave", "drop"]) drop.addEventListener(ev, e => (e.preventDefault(), drop.classList.toggle("over", ev === "dragover"), ev === "drop" && ctx.background("caption: a file", take(e.dataTransfer.files[0]))));
     if (me) {
-      picked.append(what, h("div", { className: "fields" }, h("label", {}, "Language", lang), h("label", {}, "Who gets it", kept.sel)), h("div", { className: "fields" }, h("button", { className: "cw-btn primary addit", textContent: "Add" })));
+      picked.append(what, h("div", { className: "fields" }, h("label", {}, "Language", lang)), h("div", { className: "fields" }, theme.seen(kept.sel), h("button", { className: "cw-btn primary addit", textContent: "Add" })));
       const add = theme.action(picked.querySelector("button"), async () => {
         await subs.add(it.ref, chosen, { lang: lang.value, ...(file ? { file } : {}), ...kept.value() });
         await draw();
@@ -679,10 +679,10 @@ export async function mount(ctx, el) {
     const page = h("div", { className: "ed" },
       theme.back(back, it?.title || "Your captions"),
       head({ e: `Edit ${nameFor(it).toLowerCase()}`, n: `Write ${nameFor(it).toLowerCase()}`, c: `Your version of ${from?.name}`, t: `Translate ${from?.name}` }[mode], {
-        acts: [state, save, more([entry("Edit as text", async () => raw || asText()), entry("Shift every line…", async e => untimed || (await shift(e))), audio ? entry("Take the times off", async () => untimed || raw || timing || (await noTimes())) : null, entry("Download .vtt", async () => saveAs(now(), name(), "vtt")), entry("Download .srt", async () => saveAs(now(), name(), "srt")), entry("Undo everything not saved", async () => (await settled(), await draw())), mode === "e" ? entry("Delete", e => erase(from, e.target, () => ctx.background("caption: deleted", settled().then(() => (location.hash = back)))), true) : null])],
+        acts: [state, kept ? theme.seen(kept.sel) : null, save, more([entry("Edit as text", async () => raw || asText()), entry("Shift every line…", async e => untimed || (await shift(e))), audio ? entry("Take the times off", async () => untimed || raw || timing || (await noTimes())) : null, entry("Download .vtt", async () => saveAs(now(), name(), "vtt")), entry("Download .srt", async () => saveAs(now(), name(), "srt")), entry("Undo everything not saved", async () => (await settled(), await draw())), mode === "e" ? entry("Delete", e => erase(from, e.target, () => ctx.background("caption: deleted", settled().then(() => (location.hash = back)))), true) : null])],
       }),
       said,
-      h("div", { className: "fields" }, h("label", {}, "Language", lang), h("label", {}, "Name", label), kept ? h("label", {}, "Who gets it", kept.sel) : null, besideSel ? h("label", {}, "Show beside it", besideSel) : null),
+      h("div", { className: "fields" }, h("label", {}, "Language", lang), h("label", {}, "Name", label), besideSel ? h("label", {}, "Show beside it", besideSel) : null),
       h("div", { className: "desk" }, h("div", { className: "play" }, v?.el ?? theme.state("What it was for is no longer here. You can still edit its lines."), tools), place),
     );
     page.addEventListener("focusout", keep);

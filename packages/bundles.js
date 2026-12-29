@@ -5,7 +5,7 @@
 //
 //   const bundles = await ctx.require("bundles");
 //   await bundles.of(sp /* null: yours */)        // [{ ref, title, members, item }]
-//   await bundles.make("Course", sp, { audience, playlist, folder, members })   // its ref; playlist: made to be played, and
+//   await bundles.make("Course", sp, { audience, write, playlist, folder, members })   // its ref; playlist: made to be played, and
 //                                                 // called so (`meta.playlist`); folder: made in Bookmarks to keep
 //                                                 // things in (`meta.folder`): the same bundle otherwise
 //   await bundles.rename(bref, "New name")
@@ -17,12 +17,19 @@ export async function start(ctx) {
   const MAX = 500;
   const shape = b => ({ ref: b.ref, title: b.title || "untitled", members: Array.isArray(b.meta?.members) ? b.meta.members.filter(m => typeof m === "string") : [], item: b });
   async function of(sp = null) {
-    const where = sp ? { board: sp.id } : { by: await space.me.strict() };
-    return (await items.list.strict(where, "new", [KIND], { window: "all" })).map(shape);
+    const me = await space.me.strict();
+    // (Yours for your friends or followers are in their circles.)
+    // (`madeBy` awaited: in an app's frame it answers through the page.)
+    const circles = sp || !me ? [] : (await space.mine.strict()).filter(s => s.circle);
+    const own = await Promise.all(circles.map(s => space.madeBy(s, me)));
+    const rings = circles.filter((_, i) => own[i]);
+    const read = where => items.list.strict(where, "new", [KIND], { window: "all" });
+    const got = await Promise.all([read(sp ? { board: sp.id } : { by: me }), ...rings.map(s => read({ board: s.id }))]);
+    return (rings.length ? got.flat().sort((a, b) => b.at - a.at) : got[0]).map(shape);
   }
   // (Who sees it, unless chosen: the one default — `audience.initialFor`.)
-  const make = async (title, sp = null, { audience = null, playlist = false, folder = false, later = false, members: first = [] } = {}) =>
-    items.submit({ kind: KIND, title: String(title ?? "").trim(), body: "", meta: { members: [...new Set(first)].slice(0, MAX), ...(playlist ? { playlist: true } : {}), ...(folder ? { folder: true } : {}), ...(later ? { later: true } : {}) }, board: sp?.id ?? null, audience: audience ?? (await (await ctx.require("audience")).initialFor(KIND, sp)) });
+  const make = async (title, sp = null, { audience = null, write = null, playlist = false, folder = false, later = false, members: first = [] } = {}) =>
+    items.submit({ kind: KIND, title: String(title ?? "").trim(), body: "", meta: { members: [...new Set(first)].slice(0, MAX), ...(playlist ? { playlist: true } : {}), ...(folder ? { folder: true } : {}), ...(later ? { later: true } : {}) }, write, board: sp?.id ?? null, audience: audience ?? (await (await ctx.require("audience")).initialFor(KIND, sp)) });
   async function members(bref, change) {
     const b = await items.get.strict(bref);
     if (!b || b.kind !== KIND) throw new Error("not a bundle");

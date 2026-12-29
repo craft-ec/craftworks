@@ -6,7 +6,8 @@
 // edge); DISCOVER. In a SPACE (`#/s/<space>/…`): its members' items, public while its domain reads in public. WATCH/
 // LISTEN: `…/p/<ref>` (its page: `item-page`) — streamed by byte range (`video-player`), a like (▲), comments, and its timed text
 // (`caption-store`: Captions on a video, Lyrics on a song, a Transcript on a podcast — shown in time for audio).
-// REQUESTS: `…/requests` (`request-page`: what people look for); `…/up/<one of them>` uploads it. UPLOAD: `…/up` (`publisher`: several at once, tags and cover from each file). UI only.
+// REQUESTS: `…/requests` (`request-page`: what people look for). UPLOAD is Studio's page (owner 12-29): the old addresses,
+// `…/up` and `…/up/<a request>`, go there. UI only.
 export async function mount(ctx, el) {
   const [items, person, theme, space, kinds] = await Promise.all(["items", "person", "theme", "space", "kinds"].map(n => ctx.require(n)));
   // WHICH APP this page is (its route): its domain, its words.
@@ -30,7 +31,7 @@ export async function mount(ctx, el) {
       .vd h1 { overflow-wrap: anywhere; }
       .vd .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: var(--cw-space-5) var(--cw-space-4); }
       .vd .said { color: var(--cw-danger); margin: 0; }
-      .vd .up { display: grid; gap: var(--cw-space-4); max-width: 1080px; width: 100%; margin-inline: auto; padding-top: var(--cw-space-2); }
+      .vd div.up { display: grid; gap: var(--cw-space-4); max-width: 1080px; width: 100%; margin-inline: auto; padding-top: var(--cw-space-2); }
       /* BOOKS stand on their shelf: covers of one height, the board under them. */
       .vd .shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--cw-space-5) var(--cw-space-5); }
       @media (max-width: 640px) { .vd .shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--cw-space-5) var(--cw-space-4); } }
@@ -46,6 +47,7 @@ export async function mount(ctx, el) {
   const where = await ctx.require("where");
   let at = await where.of({ kinds: VIDEO, app: C.app });
   const base = () => at.base;
+  const upHref = (asked = null) => `#/studio/up/${C.app}${at.space ? `/in/${at.space.id}` : asked ? `/for/${encodeURIComponent(asked)}` : ""}`;
   const route = () => {
     const s = at.sub;
     if (s.startsWith("p/")) return { watch: decodeURIComponent(s.slice(2)) };
@@ -54,6 +56,10 @@ export async function mount(ctx, el) {
     if (asking()) return { asks: true };
     // PLAYLISTS (yours; in a space, its members'): what plays in order, songs, podcasts and videos alike (`bundle-view`).
     if (LISTS && /^lists(\/|$)/.test(s)) return { lists: true, one: decodeURIComponent(s.slice(6)) || null };
+    return here();
+  };
+  // WHAT ITS LIST SHOWS, of the place open.
+  const here = () => {
     if (at.who === "person") return { by: at.person };
     if (at.who === "discover") return { discover: true };
     if (at.who === "space") return { board: at.space.id };
@@ -78,10 +84,10 @@ export async function mount(ctx, el) {
     if (!at.guest) asks.push({ label: "Studio", icon: "studio", href: `#/studio/${C.app}`, on: false });
     at.tabs(LISTS && !at.guest ? [...asks, { label: "Playlists", icon: "queue", href: `#/${C.app}/lists`, on: !!w.lists && !at.space }, ...(at.space && !at.outside ? [{ label: "Playlists", icon: "queue", href: at.href("lists"), on: !!w.lists, here: true }] : [])] : asks, {
       yoursOn: !!w.via && !at.saved && !at.shared && !at.following && !at.friends,
-      create: { label: "Upload", href: at.space ? `${base()}/up` : `#/${C.app}/up`, on: !!w.up },
+      create: { label: "Upload", href: upHref(), on: false },
     });
     // (Its page, the upload and the playlists have their own heading.)
-    if (w.watch || w.up || w.lists) return [];
+    if (w.watch || w.lists) return [];
     if (w.asks) return [browse.nav(at, C.domain, "requests")];
     // (Its library's chips are its own; an inner page has its own heading.)
     if (browsing() && at.sub) return [];
@@ -93,7 +99,7 @@ export async function mount(ctx, el) {
         acts: [
           at.who === "person" ? h("button", { type: "button", className: "cw-btn", textContent: "Follow, message…", onclick: e => person.open(e.currentTarget, at.person) }) : null,
           mayUp && w.via && !at.space && title === C.mine ? h("a", { className: "cw-btn", href: `#/studio/${C.app}`, textContent: "Manage" }) : null,
-          mayUp ? h("a", { className: "cw-btn primary", href: at.space ? `${base()}/up` : `#/${C.app}/up` }, icon("upload"), "Upload") : null,
+          mayUp ? h("a", { className: "cw-btn primary", href: upHref() }, icon("upload"), "Upload") : null,
         ].filter(Boolean),
       }),
       inLibrary() && at.sub === (C.shelf ? "" : "all") ? browse.nav(at, C.domain, at.sub) : null,
@@ -122,6 +128,7 @@ export async function mount(ctx, el) {
   const song = v => plays.on(cards.track(v, { href: `${base()}/p/${v.ref}` }), v);
 
   // THE LIST: a VIEW (`ctx.view` — loading, empty, redrawn when what it read changes); its own grid and cards.
+  const readList = async (w, ks) => (w.saved ? at.read() : bar.reorder(await (w.via ? at.read({ kinds: ks, sort: bar.sort(), ...bar.options() }) : w.discover && LISTS ? items.feed({ open: true }, { kinds: ks, sort: bar.sort(), ...bar.options() }) : items.list(w, bar.sort(), ks, bar.options()))));
   let listView = null;
   let around = []; // the list last shown, in order: what plays after a track opened from it
   function list(w) {
@@ -131,25 +138,38 @@ export async function mount(ctx, el) {
       return w.saved ? `Nothing saved: “Save” on a ${C.one} keeps it here.` : w.feed ? `No ${C.ones} ${when} from you or what you follow.` : w.discover ? `No public ${C.ones} ${when}.` : w.by === me ? `You have uploaded nothing ${when}.` : `No ${C.ones} ${when}.`;
     };
     // (Nothing yet, where this person may upload: that button.)
-    const startHere = w => (bar.sort() !== "new" || w.saved || at.guest || at.who === "person" || at.outside ? null : h("a", { className: "cw-btn primary", href: at.space ? `${base()}/up` : `#/${C.app}/up` }, icon("upload"), "Upload"));
+    const startHere = w => (bar.sort() !== "new" || w.saved || at.guest || at.who === "person" || at.outside ? null : h("a", { className: "cw-btn primary", href: upHref() }, icon("upload"), "Upload"));
     const cardsOf = feedBar.keeper();
     plays.clear();
     listView = ctx.view(host, {
       // SAVED: `where`'s (what you saved, of this app's kinds).
       read: async () => {
         const ks = bar.kind() ? [bar.kind()] : VIDEO;
-        return w.saved ? at.read() : bar.reorder(await (w.via ? at.read({ kinds: ks, sort: bar.sort(), ...bar.options() }) : w.discover && LISTS ? items.feed({ open: true }, { kinds: ks, sort: bar.sort(), ...bar.options() }) : items.list(w, bar.sort(), ks, bar.options())));
+        return readList(w, ks);
       },
       draw: shown => ((around = shown.map(v => v.ref)), h("div", {}, h("div", { className: C.picture ? "wall" : C.audio ? "cw-rows" : C.shelf ? "shelf" : "grid" }, ...cardsOf(C.shelf ? M.titles(shown).map(x => (x.title ? { ...x.item, title: x.title.name, title_: { path: x.title.path, n: x.versions.length } } : x.item)) : shown, card)), w.saved ? null : bar.older("Older", shown.length))),
-      looks: { empty: () => h("div", {}, theme.state(none(), { icon: C.app, act: startHere(w) }), w.saved ? null : bar.older("Older", 0)), loading: () => theme.loading(`Reading the ${C.ones}…`) },
+      looks: { empty: () => h("div", {}, theme.state(w.saved || !at.shared ? none() : `No ${C.ones} were shared with you, or by you.`, { icon: C.app, act: startHere(w) }), w.saved ? null : bar.older("Older", 0)), loading: () => theme.loading(`Reading the ${C.ones}…`) },
     });
-    return host;
+    return w.saved ? h("div", {}, sharedBefore(), host) : host;
+  }
+  // SHARED WITH CHOSEN PEOPLE (yours, or with you): said on Saved where there is any, and only there (`where`: media has no
+  // Shared page in the panel).
+  function sharedBefore() {
+    const line = h("p", { hidden: true, style: "margin:0 0 var(--cw-space-3)" });
+    ctx.background("media: shared before", items.feed({ shared: true }, { kinds: VIDEO, sort: "new", window: "all" }).then(l => {
+      if (l.length) line.append(h("a", { href: `#/${C.app}/shared`, textContent: `Shared with chosen people (${l.length})` })), (line.hidden = false);
+    }));
+    return line;
   }
 
   // ITS PAGE: the one item page (`item-page`) — its player, likes, comments — framed here.
   async function watch(ref) {
-    const page = await (await ctx.require("item-page")).show(ref, { outside: await outsideOf(ref), app: C.app, back: base(), discover: at.who === "discover", list: around });
-    return h("div", {}, theme.back(base(), at.title), page);
+    // (A picture opened by its own address: the ones around it are read beside it.)
+    const beside = C.picture && !around.includes(ref) ? async () => (around = (await readList(here(), VIDEO)).map(v => v.ref)) : around;
+    const page = await (await ctx.require("item-page")).show(ref, { outside: await outsideOf(ref), app: C.app, back: base(), discover: at.who === "discover", list: beside });
+    // (Shared with chosen people: its group is named as it is, and no place to go back to.)
+    const alone = String(at.space?.group ?? "").startsWith("item:");
+    return h("div", {}, alone ? theme.back(`#/${C.app}/shared`, "Shared with chosen people") : theme.back(base(), at.title), page);
   }
 
   // PLAYLISTS: each its covers and its name; one opened is its page (`item-page`: played, ordered, shared).
@@ -168,13 +188,6 @@ export async function mount(ctx, el) {
     return h("div", { className: "up" }, head("Playlists", { sub: sp ? space.shown(sp) : null, acts: look.maker(sp, { playlist: true, made: ref => (location.hash = href(ref)), fail: e => ((said.textContent = ctx.say(e)), (said.hidden = false)) }) }), said, host);
   }
 
-  // UPLOAD: the one form (`publisher`), several files at once; it stays, saying how far each is.
-  async function upload(ref) {
-    const asked = ref && (await ctx.optional("media: the request", (await ctx.require("requests")).one(ref), () => null));
-    const f = await (await ctx.require("publisher")).form({ domain: C.domain, space: at.space, app: C.app, many: true, page: `${base()}/p/`, asked });
-    return h("div", { className: "up" }, theme.back(base(), at.space ? at.title : C.mine), head(`Upload ${C.ones}`, { sub: at.space ? `To ${space.shown(at.space)}` : null }), f);
-  }
-
   let drawn = "";
   function library() {
     listView = browse.open({ at, app: C.app, domain: C.domain, yours: C.mine });
@@ -187,8 +200,9 @@ export async function mount(ctx, el) {
     at = await where.of({ kinds: VIDEO, app: C.app });
     const w = route();
     drawn = where.key();
+    if (w.up) return void (location.hash = upHref(w.asked)); // (`replace` in an app's frame would leave the frame)
     root.replaceChildren(...top(w), theme.loading(w.lists ? "Reading the playlists…" : w.watch ? `Opening the ${C.one}…` : w.asks ? "Reading the requests…" : `Reading the ${C.ones}…`));
-    const body = await Promise.resolve(w.watch ? watch(w.watch) : w.up ? upload(w.asked) : w.asks ? asksPage() : w.lists ? playlists(w) : browsing() ? library() : list(w)).catch(e => h("p", { className: "said", textContent: ctx.say(e) }));
+    const body = await Promise.resolve(w.watch ? watch(w.watch) : w.asks ? asksPage() : w.lists ? playlists(w) : browsing() ? library() : list(w)).catch(e => h("p", { className: "said", textContent: ctx.say(e) }));
     if (drawn === where.key()) root.replaceChildren(...top(w), body);
   }
   await draw();

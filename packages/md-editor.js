@@ -3,10 +3,11 @@
 // - RICH: what is written shows as it will read — the toolbar formats the selection (heading, bold, italic, strike,
 //   superscript, hidden, code, link, quote, lists, a task list, a table, a divider), media shows as itself.
 // - MARKDOWN: the text as it is kept (rich text shows it as it reads). Switching carries the text across (the person's choice is kept).
-// ＋ INSERT, the one menu: UPLOAD an image, a video, an audio or a book — from this device or Drive (the attachments
-// picker's: sent with its progress; from Drive, taken into the item's space) — shown where the cursor was, kept as
-// `![name](file:KEY)`; a NEW post or note (the one composer); or any item FOUND (yours, saved, or by its reference),
-// kept as `![title](item:REF)`. 📎 attaches any file below. The item keeps the files (`files()`): who reads it reads them.
+// ＋ INSERT (`insert-panel`): one of this person's uploads — a file already there, its reference given, or one from this
+// device, sent with its progress — shown where the cursor was, kept as `![name](file:KEY)`; or any item (what they wrote or
+// saved, one by its link, a new post or note), kept as `![title](item:REF)`. Each DISPLAYED so, or ATTACHED as a card
+// (`text-card`), chosen there and changed by pressing it. The item keeps the
+// files (`files()`): who reads it reads them.
 // COMPACT (a chat line): the toolbar behind "Aa", Enter sends (`onSubmit`), Shift+Enter a new line. MENTIONS, in every
 // composer alike: after "@", people to pick (`suggest(q)` → [{ did, shown }]; by default `person.mentionable`), each
 // written `[@name#abc123](person:DID)` — drawn by `markdown` as a link to their card.
@@ -14,7 +15,7 @@
 //   const ed = (await ctx.require("md-editor")).create({ value, placeholder, pick, compact, onSubmit, suggest, insert })   // `insert: false`: no ＋ Insert
 //   form.append(ed.el)   ed.value()   ed.set(md)   ed.files()   ed.busy()   ed.focus()   ed.clear()   ed.disable(bool)
 export async function start(ctx) {
-  const [markdown, kinds, attachments] = await Promise.all([ctx.require("markdown"), ctx.require("kinds"), ctx.require("attachments")]);
+  const [markdown, kinds, card] = await Promise.all(["markdown", "kinds", "text-card"].map(n => ctx.require(n)));
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
@@ -44,6 +45,7 @@ export async function start(ctx) {
     .cw-mde.compact .line-in:focus-within { border-color: var(--cw-accent); }
     div.cw-mde.compact .rich p { margin: 0; }
     .cw-mde .rich .media { display: inline-block; vertical-align: middle; margin: 4px 0; user-select: none; }
+    .cw-mde .rich .media a { pointer-events: none; }
     .cw-mde .rich .media img { max-width: min(320px, 100%); max-height: 200px; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); display: block; }
     .cw-mde .rich .media .tag { display: inline-block; padding: 6px 10px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-hover); }
     .cw-mde .rich .spoiler { background: var(--cw-hover); color: inherit; outline: 1px dashed var(--cw-line); }
@@ -66,7 +68,6 @@ export async function start(ctx) {
   document.head.append(style);
   const { h, icon } = await ctx.require("theme");
   // What is MEDIA (shown inline): what `kinds` declares a media domain.
-  const isMedia = ref => !!kinds.mediaOf(ref);
   // The editor's mode for this PAGE: held in memory (the page has no browser store — measured 11-25: localStorage
   // throws in its sandboxed frame), back to "rich" on reload.
   let modeNow = "rich";
@@ -97,6 +98,8 @@ export async function start(ctx) {
       else if (tag === "sup") out += `^(${inner()})`;
       // A mention written before as plain `@name#abc123` stays plain text.
       else if (tag === "a" && n.dataset?.typed) out += n.textContent;
+      // An address by itself stays one; written on after it: text.
+      else if (tag === "a" && n.dataset?.bare !== undefined && /^\S/.test(n.textContent)) out += n.textContent.replace(/^(\S+)([\s\S]*)$/, (_, u, rest) => u + escText(rest));
       else if (tag === "a") out += `[${inner() || n.href}](${n.getAttribute("href") || ""})`;
       else if (n.classList?.contains("spoiler")) out += `>!${inner()}!<`;
       else if (tag === "input" && n.type === "checkbox") out += n.checked ? "[x] " : "[ ] ";
@@ -176,94 +179,57 @@ export async function start(ctx) {
 
   // A TOOL's button (the text's selection kept).
   const btn = (label, title, fn) => h("button", { type: "button", textContent: label, title, onmousedown: e => e.preventDefault(), onclick: e => (e.preventDefault(), fn()) });
-  // ＋ INSERT, for any editor of this kind of text (this one, Blog's writer in `doc-editor`): its button and menu, in one
-  // element. `put(md, { file, alt } | { item, title })`: what was chosen, as Markdown (a file once it is sent: `pick`'s);
-  // `opening()`: the menu about to open (the editor keeps its cursor).
-  function inserter({ pick = null, put, opening = () => {} }) {
-    // MEDIA: a file picked here goes inline once sent (and one attached with 📎 that is media, too).
-    const inlineNext = new Set();
-    // A file picked here goes inline once sent.
-    const pickedInline = fs => {
-      for (const f of fs) inlineNext.add(f);
-      pick?.addFiles?.(fs);
-    };
-    // UPLOAD (Insert's first part): an image, a video, an audio or a book from this device — each kind its own line
-    // (`attachments.fileButton`: a label the browser opens the chooser from), published as its kind and placed where
-    // the caret is — or one from Drive.
-    const uploads = pick
-      ? [
-          h("div", { className: "s", style: "margin:4px 8px 0", textContent: "Upload — placed here" }),
-          ...kinds.media().map(m => attachments.fileButton(`${m.icon} ${m.label}`, { accept: m.accept, onFiles: pickedInline, after: () => (insertMenu.hidden = true) })),
-          h("button", { type: "button", textContent: "From Drive", onclick: e => (e.preventDefault(), (insertMenu.hidden = true), pick?.fromDrive?.({ media: true })) }),
-        ]
-      : [];
-    pick?.onReady?.((ref, file) => {
-      if (!ref || !isMedia(ref)) return;
-      if (file && !inlineNext.has(file) && !kinds.mediaOf(file.type)) return;
-      inlineNext.delete(file);
-      const alt = String(ref.name ?? "").replace(/[\[\]\n]/g, " ");
-      const md = `![${alt}](file:${markdown.keyOf(ref)})`;
-      put(md, { file: markdown.keyOf(ref), alt });
-    });
-    // INSERT ANY ITEM (a post, a note, a file, a video…): one of this person's or one they SAVED — the newest, or
-    // found by its title — or any by its reference (what Share copies). It shows where it is written (`cards.embed`), read as its reader may.
-    const find = h("input", { type: "search", placeholder: "Find yours by title, or paste a reference", style: "width:18em;margin:4px 8px" });
-    const found = h("div", {});
-    // NEW: an item of any kind made in the one composer (`publisher.dialog`) where this text goes, then put here.
-    const makeNew = async domain => {
-      insertMenu.hidden = true;
+  // ＋ INSERT, for any editor of this kind of text (this one, Blog's writer in `doc-editor`): its button — what it opens is
+  // the one panel (`insert-panel`: this person's uploads, what they wrote or saved, a file from this device, something new),
+  // drawn by the page. What is chosen goes where the cursor was, DISPLAYED or ATTACHED (`text-card`: its Markdown says which):
+  // `put(md)`, a file's once it is there. `text()`: the text now — a file is kept as long as it is in it. `opening()`: the
+  // panel about to open (the editor keeps its cursor).
+  function inserter({ pick = null, put, text = null, opening = () => {} }) {
+    pick?.onReady?.((ref, _file, attached) => put(card.fileMd(markdown.keyOf(ref), ref, attached)));
+    if (text) pick?.within?.(ref => markdown.inlined(text()).has(markdown.keyOf(ref)));
+    // NEW: an item made in the one composer (`publisher.dialog`) where this text goes, then put here.
+    async function makeNew(domain, attached) {
       const w = pick?.where?.() ?? { space: null, public: false };
       const sp = w.space && w.space.kind !== "account" ? w.space : null;
-      const done = await (await ctx.require("publisher")).dialog(null, { domain, space: sp, initial: w.public ? "public" : sp ? "members" : "private" }).catch(e => (ctx.log("insert", { what: e.message }), null));
+      const done = await (await ctx.require("publisher")).dialog(null, { domain, space: sp, initial: w.public ? "public" : sp ? "members" : "private" });
+      const kind = kinds.inDomain(domain)[0];
       // Untitled (a note): named by its kind.
-      if (done?.item) putItem(done.item, done.title || (kinds.media().find(m => m.domain === domain)?.label ?? kinds.of(kinds.inDomain(domain)[0])?.label));
-    };
-    // NEW (what is written, not uploaded: a post, a note) — an upload is Upload's.
-    const newRow = h(
-      "div",
-      { style: "display:flex;flex-wrap:wrap;gap:4px;margin:4px 8px" },
-      h("span", { className: "s", textContent: "New:" }),
-      ...kinds.written().map(d => btn(kinds.of(kinds.inDomain(d)[0]).label, `A new ${kinds.of(kinds.inDomain(d)[0]).label.toLowerCase()}, put here`, () => makeNew(d))),
-    );
-    // INSERT, the one menu: Upload · New · Find (yours, saved, or by reference).
-    const insertMenu = h("span", { className: "cw-att-menu", hidden: true }, ...uploads, newRow, find, found);
-    const putItem = (ref, title) => {
-      insertMenu.hidden = true;
-      find.value = "";
-      put(`![${String(title ?? "").replace(/[\[\]\n]/g, " ")}](item:${ref})`, { item: ref, title });
-    };
-    // Only the NEWEST lookup draws (the list loading on opening must not draw over what was typed since).
-    let asked = 0;
-    const listFound = async () => {
-      const n = ++asked;
+      if (done?.item) put(card.itemMd(done.item, done.title || kinds.of(kind)?.label, (await ctx.require("items")).pageOf(done.item, kind), attached));
+    }
+    let open = false;
+    async function run() {
+      if (open) return;
+      open = true;
+      opening();
+      try {
+        const w = pick?.where?.() ?? { space: null, public: false };
+        const place = w.space && w.space.kind !== "account" ? { id: w.space.id, name: w.space.name } : null;
+        const got = await (await ctx.require("insert-panel")).open({ files: !!pick, isPublic: !!w.public, place, make: kinds.written() });
+        if (got?.files) pick.addFiles(got.files, got.attached);
+        else if (got?.ref) pick.take(got.ref, got.asked, got.attached);
+        else if (got?.item) put(card.itemMd(got.item, got.title, got.page, got.attached));
+        else if (got?.make) await makeNew(got.make, got.attached);
+      } catch (e) {
+        ctx.failed("insert", e, e.message);
+      } finally {
+        open = false;
+      }
+    }
+    return h("span", { className: "cw-att-pick" }, btn("＋ Insert", "Insert or attach an upload, something you wrote or saved, or a file from this device", run));
+  }
+  // A THING IN THE TEXT, pressed: displayed or attached, changed, or taken out (`text-card`). `swap(md)`: written so instead
+  // ("" : gone). `files()`: the text's files.
+  function choose(el, md, files, swap) {
+    const x = card.read(md);
+    const ref = x?.file && files().find(f => markdown.keyOf(f) === x.file);
+    if (!x || (x.file && !ref)) return;
+    const on = async attached => {
+      if (ref) return swap(card.fileMd(x.file, ref, attached));
       const items = await ctx.require("items");
-      const q = find.value.trim();
-      // A REFERENCE or a shared LINK (`items.refOf`): the item read first (as this person may), so it is named — or said
-      // not to be readable.
-      const named = items.refOf(q);
-      if (named) {
-        const it = await items.get(named);
-        if (n !== asked) return;
-        return found.replaceChildren(it ? btn(`${kinds.of(it.kind)?.label ?? it.kind}: ${it.title || (it.body ?? "").slice(0, 40) || "untitled"}`, "Insert it", () => putItem(it.ref, it.title)) : h("span", { className: "s", textContent: "That item is not there, or not yours to read." }));
-      }
-      // In an APP's FRAME: yours are found in the HOST's picker — the app gets the one chosen, never the list.
-      if (ctx.system) {
-        if (n !== asked) return;
-        return found.replaceChildren(btn("Find among yours…", "Pick one of your items or what you saved", async () => {
-          const picked = await ctx.system("pick-item", { q }).catch(e => (found.replaceChildren(h("p", { className: "said", textContent: ctx.say(e) })), null));
-          if (picked?.ref) putItem(picked.ref, picked.title);
-        }));
-      }
-      const list = await findYours(q);
-      if (n !== asked) return;
-      found.replaceChildren(...(list.length ? list.map(it => btn(`${kinds.of(it.kind)?.label ?? it.kind}: ${it.title || (it.body ?? "").slice(0, 40) || "untitled"}`, "Insert it", () => putItem(it.ref, it.title))) : [h("span", { className: "s", textContent: q ? "None found." : "Nothing of yours yet." })]));
+      const page = x.page ?? items.pageOf(x.item, (await items.get(x.item))?.kind);
+      swap(card.itemMd(x.item, x.title, page, attached));
     };
-    find.oninput = () => listFound();
-    find.onkeydown = e => e.key === "Escape" && (insertMenu.hidden = true);
-    const insertGroup = h("span", { className: "cw-att-pick" }, btn("＋ Insert", "Insert: upload an image, a video, an audio or a book; a new post or note; or any item — yours, or by its reference", () => (opening(), (insertMenu.hidden = !insertMenu.hidden), insertMenu.hidden || (attachments.fitMenu(insertMenu), listFound(), find.focus()))), insertMenu);
-    // (It closes on a click anywhere outside it and its button.)
-    document.addEventListener("pointerdown", e => insertGroup.isConnected && !insertMenu.hidden && !insertGroup.contains(e.target) && (insertMenu.hidden = true));
-    return insertGroup;
+    card.menu(el, { attached: x.attached, both: !ref || card.displays(ref), on: v => ctx.background("md-editor: how it goes in", on(v)), off: () => swap("") });
   }
   function create({ name = "body", value = "", placeholder = "", pick = null, label = "", compact = false, onSubmit = null, suggest = null, bare = false, insert = true } = {}) {
     let mode = savedMode();
@@ -276,7 +242,7 @@ export async function start(ctx) {
       ta.style.height = `${Math.max(least, ta.scrollHeight + 2)}px`;
     };
     ta.addEventListener("input", grow);
-    const byKey = () => new Map((pick?.files() ?? []).map(f => [markdown.keyOf(f), f]));
+    const byKey = () => new Map((pick?.all() ?? []).map(f => [markdown.keyOf(f), f]));
 
     // MARKDOWN → RICH: the text rendered, its media as they will show (not editable as text; kept as their Markdown).
     function mediaChip(md, key, alt) {
@@ -288,6 +254,15 @@ export async function start(ctx) {
       else chip.append(h("span", { className: "tag", textContent: alt || ref?.name || key }));
       return chip;
     }
+    // ANY OF THEM as it is written: a file or an item, displayed or attached.
+    function chipOf(md) {
+      const x = card.read(md);
+      if (!x.attached) return x.file ? mediaChip(md, x.file, x.title) : itemChip(x.item, x.title);
+      const ref = x.file && byKey().get(x.file);
+      const chip = h("span", { className: "media", contentEditable: "false" }, ref ? card.file(ref) : x.page ? card.item(x.title, x.page) : h("span", { className: "tag", textContent: x.title }));
+      chip.dataset.md = md;
+      return chip;
+    }
     // AN ITEM embedded (`![title](item:REF)`: any kind): a chip naming it, kept as its Markdown.
     function itemChip(ref, title) {
       const chip = h("span", { className: "media", contentEditable: "false" }, h("span", { className: "tag", textContent: `${title || "an item"}` }));
@@ -295,10 +270,16 @@ export async function start(ctx) {
       return chip;
     }
     function toRich(md) {
-      rich.replaceChildren(markdown.fragment(md));
+      rich.replaceChildren(markdown.editable(md));
       for (const s of rich.querySelectorAll("[data-item]")) s.replaceWith(itemChip(s.dataset.item, s.dataset.alt));
       for (const s of rich.querySelectorAll("[data-file]")) s.replaceWith(mediaChip(`![${s.dataset.alt ?? ""}](file:${s.dataset.file})`, s.dataset.file, s.dataset.alt));
+      for (const a of rich.querySelectorAll("[data-item-page]")) a.replaceWith(chipOf(`[${a.textContent}](${a.dataset.itemPage})`));
       for (const a of rich.querySelectorAll("[data-file-link]")) {
+        const ref = byKey().get(a.dataset.fileLink);
+        if (ref && card.isFile(a.textContent, ref)) {
+          a.replaceWith(chipOf(`[${a.textContent}](file:${a.dataset.fileLink})`));
+          continue;
+        }
         const c = h("span", { className: "media", contentEditable: "false", textContent: a.textContent });
         c.dataset.md = `[${a.textContent}](file:${a.dataset.fileLink})`;
         a.replaceWith(c);
@@ -445,11 +426,19 @@ export async function start(ctx) {
       ["rule", "Divider", both(() => exec("insertHorizontalRule"), () => insertText("\n---\n"))],
     ];
 
-    // ＋ INSERT: the one menu (`inserter`, below), its choice put where the cursor was.
-    const insertGroup = inserter({ pick, opening: () => mode === "rich" && keep(), put: (md, x) => (mode !== "rich" ? insertText(md) : insertRich(x.item ? itemChip(x.item, x.title) : mediaChip(md, x.file, x.alt))) });
+    // ＋ INSERT (`inserter`): its choice put where the cursor was.
+    const insertGroup = inserter({ pick, opening: () => mode === "rich" && keep(), put: md => (mode !== "rich" ? insertText(md) : insertRich(chipOf(md)), changed()), text: () => value_() });
+    const changed = () => (mode === "rich" ? rich : ta).dispatchEvent(new Event("input", { bubbles: true }));
+    // PRESSED: how it goes in, changed there.
+    rich.addEventListener("click", e => {
+      const chip = e.target.closest(".media");
+      if (!chip || rich.contentEditable !== "true") return;
+      e.preventDefault();
+      choose(chip, chip.dataset.md, () => pick?.all() ?? [], md => (md ? chip.replaceWith(chipOf(md)) : chip.remove(), changed()));
+    });
     const modeBtn = h("button", { type: "button", className: "mode", onclick: e => (e.preventDefault(), setMode(mode === "rich" ? "markdown" : "rich")) });
-    // FILES attached below (📎: any file, listed under what is written — not placed in it; on a chat line beside Aa).
-    const mediaGroup = pick ? [pick.el] : [];
+    // FILES on their way, and those an earlier post has below its text (since 12-29 every file goes into the text).
+    const mediaGroup = pick ? [pick.chips] : [];
     const bar = h(
       "div",
       { className: "bar", hidden: compact },
@@ -537,7 +526,7 @@ export async function start(ctx) {
     });
     document.execCommand("defaultParagraphSeparator", false, "p");
 
-    // The compact line (a chat line): Aa, 🖼, 📎 and ＋ (Insert: any item — a note, a post, a file, a video… — or a new
+    // The compact line (a chat line): Aa and ＋ (Insert: any item — a note, a post, a file, a video… — or a new
     // one) beside the text: the same tools as every editor.
     insertGroup.firstChild.className = "insert";
     insertGroup.firstChild.replaceChildren(icon("plus"), ...(compact ? [] : ["Insert"]));
@@ -547,13 +536,15 @@ export async function start(ctx) {
     setMode(mode);
     if (mode === "rich") toRich(value);
     else ((ta.value = value), requestAnimationFrame(grow));
+    pick?.sort();
     return {
       el,
       textarea: ta,
       value: () => value_().trim(),
-      set: md => (mode === "rich" ? toRich(md) : ((ta.value = md), grow())),
+      set: md => ((mode === "rich" ? toRich(md) : ((ta.value = md), grow())), pick?.sort()),
       files: () => pick?.files() ?? [],
       busy: () => !!pick?.busy(),
+      sure: async anchor => (pick ? pick.sure(anchor) : true), // (before it is made: its private files, where anyone will read it)
       focus: () => (mode === "rich" ? rich.focus() : ta.focus()),
       clear: () => {
         ta.value = "";
@@ -570,21 +561,5 @@ export async function start(ctx) {
       },
     };
   }
-  // YOURS, FOUND (the Insert menu's search): what you saved, then your own items of every kind, by title — the one
-  // search, the page's editor's and the host's picker's for an app in its frame (`apphost` "pick-item").
-  let mine = null;
-  async function findYours(q = "", n = 8) {
-    const items = await ctx.require("items");
-    mine ??= (async () => {
-      const [own, saved] = await Promise.all([
-        items.list({ by: (await (await ctx.require("space")).account()).id }, "new", kinds.all().filter(k => k !== "request"), { window: "all" }),
-        items.feed({ saved: true }, { kinds: kinds.all().filter(k => k !== "request") }),
-      ]);
-      const seen = new Set();
-      return [...saved, ...own].filter(it => !seen.has(it.ref) && seen.add(it.ref));
-    })().catch(e => ((mine = null), Promise.reject(e)));
-    q = String(q ?? "").trim().toLowerCase();
-    return (await mine).filter(it => !q || (it.title ?? "").toLowerCase().includes(q)).slice(0, n);
-  }
-  return { create, inserter, toMd, findYours };
+  return { create, inserter, choose, toMd };
 }

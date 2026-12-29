@@ -8,10 +8,12 @@ import { start } from "../packages/content.js";
 const [A, B, NEW] = ["a", "b", "c"].map(x => x.repeat(64));
 const row = (key, writer, v) => ({ key, id: `${writer}1`, value: JSON.stringify({ kind: "post", body: key, at: 1, ...v }) });
 
-async function room(name, rows, writers) {
+// `page`: the table read by pages (`content.in(…, { paged: true })`) through this.
+async function room(name, rows, writers, page = null) {
   let rule = null, changed = () => {}, learned = () => {};
   const table = {
-    rows: () => rows.filter(x => !rule || rule(x, [x])),
+    rows: () => (page ? [] : rows.filter(x => !rule || rule(x, [x]))),
+    page,
     admit: f => ((rule = f), changed()),
     onChange: f => (changed = f),
     settled: Promise.resolve(),
@@ -27,8 +29,8 @@ async function room(name, rows, writers) {
     signals: { byMark: () => null },
   };
   const ctx = { require: async n => parts[n], optional: (_, p, d) => Promise.resolve(p).catch(d), background: (_, p) => p, least: x => x[0], view() {} };
-  const c = await (await start(ctx)).in({ kind: "board", id: "s/board", messages: name, scope: { kind: "server", id: "s" } });
-  return { by: () => Object.fromEntries(c.list().map(x => [x.id, x.by])), learn: (w, did) => (writers.set(w, did), learned()) };
+  const c = await (await start(ctx)).in({ kind: "board", id: "s/board", messages: name, scope: { kind: "server", id: "s" } }, { paged: !!page });
+  return { c, change: () => changed(), by: () => Object.fromEntries(c.list().map(x => [x.id, x.by])), learn: (w, did) => (writers.set(w, did), learned()) };
 }
 
 test("a public table: a writer not known there waits, then counts as whose device it is", async () => {
@@ -41,4 +43,23 @@ test("a public table: a writer not known there waits, then counts as whose devic
 test("the members' table: a writer still being learned shows at once", async () => {
   const r = await room("x0123456789ab-board", [row("t1", A, { by: "did:a" }), row("t2", NEW, { by: "did:b" })], new Map([[A, "did:a"]]));
   assert.deepEqual(r.by(), { t1: "did:a", t2: "did:b" });
+});
+
+// 12-29: a writer's page that came late (its blocks silent) was taken for "nothing there": 48 of 60 posts until a reopen.
+test("read by pages: a time window read while a writer's page was late is read again whole when it comes", async () => {
+  const at = Date.now() - 60 * 60000;
+  const rows = Array.from({ length: 60 }, (_, i) => row(`t${(at + i * 1000).toString(36).padStart(9, "0")}${"0".repeat(8)}`, A, { by: "did:a" }));
+  let late = true;
+  const page = async ({ lo = "", hi = "", before = "", limit }) => {
+    if (late) return { rows: [], next: null, gone: [], late: true };
+    const of = rows.filter(x => x.key >= lo && (!hi || x.key < hi) && (!before || x.key < before)).reverse();
+    return { rows: of.slice(0, limit), next: of.length > limit ? of[limit - 1].key : null, gone: [], late: false };
+  };
+  const r = await room("x0123456789ab-board", rows, new Map([[A, "did:a"]]), page);
+  await r.c.since(at - 1000);
+  assert.equal(r.c.list().length, 0);
+  late = false;
+  r.change();
+  await new Promise(f => setTimeout(f, 20));
+  assert.equal(r.c.list().length, 60);
 });

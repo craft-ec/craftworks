@@ -21,8 +21,7 @@ export async function start(ctx) {
     .cw-saving .into:hover { background: var(--cw-hover); }
     .cw-saving .into input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--cw-accent); }
     .cw-saving .into span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-    .cw-saving form { display: flex; gap: 6px; }
-    .cw-saving form input { flex: 1; min-width: 0; }
+    .cw-saving .new { justify-self: start; }
     .cw-saving p { margin: 0; color: var(--cw-muted); }
     .cw-saving p.said { color: var(--cw-danger); }
     .cw-saving p.said:empty { display: none; }
@@ -58,17 +57,13 @@ export async function start(ctx) {
     };
     const into = b => tick(b.title, b.has, on => (on ? bundles.add(b.ref, it.ref) : bundles.drop(b.ref, it.ref)));
     const maker = (word, flag, box) => {
-      const name = h("input", { className: "field", placeholder: `New ${word}`, ariaLabel: `New ${word}'s name`, maxLength: 120 });
-      const go = h("button", { className: "cw-btn icon", title: `Make the ${word}`, ariaLabel: `Make the ${word}` }, icon("plus"));
-      return h("form", { onsubmit: async e => {
-        e.preventDefault();
-        const title = name.value.trim();
-        if (!title || go.disabled) return;
-        go.disabled = true;
+      // (Its name and who sees it, asked as wherever one is made: `bundle-view.create`.)
+      const go = h("button", { type: "button", className: "cw-btn new", onclick: async () => {
         said.textContent = "";
-        await bundles.make(title, null, { [flag]: true, members: [it.ref] }).then(ref => (box.append(into({ ref, title, has: true })), (name.value = "")), fail);
-        go.disabled = false;
-      } }, name, go);
+        const made = await (await ctx.require("bundle-view")).create(go, null, { [flag]: true, members: [it.ref] }).catch(fail);
+        if (made) box.append(into({ ref: made, title: (await (await ctx.require("items")).get(made))?.title ?? word, has: true }));
+      } }, icon("plus"), ` New ${word}`);
+      return go;
     };
     const draw = async () => {
       const all = (await bundles.mineFor(it.ref)).filter(b => b.ref !== it.ref);
@@ -98,8 +93,8 @@ export async function start(ctx) {
       box.style.top = `${under ? r.bottom + 6 : Math.max(8, r.top - 6 - box.offsetHeight)}px`;
     };
     // (Left by a press anywhere else, Escape, or another page.)
-    const outside = e => !box.contains(e.target) && close();
-    const key = e => e.key === "Escape" && close();
+    const outside = e => !box.contains(e.target) && !e.target.closest?.(".cw-ask, dialog.cw-pick") && close();
+    const key = e => e.key === "Escape" && !document.querySelector(".cw-ask") && close();
     const close = () => {
       if (shut === close) shut = null;
       box.remove();

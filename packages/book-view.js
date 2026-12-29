@@ -1,46 +1,73 @@
 // BOOK VIEW, a component: the ONE way a book or a comic is read — on its Books page (`media-look`), and written inline
 // in a post or a comment (a COVER until opened: nothing loads before). The READER (`book-studio`): PAGES (a PDF, a
 // comic) one at a time or as a SPREAD of two, a comic right to left when asked (manga); CHAPTERS (an EPUB) flowing,
-// its text larger or smaller. ◀ ▶ and the arrow keys turn; where the reader was is kept on this device, per book.
+// its text larger or smaller. ◀ ▶, a press on a side of the page, a swipe, the line under it and the keys turn; where the
+// reader was is kept for this person, on every device, for the last 40 books (a guest's: for this page).
 //
 //   const bv = await ctx.require("book-view");
 //   const v = bv.create({ file, item, cover })   // file: the book's reference; cover: true → its cover until opened
 //   host.append(v.el)
 //   v.open()                                     // open the reader now (a cover: its click does)
-export async function start(ctx) {
-  const [files, studio, kinds] = await Promise.all(["files", "book-studio", "kinds"].map(n => ctx.require(n)));
-  const style = document.createElement("style");
-  style.textContent = `@layer components {
+const CSS = `@layer components {
 
     .cw-bv { display: grid; gap: 6px; max-width: 100%; }
     .cw-bv .cover { position: relative; padding: 0; cursor: pointer; width: min(200px, 100%); aspect-ratio: 2 / 3; overflow: hidden; color: #fff; background: #222;
       border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); }
     .cw-bv .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .cw-bv .cover .ic { position: absolute; inset: 0; display: grid; place-items: center; font-size: 2.5rem; opacity: .6; }
-    .cw-bv .cover .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 8px; font-size: var(--cw-text-xs); text-align: left;
+    .cw-bv .cover .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 22px 10px 8px; font-size: var(--cw-text-sm); text-align: left;
       background: linear-gradient(transparent, rgba(0, 0, 0, .75)); }
-    .cw-bv .bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .cw-bv .bar button { font: inherit; cursor: pointer; border: 1px solid var(--cw-line); background: var(--cw-surface); color: var(--cw-fg); border-radius: var(--cw-radius-sm); padding: 3px 10px; }
-    .cw-bv .bar button.on { background: var(--cw-accent); color: var(--cw-accent-fg); border-color: transparent; }
+    .cw-bv .bar { display: flex; gap: 4px; align-items: center; color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-bv .bar button { display: inline-grid; place-items: center; min-width: 40px; height: 40px; padding: 0 10px; border: 0; border-radius: var(--cw-radius-pill); background: none; color: var(--cw-fg); font: inherit; font-weight: 600; cursor: pointer; }
+    .cw-bv .bar button:hover:not(:disabled) { background: var(--cw-hover); }
+    .cw-bv .bar button.on { background: var(--cw-accent-soft); color: var(--cw-accent); }
+    .cw-bv .bar button:disabled { opacity: .35; }
+    .cw-bv .bar .cw-i { width: 1.4em; height: 1.4em; }
     .cw-bv .bar .grow { flex: 1; }
-    .cw-bv .pages { display: flex; justify-content: center; gap: 4px; background: #1a1a1a; border-radius: var(--cw-radius); padding: 8px; min-height: 240px; outline: none; overflow: auto; }
+    .cw-bv .bar .where { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    /* (The line through the book: every page of it, or every chapter.) */
+    .cw-bv .bar input[type=range] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 60px; height: 24px; min-height: 0; margin: 0 6px; padding: 0; border: 0; box-shadow: none; cursor: pointer;
+      background: linear-gradient(var(--cw-accent), var(--cw-accent)) var(--from, 0) 50% / var(--v, 0%) 4px no-repeat, linear-gradient(var(--cw-line), var(--cw-line)) 0 50% / 100% 4px no-repeat; }
+    .cw-bv .bar input.rtl { direction: rtl; --from: 100%; }
+    .cw-bv .bar input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--cw-accent); border: 0; }
+    .cw-bv .bar input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--cw-accent); border: 0; }
+    .cw-bv .pages { display: flex; justify-content: center; align-items: start; gap: 4px; background: var(--cw-chrome); border-radius: var(--cw-radius); padding: var(--cw-space-3); min-height: 240px; overflow: auto; touch-action: pan-y pinch-zoom; }
     .cw-bv .pages.rtl { flex-direction: row-reverse; }
-    .cw-bv .pages > * { max-width: 100%; height: auto; box-shadow: 0 1px 6px rgba(0, 0, 0, .5); background: #fff; }
+    .cw-bv .pages > * { max-width: 100%; height: auto; box-shadow: var(--cw-shadow-lg); background: #fff; }
     .cw-bv .pages.two > * { max-width: calc(50% - 2px); }
     .cw-bv .pages img { max-height: 85vh; object-fit: contain; }
     .cw-bv .flow { width: 100%; height: 75vh; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: #fff; }
     .cw-bv .note { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .cw-bv:fullscreen { background: var(--cw-bg); padding: 12px; overflow: auto; }
+    .cw-bv:fullscreen { background: var(--cw-bg); padding: 12px; overflow: auto; align-content: start; }
     .cw-bv:fullscreen .flow { height: calc(100vh - 80px); }
+    @media (max-width: 640px) { .cw-bv .bar.turns .part { display: none; } .cw-bv .pages { padding: 6px; } }
 }`;
-  document.head.append(style);
+
+export async function start(ctx) {
+  const [files, studio, edge, space] = await Promise.all(["files", "book-studio", "edge", "space"].map(n => ctx.require(n)));
+  document.head.append(Object.assign(document.createElement("style"), { textContent: CSS }));
   const { h, icon } = await ctx.require("theme");
-  // WHERE THE READER WAS, per book, for this PAGE (a convenience). The page runs sandboxed with no browser store
-  // (measured 11-25: localStorage throws), so it is held in memory and gone on reload — said, not pretended.
+  // WHERE THE READER WAS, per book: in this page at once, and among this person's own choices (`edge.prefs`: every device),
+  // a moment after the last page turned. (12-29: it was held by the page alone, and gone with it.)
+  const PLACES = "reading";
+  const KEEP = 40;
   const places = new Map();
-  const placeKey = (item, file) => `cw-read:${item ?? file?.key ?? file?.name}`;
-  const placeOf = k => places.get(k) ?? {};
-  const keepPlace = (k, v) => void places.set(k, v);
+  const placeKey = (item, file) => item ?? file?.root ?? file?.name;
+  const prefs = async () => ((await space.account()) ? await edge.prefs() : null);
+  // (Read inside an app's frame, where the choices are asked of the page: awaited.)
+  const kept = async p => (await p?.get(PLACES)) ?? {};
+  const placeOf = async k => places.get(k) ?? (await ctx.optional("book-view: places", prefs().then(kept), () => ({})))[k]?.[0] ?? {};
+  const later = new Map();
+  function keepPlace(k, v) {
+    places.set(k, { ...v });
+    clearTimeout(later.get(k));
+    later.set(k, setTimeout(() => ctx.background("book-view: place kept", (async () => {
+      const p = await prefs();
+      if (!p) return;
+      const all = { ...(await kept(p)), [k]: [places.get(k), Date.now()] };
+      await p.set(PLACES, Object.fromEntries(Object.entries(all).sort((a, b) => b[1][1] - a[1][1]).slice(0, KEEP)));
+    })()), 1500));
+  }
 
   function create({ file, item = null, cover = true, kind = null } = {}) {
     const el = h("div", { className: "cw-bv" });
@@ -65,37 +92,71 @@ export async function start(ctx) {
       }
       note.textContent = "";
       const key = placeKey(item, file);
-      const place = { at: 0, two: false, rtl: false, size: 100, ...placeOf(key) };
+      const place = { at: 0, two: false, rtl: false, size: 100, ...(await placeOf(key)) };
+      let was = JSON.stringify(place);
       const count = book.pages ?? book.chapters ?? 0;
       const flow = !book.pages;
-      const where = h("span");
+      const where = h("span", { className: "where" });
+      const part = h("span", { className: "part" });
       const pages = h("div", { className: "pages", tabIndex: 0 });
       const frame = flow ? h("iframe", { className: "flow", sandbox: "", title: "The book" }) : null;
       const btn = (label, onclick, title = "") => h("button", { type: "button", onclick, title, ariaLabel: title }, label);
       const prev = btn(icon("back"), () => turn(place.rtl && !flow ? 1 : -1), "Back");
       const next = btn(icon("next"), () => turn(place.rtl && !flow ? -1 : 1), "Next");
-      const twoBtn = flow ? null : btn("Spread", () => ((place.two = !place.two), draw()), "Two pages side by side");
+      const line = h("input", { type: "range", min: 1, max: count, step: 1, ariaLabel: flow ? "Chapter" : "Page", oninput: () => say(line.value - 1), onchange: () => ((place.at = line.value - 1), draw()) });
+      const twoBtn = flow || count < 2 ? null : btn("Two pages", () => ((place.two = !place.two), draw()), "Two pages side by side");
       const rtlBtn = flow || !comic ? null : btn("Right to left", () => ((place.rtl = !place.rtl), draw()), "Read right to left (manga)");
       const smaller = flow ? btn("A−", () => ((place.size = Math.max(60, place.size - 10)), draw())) : null;
       const larger = flow ? btn("A+", () => ((place.size = Math.min(220, place.size + 10)), draw())) : null;
       const whole = btn(icon("fullscreen"), () => (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.()), "Full screen");
       el.addEventListener("fullscreenchange", () => draw());
-      const bar = h("div", { className: "bar" }, prev, where, next, h("span", { className: "grow" }), twoBtn, rtlBtn, smaller, larger, whole);
+      const bar = h("div", { className: "bar" }, h("span", { className: "where" }, where, part), h("span", { className: "grow" }), twoBtn, rtlBtn, smaller, larger, whole);
+      const turns = h("div", { className: "bar turns", hidden: count < 2 }, prev, line, next);
       const step = () => (!flow && place.two ? 2 : 1);
       const turn = d => {
         const at = Math.max(0, Math.min(count - 1, place.at + d * step()));
         if (at !== place.at) (place.at = at), draw();
       };
-      pages.onkeydown = e => (e.key === "ArrowRight" ? (turn(place.rtl && !flow ? -1 : 1), e.preventDefault()) : e.key === "ArrowLeft" ? (turn(place.rtl && !flow ? 1 : -1), e.preventDefault()) : null);
+      const side = right => turn(right === (place.rtl && !flow) ? -1 : 1); // (the way the book is read)
+      el.onkeydown = e => {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.target === line) return;
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") side(e.key === "ArrowRight");
+        else if (e.key === "PageDown" || e.key === "PageUp") turn(e.key === "PageDown" ? 1 : -1);
+        else if (e.key === "f") whole.click();
+        else return;
+        e.preventDefault();
+      };
+      // A PRESS on a side of the page turns it that way; a finger's swipe too.
+      let from = null;
+      pages.onpointerdown = e => (from = e.button ? null : { x: e.clientX, y: e.clientY });
+      pages.onpointerup = e => {
+        if (!from) return;
+        const [dx, dy] = [e.clientX - from.x, e.clientY - from.y];
+        from = null;
+        if (Math.abs(dx) > 45 && Math.abs(dx) > 2 * Math.abs(dy)) return e.pointerType !== "mouse" && side(dx < 0);
+        if (Math.hypot(dx, dy) > 8) return;
+        const box = pages.getBoundingClientRect();
+        const x = (e.clientX - box.left) / box.width;
+        if (x < 0.33 || x > 0.67) side(x > 0.5);
+      };
+      const say = (at = place.at) => {
+        const last = !flow && place.two ? Math.min(count, at + 2) : at + 1; // the last page in view
+        where.textContent = flow ? `Chapter ${at + 1} of ${count}` : last > at + 1 ? `Pages ${at + 1} and ${last} of ${count}` : `Page ${at + 1} of ${count}`;
+        part.textContent = ` · ${Math.round((100 * last) / Math.max(1, count))}%`;
+        line.value = at + 1;
+        line.style.setProperty("--v", `${count > 1 ? (100 * at) / (count - 1) : 0}%`);
+        line.classList.toggle("rtl", place.rtl && !flow);
+        const [back, on] = place.rtl && !flow ? [next, prev] : [prev, next];
+        back.disabled = at <= 0;
+        on.disabled = last >= count;
+      };
       let drawing = 0;
       async function draw() {
         const mine = ++drawing;
-        keepPlace(key, place);
+        if (JSON.stringify(place) !== was) (was = JSON.stringify(place)), keepPlace(key, place);
         twoBtn?.classList.toggle("on", place.two);
         rtlBtn?.classList.toggle("on", place.rtl);
-        const last = !flow && place.two ? Math.min(count, place.at + 2) : place.at + 1; // the last page in view
-        const shown = flow ? `Chapter ${place.at + 1} of ${count}` : last > place.at + 1 ? `Pages ${place.at + 1}–${last} of ${count}` : `Page ${place.at + 1} of ${count}`;
-        where.textContent = `${shown} · ${Math.round((100 * last) / Math.max(1, count))}%`;
+        say();
         try {
           if (flow) {
             // The reader's look goes IN the chapter (its frame is of no origin the reader can reach into).
@@ -108,8 +169,8 @@ export async function start(ctx) {
           pages.classList.toggle("two", place.two);
           pages.classList.toggle("rtl", place.rtl);
           // A page fits the reader: its share of the width, and the screen's height.
-          const width = Math.max(320, (pages.clientWidth || 800) - 16) / (place.two ? 2 : 1);
-          const height = Math.max(320, (document.fullscreenElement ? innerHeight - 80 : innerHeight * 0.85) - 16);
+          const width = Math.max(320, (pages.clientWidth || 800) - 24) / (place.two ? 2 : 1);
+          const height = Math.max(320, (document.fullscreenElement ? innerHeight - 130 : innerHeight * 0.8) - 24);
           const shownPages = await Promise.all([place.at, ...(place.two && place.at + 1 < count ? [place.at + 1] : [])].map(i => book.page(i, width, height)));
           if (mine === drawing) pages.replaceChildren(...shownPages);
         } catch (e) {
@@ -121,12 +182,11 @@ export async function start(ctx) {
         return;
       }
       place.at = Math.min(place.at, count - 1);
-      el.replaceChildren(bar, flow ? frame : pages, note);
+      el.replaceChildren(bar, flow ? frame : pages, turns, note);
       await draw();
     }
 
     if (cover) {
-      const k = kinds.mediaOf(file);
       el.append(
         h(
           "button",

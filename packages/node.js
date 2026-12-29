@@ -175,6 +175,7 @@ export async function start(ctx) {
   // ~144 gets in flight left 294 of 433 pieces unanswered; capped at 32, 68). `slot(f, { urgent })`: f run when a place
   // is free. URGENT (what a page needs NOW: the fragment playback reaches next) goes first and may use every place;
   // the rest (prefetch, keeping) at most half — so what is needed never waits behind a queue of what is merely wanted.
+  // `wanted()`: asked as its turn comes; no longer (a race already won), it gives its turn up unsent.
   const places = (kind, max, maxBackground) => {
     let running = 0;
     let background = 0;
@@ -186,16 +187,28 @@ export async function start(ctx) {
       while (urgentQ.length && can(true)) (take(true), urgentQ.shift()());
       while (backgroundQ.length && can(false)) (take(false), backgroundQ.shift()());
     };
-    return async (f, { urgent = false } = {}) => {
+    return async (f, { urgent = false, wanted = () => true, moved = null } = {}) => {
       if (can(urgent) && !(urgent ? urgentQ : backgroundQ).length) take(urgent);
       else {
         // QUEUED behind the cap: how long, recorded as its own wait (what blocks, not what the node is slow at).
         const q0 = performance.now();
-        await new Promise(r => (urgent ? urgentQ : backgroundQ).push(r)); // `grant` took the place for it
+        // (`moved(up)`: given what puts it among the urgent ones, should somebody come to need it now.)
+        await new Promise(r => {
+          (urgent ? urgentQ : backgroundQ).push(r); // `grant` took the place for it
+          if (!urgent)
+            moved?.(() => {
+              const i = backgroundQ.indexOf(r);
+              if (i < 0) return;
+              backgroundQ.splice(i, 1);
+              urgent = true;
+              urgentQ.push(r);
+              grant();
+            });
+        });
         note(`queued for a ${kind} (${urgent ? "urgent" : "background"})`, performance.now() - q0);
       }
       try {
-        return await f();
+        return wanted() ? await f() : undefined;
       } finally {
         running--;
         if (!urgent) background--;
@@ -366,20 +379,30 @@ export async function start(ctx) {
   // ONE GET of an IMMUTABLE contract (a tree block, a file's piece) — the one door: ONE request per id however many ask
   // at once, through the one cap on gets (`slot`); a "not there" remembered `forget` ms (nothing looked up twice that
   // is known not to be there — a wait that ran out is not remembered). `match`: which answer is its (default: its id's).
-  const oneGets = new Map();
+  // `wanted()`: still needed as its turn comes (a tree block's race may be won by then); needed by none who asked, it is
+  // not sent, and answers as one not answered. Asked URGENT while it waits its turn, it goes among the urgent ones.
+  const oneGets = new Map(); // id → { p, asks: [wanted], up, dropped }
   const notThere = new Map();
-  function get(idHex, what, { match = null, forget = 0, urgent = false } = {}) {
+  function get(idHex, what, { match = null, forget = 0, urgent = false, wanted = () => true } = {}) {
     const no = notThere.get(idHex);
     if (no && Date.now() - no < forget) return Promise.resolve({ kind: "get-failed", id: idHex });
-    if (!oneGets.has(idHex)) {
-      const frames = plainGet(idHex);
-      const p = ctx
-        .optional("node: get", slot(() => ask(frames, match ?? (x => (x.kind === "got" || x.kind === "get-failed") && x.id === idHex), what, WAIT.ask), { urgent }), () => ({ kind: "get-failed", id: idHex, waited: true }))
-        .then(a => (a.kind === "get-failed" && !a.waited && notThere.set(idHex, Date.now()), a))
-        .finally(() => oneGets.delete(idHex));
-      oneGets.set(idHex, p);
+    const had = oneGets.get(idHex);
+    // (Joined: sent if any of them still needs it.)
+    if (had && !had.dropped) {
+      had.asks.push(wanted);
+      if (urgent) had.up?.();
+      return had.p;
     }
-    return oneGets.get(idHex);
+    const e = { asks: [wanted], up: null, dropped: false, p: null };
+    const send = () => ask(plainGet(idHex), match ?? (x => (x.kind === "got" || x.kind === "get-failed") && x.id === idHex), what, WAIT.ask);
+    const still = () => e.asks.some(w => w()) || ((e.dropped = true), false);
+    e.p = ctx
+      .optional("node: get", slot(send, { urgent, wanted: still, moved: up => (e.up = up) }), () => null)
+      .then(a => a ?? { kind: "get-failed", id: idHex, waited: true })
+      .then(a => (a.kind === "get-failed" && !a.waited && notThere.set(idHex, Date.now()), a))
+      .finally(() => oneGets.get(idHex) === e && oneGets.delete(idHex));
+    oneGets.set(idHex, e);
+    return e.p;
   }
 
   // HOW A CONTRACT IS MADE, asked with its state (`copies`: for whoever PUTs it with no page open): whether it came; the

@@ -188,6 +188,8 @@ export async function start() {
     const t = String((typeof x === "string" ? x : x?.type) ?? "").toLowerCase();
     return MEDIA.find(m => m.is(t, ref)) ?? null;
   };
+  // WHAT A FILE IS CALLED to people: its own title (a song's tags), else its name without what only a machine reads.
+  const fileTitle = f => f?.tags?.title || String(f?.name ?? "").replace(/\.(video|audio)\.json$/, "").replace(/(.)\.[a-z0-9]{2,5}$/i, "$1");
   const UNTITLED = new Set(["note", "file", "paste", "delegation"]);
   // ATTACHING kinds: their own data, about another item (`in`) — contributed like a comment, listed with what they are
   // about, and a lens of their own (the Caption app). A CAPTION — subtitles, lyrics, a transcript: WebVTT (its file),
@@ -241,7 +243,11 @@ export async function start() {
     slides: { look: "card", votes: true, comments: true, about: false },
     vote: { look: "card", votes: false, comments: true, about: false },
   };
+  // MEDIA is sent to a person in a message (`send-panel`), never shared as a document is (onlyabrak, 12-29): by its kind or its domain.
+  const SENT = new Set(["video", "audio", "image", "book"]);
+  const sentTo = k => SENT.has(byKind.get(k)?.domain ?? k);
   return {
+    sentTo,
     LEVELS_OPEN,
     FADES,
     LEAVES,
@@ -275,6 +281,7 @@ export async function start() {
     // The WRITTEN domains: an item made of text (and its files) in the one composer (`publisher.form`).
     written: () => ["text", "note"],
     mediaOf,
+    fileTitle,
     // A FILE's domain, from its type (MIME): what an upload IS, whichever app it came through.
     ofType: type => mediaOf(type)?.domain ?? (/^text\/|pdf|epub|msword|officedocument|opendocument|rtf|comicbook/.test(String(type ?? "").toLowerCase()) ? "document" : "file"),
     // A domain's NAME as a place (a Drive folder; its app's): Videos, Audio, Images, Documents, Files.

@@ -8,7 +8,9 @@
 //   const drive = await ctx.require("drive-store");
 //   const ref = await drive.upload(file, { space, public, from, onProgress })   // put (`files`) and listed
 //   await drive.add(ref, { space, from, folder, public })  // list a reference already made (a file saved from a message)
-//   await drive.list(space)                             // [{ id, ref, at, folder, from, aud }], newest first (null: yours)
+//   await drive.note([ref], { app, space })              // files sent in a message, a mail, a comment (`uploaded`): listed
+//   await drive.forget(id)                              // one of those taken off the list
+//   await drive.list(space)                             // [{ id, ref, at, folder, from, aud, pub }], newest first (null: yours)
 //   await drive.folders(space)                          // ["/", "/Photos", …]
 //   await drive.mkdir(space, path)   await drive.move(space, id, folder)   await drive.remove(space, id)
 //   await drive.folderInto(group, path, space)          // a folder SHARED: what is under it moved into its group (`share`)
@@ -16,8 +18,33 @@
 // the folder's group and has its people and roles; moved out, back to the place.
 //   await drive.onChange(space, fn)
 //   await drive.drives()                                // the spaces whose Drive this person can pick (Drive in use)
+// THE FILES OF ITEMS made in other apps, as a Drive's rows: read-only, each opened at its item's page.
+const rowsOf = (its, { kinds, items, typeFolder, isOpen, isMedia }) =>
+  its.flatMap(it => {
+    const app = kinds.domain(it.kind);
+    const own = { at: it.at, from: { app }, pub: isOpen(it), item: it.ref, page: items.pageOf(it.ref, it.kind), readOnly: true };
+    return (it.files ?? []).map((ref, i) => ({ ...own, id: `${it.ref}#${i}`, ref, folder: isMedia(app) ? `/${kinds.domainName(app)}` : typeFolder(ref) }));
+  });
+// …and what was sent that no item lists (`uploaded`): opened where it is, taken off the list by `forget`.
+const SENT = { chat: "Sent in Chat", mail: "Sent by mail" };
+const sentRows = (list, typeFolder) => list.map(x => ({ id: `sent:${x.id}`, ref: x.ref, at: x.at, folder: typeFolder(x.ref), from: { app: x.app }, pub: !!x.ref.pub, sent: x.id, where: SENT[x.app] ?? "In a comment or draft", readOnly: true }));
+// EACH UPLOAD ONCE, whatever holds it: Drive's own entry, else the item that is it (a photo, a video: `isIt`), else what
+// it is in. (Drive's own entry private, the file in something public: `open` — anyone can open it already.)
+async function onceEach(own, views, others, keyOf, isIt) {
+  const keys = await Promise.all(own.map(r => keyOf(r.ref)));
+  const seen = new Set(keys);
+  const open = new Set();
+  const out = [];
+  for (const r of [...views.filter(isIt), ...views.filter(r => !isIt(r)), ...others]) {
+    const key = await keyOf(r.ref);
+    if (r.pub) open.add(key);
+    if (!seen.has(key)) seen.add(key), out.push(r);
+  }
+  own.forEach((r, i) => (r.open = r.pub || open.has(keys[i])));
+  return out;
+}
 export async function start(ctx) {
-  const [space, files, roles, kinds, items, sh] = await Promise.all(["space", "files", "roles", "kinds", "items", "share"].map(n => ctx.require(n)));
+  const [space, files, roles, kinds, items, sh, uploaded] = await Promise.all(["space", "files", "roles", "kinds", "items", "share", "uploaded"].map(n => ctx.require(n)));
   const shared = space.shared;
   // A space HAS a Drive only when it uses the Drive app (an `app` act); yours always.
   const usesDrive = async sp => !shared(sp) || (await ctx.optional("drive-store: roles.of", roles.of(sp).then(async r => (await r.apps()).includes("drive")), () => false));
@@ -69,19 +96,18 @@ export async function start(ctx) {
   // is (/Videos, /Audio, /Images), else of what the file is: a VIEW, never a second entry. Who sees one, its edits and
   // its removal are its item's, in its app (`page`: its item's page — `items.pageOf`).
   const MEDIA = new Set(kinds.media().map(m => m.domain));
-  const viewed = async sp =>
-    (await items.inPlaces(await place(sp), [...kinds.all()].filter(k => !["note", "file", "folder"].includes(k)), { withVotes: false })).flatMap(it =>
-      (it.files ?? []).map((ref, i) => ({
-        id: `${it.ref}#${i}`,
-        ref,
-        at: it.at,
-        folder: MEDIA.has(kinds.domain(it.kind)) ? `/${kinds.domainName(kinds.domain(it.kind))}` : typeFolder(ref),
-        from: { app: kinds.domain(it.kind) },
-        item: it.ref,
-        page: items.pageOf(it.ref, it.kind),
-        readOnly: true,
-      })),
-    );
+  // (Read by anyone: a profile's item unless private; a space's only when it is public there.)
+  const isOpen = it => (it.board ? !!it.pub : !it.private);
+  const VIEWED = [...kinds.all()].filter(k => !["file", "folder"].includes(k));
+  const viewsOf = its => rowsOf(its, { kinds, items, typeFolder, isOpen, isMedia: d => MEDIA.has(d) });
+  // YOURS: what you made in ANY place, a space's too (12-29: only your own profile was read, so a picture posted in a space
+  // was in no Drive of yours), with what was shared with you.
+  const viewed = async sp => {
+    if (shared(sp)) return viewsOf(await items.inPlaces(await place(sp), VIEWED, { withVotes: false }));
+    const [mine, withMe] = await Promise.all([items.feed({ yours: true }, { kinds: VIEWED, sort: "new", window: "all" }), groupsOf(null).then(gs => (gs.length ? items.inPlaces({ spaces: gs }, VIEWED, { withVotes: false }) : []))]);
+    const once = new Set();
+    return ctx.stated(viewsOf([...mine, ...withMe].filter(it => !once.has(it.ref) && once.add(it.ref))), mine.state);
+  };
   async function list(sp = null, { person = null, discover = false } = {}) {
     // SOMEONE ELSE's files — a person's (their space: what you may read) or DISCOVER's (anyone's public ones): read
     // only, by the same reads as every app's (`items`); Discover's in one folder (each person's folders are theirs).
@@ -93,14 +119,16 @@ export async function start(ctx) {
       .map(it => {
         const ref = it.files?.[0];
         if (!ref) return null;
-        return { id: it.ref, ref, at: it.at, folder: clean(it.meta?.folder), from: it.meta?.from ?? null, aud: it.aud ?? (it.private ? "private" : null), mayEdit: it.mayEdit !== false };
+        return { id: it.ref, ref, at: it.at, folder: clean(it.meta?.folder), from: it.meta?.from ?? null, pub: isOpen(it), aud: it.aud ?? (it.private ? "private" : null), mayEdit: it.mayEdit !== false };
       })
       .filter(Boolean);
-    return [...own, ...(await viewed(sp))].sort((a, b) => b.at - a.at);
+    const views = await viewed(sp);
+    const rest = shared(sp) ? views : await onceEach(own, views, sentRows(await uploaded.list(), typeFolder), uploaded.keyOf, r => MEDIA.has(r.from?.app));
+    return ctx.stated([...own, ...rest].sort((a, b) => b.at - a.at), views.state);
   }
 
   async function add(ref, { space: sp = null, from = null, folder = null, public: pub = !!ref?.public, audience = null, at = Date.now(), write = null } = {}) {
-    // A file another app made (a video, a post's image): its item lists it (`list`'s views) — not a second entry.
+    // A file another app made (a video, a post's image): its item lists it (`list`'s views), or `uploaded` — not a second entry.
     if (from?.app && from.app !== "drive" && !from.saved) return null;
     const fid = await fidOf(ref);
     const meta = { folder: clean(folder ?? (from?.app === "drive" ? "/" : typeFolder(ref))), fid, ...(from ? { from } : {}) };
@@ -192,5 +220,7 @@ export async function start(ctx) {
   const remove = async (sp, id) => items.remove(id);
   const onChange = async (sp, f) => items.onChange(f);
 
-  return { upload, add, list: ctx.total("drive-store.list", () => [], list), folders, mkdir, move, folderInto, remove, onChange, drives, usesDrive };
+  const [note, forget] = [async (refs, o) => uploaded.note(refs, o), async id => uploaded.forget(id)];
+
+  return { note, forget, upload, add, list: ctx.total("drive-store.list", () => [], list), folders: ctx.total("drive-store.folders", () => ["/"], folders), mkdir, move, folderInto, remove, onChange, drives, usesDrive };
 }

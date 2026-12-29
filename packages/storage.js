@@ -327,7 +327,7 @@ export async function start(ctx) {
   // `unlisted`: a public table found only by its NAME (a write credential, `circles`): never noted on the card — no
   // one who is not told its name can find it — and read by name, whatever the card lists.
   // `lazy`: only its state read, its tree by pages (`t.page`) until it is wanted whole (`t.whole`).
-  async function publicTail(name, owner, { unlisted = false, lazy = false } = {}) {
+  async function publicTail(name, owner, { unlisted = false, lazy = false, listed = false } = {}) {
     const sp = await space.account.strict();
     if (unlisted) return tail(owner, name, { public: true, ...(sp && owner === sp.shared ? { beforeCreate: () => listInDirectory(name) } : {}) });
     if (sp && owner === sp.shared) {
@@ -337,12 +337,13 @@ export async function start(ctx) {
         c.plainCatalog = true;
         return c;
       }
-      const listed = inDirectory(await directory(), name);
+      const made = inDirectory(await directory(), name);
       // (Its directory — this account's own reading — notes it before the make; the CARD, which others read by, after.)
-      return tail(owner, name, { public: true, lazy, known: listed === false ? false : null, beforeCreate: () => listInDirectory(name), afterCreate: async () => notePlace(await cardOf(owner), name, "listed") });
+      return tail(owner, name, { public: true, lazy, known: made === false ? false : null, beforeCreate: () => listInDirectory(name), afterCreate: async () => notePlace(await cardOf(owner), name, "listed") });
     }
     if (name === CARD) return cardOf(owner);
-    const place = placeOf(await cardOf(owner), name);
+    // (`listed`: something else names what is in it already, a public list's entry: it is there, and their card is not waited for.)
+    const place = listed ? "listed" : placeOf(await cardOf(owner), name);
     return tail(owner, name, { public: true, lazy, ...(place === "unlisted" || place === "none" ? { known: false } : {}) });
   }
 

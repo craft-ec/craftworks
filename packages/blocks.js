@@ -1,10 +1,11 @@
 // BLOCKS, a service: the ONE door for tree blocks — fetching them (raced, and rebuilt from parity when they are
 // missing) and putting them. Every table's tree goes through here; nothing else asks the node for a block.
 //
-// A FETCH RACES (the owner's rule 11, sdk#303; the SDK engine's `race_get`): a block and every other block of its
-// sibling group are asked AT ONCE, and whichever comes first ends it — the block itself, or any k of its group, from
-// which the core rebuilds it and keeps it only if it hashes to the id asked for. A slow or silent block costs nothing
-// extra, and a lost one is not waited on. Each block is asked ONCE however many reads want it. A block no held node
+// A FETCH RACES (the owner's rule 11, sdk#303; the SDK engine's `race_get`): a block, and every other block of its
+// sibling group once it has not come within WAIT.hint (at once, when it is answered not there): whichever comes
+// first ends it — the block itself, or any k of its group, from which the core rebuilds it and keeps it only if it
+// hashes to the id asked for. A slow or silent block costs that moment, and a lost one is not waited on. (All asked at
+// once until 12-29: ten asked for each one read, and a node new to them, taking each in, was what the page waited for.) Each block is asked ONCE however many reads want it. A block no held node
 // names a group for (a root written before root parity) is asked alone.
 //
 //   const blocks = await ctx.require("blocks");
@@ -23,7 +24,7 @@ const base58 = hex => {
 };
 export async function start(ctx) {
   const { Fault } = await ctx.require("fault");
-  const { core, ask, get: nodeGet } = await ctx.require("node");
+  const { core, ask, get: nodeGet, WAIT } = await ctx.require("node");
   const bytes = (await ctx.require("node")).bytes;
 
   // What this page did: blocks read, and how many of them were rebuilt from their group.
@@ -35,19 +36,36 @@ export async function start(ctx) {
   const LOST_FOR = 5 * 60 * 1000;
   // (`afresh`: asked again whatever was answered — a tree its writer has just named, its blocks still on their way:
   // `storage`'s `openAgain`, a few tries on a backoff.)
-  const get = (b, what, afresh = false) => nodeGet(b, what, { match: x => x.block === b || (x.kind === "get-failed" && x.id === b), forget: afresh ? 0 : LOST_FOR });
+  // (THE BLOCK ITSELF FIRST: urgent, what a page waits for; its group behind it, in the places left, and only while the
+  // race is on. 12-29, a visitor's Home: one queue for both, 935 gets waited in it up to 56 s, most for races won already.)
+  const get = (b, what, afresh = false, how = {}) => nodeGet(b, what, { ...how, match: x => x.block === b || (x.kind === "get-failed" && x.id === b), forget: afresh ? 0 : LOST_FOR });
 
   // (A block LOST — neither it nor enough of its group came back — is remembered ONCE, by the door: each "not there"
   // above, for LOST_FOR. A race of it again answers at once from that; no second memory of the loss here — R4.)
   // One block, raced against its group. Resolves "direct" or "rebuilt"; rejects when neither can happen.
   // ONE RACE per table and block at a time: a walk that wants a block already raced for joins that race (a table's
   // update walks its tree again while the first walk still waits — never a second race for the same block).
+  // (A TREE THAT NEEDED A GROUP ONCE does not wait again: the ids of a level are known only when the one above is read, so
+  // a tree with a lost block on each level would wait WAIT.hint for every one of them, one after another — and so would a
+  // save, which reads its tree first. From the first block rebuilt on, that tree's groups are asked at once.)
+  const mended = new Set(); // tail
   const racing = new Map(); // `${tail}/${b}` → Promise
   function race(tail, b, what, afresh) {
     const k = `${tail}/${b}`;
     if (!racing.has(k)) racing.set(k, raceOnce(tail, b, what, afresh).finally(() => racing.delete(k)));
     return racing.get(k);
   }
+  // (WHAT ONE RACE BRINGS SETTLES EVERY RACE THAT WANTED IT: races of one group start apart, and the later one's own
+  // members may be the silent ones while the rest of the group is here already. 12-29, a private space with 6 of 48
+  // pieces unanswered: its posts were listed when an ask gave up, after 30 s.)
+  const waiting = new Map(); // member (hex) → the settles of the open races it belongs to
+  const came = id => [...(waiting.get(id) ?? [])].forEach(f => f());
+  // LATE, FOR THIS NODE: three times the slowest of its last blocks, from 0.4 s to WAIT.hint. On a fast one a silent
+  // block's group is asked before the page it is on counts as late; on a slow one a block merely on its way is not asked
+  // for ten times over. (The slowest, not the usual: a node that has some of a table answers those at once, and the rest
+  // comes from the network all the same.)
+  const taken = []; // ms, the last 16
+  const lateAfter = () => (taken.length < 4 ? WAIT.hint : Math.min(WAIT.hint, Math.max(400, 3 * Math.max(...taken))));
   function raceOnce(tail, b, what, afresh) {
     let group = [];
     // NAMED: a group holds it — perhaps with nothing of it left to ask (every member held here already: owner 10-07,
@@ -78,6 +96,11 @@ export async function start(ctx) {
       let open = 1 + group.length;
       let answered = 0; // of its group: how many came
       let done = false;
+      let asked = false; // its group
+      const end = () => {
+        done = true;
+        for (const g of group) if (waiting.get(g)?.delete(settle) && !waiting.get(g).size) waiting.delete(g);
+      };
       const settle = () => {
         if (done) return;
         let held = false;
@@ -85,30 +108,49 @@ export async function start(ctx) {
           held = named ? core.tail_rebuild(b) : false;
         } catch {}
         if (held) {
-          done = true;
+          end();
           rec.end = "rebuilt";
+          if (asked) mended.add(tail); // (not when others' answers were simply first: that tree is well)
           repair();
           resolve("rebuilt");
         } else if (open === 0) {
-          done = true;
+          end();
           rec.end = "lost";
           // In FULL — the node's address (base58) too — and its group: what can be followed in the node's log.
           ctx.log("block lost", { what: `${what}: block ${b} (node: ${base58(b)}) — ${named ? `its group: ${group.length} asked, ${answered} answered` : "no group names it (asked alone)"}; ${group.map(g => base58(g)).join(", ")}` });
           reject(new Error(`${what}: block ${b.slice(0, 12)}… is not on the network, and too little of its group is to rebuild it`));
         }
       };
-      get(b, what, afresh).then(a => {
+      const askGroup = () => {
+        clearTimeout(late);
+        if (done || asked) return;
+        asked = true;
+        settle(); // (enough of it may be here already: brought by other races, or by an earlier read)
+        if (done) return;
+        for (const g of group)
+          get(g, what, afresh, { wanted: () => !done }).then(a => {
+            open--;
+            if (a?.kind !== "get-failed" && a?.kind !== "tail-unreadable") (answered += 1), came(g);
+            settle();
+          });
+      };
+      for (const g of group) (waiting.get(g) ?? waiting.set(g, new Set()).get(g)).add(settle);
+      const late = setTimeout(askGroup, lateAfter());
+      const t0 = performance.now();
+      get(b, what, afresh, { urgent: true, wanted: () => !done }).then(a => {
         open--;
+        if (a.kind !== "get-failed" && a.kind !== "tail-unreadable" && taken.push(performance.now() - t0) > 16) taken.shift();
         if (a.kind === "get-failed" && !a.waited) absent = true;
         if (done) return repair();
         // REFUSED: the node sent bytes that are not this block (the core says why) — a miss, never a win: its group
         // may still rebuild it.
         if (a.kind === "tail-unreadable") {
           ctx.log("block refused", { what: `${what}: block ${b} (node: ${base58(b)}) — ${a.said}` });
+          askGroup();
           return settle();
         }
         if (a.kind !== "get-failed") {
-          done = true;
+          end();
           rec.end = "direct";
           // Forget the race: the block itself is held. Another read of the same block (two tails sharing a tree: a
           // table and its moved copy) may have forgotten it already — never a throw here, or this read waits forever.
@@ -117,14 +159,13 @@ export async function start(ctx) {
               core.tail_rebuild(b);
             } catch {}
           resolve("direct");
-        } else settle();
-      });
-      for (const g of group)
-        get(g, what, afresh).then(a => {
-          open--;
-          if (a?.kind !== "get-failed" && a?.kind !== "tail-unreadable") answered += 1;
+          came(b);
+        } else {
+          askGroup();
           settle();
-        });
+        }
+      });
+      if (mended.has(tail)) askGroup();
     });
   }
 

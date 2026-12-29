@@ -290,10 +290,13 @@ export const start = async ctx => our => {
         // The same rule as a read: the writers' pages that answered within WAIT.hint shown; a later one, when it comes,
         // tells the table's readers to read again (`onChange`) — ONCE for that ask, however many callers waited on it
         // (each re-read then answers from what the core holds; never an ask again of what the late answer brought).
+        // (`late`: said with the rows, so no reader takes this page for all there is there.)
+        let late = false;
         const pages = all.filter(f => !f.absent && f.page).map(f => {
           const ask = timed(f);
           return within(ask.p, WAIT.hint).then(x => {
             if (x !== undefined) return x;
+            late = true;
             if (!ask.late) (ask.late = true), ask.p.then(got => got && changed.forEach(fn => fn()));
             return null;
           });
@@ -304,7 +307,7 @@ export const start = async ctx => our => {
         const merged_ = mergedRows(ok.map(({ f, p }) => [bytes(f.owner), p.rows]), admitRule, gone).sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
         const out = merged_.slice(0, limit);
         const more = merged_.length > limit || ok.some(({ p }) => p.next);
-        return { rows: out, next: more && out.length ? out.at(-1).key : null, gone };
+        return { rows: out, next: more && out.length ? out.at(-1).key : null, gone, late };
       };
       // WHAT A WRITE of each of `keys` NAMES as the version it replaces (`feed::names`): the row's current one — the one
       // shown, or the DELETION that stands (12-28: what was written after another device's deletion named nothing, and the

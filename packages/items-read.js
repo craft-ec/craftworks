@@ -126,20 +126,30 @@ export const start = async ctx => async our => {
   // `soon`: the FIRST time these are shown, what their authors' newest pages hold down to `since`, at once and still
   // arriving — the rest of them, whom this person follows and who answered are read behind it, then all of it is given.
   const answersAsked = new Set();
+  const late = new WeakSet(); // rooms shown before they answered: what changes in them is told to every view
   const answersRead = new Set(); // authors and kinds read with their answers already
-  async function profilePosts(authors, readers = [], kinds = ["post"], since = 0, { withVotes = true, soon = false, bags = LIST_BAGS, only = null } = {}) {
+  async function profilePosts(authors, readers = [], kinds = ["post"], since = 0, { withVotes = true, soon = false, bags = LIST_BAGS, only = null, listed = false } = {}) {
     const self = await me();
     const key = [...authors, "|", ...kinds].join();
-    if (soon && !answersRead.has(key)) {
-      const rs = await profilesSoon(authors);
-      await Promise.all(rs.map(r => within(r.since?.(since), WAIT.hint)));
+    if (soon && (!withVotes || !answersRead.has(key))) {
+      // (One slow to open holds up nobody else's: what comes later says so, and the list is read again.)
+      const opening = [...new Set(authors)].map(d => profilesSoon([d], { listed }).then(x => x[0] ?? null));
+      const got = await Promise.all(opening.map(p => within(p, 2 * WAIT.hint)));
+      const rs = got.filter(Boolean);
+      const read = Promise.all(rs.map(r => r.since?.(since))).then(() => true);
+      const here = (await within(read, WAIT.hint, false)) && got.every(r => r !== undefined && r?.state?.s !== "unknown");
+      if (!here) {
+        opening.forEach((p, i) => got[i] === undefined && ctx.background("items: a profile opened late", p.then(nodeDoor.dataChanged)));
+        for (const r of rs) if (!late.has(r)) late.add(r), r.onChange(nodeDoor.dataChanged);
+      }
       const done = () => (answersRead.add(key), nodeDoor.dataChanged());
-      if (!answersAsked.has(key)) answersAsked.add(key), profilePosts(authors, readers, kinds, since, { withVotes }).then(done, done);
+      // (Without votes nothing is read behind them: no reaction, nobody else's profile.)
+      if (withVotes && !answersAsked.has(key)) answersAsked.add(key), profilePosts(authors, readers, kinds, since).then(done, done);
       const of = new Set(authors);
       const out = rs.flatMap(r => r.list().filter(it => kinds.includes(it.kind) && of.has(it.by) && !it.meta?.space && it.at >= since));
       return ctx.stated(
         out.map(it => ({ ...shape(it, itemRef(it.by, it.id), null), comments: 0, ...scored(itemRef(it.by, it.id), new Map(), self), mayRemove: it.by === self, mayEdit: it.by === self })),
-        { s: "unknown", why: "its newest posts: the rest, and what others said of them, still being read" },
+        !withVotes && here ? ctx.least(rs.map(r => r.state)) : { s: "unknown", why: "its newest posts: the rest, and what others said of them, still being read" },
       );
     }
     // Every profile opened ONCE (each bounded): the authors' among them — never a second wait on a slow one.
@@ -239,6 +249,16 @@ export const start = async ctx => async our => {
   // THE PUBLIC SPACES, ONE READ a page (10-22, owner: Discover read the public spaces again while the side panel's list
   // was already loaded): held (`ctx.held`) — given at once, made again behind it when what it reads changed.
   const publicSpaces = ctx.held(() => publicSpacesNow());
+  // …not waited for by a list with people's posts to show: none of them while they are being read, said so, and what asked
+  // is read again once they are. (Each is opened to tell whether it is still public: on a slow network, a minute.)
+  let spacesTold = null;
+  async function spacesSoon() {
+    const asked = publicSpaces();
+    const now = await within(asked, WAIT.hint);
+    if (now) return now;
+    spacesTold ??= ctx.background("items: the public spaces", asked.then(nodeDoor.dataChanged).finally(() => (spacesTold = null)));
+    return ctx.stated([], { s: "unknown", why: "the public spaces are arriving" });
+  }
   async function publicSpacesNow() {
     const seen = new Map();
     const [lists, listed] = await Promise.all([ctx.optional("items: lists", ctx.require("moderation").then(m => m.lists()), () => null), index.spaces()]);
@@ -271,9 +291,10 @@ export const start = async ctx => async our => {
 
   // POSTS AS DISCOVER's BAGS LIST THEM: each public space's (only listed spaces, not flagged) read from its pointed
   // writers, each person's profile items from their own public tail. `space`: one space's only.
-  async function pointedPosts(kinds_, since, { space: only = null, soon = false } = {}) {
+  async function pointedPosts(kinds_, since, { space: only = null, soon = false, withVotes = true } = {}) {
     const ps = await discovered(kinds_, since);
-    const spaces = new Map((only ? [only] : await publicSpaces()).map(d => [d.id, d]));
+    const open = only ? [only] : await (soon ? spacesSoon() : publicSpaces());
+    const spaces = new Map(open.map(d => [d.id, d]));
     const bySpace = new Map();
     const dids = new Set();
     for (const p of ps) {
@@ -294,11 +315,11 @@ export const start = async ctx => async our => {
           })().catch(e => (ctx.failed("posts", e, `Discover: ${spaces.get(id).name ?? id.slice(0, 8)} not read: ${e?.message ?? e}`), [])),
         ),
       ).then(x => ctx.stated(x.flat(), ctx.least(x.map(y => y.state).filter(Boolean)))),
-      dids.size ? ctx.optional("items: profilePosts", profilePosts([...dids], [], kinds_, since, { soon }), () => []) : [],
+      dids.size ? ctx.optional("items: profilePosts", profilePosts([...dids], [], kinds_, since, { soon, withVotes, listed: true }), () => []) : [],
     ]);
     // What a pointer claims is checked: only items there, of what was listed.
     ctx.log("posts", { what: `Discover: ${ps.length} pointer(s) — ${[...bySpace].map(([id, x]) => `${spaces.get(id).name ?? id.slice(0, 8)}: ${x.length}`).join(", ") || "no space"}; ${dids.size} profile(s); read ${inSpaces.length} space item(s), ${profile.length} profile item(s)` });
-    return ctx.stated([...inSpaces, ...profile].filter(p => listedRefs.has(p.ref)), ctx.least([inSpaces.state, profile.state].filter(Boolean)));
+    return ctx.stated([...inSpaces, ...profile].filter(p => listedRefs.has(p.ref)), ctx.least([inSpaces.state, profile.state, open.state?.s === "unknown" ? open.state : null].filter(Boolean)));
   }
 
   // THESE ITEMS, by their references (a catalog's page: `catalog`): each place they are in read once — a space's from the
@@ -331,6 +352,6 @@ export const start = async ctx => async our => {
 
   Object.assign(our, {
     sinceOf, nodeDoor, WAIT, within, boardPosts, roomItems, boardPostsOf, spaceBag, outsideSource, pointToSpace,
-    profilePosts, publicSpace, outsideOf, publicSpaces, pointedPosts, namedPosts,
+    profilePosts, publicSpace, outsideOf, publicSpaces, spacesSoon, pointedPosts, namedPosts,
   });
 };

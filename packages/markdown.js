@@ -4,7 +4,7 @@
 // > quotes, lists (nested), tables, --- rules, ||spoilers||, ^superscript, links and bare URLs.
 //
 // FILES INLINE: `![name](file:KEY)` shows the item's own file KEY (an image, a video, an audio) where it is written;
-// `[name](file:KEY)` is a download link. KEY names a file among the ITEM's `files` (`keyOf`), so a file shows only
+// `[name](file:KEY)` is its card, put where it is written (`text-card`; other words: a download link). KEY names a file among the ITEM's `files` (`keyOf`), so a file shows only
 // to who reads the item — its access is the item's. An image shows its preview at once and loads whole once it comes
 // into view; a video or an audio shows only its COVER (poster, ▶, length) and loads when played (a video streams).
 //
@@ -17,7 +17,7 @@
 //   markdown.fileView(ref, { item, alt })                 // a file at full size: an image, or its domain's viewer
 // ITEMS INLINE: `![title](item:REF)` embeds any item (a post, a note, a file, a video) — `cards.embed`.
 export async function start(ctx) {
-  const K = await ctx.require("kinds");
+  const [K, card] = await Promise.all(["kinds", "text-card"].map(n => ctx.require(n)));
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
@@ -44,9 +44,11 @@ export async function start(ctx) {
     .cw-md sup { font-size: 0.75em; }
     .cw-md .cw-md-media { display: block; max-width: min(560px, 100%); margin: 6px 0; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); background: var(--cw-surface); }
     .cw-md img.cw-md-media { max-height: 480px; cursor: zoom-in; }
-    .cw-md-full { border: 0; padding: 0; margin: auto; background: none; max-width: 100vw; max-height: 100vh; cursor: zoom-out; }
+    .cw-md-full { border: 0; padding: 0; margin: auto; background: none; max-width: 100vw; max-height: 100vh; cursor: zoom-out; outline: 0; }
     .cw-md-full::backdrop { background: rgba(0, 0, 0, .85); }
     .cw-md-full img { display: block; max-width: 96vw; max-height: 96vh; object-fit: contain; }
+    .cw-md-full button { position: fixed; top: 50%; translate: 0 -50%; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: rgba(20, 20, 22, .6); color: #fff; font-size: 1.5rem; line-height: 1; cursor: pointer; }
+    .cw-md-full button.before { left: 12px; } .cw-md-full button.after { right: 12px; } .cw-md-full button:disabled { visibility: hidden; }
     .cw-md audio.cw-md-media { width: min(560px, 100%); border: 0; background: none; }
     .cw-md .cw-md-ph { display: block; aspect-ratio: 16 / 9; width: min(560px, 100%); background: var(--cw-hover); }
     .cw-md .cw-md-ph.audio { aspect-ratio: 1; width: min(240px, 100%); }
@@ -68,8 +70,28 @@ export async function start(ctx) {
   const href = u => ((u = (u || "").trim()), /^(https?:\/\/|\/|\?|#|mailto:)/i.test(u) ? u : "#");
   // A LINK TO AN ITEM of this app (a shared one: `items.linkOf`) — from ANY address (a node's, a server's own domain):
   // opened HERE, at its page (`links.appPage`). Any other: asked about before it is opened (`links.sheet`: `cw-link`).
-  const { appPage } = await ctx.require("links");
-  const anchor = (u, t) => (appPage(u) ? `<a href="${esc(appPage(u)).replace(/&amp;/g, "&")}">${t}</a>` : `<a class="cw-link" href="${href(u)}" target="_blank" rel="noopener">${t}</a>`);
+  const links = await ctx.require("links");
+  const { appPage } = links;
+  const unesc = s => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+  // (`u`, `t`: escaped already. The whole address is its title.) A FREENET SITE opens through the READER's node, whichever
+  // node's address its writer had (`links.parse`); a website as it is written.
+  // IN THE EDITOR (`asWritten`: what is drawn is written back) each address stands as it was written, nothing added to it.
+  let writing = false;
+  const anchor = (u, t, more = "") => {
+    if (writing) return `<a class="cw-link" href="${links.parse(unesc(u))?.type === "freenet" ? u : href(u)}"${more}>${t}</a>`;
+    if (appPage(u)) return `<a href="${esc(appPage(u)).replace(/&amp;/g, "&")}">${t}</a>`;
+    const l = links.parse(unesc(u));
+    if (l?.type === "here") return `<a href="${esc(l.hash)}">${t}</a>`; // (this app, by another node's address)
+    const [to, whole] = l?.type === "freenet" ? [esc(links.hrefOf(l)), esc(l.url)] : [href(u), href(u)];
+    return `<a class="cw-link" href="${to}" title="${whole}" target="_blank" rel="noopener">${t}</a>`;
+  };
+  // A bare address, drawn in short; `freenet:KEY/…` too, opened through the node in use.
+  const bare = u => (writing ? anchor(u, u, " data-bare") : appPage(u) ? anchor(u, "Open in Craftworks") : anchor(u, esc(links.brief(unesc(u)))));
+  // A link with words of its own: where it goes said after them, when they name another address (`links.elsewhere`).
+  const worded = (u, t, words) => {
+    const to = !writing && /^\s*https?:/i.test(u) && links.elsewhere(unesc(words), unesc(u));
+    return anchor(u, to ? `${t} (${esc(to)})` : t);
+  };
   // A URL may hold one level of balanced parens (https://en.wikipedia.org/wiki/Freenet_(software)).
   const URL_RE = "((?:[^()\\s]|\\([^()\\s]*\\))*)";
   const IMG_RE = new RegExp("!\\[([^\\]]*)\\]\\(" + URL_RE + "\\)", "g");
@@ -105,11 +127,14 @@ export async function start(ctx) {
     s = s.replace(/\\([\\`*_{}\[\]()#+\-.!|~^]|&gt;|&lt;)/g, (_, c) => (kept.push(c), ESC + (kept.length - 1) + ESC));
     s = s.replace(/`([^`]+)`/g, (_, c) => (codes.push(c), NUL + (codes.length - 1) + NUL));
     s = s.replace(IMG_RE, (_, a, u) => hold(FILE.test(u) ? `<span data-file="${FILE.exec(u)[1]}" data-alt="${a}"></span>` : ITEM.test(u) ? `<span data-item="${ITEM.exec(u)[1]}" data-alt="${a}"></span>` : `<img src="${href(u)}" alt="${a}" class="cw-md-media">`));
+    // (The words as a reader sees them: marks gone, what was set aside put back.)
+    const read = t => t.replace(new RegExp(NUL + "([0-9]+)" + NUL, "g"), (_, i) => codes[+i]).replace(/[*_~|^]/g, "").replace(new RegExp(ESC + "([0-9]+)" + ESC, "g"), (_, i) => kept[+i]);
     s = s.replace(LINK_RE, (_, t, u) =>
-      holdA(FILE.test(u) ? `<a data-file-link="${FILE.exec(u)[1]}" href="#">${t}</a>` : PERSON.test(u) ? `<a class="cw-mention" data-did="${PERSON.exec(u)[1]}" href="person:${PERSON.exec(u)[1]}">${t}</a>` : anchor(u, t)),
+      holdA(FILE.test(u) ? `<a data-file-link="${FILE.exec(u)[1]}" href="#">${t}</a>` : card.read(`[x](${u})`)?.item ? `<a data-item-page="${u}" href="${u}">${t}</a>` : PERSON.test(u) ? `<a class="cw-mention" data-did="${PERSON.exec(u)[1]}" href="person:${PERSON.exec(u)[1]}">${t}</a>` : worded(u, t, read(t))),
     );
     s = s.replace(BARE_MENTION, (_, pre, m) => `${pre}${holdA(`<a class="cw-mention" data-typed="${m.slice(1)}" href="#">${m}</a>`)}`);
-    s = s.replace(/(^|[\s(])((?:https?:\/\/)[^\s<)\u0002]+)/g, (_, pre, u) => `${pre}${holdA(anchor(u, appPage(u) ? "Open in Craftworks" : u))}`);
+    s = s.replace(/(^|[\s(])((?:https?:\/\/)[^\s<)\u0002]+)/g, (_, pre, u) => `${pre}${holdA(bare(u))}`);
+    s = s.replace(/(^|[\s(])(freenet:(?:\/\/)?[1-9A-HJ-NP-Za-km-z]{40,50}(?![1-9A-HJ-NP-Za-km-z])(?:[\/?#][^\s<)\u0002]*)?)/g, (all, pre, u) => (links.parse(unesc(u)) ? `${pre}${holdA(bare(u))}` : all));
     s = linkTags(s, holdA);
     s = s
       .replace(/\*\*\*([^*]+)\*\*\*/g, "<strong><em>$1</em></strong>")
@@ -230,20 +255,28 @@ export async function start(ctx) {
       tagging = () => false;
     }
   };
+  const asWritten = src => {
+    writing = true;
+    try {
+      return html(src);
+    } finally {
+      writing = false;
+    }
+  };
   // INTO THE PAGE only through here: the HTML read apart from the page (a template: nothing in it runs or loads), and only the
   // elements and attributes these rules make kept.
   const ATTRS = {
-    A: ["class", "href", "target", "rel", "data-file-link", "data-did", "data-typed"],
+    A: ["class", "href", "title", "target", "rel", "data-file-link", "data-item-page", "data-did", "data-typed", "data-bare"],
     IMG: ["class", "src", "alt"],
     SPAN: ["class", "title", "data-file", "data-item", "data-alt"],
     INPUT: ["type", "disabled", "checked", "aria-label"],
     LI: ["class"],
   };
   const PLAIN = new Set("P H1 H2 H3 H4 H5 H6 PRE CODE BLOCKQUOTE HR TABLE THEAD TBODY TR TH TD OL UL BR STRONG EM DEL SUP".split(" "));
-  const TARGET = /^(https?:\/\/|\/|\?|#|mailto:|person:did:)/i;
-  function fragment(src, tags) {
+  const TARGET = /^(https?:\/\/|\/|\?|#|mailto:|person:did:|freenet:)/i;
+  function fragment(src, tags, drawn = html) {
     const t = document.createElement("template");
-    t.innerHTML = html(src, tags);
+    t.innerHTML = drawn(src, tags);
     for (const e of [...t.content.querySelectorAll("*")]) {
       if (!ATTRS[e.tagName] && !PLAIN.has(e.tagName)) {
         e.replaceWith(e.textContent);
@@ -272,7 +305,12 @@ export async function start(ctx) {
   const kindOf = ref => K.mediaOf(ref)?.domain ?? "file";
 
   // The media, loaded when wanted: an image once in view, a video or an audio when played.
-  const seen = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((es, io) => es.forEach(e => e.isIntersecting && (io.unobserve(e.target), e.target._load?.())), { rootMargin: "300px" }) : null;
+  const load_ = el => {
+    const load = el._load;
+    el._load = null;
+    load?.();
+  };
+  const seen = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((es, io) => es.forEach(e => e.isIntersecting && (io.unobserve(e.target), load_(e.target))), { rootMargin: "300px" }) : null;
   const whenSeen = (el, load) => (seen ? ((el._load = load), seen.observe(el)) : load());
   const urls = new Map(); // a file's key → its object URL (read once a page)
   const urlOf = async (key, ref) => {
@@ -282,14 +320,32 @@ export async function start(ctx) {
   const SHOWN_MAX = 32 * 1024 * 1024;
   // A PICTURE AS LARGE AS THE SCREEN, over the page: gone with a press or Escape. (Never a window of its own: an app's
   // frame opens none, so the press did nothing.)
-  function full(src, alt) {
+  // Several in one text: ‹ and ›, or the arrow keys, go through them.
+  function full(img) {
+    const all = [...(img.closest(".cw-md")?.querySelectorAll("img.cw-md-media") ?? [])].filter(x => x.onclick);
+    let at = Math.max(0, all.indexOf(img));
     const d = document.createElement("dialog");
     d.className = "cw-md-full";
-    d.append(Object.assign(document.createElement("img"), { src, alt }));
+    const shown = document.createElement("img");
+    const draw = () => {
+      const x = all[at] ?? img;
+      seen?.unobserve(x);
+      load_(x); // (one further down the page, not read yet: read now)
+      Object.assign(shown, { src: x.src, alt: x.alt });
+      x.addEventListener("load", () => all[at] === x && (shown.src = x.src), { once: true });
+      for (const b of turns) b.disabled = !all[at + b.by];
+    };
+    const go = by => all[at + by] && ((at += by), draw(), d.focus()); // (a button that goes would take the keys with it)
+    const turns = all.length < 2 ? [] : [["before", "Previous", "‹", -1], ["after", "Next", "›", 1]].map(([className, title, textContent, by]) => Object.assign(document.createElement("button"), { type: "button", className, title, ariaLabel: title, textContent, by, onclick: e => (e.stopPropagation(), go(by)) }));
+    d.append(shown, ...turns);
+    draw();
     d.onclick = () => d.close();
+    d.onkeydown = e => (e.key === "Escape" ? d.close() : /^Arrow(Left|Right)$/.test(e.key) && (e.preventDefault(), go(e.key === "ArrowLeft" ? -1 : 1)));
     d.onclose = () => d.remove();
     document.body.append(d);
+    d.tabIndex = -1;
     d.showModal();
+    d.focus();
   }
   function media(key, ref, alt, item = null) {
     const kind = kindOf(ref);
@@ -309,7 +365,7 @@ export async function start(ctx) {
         throw e;
       })));
       // (Large only a picture of points: a drawing — SVG — is a document, and could run what it holds.)
-      if (/^image\/(png|jpe?g|gif|webp|avif|bmp)$/i.test(ref.type ?? "")) img.onclick = () => img.src && full(img.src, img.alt);
+      if (/^image\/(png|jpe?g|gif|webp|avif|bmp)$/i.test(ref.type ?? "")) img.onclick = () => img.src && full(img);
       return img;
     }
     if (spec) {
@@ -324,8 +380,14 @@ export async function start(ctx) {
     }
     return link(key, ref, ref.name, counted);
   }
-  function link(key, ref, text, counted = () => {}) {
-    const a = Object.assign(document.createElement("a"), { href: "#", textContent: text || ref.name || "file" });
+  // ATTACHED in the text: its card — what can be shown opened large (`attachments`), any other file downloaded.
+  function attached(key, ref, item) {
+    const a = card.file(ref);
+    if (!card.displays(ref)) return link(key, ref, ref.name, () => {}, a);
+    a.onclick = e => (e.preventDefault(), ctx.background("markdown: attachments", ctx.require("attachments").then(x => x.open(ref, undefined, item))));
+    return a;
+  }
+  function link(key, ref, text, counted = () => {}, a = Object.assign(document.createElement("a"), { href: "#", textContent: text || ref.name || "file" })) {
     a.onclick = async e => {
       e.preventDefault();
       const blob = await ctx.optional("markdown: a file taken", (await ctx.require("files")).get(ref).catch(e => {
@@ -356,8 +418,9 @@ export async function start(ctx) {
     if (embeds.length) ctx.background("markdown: ctx.require", ctx.require("cards").then(c => embeds.forEach(s => s.replaceWith(c.embed(s.dataset.item)))));
     for (const a of el.querySelectorAll("[data-file-link]")) {
       const ref = byKey.get(a.dataset.fileLink);
-      a.replaceWith(ref ? link(a.dataset.fileLink, ref, a.textContent) : missing(a.dataset.fileLink));
+      a.replaceWith(!ref ? missing(a.dataset.fileLink) : card.isFile(a.textContent, ref) ? attached(a.dataset.fileLink, ref, item) : link(a.dataset.fileLink, ref, a.textContent));
     }
+    for (const a of el.querySelectorAll("[data-item-page]")) a.replaceWith(card.item(a.textContent, a.dataset.itemPage));
     // A MENTION opens their card (`person`).
     for (const a of el.querySelectorAll("a.cw-mention"))
       a.onclick = e => (e.preventDefault(), e.stopPropagation(), ctx.background("markdown: ctx.require", ctx.require("person").then(p => p.openMention(a, { did: a.dataset.did || null, typed: a.dataset.typed || null }))));
@@ -369,6 +432,7 @@ export async function start(ctx) {
 
   const plain = body =>
     String(body ?? "")
+      .replace(/!\[([^\]]*)\]\(item:[^)]*\)/g, " $1 ") // (an item in it: its title)
       .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
       .replace(/```[\s\S]*?```/g, " ")
       .replace(/`([^`]+)`/g, "$1")
@@ -383,5 +447,5 @@ export async function start(ctx) {
       .replace(/\s+/g, " ")
       .trim();
 
-  return { render, html: src => html(src), fragment: src => fragment(src), tagsIn, keyOf, inlined, kindOf, plain, fileView: (ref, { item = null, alt = "" } = {}) => media(keyOf(ref), ref, alt, item) };
+  return { render, html: src => html(src), asWritten, editable: src => fragment(src, undefined, asWritten), tagsIn, keyOf, inlined, kindOf, plain, fileView: (ref, { item = null, alt = "" } = {}) => media(keyOf(ref), ref, alt, item) };
 }

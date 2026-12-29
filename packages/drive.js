@@ -1,7 +1,20 @@
 // DRIVE, an app (`#/drive`: your files; `#/s/<space>/drive`: a space's): every file uploaded — attached to a message, a
-// post, a mail, or uploaded here — listed, in FOLDERS (`#/drive/f/<path>`). Upload (📤, into the folder open), New
+// post, a comment, a mail, in any space, or uploaded here — listed once, in FOLDERS (`#/drive/f/<path>`). Upload (📤, into the folder open), New
 // folder, open (an image or a video full, anything else downloaded), Move, Remove from Drive. Images show by their
 // thumbnail. The files are `files`' (sealed, coded); the catalogue is `drive-store`'s. A PRIVATE page.
+// SENT in a chat, a mail, a comment (no page of its own): said, and taken off this list (it stays where it was sent).
+const sentOf = (r, { h, theme, forget }) => [
+  h("span", { textContent: r.where }),
+  h("button", {
+    type: "button",
+    className: "dv-off",
+    textContent: "Remove from Drive",
+    onclick: async e => {
+      e.stopPropagation();
+      if (await theme.ask(e.currentTarget, { text: `Take “${r.ref.name}” off this list? It stays where you sent it.`, ok: "Remove" })) await forget();
+    },
+  }),
+];
 export async function mount(ctx, el) {
   const [drive, space, attachments, theme, kinds] = await Promise.all(["drive-store", "space", "attachments", "theme", "kinds"].map(n => ctx.require(n)));
   el.innerHTML = `
@@ -14,10 +27,10 @@ export async function mount(ctx, el) {
       .dv h1 a:hover { text-decoration: underline; }
       .dv h1 i { color: var(--cw-muted); font-style: normal; font-weight: 400; margin: 0 .35em; }
       .dv .crumbs { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
-      .dv-who { border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-bg); color: var(--cw-fg); min-width: min(420px, 92vw); }
+      .dv-who { border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-bg); color: var(--cw-fg); width: min(520px, calc(100vw - 32px)); box-sizing: border-box; }
       .dv-who form { display: grid; gap: var(--cw-space-3); }
       .dv-who h3 { margin: 0; overflow-wrap: anywhere; }
-      .dv-who .row { display: flex; gap: var(--cw-space-2); justify-content: flex-end; }
+      .dv-who .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-2); }
       .dv select { font: inherit; padding: 5px 8px; border-radius: var(--cw-radius-sm); max-width: 260px; }
       .dv h2 { font-size: var(--cw-text-sm); color: var(--cw-muted); margin: var(--cw-space-3) 0 var(--cw-space-2); }
       .dv .folders { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--cw-space-2); }
@@ -27,6 +40,8 @@ export async function mount(ctx, el) {
       .dv .folders span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .dv .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--cw-space-3); }
       @media (max-width: 640px) { .dv .grid, .dv .folders { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--cw-space-2); } }
+      .dv .dv-off { display: block; border: 0; background: none; padding: 6px 0 0; font: inherit; color: var(--cw-accent); cursor: pointer; }
+      .dv .dv-off:hover { text-decoration: underline; }
       .dv .ups { display: grid; gap: 4px; font-size: var(--cw-text-sm); color: var(--cw-muted); }
       .dv .none { color: var(--cw-muted); text-align: center; padding: var(--cw-space-5); }
       .dv .fades { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
@@ -78,7 +93,7 @@ export async function mount(ctx, el) {
       const d = h("dialog", { className: "dv-who" });
       const go = h("button", { type: "submit", className: "go", textContent: "Upload" });
       const no = h("button", { type: "button", textContent: "Cancel", onclick: () => d.close() });
-      const f = h("form", { method: "dialog" }, h("h3", { textContent: list.length === 1 ? list[0].name : `${list.length} files` }), who.el, h("div", { className: "row" }, no, go));
+      const f = h("form", { method: "dialog" }, h("h3", { textContent: list.length === 1 ? list[0].name : `${list.length} files` }), who.more, h("div", { className: "row" }, who.seen, go, no));
       let chosen = null;
       f.onsubmit = e => ((e.preventDefault()), (chosen = { public: who.isPublic(), audience: who.value(), write: who.write() }), d.close());
       d.append(f);
@@ -191,7 +206,7 @@ export async function mount(ctx, el) {
     return x;
   }
   function tile(r) {
-    const note = h("span", { className: "s" });
+    const note = h("span", { className: "s" }, ...(r.sent ? sentOf(r, { h, theme, forget: () => drive.forget(r.sent).then(() => grid?.refresh(), fail) }) : []));
     const href = pageOf(r);
     return cards.card({ kind: "file", files: [r.ref], title: r.ref.name, at: r.at, by: r.by }, { href, actions: [], by: !!r.others, open: href ? () => (location.hash = href) : () => attachments.open(r.ref, note), below: note });
   }

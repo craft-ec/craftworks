@@ -65,6 +65,10 @@ export async function start(ctx) {
     return w.unlocked ? opened(w) : null;
   }
 
+  // SOMEONE IS LOGGED IN AFTER ALL: the node had dropped the build's code, not its sessions. The page, drawn for a
+  // visitor meanwhile (`identity.who`), starts again as theirs.
+  id.whenHere?.(w => w?.unlocked && !current && ctx.background("auth: a session found", restart("this node has a session of the login build it fetched")));
+
   async function logout() {
     await id.lock();
     current = null;

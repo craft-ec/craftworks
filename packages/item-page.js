@@ -173,6 +173,15 @@ export async function start(ctx) {
       if (kinds.parts(it.kind).look !== "player") u.reading(page, it.ref ?? ref, info);
     }));
     const redraw = async () => page.replaceWith(await show(ref, { outside, app, back, discover, list }));
+    // ANOTHER ITEM IN ITS PLACE (the picture before or after): its page drawn here, the address with it; the app is not begun
+    // again, and Back is still the list.
+    const turnTo = async (to, around) => {
+      if (!ctx.stay) return void (location.hash = `${back}/p/${to}`);
+      const next = await show(to, { app, back, discover, list: around });
+      if (!page.isConnected) return;
+      page.replaceWith(next);
+      await ctx.stay(`${back}/p/${to}`);
+    };
     const removed = () => (location.hash = back ?? items.pageOf(ref, it.kind).replace(/\/(p|w)\/.*$/, ""));
     let host = null; // where its text is, to edit in place
     // THE SAME ROW as in a list (Grid's): 💬 its count — here it goes down to the comments.
@@ -180,7 +189,7 @@ export async function start(ctx) {
     const bar = actions.bar(it, { outside, menu: [...queueing(it, outside), ...renaming(it, outside, () => redraw()), bundleAt], vote: parts.votes, comments: parts.comments, open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }), discover, removed, changed: redraw, edit: (parts.look === "card" || parts.look === "list") && parts.votes ? () => editIn(host, it, redraw) : ["audio", "video", "image", "book"].includes(kinds.domain(it.kind)) ? async () => (await (await ctx.require("media-details")).edit([it])) && redraw() : null });
     // ITS LOOK, WHOLE.
     if (parts.look === "player" || parts.look === "picture" || parts.look === "reader") {
-      const m = (await ctx.require("media-look")).full(it, { outside, list });
+      const m = (await ctx.require("media-look")).full(it, { outside, list, turnTo: back ? turnTo : null });
       const k = kinds.of(it.kind);
       // WHO MADE IT, WHAT IT IS OF (`media-catalog`): each a way to everything else of theirs, in this place.
       const M = back && ["audio", "video", "book"].includes(kinds.domain(it.kind)) ? await ctx.require("media-catalog") : null;
@@ -277,9 +286,8 @@ export async function start(ctx) {
       const bundles = await ctx.require("bundles");
       const all = await bundles.mineFor(it.ref);
       const make = say("New bundle…", b => put(b, async () => {
-        const name = await ask(b, { text: "The bundle's name", value: "", ok: "Make it" });
-        if (name?.trim()) await bundles.make(name, null, { members: [it.ref] });
-        return name?.trim();
+        const made = await (await ctx.require("bundle-view")).create(b, null, { members: [it.ref] });
+        return made && ((await items.get(made))?.title || "a new bundle");
       }));
       // (Chosen in the menu itself: its bundles in the entry's place.)
       page.bundleAt.replaceChildren(say("Add to a bundle…", () => page.bundleAt.replaceChildren(make, ...all.filter(x => !x.playlist && !x.folder).map(x => say(x.has ? `In ${x.title} ✓` : `Add to ${x.title}`, b => x.has || put(b, () => bundles.add(x.ref, it.ref).then(() => x.title)))))));

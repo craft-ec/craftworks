@@ -13,8 +13,13 @@ use river_core::room_state::{identity::IdentityExport, member::MemberId, member_
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+pub mod atlas;
 pub mod direct;
+pub mod find;
 pub mod link;
+pub mod names;
+pub mod open;
+pub mod qr;
 pub mod run;
 pub mod talk;
 
@@ -51,7 +56,8 @@ pub fn identity(token: &str) -> Result<Value, String> {
     let me = MemberId::from(&e.signing_key.verifying_key());
     let owner = e.room_owner == e.signing_key.verifying_key();
     // (Its chain ends at the owner: River's check passes over a member whose inviter the token does not name.)
-    if !owner {
+    let guest = open::is_guest(&e);
+    if !owner && !guest {
         let (mut at, top) = (e.authorized_member.member.invited_by, MemberId::from(&e.room_owner));
         for _ in 0..=e.invite_chain.len() {
             if at == top {
@@ -68,6 +74,8 @@ pub fn identity(token: &str) -> Result<Value, String> {
         "owner": hex::encode(e.room_owner.as_bytes()),
         "me": me.to_string(),
         "mine": owner,
+        // (In a room anyone can join, and nobody there accepted them yet, as far as this token says.)
+        "guest": guest.then_some(true),
         "name": e.room_name.as_deref().map(line).filter(|s| !s.is_empty()),
         "nick": nick.as_deref().map(line).filter(|s| !s.is_empty()),
         // (AS IT CAME: written again here, what a newer River put in it would be lost.)
@@ -144,7 +152,8 @@ pub fn look(token: &str, state: &[u8]) -> Result<Value, String> {
         // (An invite's own key, there only to let its guest in, has no name and is nobody: as `talk::read` lists them.)
         "members": 1 + s.members.members.iter().map(|m| m.member.id()).filter(|id| *id == me || s.member_info.member_info.iter().any(|i| i.member_info.member_id == *id)).count(),
         "messages": s.recent_messages.messages.len(),
-        "out": me != owner && s.bans.0.iter().any(|b| b.ban.banned_user == me),
+        "open": open::about(c).0,
+        "out": me != owner && (s.bans.0.iter().any(|b| b.ban.banned_user == me) || s.provisional.bans.iter().any(|b| b.ban.target == me)),
         "bytes": state.len(),
     }))
 }
@@ -240,6 +249,60 @@ mod page {
     pub fn accept(text: &str, seed: &[u8], nick: &str, state: &[u8]) -> Result<String, JsError> {
         plain(crate::talk::accept(text, seed, nick, state))
     }
+    /// The owner's key a room's public address names.
+    #[wasm_bindgen]
+    pub fn address(text: &str) -> Result<String, JsError> {
+        plain(crate::open::address(text))
+    }
+    /// A public address of the room: `room=` in River's link.
+    #[wasm_bindgen]
+    pub fn address_of(owner: &str) -> Result<String, JsError> {
+        plain(super::b32(owner).and_then(|b| super::key(&b)).map(|k| bs58::encode(k.as_bytes()).into_string()))
+    }
+    #[wasm_bindgen]
+    pub fn newcomer(owner: &str, seed: &[u8], nick: &str, state: &[u8]) -> Result<String, JsError> {
+        plain(crate::open::newcomer(owner, seed, nick, state))
+    }
+    #[wasm_bindgen]
+    pub fn onlooker(owner: &str, seed: &[u8], state: &[u8]) -> Result<String, JsError> {
+        plain(crate::open::onlooker(owner, seed, state))
+    }
+    #[wasm_bindgen]
+    pub fn list_pointer() -> Result<String, JsError> {
+        plain(crate::find::pointer())
+    }
+    #[wasm_bindgen]
+    pub fn list_at(pointer: &[u8]) -> Result<Option<String>, JsError> {
+        plain(crate::find::at(pointer))
+    }
+    #[wasm_bindgen]
+    pub fn listed(state: &[u8]) -> Result<String, JsError> {
+        plain(crate::find::listed(state)).map(|v| v.to_string())
+    }
+    #[wasm_bindgen]
+    pub fn settled(token: &str, state: &[u8]) -> Result<Option<String>, JsError> {
+        plain(crate::open::settled(token, state))
+    }
+    #[wasm_bindgen]
+    pub fn stand(token: &str, state: &[u8], nonce: &str, now_ms: u64) -> Result<String, JsError> {
+        plain(crate::open::stand(token, state, nonce.parse().ok(), now_ms).map(str::to_string))
+    }
+    #[wasm_bindgen]
+    pub struct Work(crate::open::Work);
+    #[wasm_bindgen]
+    impl Work {
+        #[wasm_bindgen(constructor)]
+        pub fn new(token: &str, state: &[u8]) -> Result<Work, JsError> {
+            plain(crate::open::Work::new(token, state)).map(Work)
+        }
+        pub fn step(&mut self, budget: u32) -> Option<f64> {
+            self.0.step(budget as u64).map(|n| n as f64)
+        }
+    }
+    #[wasm_bindgen]
+    pub fn qr(text: &str) -> Result<Vec<u8>, JsError> {
+        plain(crate::qr::squares(text))
+    }
     #[wasm_bindgen]
     pub fn link(token: &str, did: &str) -> Result<String, JsError> {
         json(crate::link::link(token, did))
@@ -254,3 +317,9 @@ mod page {
 mod tests;
 #[cfg(test)]
 mod talk_tests;
+#[cfg(test)]
+mod open_tests;
+#[cfg(test)]
+mod find_tests;
+#[cfg(test)]
+mod names_tests;

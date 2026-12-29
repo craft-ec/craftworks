@@ -264,9 +264,10 @@ export const start = async ctx => async our => {
   // SOON: its newest posts read (a page), the rest of it still on its way — a feed's first posts wait for no more than
   // they show. `whole`: every row of it here. Anything that looks for something in it, or counts, asks `profileRoom`,
   // which waits for that (at most WAIT.hint, as every first read: then as held, its state said).
-  const profileSoon = did =>
+  // (`listed`: a public list names a post of theirs — `storage.publicTail`.)
+  const profileSoon = (did, { listed = false } = {}) =>
     opened(did, async () => {
-      const pub = await content.in({ kind: "public", did, name: TAIL }, { paged: true });
+      const pub = await content.in({ kind: "public", did, name: TAIL }, { paged: true, listed });
       // (Read whole once, when first asked for: never beside the first page, whose blocks would wait among its. One that
       // did not load is not kept: the next ask opens it again.)
       let whole = null;
@@ -325,12 +326,12 @@ export const start = async ctx => async our => {
           await from.remove(id);
         },
         // THIS PERSON's ROWS ABOUT something (a comment, a caption, a vote), public and private: `{ key, about, private,
-        // files, kind }` — and those MOVED between the two as they stand, under their own keys.
+        // files, kind, at }` — and those MOVED between the two as they stand, under their own keys.
         said: async () => {
           await Promise.all([privReady, pub.settled]);
           await priv.settled;
           await Promise.all([pub.ownAll?.(), priv.ownAll?.()]);
-          return [pub, priv].flatMap(r => r.own().map(x => ({ key: x.key, value: x.value, about: rowAbout(x.value), private: r === priv })).filter(x => x.about).map(({ value, ...x }) => ({ ...x, kind: JSON.parse(value).kind, files: JSON.parse(value).files ?? [] })));
+          return [pub, priv].flatMap(r => r.own().map(x => ({ key: x.key, value: x.value, about: rowAbout(x.value), private: r === priv })).filter(x => x.about).map(({ value, ...x }) => ({ ...x, kind: JSON.parse(value).kind, files: JSON.parse(value).files ?? [], at: JSON.parse(value).at ?? null })));
         },
         moveSaid: async (keys, on) => {
           await privReady;
@@ -353,8 +354,8 @@ export const start = async ctx => async our => {
   // Each read bounded: a silent profile shows as held, never waited on.
   const profiles = async dids =>
     (await Promise.all([...new Set(dids)].map(d => ctx.optional("items: profileRoom", profileRoom(d), () => null)))).filter(Boolean);
-  const profilesSoon = async dids =>
-    (await Promise.all([...new Set(dids)].map(d => ctx.optional("items: profileRoom", profileSoon(d).then(async r => (await our.within(r.settled, our.WAIT.hint), r)), () => null)))).filter(Boolean);
+  const profilesSoon = async (dids, how = {}) =>
+    (await Promise.all([...new Set(dids)].map(d => ctx.optional("items: profileRoom", profileSoon(d, how).then(async r => (await our.within(r.settled, our.WAIT.hint), r)), () => null)))).filter(Boolean);
   const pointersTo = async ref => (await index.about(ref)).from;
   const idOf = ref => ref.slice(ref.lastIndexOf("/") + 1);
   const whereOf = ref => ref.slice(0, ref.lastIndexOf("/"));
