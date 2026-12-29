@@ -38,6 +38,7 @@ const page = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
   window.said = { unlock: [], join: [] };
   let tries = 5;
   const auth = {
+    identity: {}, // (its build is here: nothing said of fetching it)
     check: { strict: async () => null },
     accounts: async seen => (seen?.(accounts.slice(0, 1)), new URLSearchParams(location.search).has("stuck") && (await new Promise(() => {})), await new Promise(r => setTimeout(r, 50)), accounts),
     unnamed: () => new URLSearchParams(location.search).has("old"),
