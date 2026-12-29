@@ -147,7 +147,7 @@ export async function start(ctx) {
     coverPick.onReady(ref => ((chosen = markdown.keyOf(ref)), covers(), touch()));
 
     // WHOM IT IS FOR (`audience`, the one choice), once published — a published article keeps its own.
-    who = editRef ? null : await audience.picker({ space: sp, kind: "post", initial: b.audience ?? null, level: b.level ?? "" });
+    who = editRef ? null : await audience.picker({ space: sp, kind: "post", initial: b.audience ?? null, level: b.level ?? "", write: b.write ?? null });
     const when = h("input", { type: "datetime-local", ariaLabel: "Publish at", value: Number.isFinite(b.due) ? local(b.due) : "" });
     // WHEN: now, or at a time chosen — the one button then schedules it.
     const whenSel = h("select", { name: "when" }, h("option", { value: "", textContent: "Now" }), h("option", { value: "later", textContent: "At a time you choose", selected: !!when.value }));
@@ -246,7 +246,7 @@ export async function start(ctx) {
     const side = h(
       "aside",
       { className: "side", ariaLabel: "Publishing" },
-      editRef ? null : h("section", {}, who.el, h("label", { className: "f" }, "When", whenSel), when, whenNote),
+      editRef ? null : h("section", {}, h("label", { className: "f" }, "When", whenSel), when, whenNote),
       h("section", {}, catSel ? h("label", { className: "f" }, "Category", catSel) : null, h("div", { className: "f" }, h("span", { textContent: "Tags" }), tg.el)),
       h("section", {}, h("h3", { textContent: "Cover" }), coverBox, coverAdd, coverDo, coverOf),
       filesBox,
@@ -258,6 +258,8 @@ export async function start(ctx) {
       h("h3", { textContent: editRef ? "Published article" : review ? "Send to the editors" : "Publish" }),
       h("p", { className: "s", textContent: where }),
       said,
+      who?.more ?? null,
+      who?.seen ?? null,
       h("div", { className: "do" }, options, editRef ? h("a", { className: "cw-btn", href: pageOf(it), textContent: "Cancel" }) : save, schedule, publish),
     );
     root.replaceChildren(h("div", { className: "blw" }, shell.el, bar, side));

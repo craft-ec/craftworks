@@ -4,7 +4,7 @@
 //
 //   const D = await ctx.require("media-details");
 //   if (await D.edit(items)) redraw();          // the sheet; true once saved
-//   host.append(await D.form(items, { saved, cancel, also }))   // the same form on a page (Studio); `also` { el, run(ref) }:
+//   host.append(await D.form(items, { saved, cancel, also }))   // the same form on a page (Studio); `also` { el, seen (beside Save), run(ref) }:
 //                                               // more of the page's own, saved with it; saved(ref): done
 //   … { apply(refs, change, told) }             // who writes them (`bulk`, in the page: a frame's click is 16 writes)
 //   await D.change(ref, change)                 // one of one's own changed: { title, body, kind, set: { field: value }, tags,
@@ -32,7 +32,7 @@ export async function start(ctx) {
     .cw-mdf .tags { display: grid; gap: 6px; } .cw-mdf .tags > b { font-size: var(--cw-text-sm); font-weight: 600; }
     .cw-mdf :is(:is(label.f, .two > label) > :is(input, select, textarea), .tags [name="tags"]) { font: inherit; font-weight: 400; width: 100%; box-sizing: border-box; padding: 9px 12px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-bg); color: var(--cw-fg); }
     .cw-mdf .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: var(--cw-space-3); }
-    .cw-mdf .foot { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); }
+    .cw-mdf .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-2); }
 }` });
   document.head.append(style);
 
@@ -63,7 +63,7 @@ export async function start(ctx) {
     if (!it) throw new Error("It is not here: removed, or not found yet.");
     if (it.by !== (await space.me())) throw new Error("Only who uploaded it changes it.");
     const kind = c.kind || it.kind;
-    const meta = { ...(it.meta ?? {}) };
+    const meta = c.write === undefined ? { ...(it.meta ?? {}) } : (await ctx.require("audience")).rewrite(it.meta, c.write);
     for (const [f, v] of Object.entries(c.set ?? {}))
       if (v) meta[f] = v;
       // (Emptied: said so where its file's tag would speak again.)
@@ -71,7 +71,6 @@ export async function start(ctx) {
       else delete meta[f];
     if (c.tags) meta.tags = c.tags;
     if (c.addTags?.length) meta.tags = [...new Set([...items.tagsOf(it), ...c.addTags])];
-    if (c.write !== undefined) c.write ? (meta.write = c.write) : delete meta.write;
     const main = shownFile(it);
     const files = c.cover && main ? it.files.map(f => (f === main ? { ...f, preview: c.cover } : f)) : null;
     await items.editItem(it.ref, c.body ?? it.body ?? "", { meta, ...(files ? { files } : {}), ...(c.title ? { title: c.title } : {}), ...(kind !== it.kind ? { kind } : {}) });
@@ -146,7 +145,7 @@ export async function start(ctx) {
       many ? h("label", { className: "f" }, "Add tags", add) : h("div", { className: "tags" }, h("b", { textContent: "Tags" }), tg.el),
       also?.el ?? null,
       said,
-      h("div", { className: "foot" }, save, cancel ? h("button", { type: "button", className: "cw-btn", textContent: "Cancel", onclick: () => cancel(left.size < list.length) }) : null),
+      h("div", { className: "foot" }, also?.seen ?? null, save, cancel ? h("button", { type: "button", className: "cw-btn", textContent: "Cancel", onclick: () => cancel(left.size < list.length) }) : null),
     );
     f.onsubmit = e => {
       e.preventDefault();

@@ -58,7 +58,7 @@ export async function start(ctx) {
     const parent = S.parentOf(action);
     const inherited = from == null ? (parent ? r.policy(path, action) : r.personal ? "anyone" : r.fallback(path, action)) : r.policy(from, action);
     const LEVEL = p => (p === "" ? (r.personal ? "everything you post" : "the space") : p === "chat" ? "Chat" : p === "board" ? "Board" : p === "note" ? "Note" : p);
-    // A personal space's: anyone · your followers · your friends · only you (`roles.personal`).
+    // A personal space's: anyone · your followers · your friends · nobody, or only you for the rest (`roles.personal`).
     // A shared space's: anyone (where it may) · members · admins · owner · nobody — and every ROLE composed there (its
     // holders, the owner and admins: `roles`), for anything but joining.
     const composed = r.personal || action === "join" ? [] : (r.roles?.() ?? []);
@@ -68,7 +68,7 @@ export async function start(ctx) {
     const options = visibility
       ? ["members", "anyone"]
       : r.personal
-      ? ["anyone", "followers", "friends", "author"].filter(w => !(action === "follow" && w === "followers"))
+      ? ["anyone", "followers", "friends", ...(S.interactions().some(a => a.action === action) ? ["nobody", ...(own === "author" ? [own] : [])] : ["author"])].filter(w => !(action === "follow" && w === "followers"))
       : action === "join"
         ? ["anyone", "ask", "members"]
         : [...["anyone", "members", "admins", "owner", "nobody"].filter(w => w !== "anyone" || ["read", "join", "post", ...S.interactions().map(a => a.action)].includes(action)), ...composed.map(ro => `role:${ro.id}`)];

@@ -12,6 +12,7 @@
 //   pageOf(ref) / linkOf(ref)     → its page here / its link to share
 //   tabs(extra, { create, yoursOn }) — its own entries and its create (Yours, Saved, Discover: the system's); go(hash); copy(text); say(error) → the words for a failure
 //   rows() / put(key, value) / remove… its OWN rows (`appdata`, keys `<app>/…`)
+//   audience(kind, { also, start }) → who sees it, comments, votes: the page's one control (`seen`, `more`, `value()`, `write()`)
 //   lib(name)                     → a pure library's DATA (an allowlist: `highlight`'s languages …)
 //   onRoute(fn), onChange(fn)
 // and `api.ui`: h(tag, props, …kids), loading(text), card(item, { href }), action(button, fn, { busy, done }).
@@ -20,7 +21,7 @@
 // (Light or dark as this person chose, on a frame's root too: the theme there reads it — `theme`.)
 const look = () => (document.documentElement.dataset.look ? ` data-look="${document.documentElement.dataset.look}"` : "");
 export async function start(ctx) {
-  const [storage, items, kinds, { blank, dayOf, when }] = await Promise.all(["storage", "items", "kinds", "theme"].map(n => ctx.require(n)));
+  const [storage, items, kinds, { blank, dayOf, when }, { draw }] = await Promise.all(["storage", "items", "kinds", "theme", "audience"].map(n => ctx.require(n)));
   const APPDATA = "appdata";
   const KEY = /^[a-z0-9][a-z0-9-]{0,31}$/;
   const LIBS = new Set(["highlight"]);
@@ -63,13 +64,22 @@ export async function start(ctx) {
         try { const r = await fn(); btn.textContent = done; return r; } catch (e) { btn.textContent = was; btn.disabled = false; throw e; }
       },
     };
+    // WHO SEES ONE, comments and votes on it: the page's own control (\`audience.draw\`, this very function) on what the page
+    // offers here. \`also\`: a choice of the app's own, [value, words], where everyone is offered; \`start\`: the one it starts on.
+    const draw = ${draw};
+    const audience = async (kind, { also = null, start = null } = {}) => {
+      const o = await call("audience", kind);
+      const open = also && o.who.findIndex(([v]) => v === "public") + 1;
+      if (open) { o.who.splice(open, 0, also); if (start) o.at = start; }
+      return draw(h, o, { people: () => call("people") });
+    };
     // A link in the frame moves the PAGE (the frame has no address of its own).
     addEventListener("click", e => { const a = e.target.closest?.("a[href^='#']"); if (!a) return; e.preventDefault(); call("go", a.getAttribute("href")); }, true);
     const api = {
       where: () => call("where"), read: o => call("read", o ?? {}), get: r => call("get", r), submit: it => call("submit", it),
       edit: (r, b, m) => call("edit", r, b, m), remove: r => call("removeItem", r), pageOf: r => call("pageOf", r), linkOf: r => call("linkOf", r),
       tabs: (t, o) => call("tabs", t, o ?? {}), go: h => call("go", h), copy: t => call("copy", String(t)), say: e => call("say", String(e?.message ?? e)),
-      rows: () => call("rows"), put: (k, v) => call("put", k, v), removeRow: k => call("remove", k), lib: n => call("lib", n),
+      audience, rows: () => call("rows"), put: (k, v) => call("put", k, v), removeRow: k => call("remove", k), lib: n => call("lib", n),
       onRoute: f => routeFns.push(f), onChange: f => changeFns.push(f), ui,
     };
     // ITS HEIGHT, told (the page fits the frame to it).
@@ -151,7 +161,8 @@ export async function start(ctx) {
     // What an app may set on an item: its own fields — never a level, a gate or write rules (the system's).
     const META_DENY = new Set(["level", "gate", "write", "editions", "members"]);
     const cleanMeta = m => Object.fromEntries(Object.entries(m && typeof m === "object" ? m : {}).filter(([k]) => !META_DENY.has(k)).slice(0, 32));
-    const AUDIENCES = new Set(["private", "public", "members"]);
+    const sp = async () => (ctx.space && ctx.space !== "discover" ? ((await (await ctx.require("space")).mine.strict()).find(s => s.id === ctx.space) ?? null) : null);
+    const offered = async kind => (await ctx.require("audience")).offer({ space: await sp(), kind });
     const ofMine = async ref => {
       const it = await items.get.strict(ref);
       if (!it || !mine.has(it.kind)) throw Object.assign(new Error("not one of this app's items"), { kind: "refused" });
@@ -170,10 +181,24 @@ export async function start(ctx) {
       submit: async it => {
         gesture("making an item");
         if (!mine.has(it?.kind)) throw Object.assign(new Error(`this app makes ${[...mine].join(", ") || "nothing"}`), { kind: "refused" });
-        const { kind, title, body, audience, meta } = it;
-        if (audience != null && !AUDIENCES.has(audience)) throw Object.assign(new Error(`who sees it: ${[...AUDIENCES].join(", ")}`), { kind: "refused" });
-        return items.submit({ kind, title, body, audience, meta: cleanMeta(meta), board: ctx.space && ctx.space !== "discover" ? ctx.space : null });
+        const { kind, title, body, audience, meta, write } = it;
+        // (Who sees it, comments and votes on it: only what is offered here; nothing said is as this person's Settings say.)
+        const o = await offered(kind);
+        const [may, rule] = [(list, v) => list.some(([x]) => x === v && v !== "list:new"), { ...o.base }];
+        if (audience != null && !may(o.who, audience)) throw Object.assign(new Error("who sees it: not one of the choices here"), { kind: "refused" });
+        for (const p of o.picks) for (const a of p.of) {
+          const v = write?.[a] ?? "";
+          if (!write || v === (o.base[a] ?? "")) continue;
+          if (!may(p.options, v) || v === "apart") throw Object.assign(new Error(`${p.label}: not one of the choices here`), { kind: "refused" });
+          v ? (rule[a] = v) : delete rule[a];
+        }
+        return items.submit({ kind, title, body, audience, write: Object.keys(rule).length ? rule : null, meta: cleanMeta(meta), board: ctx.space && ctx.space !== "discover" ? ctx.space : null });
       },
+      audience: async kind => {
+        if (!mine.has(kind)) throw Object.assign(new Error(`this app makes ${[...mine].join(", ") || "nothing"}`), { kind: "refused" });
+        return plain(await offered(kind));
+      },
+      people: async () => (gesture("choosing people"), (await sp()) ? (await ctx.require("audience")).people(await sp()) : null),
       edit: async (ref, body, meta) => {
         gesture("changing an item");
         const it = await ofMine(ref);
@@ -290,12 +315,12 @@ export async function start(ctx) {
     const list = document.createElement("div");
     const close = Object.assign(document.createElement("button"), { type: "button", className: "cw-btn", textContent: "Cancel", onclick: () => sheet.close() });
     let chosen = null;
-    // (`make` { label, run(name) → its value }: a new one, by its name, chosen at once.)
-    const form = make && Object.assign(document.createElement("form"), { style: "display:flex;gap:8px;margin:0 0 8px" });
+    // (`make` { label, who (the audience's picker), run(name) → its value }: a new one, by its name, chosen at once.)
+    const form = make && Object.assign(document.createElement("form"), { style: "display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px" });
     if (form) {
       const name = Object.assign(document.createElement("input"), { className: "field", placeholder: make.label, ariaLabel: make.label, required: true, maxLength: 120, style: "flex:1;min-width:0" });
       const go = Object.assign(document.createElement("button"), { type: "submit", className: "cw-btn primary", textContent: "Create" });
-      form.append(name, go);
+      form.append(name, go, ...(make.who ? [make.who.seen, Object.assign(make.who.more, { style: "flex:1 0 100%" })] : []));
       form.onsubmit = async e => {
         e.preventDefault();
         if (!name.value.trim()) return;
@@ -563,8 +588,9 @@ export async function start(ctx) {
         if (page === "pick-bundle") {
           const bundles = await ctx.require("bundles");
           const list = (await bundles.mineFor(String(ref))).filter(b => !b.playlist && !b.folder);
-          const run = async title => (await bundles.make(title, null, { members: [String(ref)] }), { title });
-          const got = await pickSheet("Add to a bundle", async () => list.map(b => ({ label: `${b.title} · ${b.n} item${b.n === 1 ? "" : "s"}${b.has ? " ✓" : ""}`, value: b })), null, { label: "New bundle's name", run });
+          const who = await (await ctx.require("audience")).picker({ space: null, kind: "bundle" });
+          const run = async title => (await bundles.make(title, null, { audience: who.value(), write: who.write(), members: [String(ref)] }), { title });
+          const got = await pickSheet("Add to a bundle", async () => list.map(b => ({ label: `${b.title} · ${b.n} item${b.n === 1 ? "" : "s"}${b.has ? " ✓" : ""}`, value: b })), null, { label: "New bundle's name", who, run });
           if (got?.ref && !got.has) await bundles.add(got.ref, String(ref));
           return got?.title ?? null;
         }

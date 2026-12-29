@@ -103,11 +103,7 @@ export async function mount(ctx, el) {
     if (unknown && last && rows.length + theirs.length < last.rows.length + last.folders.length + last.playlists.length) return { ...last, state: got.state };
     return (last = got);
   }
-  const newSet = (what, primary = false) => h("button", { type: "button", className: `cw-btn${primary ? " primary" : ""}`, onclick: async e => {
-    const word = what === "folder" ? "folder" : "playlist";
-    const name = await theme.ask(e.currentTarget, { text: `The ${word}'s name`, value: "", ok: "Make it" });
-    if (name?.trim()) await bundles.make(name, null, { [what]: true }).then(ref => (location.hash = at.href(`p/${ref}`)), fail);
-  } }, icon("plus"), what === "folder" ? " New folder" : " New playlist");
+  const newSet = (what, primary = false) => h("button", { type: "button", className: `cw-btn${primary ? " primary" : ""}`, onclick: e => ctx.background("bookmarks: a new one", look.create(e.currentTarget, null, { [what]: true }).then(ref => ref && (location.hash = at.href(`p/${ref}`)), fail)) }, icon("plus"), what === "folder" ? " New folder" : " New playlist");
   const saveLink = () => h("a", { className: "cw-btn primary", href: at.href("new") }, icon("plus"), " Save a link");
   const section = (title, act, body) => h("section", {}, h("header", {}, h("h2", { textContent: title }), act), body);
   const FEW = 6;

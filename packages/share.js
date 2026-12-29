@@ -275,7 +275,7 @@ export async function start(ctx) {
     const as = h("select", { className: "field" }, h("option", { value: "viewer", textContent: "viewer" }), h("option", { value: "editor", textContent: "editor" }));
     const add = h(
       "form",
-      { style: "display:flex;gap:6px", onsubmit: e => {
+      { style: "display:flex;flex-wrap:wrap;gap:6px", onsubmit: e => {
         e.preventDefault();
         const did = who.value.trim();
         if (!/^did:craftec:[1-9A-HJ-NP-Za-km-z]{20,64}$/.test(did)) return fail(new Error("a person's id: did:craftec:…"));
@@ -290,16 +290,20 @@ export async function start(ctx) {
       const it = await items.get.strict(ref);
       const at = it ? await items.placeOf(it) : null;
       if (!it || at.level || (at.group && ((await people(ref)) ?? []).length > 1)) return whoBox.replaceChildren();
-      const pick = await (await ctx.require("audience")).picker({ space: at.home, kind: it.kind, initial: at.audience });
+      const pick = await (await ctx.require("audience")).picker({ space: at.home, kind: it.kind, initial: at.audience, write: it.meta?.write ?? {} });
+      const [mine, rule] = [it.by === me, JSON.stringify(pick.write())];
       const save = h("button", { type: "button", className: "cw-btn", textContent: "Change", onclick: async () => {
         const names = (it.files ?? []).map(f => f.name);
         if (pick.value() === "public" && !at.public && names.length && !(await (await ctx.require("theme")).ask(save, { text: (await ctx.require("attachments")).goesPublic(names), ok: "Make public" }))) return;
         save.disabled = true;
-        said.textContent = "Changing who sees it…";
-        await setAudience(ref, pick.value()).then(at2 => (at2 !== ref && follow(ref, at2), (ref = at2), (said.textContent = "Who sees it: changed"), drawWho(), draw()), fail);
+        said.textContent = "Changing it…";
+        await (async () => {
+          if (mine && JSON.stringify(pick.write()) !== rule) await items.editItem(ref, it.body ?? "", { meta: (await ctx.require("audience")).rewrite(it.meta, pick.write()) });
+          return pick.value() === at.audience ? ref : setAudience(ref, pick.value());
+        })().then(at2 => (at2 !== ref && follow(ref, at2), (ref = at2), (said.textContent = "Changed."), drawWho(), draw()), fail);
         save.disabled = false;
       } });
-      whoBox.replaceChildren(sent ? "" : h("h4", { textContent: "Who sees it", style: "margin:0" }), pick.el, save);
+      whoBox.replaceChildren(mine ? pick.more : "", h("div", { style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:var(--cw-space-3) 0" }, pick.seen, save));
     };
     d.append(h("h3", { textContent: sent ? "Who sees it" : "Share" }), whoBox, heading, list, add, said, h("form", { method: "dialog" }, h("button", { textContent: "Done" })));
     document.body.append(d);

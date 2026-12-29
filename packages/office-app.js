@@ -65,7 +65,8 @@ export async function open(ctx, el, spec) {
     box.replaceChildren(theme.make({
       back: [at.base, Nouns],
       title: `New ${noun}`,
-      parts: [theme.field("Title (optional)", title), who.el],
+      parts: [theme.field("Title (optional)", title)],
+      who,
       go,
       cancel: at.base,
       said,

@@ -383,6 +383,24 @@ export async function start(ctx) {
     .cw-field > :is(input:not([type=checkbox], [type=radio]), select, textarea) { width: 100%; box-sizing: border-box; padding: 9px 12px; }
     .cw-make > .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-2); }
     .cw-make > .foot > .cw-btn { padding: 9px 18px; }
+    /* WHO SEES IT, beside the button that makes it: the one look (theme.seen). On a page the two stay in view. */
+    .cw-seen { flex: 1 1 200px; max-width: 340px; display: flex; align-items: center; gap: var(--cw-space-2); min-width: 0; font-size: var(--cw-text-sm); font-weight: 600; white-space: nowrap; }
+    .cw-seen[hidden] { display: none; }
+    .cw-seen > select[name] { flex: 1; width: auto; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 9px 12px; font-size: .9375rem; font-weight: 400; text-overflow: ellipsis; }
+    span.cw-seen { flex: none; max-width: none; white-space: normal; }
+    .cw-make > .foot:has(.cw-seen) { position: sticky; bottom: 0; z-index: 2; padding: var(--cw-space-3) 0; background: var(--cw-bg); border-top: 1px solid var(--cw-line); }
+    dialog .cw-make > .foot:has(.cw-seen) { position: static; background: none; }
+    @media (max-width: 560px) { .cw-seen { flex: 1 0 100%; max-width: none; } }
+    /* WHO CAN COMMENT, VOTE AND REACT: one quiet line above it (audience.draw). */
+    .cw-aud, .cw-aud .in { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-3); }
+    .cw-aud label { display: grid; gap: 6px; font-size: var(--cw-text-sm); font-weight: 600; }
+    .cw-aud select[name] { width: 100%; box-sizing: border-box; padding: 9px 12px; font-weight: 400; font-size: .9375rem; }
+    .cw-aud[hidden], .cw-aud [hidden] { display: none; }
+    .cw-aud details { scroll-margin: var(--cw-space-3) 0 160px; } /* (over the row that stays in view) */
+    .cw-aud summary { cursor: pointer; font-size: var(--cw-text-sm); color: var(--cw-muted); }
+    .cw-aud summary:hover { color: var(--cw-fg); }
+    .cw-aud .in { padding-top: var(--cw-space-3); }
+    .cw-aud small { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-make > .said { margin: 0; color: var(--cw-danger); }
     .cw-make > .said:empty { display: none; }
     /* A name's code (#abc123: names are not unique): there, and quieter than the name. */
@@ -435,6 +453,7 @@ export async function start(ctx) {
       border-radius: var(--cw-radius); box-shadow: var(--cw-shadow-lg); padding: var(--cw-space-3); display: grid; gap: var(--cw-space-2); }
     .cw-ask p { margin: 0; }
     .cw-ask .row { display: flex; gap: var(--cw-space-2); justify-content: flex-end; }
+    .cw-ask > .cw-seen { flex: none; }
     /* A SYSTEM SHEET over an app (an item's editions): the host's, centred. */
     .cw-sheet { width: min(560px, calc(100vw - 32px)); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface);
       color: var(--cw-fg); padding: var(--cw-space-3); display: grid; gap: var(--cw-space-2); }
@@ -523,20 +542,23 @@ export async function start(ctx) {
     return f;
   };
   // A PAGE THAT MAKES something, or changes it — the one layout, whatever is made: the way `back` ([href, name]), its
-  // head, its `parts` in this order (its title, its content, what else it has, who sees it), then the button that does it
-  // (`go`) and Cancel (`cancel`: where to, or what to do), and what went wrong (`said`). `submit`: Enter or the button.
-  const make = ({ back: to = null, title = null, sub = null, parts = [], go, cancel = null, said = null, submit = null }) => {
-    const f = h("form", { className: "cw-make" }, to ? back(...to) : null, title ? head(title, { sub }) : null, ...parts,
-      h("div", { className: "foot" }, go, !cancel ? null : typeof cancel === "string" ? h("a", { className: "cw-btn", href: cancel, textContent: "Cancel" }) : h("button", { type: "button", className: "cw-btn", textContent: "Cancel", onclick: () => cancel() })), said);
+  // head, its `parts` in this order (its title, its content, what else it has), then WHO SEES IT (`who`: the audience's
+  // picker: its choice beside the button, who may comment and vote folded above), the button that does it (`go`) and Cancel (`cancel`: where to, or what to do), and what went wrong (`said`). `submit`: Enter or the button.
+  const make = ({ back: to = null, title = null, sub = null, parts = [], who = null, go, cancel = null, said = null, submit = null }) => {
+    const f = h("form", { className: "cw-make" }, to ? back(...to) : null, title ? head(title, { sub }) : null, ...parts, who?.more,
+      h("div", { className: "foot" }, who?.seen, go, !cancel ? null : typeof cancel === "string" ? h("a", { className: "cw-btn", href: cancel, textContent: "Cancel" }) : h("button", { type: "button", className: "cw-btn", textContent: "Cancel", onclick: () => cancel() })), said);
     if (submit) f.onsubmit = e => (e.preventDefault(), submit(e));
     return f;
   };
+  // WHO SEES IT, chosen (`by`: its select) or said (`by`: words, where there is nothing to choose) — beside the button that
+  // makes the item, in every app (owner 12-29).
+  const seen = by => (typeof by === "string" ? h("span", { className: "cw-seen", textContent: `Who sees it: ${by}` }) : h("label", { className: "cw-seen" }, "Who sees it", by));
   // ITS BUTTON's WORD, from who sees it (`who`: the audience's picker): "Publish" where others will, "Save" where only
   // you do. Gives the words `action` says while it runs, as they are then.
   const publishes = (btn, who) => {
     const others = () => (who ? who.value() !== "private" : true);
     const say = () => (btn.textContent = others() ? "Publish" : "Save");
-    who?.el.addEventListener("change", say);
+    who?.sel?.addEventListener("change", say);
     say();
     return () => (others() ? { busy: "Publishing…", done: "Published ✓" } : { busy: "Saving…", done: "Saved ✓" });
   };
@@ -614,7 +636,8 @@ export async function start(ctx) {
   // OK or Enter, null on Cancel, Escape or a click outside. The one way a page asks or confirms — never the browser's
   // prompt / confirm / alert (an app's frame has none: a dialog an app could fill with anything).
   let asking = null;
-  function ask(anchor, { text, value = null, ok = "OK", only = false } = {}) {
+  // (`who`: the audience's picker, for what is made by its name alone: over the buttons.)
+  function ask(anchor, { text, value = null, ok = "OK", only = false, who = null } = {}) {
     asking?.(null);
     return new Promise(done => {
       const box = Object.assign(document.createElement("form"), { className: "cw-ask" });
@@ -623,11 +646,11 @@ export async function start(ctx) {
       const no = Object.assign(document.createElement("button"), { type: "button", className: "cw-btn", textContent: "Cancel" });
       const row = Object.assign(document.createElement("div"), { className: "row" });
       row.append(...(only ? [] : [no]), yes); // (`only`: something to read, nothing to turn down)
-      box.append(Object.assign(document.createElement("p"), { textContent: text }), ...(input ? [input] : []), row);
+      box.append(Object.assign(document.createElement("p"), { textContent: text }), ...(input ? [input] : []), ...(who ? [who.more, who.seen].filter(Boolean) : []), row);
       const at = anchor?.getBoundingClientRect?.() ?? { left: innerWidth / 2 - 150, bottom: innerHeight / 3 };
       box.style.left = `${Math.max(8, Math.min(at.left, innerWidth - 316))}px`;
       box.style.top = `${Math.max(8, Math.min(at.bottom + 6, innerHeight - 160))}px`;
-      const outside = e => !box.contains(e.target) && finish(null);
+      const outside = e => !box.contains(e.target) && !e.target.closest?.("dialog.cw-pick") && finish(null); // (that one: people chosen for `who`)
       const finish = v => {
         asking = null;
         box.remove();
@@ -738,5 +761,5 @@ export async function start(ctx) {
   const state = (text, { failed = false, act = null, icon: pic = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, pic ? h("span", { className: "round" }, blank(pic)) : null, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, status, field, make, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask, save, print, RELY_ON, relyOn };
+  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, status, field, make, seen, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask, save, print, RELY_ON, relyOn };
 }

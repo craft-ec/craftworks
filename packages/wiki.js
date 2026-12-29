@@ -244,17 +244,19 @@ export async function mount(ctx, el) {
   async function create({ at, wiki }, title) {
     if (!wiki.may.edit) return root.replaceChildren(goBack(at.href(""), "All pages"), said(wiki.owner ? "Only its owner writes pages in this wiki." : "This space's rules do not let you write pages in its wiki."));
     const t = h("input", { type: "text", name: "title", maxLength: 200, value: W.cleanTitle(title) });
-    // Who sees it: yours, the one choice (a space's: as its wiki reads).
-    const who = wiki.scope === "personal" ? await (await ctx.require("audience")).picker({ space: null, kind: "wiki" }) : null;
+    // Who sees it: yours, the one choice (a space's: as its wiki reads, said).
+    const audience = await ctx.require("audience");
+    const who = wiki.scope === "personal" ? await audience.picker({ space: null, kind: "wiki" }) : audience.fixed(await audience.initialFor("wiki", at.space));
     editing = true;
     const ed = mdEditor.create({ placeholder: "Write in Markdown; link pages as [[Their title]]", label: "Page" });
     const wrong = said("");
     const go = h("button", { type: "submit", className: "cw-btn primary" });
-    const run = theme.action(go, () => wiki.create(t.value, ed.value(), { audience: who?.value() ?? null, write: who?.write() ?? null }), theme.publishes(go, who));
+    const run = theme.action(go, () => wiki.create(t.value, ed.value(), { audience: who.sel ? who.value() : null, write: who.write() }), theme.publishes(go, who));
     root.replaceChildren(theme.make({
       back: [at.href(""), "All pages"],
       title: "New page",
-      parts: [theme.field("Title", t), theme.field("Text", ed.el), who?.el],
+      parts: [theme.field("Title", t), theme.field("Text", ed.el)],
+      who,
       go,
       cancel: () => ((editing = false), history.back()),
       said: wrong,

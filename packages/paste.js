@@ -64,17 +64,11 @@ export async function mount(api, el) {
   }
 
   // NEW (`new`, the ＋ tab): the editor and its options.
-  function home() {
+  async function home() {
+    // ("Anyone with the link", its own choice: public, and listed nowhere.)
+    const who = await api.audience("paste", { also: ["unlisted", "Anyone with the link"], start: "unlisted" });
     const title = h("input", { type: "text", maxLength: 300 });
     const lang = select(LANGUAGES, "plain");
-    const who = select(
-      [
-        ["public", "Public (anyone can find it)"],
-        ["unlisted", "Unlisted (anyone with the link)"],
-        ["private", "Private (only you)"],
-      ],
-      "unlisted",
-    );
     const expiry = select(EXPIRY, "");
     const text = h("textarea", { className: "code", placeholder: "Paste or type here…", spellcheck: false, maxLength: 200000 });
     // A Tab types a tab (not leaving the editor).
@@ -85,13 +79,13 @@ export async function mount(api, el) {
     });
     const said = h("p", { className: "said" });
     const save = h("button", { type: "submit", className: "cw-btn primary", textContent: "Save" });
-    const said_ = () => (save.textContent = who.value === "private" ? "Save" : "Publish");
-    who.onchange = said_;
+    const said_ = () => (save.textContent = who.value() === "private" ? "Save" : "Publish");
+    who.sel.addEventListener("change", said_);
     said_();
     const field = (name, input) => h("label", { className: "cw-field" }, h("b", { textContent: name }), input);
     // (The one layout of a page that makes something: `theme.make`, its own frame has only its look.)
-    const form = h("form", { className: "cw-make" }, back("#/paste", "Pastes"), h("header", {}, h("h1", { textContent: "New paste" })), field("Title (optional)", title), field("Text", text), h("div", { className: "opts" }, field("Language", lang), field("Expires", expiry), field("Who sees it", who)),
-      h("div", { className: "foot" }, save, h("a", { className: "cw-btn", href: "#/paste", textContent: "Cancel" })), said);
+    const form = h("form", { className: "cw-make" }, back("#/paste", "Pastes"), h("header", {}, h("h1", { textContent: "New paste" })), field("Title (optional)", title), field("Text", text), h("div", { className: "opts" }, field("Language", lang), field("Expires", expiry)), who.more,
+      h("div", { className: "foot" }, who.seen, save, h("a", { className: "cw-btn", href: "#/paste", textContent: "Cancel" })), said);
     const saveOnce = action(save, async () => {
       said.textContent = "";
       try {
@@ -100,8 +94,9 @@ export async function mount(api, el) {
           kind: "paste",
           title: title.value,
           body: text.value,
-          audience: who.value === "private" ? "private" : "public",
-          meta: { language: lang.value, ...(ttl ? { expires: Date.now() + ttl } : {}), ...(who.value === "unlisted" ? { unlisted: true } : {}) },
+          audience: who.value() === "unlisted" ? "public" : who.value(),
+          write: who.write(),
+          meta: { language: lang.value, ...(ttl ? { expires: Date.now() + ttl } : {}), ...(who.value() === "unlisted" ? { unlisted: true } : {}) },
         });
         await api.go(await api.pageOf(ref));
       } catch (err) {

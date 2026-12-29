@@ -29,15 +29,16 @@ export async function mount(ctx, el) {
         border: 0; outline: 0; background: transparent; color: inherit; resize: none; width: 100%; }
       .keep .composer .title, .keep .editor .title { font-weight: 600; }
       .keep .composer .row, .keep .editor .row { display: flex; align-items: center; gap: 6px; }
+      .keep .composer .row { flex-wrap: wrap; gap: var(--cw-space-2); padding-bottom: 6px; }
       .keep .row .end { margin-left: auto; }
       .keep .section { font-size: var(--cw-text-sm); font-weight: 600; color: var(--cw-muted); margin: var(--cw-space-4) 0 var(--cw-space-2); }
       .keep .cards { columns: 230px; column-gap: 12px; }
       @media (max-width: 640px) { .keep .cards { columns: 2; column-gap: 8px; } }
       .keep.list .cards { columns: 1; max-width: 620px; margin: 0 auto; }
-      .keep .tools button, .keep .row button { border: 0; background: none; cursor: pointer; font-size: 15px; line-height: 0;
+      .keep .tools button, .keep .row button:not(.cw-btn) { border: 0; background: none; cursor: pointer; font-size: 15px; line-height: 0;
         padding: 8px; border-radius: 50%; color: inherit; }
       .keep .row button.end { line-height: 1.4; border-radius: var(--cw-radius-sm); padding: 6px 12px; font-weight: 600; font-size: var(--cw-text-sm); }
-      .keep .tools button:hover, .keep .row button:hover { background: var(--cw-hover); }
+      .keep .tools button:hover, .keep .row button:not(.cw-btn):hover { background: var(--cw-hover); }
       .keep .swatches { display: flex; flex-wrap: wrap; gap: var(--cw-space-1); padding: 6px; border: 1px solid var(--cw-line);
         border-radius: var(--cw-radius); background: var(--cw-surface); position: absolute; z-index: 5; width: max-content; max-width: 90vw;
         box-shadow: var(--cw-shadow-lg); }
@@ -72,9 +73,9 @@ export async function mount(ctx, el) {
       <form class="composer">
         <input class="title" name="title" placeholder="Title" aria-label="Title" hidden>
         <div class="body"></div>
+        <div class="more-slot" hidden></div>
         <div class="row" hidden><button type="button" class="palette" title="Background" aria-label="Background" data-i="palette"></button>
-          <span class="audience-slot"></span>
-          <button type="button" class="end close">Close</button></div>
+          <button type="button" class="cw-btn primary close"></button></div>
       </form>
       <p class="said"></p>
       <div class="notes"></div>
@@ -135,7 +136,11 @@ export async function mount(ctx, el) {
   }
   // WHO SEES a new note: the one picker — yours start "Only you", a space's its members.
   who = await (await ctx.require("audience")).picker({ space: sp, kind: "note" });
-  root.querySelector(".audience-slot").append(who.el);
+  const { publishes } = await ctx.require("theme");
+  const makes = root.querySelector(".composer .close");
+  makes.before(who.seen);
+  root.querySelector(".more-slot").append(who.more);
+  publishes(makes, who);
   // Someone else's (a person's, Discover's): read only, as every app shows what is not yours (`where`).
   const others = at.others;
   let held = [];
@@ -223,7 +228,7 @@ export async function mount(ctx, el) {
   };
   // THE COMPOSER: a line until clicked, then title and body; a note is made when it closes with something in it.
   const composer = root.querySelector(".composer");
-  const [cTitle, cHost, cRow] = [".title", ".body", ".row"].map(q => composer.querySelector(q));
+  const [cTitle, cHost, cRow, cMore] = [".title", ".body", ".row", ".more-slot"].map(q => composer.querySelector(q));
   let cEd = editorOf("Take a note…");
   cHost.replaceChildren(cEd.el);
   const cBar = () => cEd.el.querySelector(".bar");
@@ -231,7 +236,7 @@ export async function mount(ctx, el) {
   let composing = { color: "" };
   const open = () => {
     cTitle.hidden = false;
-    cRow.hidden = false;
+    cRow.hidden = cMore.hidden = false;
     cBar() && (cBar().hidden = false);
   };
   const shut = async () => {
@@ -244,8 +249,9 @@ export async function mount(ctx, el) {
     // after, so a note never kept them.)
     const chosen = { audience: who.value(), write: who.write(), level: who.level() };
     composer.reset();
+    who.sel.dispatchEvent(new Event("change")); // (its button's word, as the choice it went back to)
     cTitle.hidden = true;
-    cRow.hidden = true;
+    cRow.hidden = cMore.hidden = true;
     cEd = editorOf("Take a note…");
     cHost.replaceChildren(cEd.el);
     cBar() && (cBar().hidden = true);

@@ -159,11 +159,9 @@ export async function start(ctx) {
     const w = ways();
     // KEPT as a playlist of one's own, by its name (`bundles`): what is in it, in the order it is in now.
     const keep = h("button", { type: "button", className: "keep", textContent: "Save as playlist", hidden: true, onclick: async () => {
-      const name = await theme.ask(keep, { text: "The playlist's name", value: "", ok: "Save" });
-      if (!name?.trim()) return;
       const refs = now.queue().list.map(e => e.item).filter(Boolean);
       keep.disabled = true;
-      await (await ctx.require("bundles")).make(name, null, { playlist: true, members: refs }).then(() => (keep.textContent = "Saved ✓"), e => theme.ask(keep, { text: ctx.say(e) }));
+      await (await ctx.require("bundle-view")).create(keep, null, { playlist: true, members: refs, ok: "Save" }).then(ref => ref && (keep.textContent = "Saved ✓"), e => theme.ask(keep, { text: ctx.say(e) }));
       keep.disabled = false;
     } });
     ctx.background("player-window: mine", ctx.require("space").then(async s => (keep.hidden = !(await s.me()))));

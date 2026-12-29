@@ -78,8 +78,6 @@ export async function start(ctx) {
     .cw-up .foot { position: sticky; margin-top: calc(-1px - var(--cw-space-4)); bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; padding: var(--cw-space-3) 0; background: var(--cw-bg); border-top: 1px solid var(--cw-line); }
     .cw-up .foot :is(.said, .all) { flex: 1 0 100%; }
     .cw-up .foot .go { min-width: 140px; }
-    .cw-up .foot .seen { display: inline-flex; align-items: center; gap: var(--cw-space-2); font-size: var(--cw-text-sm); font-weight: 600; white-space: nowrap; }
-    .cw-up .foot .seen select { width: auto; min-width: 0; max-width: 260px; min-height: 44px; font-size: .9375rem; font-weight: 400; text-overflow: ellipsis; }
     .cw-up .sofar { display: grid; gap: var(--cw-space-2); }
     .cw-up .list, .cw-up .jobs { display: grid; gap: var(--cw-space-3); }
     .cw-up .jobs:empty { display: none; }
@@ -94,7 +92,7 @@ export async function start(ctx) {
     .cw-up .job[data-state=done] .line .s { color: var(--cw-ok); }
     .cw-up .bar { height: 6px; border-radius: 3px; overflow: hidden; background: var(--cw-hover); }
     .cw-up .bar i { display: block; height: 100%; border-radius: 3px; background: var(--cw-accent); transition: width .3s; }
-    @container (max-width: 480px) { .cw-up .job > .row { grid-column: 2 / -1; } .cw-up .pic { width: 56px; height: 56px; } .cw-up .foot .go { flex: 1; } .cw-up .foot .seen { flex: 1 0 100%; } .cw-up .foot .seen select { flex: 1; max-width: none; } }
+    @container (max-width: 480px) { .cw-up .job > .row { grid-column: 2 / -1; } .cw-up .pic { width: 56px; height: 56px; } .cw-up .foot .go { flex: 1; } .cw-up .foot .cw-seen { flex: 1 0 100%; max-width: none; } }
     @container (min-width: 760px) {
       .cw-up .cols:not(.wide) { grid-template-columns: minmax(0, 1fr) minmax(260px, 380px); gap: 40px; }
       .cw-up .cols > aside { order: 0; position: sticky; top: var(--cw-space-3); align-self: start; }
@@ -145,7 +143,7 @@ export async function start(ctx) {
     const outside = space && !(await items.boardOf.strict(space.id)) ? space : null;
     const ks = kinds.inDomain(domain);
     const kindSel = h("select", { name: "kind" }, ...ks.map(k => h("option", { value: k, textContent: kinds.of(k).label })));
-    const who = await audience.picker({ space: outside ? null : space, kind: ks[0], initial });
+    const who = outside ? audience.fixed("public") : await audience.picker({ space, kind: ks[0], initial });
     const pick = attachments.picker({ space: outside ? null : space, from: { app }, media: true, publish: true, ...(outside ? { public: true } : { audience: () => who.value() }) });
     const ed = mdEditor.create({ pick, label: "Text" });
     const said = h("p", { className: "said", hidden: true });
@@ -153,7 +151,7 @@ export async function start(ctx) {
     const tg = tagFields([], { text: () => ed.value(), space: space?.id ?? null, domain });
     ed.el.addEventListener("input", tg.look);
     const go = h("button", { className: "cw-btn primary go" });
-    const words = theme.publishes(go, outside ? null : who);
+    const words = theme.publishes(go, who);
     // POSTED ONCE (`theme.action`): the button locked and saying "Publishing…" from the first press.
     const post = theme.action(
       go,
@@ -165,7 +163,8 @@ export async function start(ctx) {
       words,
     );
     const f = theme.make({
-      parts: [ks.length > 1 ? theme.field("What it is", kindSel) : null, theme.field(kinds.titled(ks[0]) ? "Title" : "Title (optional)", title), theme.field("Text", ed.el), theme.field("Tags", tg.el), outside ? null : who.el],
+      parts: [ks.length > 1 ? theme.field("What it is", kindSel) : null, theme.field(kinds.titled(ks[0]) ? "Title" : "Title (optional)", title), theme.field("Text", ed.el), theme.field("Tags", tg.el)],
+      who,
       go,
       cancel: onCancel,
       said,
@@ -349,11 +348,11 @@ export async function start(ctx) {
     const whoBox = h("div", { style: "display:contents" });
     // WHO WILL SEE IT is chosen beside the button that publishes it, and nowhere else (owner 12-29: "When do user select
     // visibility? I don't see it selectable there"); who may comment and vote is with the other details.
-    const seen = h(outside ? "span" : "label", { className: "seen" }, outside ? "Who sees it: Everyone (public)" : null);
+    const seen = h("div", { style: "display:contents" });
     async function seenAs(as) {
-      who = await audience.picker({ space: outside ? null : space, kind: spec.kind, ...as });
-      whoBox.replaceChildren(h("div", { className: "cw-aud" }, who.more));
-      seen.replaceChildren("Who sees it", who.sel);
+      who = outside ? audience.fixed("public") : await audience.picker({ space, kind: spec.kind, ...as });
+      whoBox.replaceChildren(who.more ?? "");
+      seen.replaceChildren(who.seen);
     }
     await seenAs({ initial });
     const keep = h("input", { type: "checkbox", name: "keep", className: "cw-switch" });
@@ -435,8 +434,9 @@ export async function start(ctx) {
     const whoIs = () => (outside ? "Everyone (public)" : (who.sel.selectedOptions[0]?.textContent ?? ""));
     // WHETHER IT IS PUBLISHED, and who sees it or will: `el.status`, which the page this form is on has beside its title.
     const status = (el.status = h("span", { hidden: true, role: "status" }));
+    // (Who sees it: the choice below says it, and once it is published this does — never both, owner 12-29.)
     const showStatus = (is, who) => ((status.hidden = !is), is ? status.replaceChildren(theme.status(is, who)) : status.replaceChildren());
-    const saySeen = () => (saySofar(), el.dataset.at === "details" && showStatus("draft", whoIs()));
+    const saySeen = () => (saySofar(), el.dataset.at === "details" && showStatus("draft"));
     seen.addEventListener("change", () => setTimeout(saySeen));
     // KEPT AS IT IS FILLED IN: a draft of each, in Studio, from the moment its file is chosen (`publishing`).
     const kept = h("span", { className: "s" });
@@ -466,7 +466,7 @@ export async function start(ctx) {
           h("div", { className: "main" },
             one ? h("section", {}, field("Title", one.title), field("Description", body)) : several(),
             h("section", {}, one ? null : h("h2", { textContent: "For all of them" }), h("div", { className: "f" }, h("b", { textContent: "What it is" }), kindBox), fieldsBox, h("div", { className: "f" }, h("b", { textContent: "Tags" }), tg.box, h("span", { className: "s", textContent: "Separate them with commas." })), one && av ? h("div", { className: "f" }, subsWord, subsList, h("label", { className: "cw-btn add" }, subsIn, icon("plus"), subsAdd), h("span", { className: "s", textContent: `${spec.domain === "audio" ? ".vtt, .srt or .lrc" : ".vtt or .srt"}, one file for each language. You can add them later too.` })) : null),
-            h("section", {}, outside ? h("p", { className: "s", textContent: `Everyone will see it: you are not a member of ${space.name ?? "this space"}.` }) : whoBox, h("div", {}, setting("Adult content", "Shown only to people who chose to see it.", tg.nsfw), av ? setting("Keep the original file", "Uses more storage. A newer format can be made from it later.", keep) : null)),
+            h("section", {}, whoBox, h("div", {}, setting("Adult content", "Shown only to people who chose to see it.", tg.nsfw), av ? setting("Keep the original file", "Uses more storage. A newer format can be made from it later.", keep) : null)),
           ),
           one ? preview(one) : null,
         ),
@@ -521,7 +521,7 @@ export async function start(ctx) {
       heading.hidden = n === 1 && status.isConnected; // (said beside the title)
       note.textContent = left ? `${n > 1 ? "They are" : "It is"} published automatically when the upload finishes. You can use other apps meanwhile, but keep this browser tab open.` : "";
       note.hidden = !left;
-      showStatus(left ? "uploading" : failed ? "failed" : "published", new Set(shown.map(j => j.who)).size === 1 ? shown[0].who : null);
+      showStatus(left ? "uploading" : failed ? "failed" : "published", !left && !failed && new Set(shown.map(j => j.who)).size === 1 ? shown[0].who : null);
       after.hidden = !!left;
       if (onPublished && !ended && ids.length && ids.every(id => shown.find(j => j.id === id)?.state === "done")) {
         ended = true;

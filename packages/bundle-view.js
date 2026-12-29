@@ -5,7 +5,9 @@
 //
 //   const view = await ctx.require("bundle-view");
 //   view.tiles(items, { href, by })            // href: ref → its page; by: say who made each
-//   view.maker(sp, { playlist, made, fail })   // [who sees it, "New …"]; made(ref) once it is
+//   view.maker(sp, { playlist, made, fail })   // ["New …"]; made(ref) once it is
+//   await view.create(anchor, sp, { playlist, folder, members, ok })   // its name and who sees it asked, then made: its
+//                                              // reference, or null (turned down)
 //   view.members(item, { outside })            // its members: played, and (its author's) moved, taken out
 export async function start(ctx) {
   const [items, kinds, theme, bundles, directory, now, playRow, cards, links] = await Promise.all(["items", "kinds", "theme", "bundles", "directory", "now-playing", "play-row", "cards", "links"].map(n => ctx.require(n)));
@@ -61,20 +63,20 @@ export async function start(ctx) {
     }));
   }
 
-  // A NEW ONE. WHO SEES it: in your space just you, or anyone (public — listed in Discover); in a shared space its
-  // members, or anyone.
+  // A NEW ONE, wherever one is made: its name, and who sees it (`audience`, the one choice).
+  async function create(anchor, sp = null, { playlist = false, folder = false, members = [], ok = "Make it" } = {}) {
+    const who = await (await ctx.require("audience")).picker({ space: sp, kind: "bundle" });
+    const name = await theme.ask(anchor, { text: `The ${playlist ? "playlist" : folder ? "folder" : "bundle"}'s name`, value: "", ok, who });
+    return name?.trim() ? bundles.make(name, sp, { audience: who.value(), write: who.write(), playlist, folder, members }) : null;
+  }
   function maker(sp, { playlist = false, made, fail }) {
     const word = playlist ? "playlist" : "bundle";
-    const who = h("select", { ariaLabel: "Who sees it" }, ...(sp ? [["members", "Its members"], ["public", "Anyone (public)"]] : [["private", "Only you"], ["public", "Anyone (public)"]]).map(([v, t]) => h("option", { value: v, textContent: t })));
     const make = h("button", {
       type: "button",
       className: "cw-btn primary",
-      onclick: async e => {
-        const name = await theme.ask(e.currentTarget, { text: `The ${word}'s name`, value: "", ok: "Make it" });
-        if (name?.trim()) await bundles.make(name, sp, { audience: who.value, playlist }).then(made, fail);
-      },
+      onclick: e => ctx.background("bundle-view: a new one", create(e.currentTarget, sp, { playlist }).then(ref => ref && made(ref), fail)),
     }, icon("plus"), ` New ${word}`);
-    return [who, make];
+    return [make];
   }
 
   // Its length in words: "1 h 20 min".
@@ -144,5 +146,5 @@ export async function start(ctx) {
     }
     return h("div", { className: "cw-bundle-in" }, host, said);
   }
-  return { tiles, maker, members, isPlaylist, isFolder, nameOf };
+  return { tiles, create, maker, members, isPlaylist, isFolder, nameOf };
 }

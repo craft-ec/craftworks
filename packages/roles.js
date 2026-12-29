@@ -590,8 +590,14 @@ export async function start(ctx) {
     return personals.get(did);
   }
   // An item's own rule for the action — a signal's own, else (none set on it) its parent's own — else its place's.
+  // (What was written while the item had another rule: by that one — `audience.rewrite` keeps the last few.)
+  const ownRule = (item, action, at) => {
+    const kept = at !== Infinity && Array.isArray(item?.meta?.writeWas) ? item.meta.writeWas.find(x => at < x?.until) : null;
+    const w = kept ? kept.write : item?.meta?.write;
+    return w?.[action] ?? (S.parentOf(action) && S.parentOf(action) !== "read" ? w?.[S.parentOf(action)] : undefined);
+  };
   const ruleOf = (item, action, r, at) =>
-    item?.meta?.write?.[action] ?? (S.parentOf(action) && S.parentOf(action) !== "read" ? item?.meta?.write?.[S.parentOf(action)] : undefined) ?? (r ?? personal(item.by)).policyIn(K.policyDomain(item.kind), action, at);
+    ownRule(item, action, at) ?? (r ?? personal(item.by)).policyIn(K.policyDomain(item.kind), action, at);
   const credChecks = new Map(); // `${author}|${token}` → { v: row | null | undefined }
   const checked = [];
   function credFor(author, token) {
@@ -609,7 +615,7 @@ export async function start(ctx) {
   function mayWrite({ action, item, writer, cred = null, r = null, at = Infinity, stood = false }) {
     if (writer === item.by) return true;
     // A personal item's author's policy not read yet: not checked yet (`onChecked` fires once it is).
-    if (!r && !item?.meta?.write?.[action] && item?.by && !personal(item.by).loaded()) return null;
+    if (!r && ownRule(item, action, at) === undefined && item?.by && !personal(item.by).loaded()) return null;
     const judge = rule => {
       if (rule === "anyone") return true;
       if (rule === "author" || rule === "nobody") return false;
@@ -626,7 +632,7 @@ export async function start(ctx) {
     const v = judge(ruleOf(item, action, r, at));
     // A SPACE item's own rule is WITHIN its space's (the ceiling): its writer passes both — an item narrows who may,
     // never widens it (a public post with members-only comments; never anyone's comments where the space keeps them).
-    const own = item?.meta?.write?.[action] ?? (S.parentOf(action) && S.parentOf(action) !== "read" ? item?.meta?.write?.[S.parentOf(action)] : undefined);
+    const own = ownRule(item, action, at);
     if (v !== true || own === undefined || !r?.policyIn || r.personal) return v;
     return judge(r.policyIn(K.policyDomain(item.kind), action, at));
   }

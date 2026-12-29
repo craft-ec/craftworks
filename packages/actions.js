@@ -173,16 +173,17 @@ export async function start(ctx) {
       await sent(outsideOf(outside).then(o => items.signal(it.ref, "react", emoji, { on, outside: o }))).catch(e => ctx.failed("actions", e, `not reacted: ${e.message ?? e}`));
     };
     const pick = h("span", { className: "pick", hidden: true }, ...signals.of("react").choices.map(emoji => h("button", { type: "button", textContent: emoji, onclick: e => (e.preventDefault(), (pick.hidden = true), toggle(emoji)) })));
+    let shut = false; // (drawn again as counts arrive: still none)
     const draw = () =>
       el.replaceChildren(
         ...Object.entries(counts()).map(([emoji, n]) => h("button", { type: "button", className: `chip${mine().has(emoji) ? " mine" : ""}`, textContent: `${emoji} ${short(n)}`, onclick: e => (e.preventDefault(), toggle(emoji)) })),
-        h("button", { type: "button", className: "chip", title: "React", ariaLabel: "React", onclick: e => (e.preventDefault(), (pick.hidden = !pick.hidden), pick.hidden || fit(pick, e.currentTarget)) }, icon("smile")),
+        h("button", { type: "button", className: "chip", hidden: shut, title: "React", ariaLabel: "React", onclick: e => (e.preventDefault(), (pick.hidden = !pick.hidden), pick.hidden || fit(pick, e.currentTarget)) }, icon("smile")),
         pick,
       );
     draw();
     // Not yours to react on (its rule, `signals`' react action — inherited from vote where unset): no React.
     ctx.background("actions: outsideOf", outsideOf(outside)
-      .then(o => items.mayWriteOn.strict(it, "react", { outside: o })).then(ok => !ok && el.querySelector('[title="React"]')?.remove()));
+      .then(o => items.mayWriteOn.strict(it, "react", { outside: o })).then(ok => !ok && ((shut = true), draw())));
     return el;
   }
 

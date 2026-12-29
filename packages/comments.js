@@ -41,6 +41,9 @@ export async function start(ctx) {
     .cw-cm .ghost { border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); padding: 7px var(--cw-space-4); background: none; color: var(--cw-fg); font-weight: 600; }
     .cw-cm .reply { display: grid; gap: var(--cw-space-2); }
     .cw-cm .reply .row { display: flex; justify-content: flex-end; align-items: center; gap: var(--cw-space-2); }
+    .cw-cm .cm-top { display: grid; gap: var(--cw-space-2); }
+    .cw-cm .turn { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-2); }
+    .cw-cm .turn .ghost { padding: 5px var(--cw-space-3); font-size: var(--cw-text-sm); font-weight: 500; }
     .cw-cm .tree { display: grid; gap: var(--cw-space-4); }
     .cw-cm .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-cm .meta .by { color: var(--cw-fg); font-weight: 600; }
@@ -82,9 +85,14 @@ export async function start(ctx) {
     // THE ONE CHECK (`roles.mayWrite`, through `items`): the item's own rule, else its space's policy — the same for a
     // personal item (its author's friends or followers, by the credential this person holds).
     // From outside (not in its space): as its public policy says (`items.mayWriteOn`: anyone may, or nobody outside).
-    const [mayComment, mayVote] = await Promise.all(["comment", "vote"].map(a => items.mayWriteOn(item, a, { outside })));
+    let [mayComment, mayVote] = await Promise.all(["comment", "vote"].map(a => items.mayWriteOn(item, a, { outside })));
     // The rule that closed it, to say (a personal item: its own, else its author's policy for what it is).
-    const closedBy = item.meta?.write?.comment ?? (!sp && !outside && !String(ref).startsWith("space:") ? (await roles.personalPolicy(item.by, (await ctx.require("kinds")).policyDomain(item.kind), "comment")).who : null);
+    const domain = (await ctx.require("kinds")).policyDomain(item.kind);
+    // (`above`: what holds where the item says nothing.)
+    const above = sp ? await r.policyIn(domain, "comment") : !outside && !String(ref).startsWith("space:") ? (await roles.personalPolicy(item.by, domain, "comment")).who : null;
+    let closedBy = item.meta?.write?.comment ?? above;
+    // COMMENTS OFF ("Nobody"): no box, for its maker either.
+    const off = () => closedBy === "nobody";
 
     const who = did => {
       const n = directory.nameEl(did, "span", { className: "by", onclick: e => (e.stopPropagation(), person.open(e.currentTarget, did, sp ? { space: sp } : {})) });
@@ -161,7 +169,7 @@ export async function start(ctx) {
           edit: () => editIn(text, c),
           removed: refresh,
           changed: refresh,
-          extra: mayComment
+          extra: mayComment && !off()
             ? [h("button", { type: "button", textContent: "Reply", onclick: () => !me ? void space.loginNeeded() : (replyAt.firstChild ? replyAt.replaceChildren() : replyAt.replaceChildren(replyForm(c.ref, "Reply", () => replyAt.replaceChildren()))) })]
             : [],
         }),
@@ -210,7 +218,9 @@ export async function start(ctx) {
     const counted = [];
     let lastCount = null, farFolded = false;
     async function refresh() {
-      const cs = await items.thread(ref, { outside });
+      const [cs, now] = await Promise.all([items.thread(ref, { outside }), ctx.optional("comments: its rule", items.get(ref, outside ? { outside } : {}), () => null)]);
+      // (Its rule changed since — comments turned off or on by its maker, elsewhere: as it is now.)
+      if (now && JSON.stringify(now.meta?.write) !== JSON.stringify(item.meta?.write)) await ruled(now.meta);
       soughtBox = null;
       const [near, far] = apart(cs, c => c.followed || c.by === me || c.by === item.by || !!r?.role(c.by));
       // (Nobody one knows wrote here but oneself and the item's maker: one list, as for a visitor.)
@@ -218,19 +228,44 @@ export async function start(ctx) {
       const first = (split ? near : cs).map(commentTree);
       const last = split ? far.map(commentTree) : [];
       if (soughtBox && last.some(x => x.contains(soughtBox))) farFolded = false;
-      tree.replaceChildren(...first, ...(split ? strangers(h, last, all_(far).length, { folded: farFolded, onfold: on => (farFolded = on) }) : []), ...(cs.length ? [] : [theme.state("No comments yet.")]));
+      tree.replaceChildren(...first, ...(split ? strangers(h, last, all_(far).length, { folded: farFolded, onfold: on => (farFolded = on) }) : []), ...(cs.length || off() ? [] : [theme.state("No comments yet.")]));
       requestAnimationFrame(goToSought);
       lastCount = all_(cs).length;
       counted.forEach(f => f(lastCount));
     }
     const all_ = xs => (xs ?? []).flatMap(c => [c, ...all_(c.replies)]);
-    const el = h(
-      "div",
-      { className: "cw-cm" },
+    // ITS MAKER turns them off and on again here. Off, those there already stay (`audience.rewrite`); on again: as it was before.
+    const turn = () => {
+      if (!me || item.by !== me || outside || item.private || item.kind === "form" || (sp && above === "nobody")) return null;
+      const said = h("p", { className: "said", hidden: true });
+      const b = h("button", { type: "button", className: "ghost", textContent: off() ? "Turn comments on" : "Turn comments off" });
+      const run = theme.action(b, async () => {
+        const it = await items.get.strict(ref);
+        if (!it) throw new Error("It is not here: removed, or not found yet.");
+        const { comment: _now, ...write } = it.meta?.write ?? {};
+        const before = (it.meta?.writeWas ?? []).map(x => x.write?.comment).findLast(w => w !== "nobody");
+        const next = !off() ? "nobody" : (before ?? (above === "nobody" ? "anyone" : null));
+        const meta = (await ctx.require("audience")).rewrite(it.meta, { ...write, ...(next ? { comment: next } : {}) });
+        await items.editItem(ref, it.body ?? "", { meta });
+        await ruled(meta);
+        await refresh();
+      }, { busy: "Saving…", done: "Saved ✓" });
+      b.onclick = () => run().catch(errorTo(said));
+      return h("div", { className: "turn" }, b, said);
+    };
+    async function ruled(meta) {
+      item = { ...item, meta };
+      closedBy = meta?.write?.comment ?? above;
+      [mayComment, mayVote] = await Promise.all(["comment", "vote"].map(a => items.mayWriteOn(item, a, { outside })));
+      drawTop();
+    }
+    const drawTop = () => top.replaceChildren(...[box(), turn()].filter(Boolean));
+    const box = () =>
       // (A VISITOR writes nothing first to lose at the login: the button asks.)
-      mayComment && !me ? h("div", {}, h("button", { type: "button", className: "cw-btn", textContent: "Log in to comment", onclick: () => void space.loginNeeded() })) : mayComment ? replyForm(ref, "Comment") : outside ? h("p", { className: "none", textContent: "Only the space's members comment here." }) : h("p", { className: "none", textContent: ({ friends: `Only ${directory.shown(item.by)}'s friends comment here.`, followers: `Only ${directory.shown(item.by)}'s followers comment here.`, author: "Only its author comments here." })[closedBy] ?? "Comments are closed to you here." }),
-      tree,
-    );
+      off() ? h("p", { className: "none", textContent: "Comments are off." }) : mayComment && !me ? h("div", {}, h("button", { type: "button", className: "cw-btn", textContent: "Log in to comment", onclick: () => void space.loginNeeded() })) : mayComment ? replyForm(ref, "Comment") : outside ? h("p", { className: "none", textContent: "Only the space's members comment here." }) : h("p", { className: "none", textContent: ({ friends: `Only ${directory.shown(item.by)}'s friends comment here.`, followers: `Only ${directory.shown(item.by)}'s followers comment here.`, author: "Only its author comments here." })[closedBy] ?? "Comments are closed to you here." });
+    const top = h("div", { className: "cm-top" });
+    drawTop();
+    const el = h("div", { className: "cw-cm" }, top, tree);
     ctx.background("comments: refresh", refresh());
     // Read again as what it is read from ARRIVES (each profile's read is bounded: shown within a wait, the rest merged
     // later) — a comment read late shows then. Never under a reply or an edit being written (drawn once it is done).

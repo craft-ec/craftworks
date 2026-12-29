@@ -14,7 +14,7 @@ const sections = (h, gs, row) => {
 };
 
 export async function start(ctx) {
-  const [requests, M, kinds, theme, directory, details, items] = await Promise.all([ctx.require("requests"), ctx.require("media-catalog"), ctx.require("kinds"), ctx.require("theme"), ctx.require("directory"), ctx.require("media-details"), ctx.require("items")]);
+  const [requests, M, kinds, theme, directory, details, items, audience] = await Promise.all([ctx.require("requests"), ctx.require("media-catalog"), ctx.require("kinds"), ctx.require("theme"), ctx.require("directory"), ctx.require("media-details"), ctx.require("items"), ctx.require("audience")]);
   const { h, icon } = theme;
   document.head.append(h("style", { textContent: `@layer components {
     .cw-req { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-4); }
@@ -170,6 +170,7 @@ export async function start(ctx) {
       const found = h("div", { className: "found", hidden: true });
       let sure = null; // what was shown to be here already, and is not it
       const send = h("button", { type: "submit", className: "cw-btn primary big", textContent: "Ask for it" });
+      const seen = audience.fixed("public").seen; // (a request is everyone's)
       const o = () => ({ of: now(), title: isWhole() ? "" : title.value, whole: isWhole(), meta: Object.fromEntries(fields().map(f => [f, input(f).value])), body: body.value, nsfw: nsfw.checked });
       const run = theme.action(send, async () => {
         if (!sure) {
@@ -203,7 +204,7 @@ export async function start(ctx) {
         h("p", { className: "s", textContent: "Everyone can see that you asked, under your name. You can withdraw it whenever you like." }),
         found,
         said,
-        h("div", {}, send));
+        h("div", { style: "display:flex;flex-wrap:wrap;gap:var(--cw-space-3);align-items:center" }, seen, send));
       f.oninput = e => e.target !== body && e.target !== nsfw && sure && ((sure = null), (found.hidden = true));
       draw();
       el.append(theme.back(at.href("requests"), "Requests"), theme.head("Make a request", { sub: `Ask for ${ones[domain]} that is not here yet.` }), f);

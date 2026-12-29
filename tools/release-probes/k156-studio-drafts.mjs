@@ -105,7 +105,7 @@ await shot(u, "1-studio-drafts");
 await (await within(u, ".st .draft a.primary")).click();
 await within(u, ".cw-up .anew");
 const status = async (what, x, sel, re) => { const got = await says(x, sel, re, 15000).then(() => null, () => words(x, sel)); check(`its status ${what}`, got === null, got ?? undefined); };
-await status("on the page that continues it", u, ".st-up .cw-status", /^Draft, not published yet Your friends will see it$/);
+await status("on the page that continues it", u, ".st-up .cw-status", /^Draft, not published yet$/); // (who will see it: the dropdown says it, once)
 await status("... which says that it is published by itself", u, ".cw-up .foot", /It is published automatically when the upload finishes/);
 await shot(u, "2-continue");
 // WHO SEES IT, chosen beside "Continue upload" and nowhere else.
@@ -117,7 +117,7 @@ const sofar = async () => words(u, ".cw-up .sofar");
 const whoSees = async v => (await within(u, ".cw-up select[name=audience]")).selectOption(v);
 const had = await sofar();
 await whoSees("private");
-await status("follows the choice", u, ".st-up .cw-status", /^Draft, not published yet Only you will see it$/);
+await status("says nothing of who sees it", u, ".st-up .cw-status", /^Draft, not published yet$/);
 check("friends or only you: what was sent still counts", /\d+% is already sent/.test(had) && (await sofar()) === had, [had, await sofar()]);
 await whoSees("public");
 await says(u, ".cw-up .sofar", /sent again from the start/).then(() => check("made public: it says the file is sent again", true), e => check("made public: it says the file is sent again", false, e.message));
@@ -138,7 +138,7 @@ await u.p.setViewportSize({ width: 1280, height: 900 });
 await (await input(u, ".cw-up .anew input[type=file]")).setInputFiles(one);
 const on = await says(u, ".cw-up .going", /(?:2[5-9]|[3-9]\d)%/, 8000).then(m => m[0], () => null);
 check("its file chosen, it goes on at once, from where it was", !!on, on);
-await status("while it is sent", u, ".st-up .cw-status", /^Uploading Your friends will see it$/);
+await status("while it is sent", u, ".st-up .cw-status", /^Uploading$/);
 await shot(u, "3-going-on");
 await sent(60);
 
@@ -197,12 +197,12 @@ const kinds3 = await kept(v);
 for (const d of kinds3) {
   await goTo(v, `#/studio/up/${d.domain}/draft/${d.id}`);
   await until("its page", async () => (await value(v, ".cw-up input[name=title]").catch(() => "")) === d.title, 15000).catch(() => {});
-  await status(`of a draft: ${d.domain}`, v, ".st-up .cw-status", /^Draft, not published yet \S.* will see it$/);
+  await status(`of a draft: ${d.domain}`, v, ".st-up .cw-status", /^Draft, not published yet$/);
   if (d.domain === "book") await shot(v, "7-book");
 }
 await goTo(v, "#/studio");
 await (await within(v, ".st .line a.it")).click();
-await status("on the page that edits it", v, ".st .cw-head .cw-status", /^Published Everyone sees it$/);
+await status("on the page that edits it", v, ".st .cw-head .cw-status", /^Published$/);
 await shot(v, "8-edit");
 await goTo(v, "#/studio");
 await within(v, ".st .draft button.danger");

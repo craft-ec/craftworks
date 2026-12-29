@@ -1,6 +1,6 @@
 // WHAT IS MADE IN EACH APP, by its own form, carries the rules its maker's Settings give it ("Permissions": who may
 // comment, vote …), and any choice made on the form itself. A (fx), before any setting: a post and a note are open to
-// anyone. A then sets everything to "Your followers" may comment and Board's posts to "Only you", and makes one public
+// anyone. A then sets everything to "Your followers" may comment and Board's posts to "Nobody", and makes one public
 // item in each app. B (fy), a stranger, comments on the one made before, and is refused on those made after; votes on all.
 //   node k107-posting.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
@@ -28,7 +28,7 @@ const inAny = (sel, ms = 45000) => until(sel, async () => {
   return null;
 }, ms, { every: 300 });
 const text = async () => (await Promise.all(A.p.frames().map(f => f.evaluate(() => document.body?.innerText ?? "").catch(() => "")))).join("\n");
-const pub = async (within = "") => (await inAny(`${within} .cw-aud > label > select`)).selectOption("public");
+const pub = async (within = "") => (await inAny(`${within} select[name=audience]`)).selectOption("public");
 const rich = async (within, words) => { const t = await inAny(`${within} :is(textarea:not([hidden]), [contenteditable=true])`); await t.click(); await A.p.keyboard.type(words); };
 // ONE MADE by its app's form: the item as stored.
 async function made(kind, title, how) {
@@ -66,7 +66,7 @@ const note = (own, level = "") => async title => {
   await pub(".keep .composer");
   if (own) {
     await (await inAny(".keep .composer .cw-aud > details > summary")).click();
-    await (await inAny(".keep .composer .cw-aud select[name=write]")).selectOption(own);
+    for (const s of ["comment", "vote"]) await (await inAny(`.keep .composer .cw-aud select[name=${s}]`)).selectOption(own);
     if (level) await (await inAny(".keep .composer .cw-aud select[name=level]")).selectOption(level);
   }
   await (await inAny(".keep .composer .close")).click();
@@ -96,33 +96,33 @@ const setTo = async (within, who) => {
 };
 await setTo("#settings-everything", "followers");
 await (await inAny("#settings-text > summary")).click();
-await setTo("#settings-text form", "author");
+await setTo("#settings-text form", "nobody");
 const line = await (await inAny("#settings-text > summary > small")).textContent();
-check("Board's line says what differs", /Only you/.test(line), line);
+check("Board's line says what differs", /Nobody/.test(line), line);
 
 // ONE IN EACH APP, public.
 const want = (it, who, what) => it && check(what, it.audience === "public" && it.write?.comment === who && it.write?.vote === "anyone", it);
 const after = await made("post", "After settings", post);
-want(after, "author", "a post: Board's own setting");
+want(after, "nobody", "a post: Board's own setting");
 const n1 = await made("note", "Note after", note());
 want(n1, "followers", "a note: what everything is set to");
 const n2 = await made("note", "Note its own", note("friends"));
 n2 && check("a note: what was chosen on it", n2.write?.vote === "friends", n2);
 // (PRO and VIP are offered only while the site's switch is on, `kinds.LEVELS_OPEN`: off, no form names them.)
 const levels = await A.ev(async () => (await app.require("kinds")).LEVELS_OPEN);
-const n3 = levels ? await made("note", "Note for PRO", note("author", "pro")) : null;
+const n3 = levels ? await made("note", "Note for PRO", note("nobody", "pro")) : null;
 if (!levels) {
-  const n4 = await made("note", "Note for its author", note("author"));
-  n4 && check("a note: only its author may comment and vote, for no level", n4.write?.vote === "author" && !n4.level, n4);
+  const n4 = await made("note", "Note for nobody", note("nobody"));
+  n4 && check("a note: nobody may comment or vote, for no level", n4.write?.vote === "nobody" && n4.write?.comment === "nobody" && !n4.level, n4);
   const named = await A.ev(async () => {
     const audience = await app.require("audience");
     const out = [];
-    for (const k of ["post", "note", "music", "movie", "photo", "file", "book"]) if (/\b(PRO|VIP)\b/.test((await audience.picker({ kind: k })).el.textContent)) out.push(k);
+    for (const k of ["post", "note", "music", "movie", "photo", "file", "book"]) if (/\b(PRO|VIP)\b/.test((a => a.seen.textContent + a.more.textContent)(await audience.picker({ kind: k })))) out.push(k);
     return out;
   });
   check("no form offers PRO or VIP while they are closed", named.length === 0, named);
 }
-n3 && check("a note for PRO only: kept so, with what was chosen on it", n3.level === "pro" && n3.write?.vote === "author", n3);
+n3 && check("a note for PRO only: kept so, with what was chosen on it", n3.level === "pro" && n3.write?.vote === "nobody", n3);
 const poll = await made("poll", "Poll after", async t => {
   await go("#/vote/new-poll");
   await (await inAny("input[name=question]")).fill(t);

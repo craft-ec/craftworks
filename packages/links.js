@@ -165,7 +165,10 @@ export async function start(ctx) {
     const hint = h("p", { className: "hint", role: "status" });
     const inFolder = h("select", { name: "folder", className: "field" }, h("option", { value: "", textContent: "No folder" }));
     const go = h("button", { className: "cw-btn primary go", textContent: "Save" });
-    const whoAt = h("div");
+    // (WHO SEES IT comes a moment later: its two places kept.)
+    const at = { seen: h("div", { style: "display:contents" }), more: h("div", { style: "display:contents" }) };
+    let here = false;
+    const showWho = () => Object.values(at).forEach(x => (x.style.display = here ? "none" : "contents"));
     const tagsAt = h("div");
     const nameField = field("Name", name);
     const folderField = field("Folder", inFolder);
@@ -181,7 +184,9 @@ export async function start(ctx) {
     async function look() {
       const l = read(addr.value);
       const saves = !!(await itemOf(l));
-      for (const x of [nameField, more, whoAt]) x.hidden = saves;
+      for (const x of [nameField, more]) x.hidden = saves;
+      here = saves;
+      showWho();
       if (!l) return void (hint.textContent = addr.value.trim() ? "Only web addresses (http, https) and Freenet addresses can be saved." : "");
       if (saves) return void (hint.textContent = "This is in Craftworks: it is saved as itself, as with its star.");
       if (l.type === "here") return void (hint.textContent = "A page of Craftworks: it opens here.");
@@ -205,7 +210,9 @@ export async function start(ctx) {
       tagsAt.replaceChildren(field("Tags", tg.el));
       if (item) return;
       who = await (await ctx.require("audience")).picker({ space, kind: "link" });
-      whoAt.replaceChildren(who.el);
+      at.seen.replaceChildren(who.seen);
+      at.more.replaceChildren(who.more);
+      showWho();
       words = theme.publishes(go, who);
       if (space) return void (folderField.hidden = true);
       const bundles = await ctx.require("bundles");
@@ -243,7 +250,7 @@ export async function start(ctx) {
       return ref;
     }, () => words());
     const f = theme.make({
-      back, title: head, parts: [h("div", { style: "display:grid;gap:6px" }, field("Address", addr), hint), nameField, folderField, more, whoAt], go, cancel, said,
+      back, title: head, parts: [h("div", { style: "display:grid;gap:6px" }, field("Address", addr), hint), nameField, folderField, more], who: item ? null : at, go, cancel, said,
       submit: () => ((said.hidden = true), run().then(done, fail)),
     });
     f.classList.add("cw-linkform");

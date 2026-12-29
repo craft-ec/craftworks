@@ -286,9 +286,8 @@ export async function start(ctx) {
       const bundles = await ctx.require("bundles");
       const all = await bundles.mineFor(it.ref);
       const make = say("New bundle…", b => put(b, async () => {
-        const name = await ask(b, { text: "The bundle's name", value: "", ok: "Make it" });
-        if (name?.trim()) await bundles.make(name, null, { members: [it.ref] });
-        return name?.trim();
+        const made = await (await ctx.require("bundle-view")).create(b, null, { members: [it.ref] });
+        return made && ((await items.get(made))?.title || "a new bundle");
       }));
       // (Chosen in the menu itself: its bundles in the entry's place.)
       page.bundleAt.replaceChildren(say("Add to a bundle…", () => page.bundleAt.replaceChildren(make, ...all.filter(x => !x.playlist && !x.folder).map(x => say(x.has ? `In ${x.title} ✓` : `Add to ${x.title}`, b => x.has || put(b, () => bundles.add(x.ref, it.ref).then(() => x.title)))))));

@@ -417,11 +417,11 @@ export async function mount(ctx, el) {
     // WHO SEES IT, and who may comment: the one choice, as when it was made. (With people chosen by name: theirs is Share's.)
     const people = place.group ? ((await share.people(it.ref)) ?? []).length : 0;
     const fixed = place.level ? "Who can open it is set by its level." : people > 1 ? `Shared with ${plural(people - 1, "person", "people")} you chose.` : null;
-    const who = fixed ? null : await audience.picker({ space: place.home, kind: it.kind, initial: place.audience, write: it.meta?.write ?? null });
+    const who = fixed ? null : await audience.picker({ space: place.home, kind: it.kind, initial: place.audience, write: it.meta?.write ?? {} });
     const rule0 = who ? JSON.stringify(who.write()) : null;
-    const box = h("div", { className: "seen" }, who ? who.el : h("p", { className: "s", textContent: fixed }), !who && people > 1 ? button("Change who has it", () => ctx.background("studio: share", share.open(it.ref))) : null);
+    const box = h("div", { className: "seen" }, who ? who.more : h("p", { className: "s", textContent: fixed }), !who && people > 1 ? button("Change who has it", () => ctx.background("studio: share", share.open(it.ref))) : null);
     const f = await D.form([it], {
-      also: { el: box, run: async at => {
+      also: { el: box, seen: who?.seen, run: async at => {
         if (!who) return at;
         if (JSON.stringify(who.write()) !== rule0) await D.change(at, { write: who.write() });
         return who.value() === place.audience ? at : share.setAudience(at, who.value());
@@ -469,7 +469,7 @@ export async function mount(ctx, el) {
     const old = it.edited ? (await ctx.require("history")).button(it.ref, { current: it, restored: () => draw() }) : null;
     return [
       back,
-      head(it.title || "Untitled", { status: theme.status("published", seenBy(it)), sub: [placeName(it) ? `In ${placeName(it)}` : null, `uploaded ${when(it.at)}`, it.edited ? `changed ${when(it.edited)}` : null].filter(Boolean).join(" · "), acts: [h("a", { className: "cw-btn", href: items.pageOf(it.ref, it.kind), textContent: "Open its page" })] }),
+      head(it.title || "Untitled", { status: theme.status("published", who ? null : seenBy(it)), sub: [placeName(it) ? `In ${placeName(it)}` : null, `uploaded ${when(it.at)}`, it.edited ? `changed ${when(it.edited)}` : null].filter(Boolean).join(" · "), acts: [h("a", { className: "cw-btn", href: items.pageOf(it.ref, it.kind), textContent: "Open its page" })] }),
       going, said,
       h("div", { className: "one" }, f, h("aside", {},
         h("section", {}, h("h2", { textContent: "How it is doing" }), nums(numbers(it)), it.comments ? h("a", { href: "#/studio/comments", textContent: "Read the comments" }) : null),
