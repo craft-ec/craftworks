@@ -245,7 +245,7 @@ export async function start(ctx) {
     // Counted for its ITEM (`usage.trackItem`).
     if (item) ctx.background("attachments: ctx.require", ctx.require("usage").then(u => u.trackItem(item, [ref])));
     const show = (media, url = null) => {
-      const d = h("dialog", { className: "cw-att-full" }, media, h("p", { textContent: `${ref.name} · ${sizeOf(ref.size)}` }));
+      const d = h("dialog", { className: "cw-att-full" }, media, h("p", { textContent: m && m.view !== "image" ? kinds.fileTitle(ref) : `${ref.name} · ${sizeOf(ref.size)}` }));
       d.addEventListener("click", e => e.target === d && d.close());
       d.addEventListener("close", () => (d.remove(), url && URL.revokeObjectURL(url)));
       document.body.append(d);

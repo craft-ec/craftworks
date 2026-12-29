@@ -11,7 +11,8 @@
 // reaches the screen.
 //
 //   const player = await ctx.require("video-player");
-//   await player.play(videoEl, ref, { onNote, onLevel })   // "adaptive" | "stream" | "whole"; videoEl in the document
+//   await player.play(videoEl, ref, { onNote, onLevel, onLevels })   // "adaptive" | "stream" | "whole"; videoEl in the document
+//     // onLevels([{ name, height, note }], pick): its renditions, the smallest first; onLevel(i): the one read now
 //   await player.manifest(ref)                              // a manifest's contents (its strip, subtitles, renditions)
 //   player.meta(file) -> { poster (a data URL), duration (s), width, height }   // at upload, from the file itself
 export async function start(ctx) {
@@ -214,7 +215,11 @@ export async function start(ctx) {
     if (!families.length) return false;
     const reach = f => f.at(-1).height;
     const need = Math.min(screenH, Math.max(...families.map(reach)));
-    const rs = families.find(f => reach(f) >= need) ?? families[0];
+    const best = families.find(f => reach(f) >= need) ?? families[0];
+    // BELOW IT, what only another family has: a film kept as it came (HEVC, AV1) has its smaller ones in H.264 alone, and a
+    // slow link would have nothing to go down to. (Only where one buffer takes both.)
+    const below = "changeType" in SourceBuffer.prototype ? families.filter(f => f !== best).flat().filter(r => r.height < best[0].height && r.bitrate < best[0].bitrate).sort((a, b) => a.height - b.height || a.bitrate - b.bitrate) : [];
+    const rs = [...below.filter((r, i) => r.height !== below[i - 1]?.height), ...best];
     const ms = new MediaSource();
     video.src = URL.createObjectURL(ms);
     await new Promise(r => ms.addEventListener("sourceopen", r, { once: true }));
@@ -237,14 +242,31 @@ export async function start(ctx) {
     let busy = false;
     // FRAGMENTS AHEAD, asked at once (`level:index` → its bytes): one at a time waited a round trip per fragment.
     let asked = new Map();
-    // THROUGHPUT: the bytes that ARRIVED in the last 20 s over the time spent fetching in it (fragments asked ahead
-    // arrive back to back: one fragment over the gap since the one before read as a link many times too fast).
-    let arrivals = [];
-    let busySince = 0;
+    // THROUGHPUT: the bytes that ARRIVED in the last 20 s of FETCHING over that time (`clock`: it runs only while a
+    // fragment is on its way, several at once counted once). Measured by the wait for the next one it could never be more
+    // than the small rendition's own fragments a second: a film with a large original beside a 360p one stayed at 360p.
     const WINDOW = 20000;
+    let arrivals = [];
+    let coming = 0; // fragments on their way
+    let since = 0;
+    let clock = 0;
+    const fetched = () => clock + (coming ? performance.now() - since : 0);
+    const measured = p => {
+      if (!coming++) since = performance.now();
+      const from = fetched();
+      const over = bytes => {
+        const at = fetched();
+        if (!--coming) clock = at;
+        if (!bytes) return;
+        arrivals = [...arrivals.filter(a => at - a.at < WINDOW), { from, at, bytes: bytes.byteLength }];
+        bps = (arrivals.reduce((n, a) => n + a.bytes, 0) * 8000) / Math.max(50, at - Math.min(...arrivals.map(a => a.from)));
+      };
+      ctx.background("video-player: measured", ctx.optional("video-player: measured", p, () => null).then(over)); // (its failure is its asker's to tell)
+      return p;
+    };
     // THE VIEWER's choice: a rendition (its index), or null for automatic.
     let fixed = null;
-    const label = r => (r.codec === "aac" ? `AAC ${Math.round(r.bitrate / 1000)} kbps` : `${{ av1: "AV1", hevc: "HEVC", avc: "H.264" }[r.codec] ?? r.codec} ${r.height}p`);
+    const label = r => ({ name: r.codec === "aac" ? `${Math.round(r.bitrate / 1000)} kbps` : `${r.height}p`, height: r.height, note: r.copied ? "As uploaded" : r.height >= 2160 ? "4K" : "" });
     // A FRAGMENT's bytes (`lv`, `i`), asked once: `urgent` when playback needs it next (first in the node's queue); a
     // fragment first asked ahead (background) and then needed asks again, urgently, and takes whichever comes first.
     const fetchSeg = (lv, i, urgent = false) => {
@@ -252,7 +274,8 @@ export async function start(ctx) {
       const had = asked.get(k);
       if (!had || (urgent && !had.urgent)) {
         const r = rs[lv], seg = r.index.segments[i];
-        const p = files.range(r.ref, seg.start, seg.end - seg.start, { urgent });
+        const asking = files.range(r.ref, seg.start, seg.end - seg.start, { urgent });
+        const p = had ? asking : measured(asking);
         const entry = { urgent, p: had ? Promise.any([had.p, p]).catch(e => Promise.reject(e?.errors?.at(-1) ?? e)) : p };
         ctx.optional("video-player: entry.p", entry.p, () => asked.get(k) === entry && asked.delete(k));
         asked.set(k, entry);
@@ -305,8 +328,6 @@ export async function start(ctx) {
     async function pump() {
       if (busy || done || ms.readyState !== "open") return;
       busy = true;
-      busySince = performance.now();
-      arrivals = []; // time idle (the buffer full) is not counted
       try {
         while (!done && ahead() < 30) {
           // THE LEVEL: the highest rendition whose bitrate fits under 3/4 of the throughput measured.
@@ -345,12 +366,8 @@ export async function start(ctx) {
             if (initOf !== -1 && typeof sb.changeType === "function") sb.changeType(rs[got.lv].mime);
             await appended(got.init);
             initOf = got.lv;
-            onLevel?.(`${fixed == null ? "Auto · " : ""}${label(rs[got.lv])}`);
+            onLevel?.(got.lv);
           }
-          const now = performance.now();
-          arrivals = [...arrivals.filter(a => now - a.at < WINDOW), { at: now, bytes: got.bytes.byteLength }];
-          const span = Math.max(1000, now - Math.max(now - WINDOW, busySince));
-          bps = (arrivals.reduce((n, a) => n + a.bytes, 0) * 8) / (span / 1000);
           // Taken from a LOWER rendition (the one asked was late or failed): go on from there, and climb back only as
           // measured (one rendition at a time).
           if (fellBack) {
