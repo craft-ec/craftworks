@@ -1,5 +1,5 @@
 // A TABLE, a part of `storage` (packages/storage.js): the merge of its writers' feeds, and this node's own feed to write.
-export const start = ctx => our => {
+export const start = async ctx => our => {
   const {
     Fault, access, glue, core, dataChanged, WAIT, within, feed, nodeDoor, bytes, hex, enc, dec, UNGROUPED, problem,
     sealOwn, mergedNow, ownKeys, tail, capped, decoded, own, mergedRows, versionedRows, directory, writersOf, scopeOf,

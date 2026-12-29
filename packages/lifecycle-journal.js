@@ -1,6 +1,6 @@
 // THE JOURNAL, a part of `lifecycle` (packages/lifecycle.js): the moves of the machines marked `journal`, kept in the
 // account's tables of their day, carried over the login's reload, and read back.
-export const start = ctx => our => {
+export const start = async ctx => our => {
   const { repeats } = our;
 
   // THE JOURNAL: moves of `journal` machines, batched — APPENDED to the account's table of their DAY (`moves-<yyyymmdd>`),

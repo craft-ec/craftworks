@@ -1,6 +1,6 @@
 // WHO WRITES, AND WHERE IT IS LISTED, a part of `storage` (packages/storage.js): the account's directory, each writer's
 // catalog of its tables, a space's writers as its acts say them, and the bag its devices are listed in.
-export const start = ctx => our => {
+export const start = async ctx => our => {
   const {
     space, core, glue, onContract, Core, feed, nodeDoor, bytes, hex, enc, dec, CATALOG, CHANNEL, ANY_GRANT,
     whenListedIn, tail, table,

@@ -68,8 +68,9 @@ rules and draws nothing; an **app**, **page** or **component** draws and keeps n
 two ways of showing the same posts.
 
 **A package in several files.** A package that has outgrown one file is cut into *parts*: `lifecycle.js` with
-`lifecycle-machines.js` and `lifecycle-journal.js`. A part is a package only its own package asks for. What they share is
-one plain object, `our`, made in the main file, which runs the parts in order:
+`lifecycle-machines.js` and `lifecycle-journal.js`. A part is a package only its own package asks for, and is written
+`export const start = async ctx => our => { … }`. What the parts share is one plain object, `our`, made in the main file,
+which runs them in order:
 
 - a part takes what was made before it at its top (`const { pending, flush } = our;`) and puts what it makes on `our` at its
   end (`Object.assign(our, { … })`), so the first and last lines of a part say what goes in and out;
@@ -79,8 +80,8 @@ one plain object, `our`, made in the main file, which runs the parts in order:
 A new part is also listed in `publish/src/packages.rs` and, for the tests, in `tools/parts.mjs`. `tools/parts-check.mjs`
 (the build runs it) names what a part takes and nobody gives.
 
-Each app runs in a frame of its own and can call only what `publish/src/apps.json` lists for it (`framed`; `node tools/app-check.mjs --fix` writes it). If a new call
-works in a test and fails in the app, look there first.
+Each app runs in a frame of its own and can call only what `publish/src/apps.json` lists for it (`framed`;
+`node tools/app-check.mjs --fix` writes it). If a new call works in a test and fails in the app, look there first.
 
 ## Follow one post
 

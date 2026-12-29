@@ -1,6 +1,6 @@
 // WHAT READS AND WHAT DOES NOT, a part of `storage` (packages/storage.js): a read's epoch keys asked for, what is sealed
 // with a key not held said per space, writes moved onto the newest epoch, and everything opened again when keys arrive.
-export const start = ctx => our => {
+export const start = async ctx => our => {
   const { space, access, core, glue, bytes, hex, CATALOG, settle, table } = our;
 
   // REFUSING: set by `keys` when the group says this node was REMOVED from the account. From then on it writes

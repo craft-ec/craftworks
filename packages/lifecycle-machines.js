@@ -1,6 +1,6 @@
 // EVERY PROCESS's STATES, a part of `lifecycle` (packages/lifecycle.js moves by it): what each machine may move to, from
 // where, on what condition, and what the page says meanwhile. A table: nothing here runs by itself.
-export const start = ctx => our => {
+export const start = async ctx => our => {
   // THE MACHINES. `events`: event → { from: [states] | "*", to, guard?(detail) → true | why-not }.
   // PROGRESS, the ONE way a running process shows on the page (owner 10-13: "can the progress bar become one
   // implementation and standard for all lifecycle?"): `progress: { STATE: text | (key, detail) => text }` — said while

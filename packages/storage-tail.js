@@ -1,6 +1,6 @@
 // ONE TAIL, a part of `storage` (packages/storage.js): one writer's feed of one table, opened once a page, read whole or by
 // pages, written a step at a time, followed, and flushed into its tree.
-export const start = ctx => our => {
+export const start = async ctx => our => {
   const {
     HISTORY, daysFor, rootFirst, rowFacts, fault, Fault, auth, space, access, WAIT, core, within, wrote, contract,
     onContract, dataChanged, ask, tailCode, Core, blocks, feed, bytes, QUIET_MS, enc, CATALOG, CHANNELS, UNGROUPED,

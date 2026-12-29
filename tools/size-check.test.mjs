@@ -20,7 +20,7 @@ test("a JavaScript function has its variable's or key's name, and an inner one i
 test("a package's start, and what a part's start returns, is its file: only what is in it is counted", () => {
   const inner = "  function a() {\n    return 1;\n  }\n";
   assert.deepEqual(jsFunctions(`export async function start(ctx) {\n${inner}}\n`), [["a", 3]]);
-  assert.deepEqual(jsFunctions(`export const start = ctx => our => {\n${inner}};\n`), [["a", 3]]);
+  assert.deepEqual(jsFunctions(`export const start = async ctx => our => {\n${inner}};\n`), [["a", 3]]);
   assert.deepEqual(jsFunctions(`export async function mount(ctx, el) {\n${inner}}\n`), [["mount", 5], ["a", 3]]);
 });
 

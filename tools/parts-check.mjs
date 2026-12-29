@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // PARTS CHECK (the build's): a package in several files (docs/CODE-GUIDE.md) shares one object, `our`, and nothing says
 // when a name on it is wrong: it reads as undefined, far from the mistake. So here: every name a file takes from `our` is
-// put there by one of the package's files; every part is a package `publish/src/packages.rs` lists; and `our` is never also
+// put there by one of the package's files; every part's `start` is async, as the loader needs of a package; every part is a package `publish/src/packages.rs` lists; and `our` is never also
 // the name of something else in them.
 //   node tools/parts-check.mjs [repo dir]
 import { readFileSync, readdirSync } from "node:fs";
@@ -38,6 +38,7 @@ for (const f of readdirSync(join(root, "packages")).filter(f => f.endsWith(".js"
   const names = JSON.parse(/await Promise\.all\((\[[^\]]*\])\.map\(n => ctx\.require\(n\)\)\);/.exec(src.slice(src.indexOf("const our = {};")))?.[1] ?? "[]");
   if (!names.length) bad.push(`packages/${f}: shares \`our\` with no part`);
   for (const n of names) if (!listed.includes(`("${n}", "service", app.join("packages/${n}.js"))`)) bad.push(`packages/${f}: its part "${n}" is not listed in publish/src/packages.rs`);
+  for (const n of names) if (!/^export (const start = async |async function start\()/m.test(read(`packages/${n}.js`))) bad.push(`packages/${n}.js: its \`start\` is not async: the loader waits on what it returns, and the page would not open`);
   const all = [f, ...names.map(n => `${n}.js`)].map(f => [f, uses(read(`packages/${f}`))]);
   const given = new Set(all.flatMap(([, u]) => [...u.gives]));
   for (const [f, u] of all) {
