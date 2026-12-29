@@ -89,9 +89,11 @@ In [foundation/reads.md](foundation/reads.md).
 
 A VIEW draws a read that answered before its screen was put in place once it is there (10-23: held data answers in 0 ms, the answer was dropped as if the screen had closed — a space's Board came back after 11–41 s; now ~120 ms). A VIEW never takes away what it shows while a re-read is still arriving (10-23, owner: "if it show the first time, why it hide and show again?"): an arriving read with fewer entries, or a "not yet", leaves the drawn screen until the read answers.
 
-A person's SEND is a save they wait on: sent through the ONE action (`theme.action` — a comment, a chat message alike):
-its text kept and "Sending…" said until it is HELD, cleared only then; REFUSED, the text stays with why (10-22: Chat
-cleared the text at once and its refusal came up to 2 minutes later — the person gone, a message "lost"). The JOURNAL
+A person's MESSAGE or COMMENT is a save they wait on: held by the ONE outbox (`outbox`), its box empty at once and the
+message in the list, "Sending…", until it is HELD; REFUSED, it stays there with why, to send again under the same id, also
+after leaving the room and coming back (10-22: a refusal 2 minutes later lost it; 12-29: the text kept in the box instead
+went out twice with what was typed after it). Anything else sent (a mail) goes through the ONE action (`theme.action`).
+The JOURNAL
 keeps each change ONCE across pages: a step (nothing moved) the same as the last of THAT STEP recorded for its key, with
 the same reason, is not written again, by any page or load, whatever other steps came between; a move of the key starts
 it afresh (10-22: one refused key tree recorded dozens of times an hour; 11-05, v457: a check saying three steps each
