@@ -861,7 +861,10 @@ export const start = async ctx => our => {
       // (What the node keeps of it with no page open, `keep.js`: every block, and the tail itself.)
       out.ids = [idHex, ...[...current, ...older].flatMap(g => g.slots.map(([, c]) => c))];
       const of = [...current, ...older].reduce((n, g) => n + g.slots.length, 0);
-      for (const g of [...current, ...older]) {
+      // (Four groups at a time: a piece not here is looked for on the network up to half a minute, and one group after the other
+      // a table of 1,252 pieces took 3 minutes for 15 such, 12-29, 1.0.0.)
+      const left = [...current, ...older];
+      const one = async g => {
         on({ done: out.blocks, of });
         const there = await Promise.all(g.slots.map(([, c]) => blocks.probe(c, `keeping ${app}`)));
         const present = there.filter(Boolean).length;
@@ -880,7 +883,8 @@ export const start = async ctx => our => {
         });
         await blocks.put(puts, `keeping ${app}`, { bulk: true });
         out.put += puts.length;
-      }
+      };
+      await Promise.all([0, 1, 2, 3].map(async () => { for (let g; (g = left.shift()); ) await one(g); }));
       on({ done: of, of });
       const said = await (queue = ctx.background("storage: queue", queue).then(() => ask(core.tail_keep_state(id), x => (x.kind === "put" && x.key === name) || x.kind === "refused", `keeping ${app}`, WAIT.save)));
       if (said.kind === "refused") throw new Error(`${app}: its state was refused: ${said.said}`);

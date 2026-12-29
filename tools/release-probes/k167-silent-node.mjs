@@ -64,7 +64,7 @@ try {
     for (let i = 0; i < 12; i++) mine.push(timed(async () => (await storage.table(`mine-${i}`)).put("a", "b"))), await wait(2000);
     return { mine: await Promise.all(mine), journal: all ? [] : await journal, // (all silent: 2 pieces a minute on 1.0.0, 20 minutes and more)
       waits: (await app.require("node")).waits(20), onWay: (await app.require("sending").catch(() => null))?.count() ?? null };
-  }, !!process.env.ALL);
+  }, !!(process.env.ALL || process.env.NO_JOURNAL)); // (NO_JOURNAL=1: where nearly every write meets fz, 1.0.0 takes over 25 minutes for the journal, last on purpose)
   other = await other;
   if (got.onWay !== null) await p.reload(), await pageReady(p);
 } finally {
