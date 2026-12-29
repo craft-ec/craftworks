@@ -17,7 +17,9 @@ pub mod atlas;
 pub mod direct;
 pub mod find;
 pub mod link;
+pub mod names;
 pub mod open;
+pub mod qr;
 pub mod run;
 pub mod talk;
 
@@ -298,6 +300,10 @@ mod page {
         }
     }
     #[wasm_bindgen]
+    pub fn qr(text: &str) -> Result<Vec<u8>, JsError> {
+        plain(crate::qr::squares(text))
+    }
+    #[wasm_bindgen]
     pub fn link(token: &str, did: &str) -> Result<String, JsError> {
         json(crate::link::link(token, did))
     }
@@ -315,3 +321,5 @@ mod talk_tests;
 mod open_tests;
 #[cfg(test)]
 mod find_tests;
+#[cfg(test)]
+mod names_tests;

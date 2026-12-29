@@ -317,3 +317,28 @@ fn a_name_in_anothers_words_is_no_link() {
     let (_, s) = done(&o, &own, &s, "", NOW + 1, json!({ "do": "say", "body": body }));
     assert_eq!(read(&own, &s).unwrap()["messages"][1]["body"], "ask @Annhttps://x.example");
 }
+/// Whoever's name reads as the owner's or a deputy's is marked, and they themselves are not.
+#[test]
+fn a_name_like_the_owners_is_marked() {
+    let o = sk(1);
+    let own = owners(&o);
+    let joined = |s: &[u8], by: &str, seed: u8, name: &str, at: u64| {
+        let t = accept(&run::invite(by, s, &[seed + 100; 32]).unwrap(), &[seed; 32], name, s).unwrap();
+        let (_, s) = done(&o, &t, s, name, at, json!({ "do": "join" }));
+        (t, s)
+    };
+    let (ann, s) = joined(&room(&o), &own, 11, "Ann", NOW + 1);
+    let (bob, s) = joined(&s, &own, 12, "\u{41e}lga", NOW + 2);
+    let (_, s) = joined(&s, &own, 13, "ANN", NOW + 3);
+    let (_, s) = done(&o, &own, &s, "Olga", NOW + 4, json!({ "do": "name", "name": "Olga" }));
+    let marks = |t: &str, s: &[u8]| -> Vec<(String, Value)> {
+        let mut v: Vec<_> = read(t, s).unwrap()["people"].as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap().to_string(), p["like"].clone())).collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    };
+    let named = |a: [(&str, Value); 4]| a.map(|(n, l)| (n.to_string(), l)).to_vec();
+    assert_eq!(marks(&bob, &s), named([("ANN", json!(null)), ("Ann", json!(null)), ("Olga", json!(null)), ("\u{41e}lga", json!("owner"))]));
+    let id = read(&ann, &s).unwrap()["me"].clone();
+    let (_, s) = done(&o, &own, &s, "Olga", NOW + 5, json!({ "do": "deputy", "id": id, "on": true }));
+    assert_eq!(marks(&bob, &s)[..2], named([("ANN", json!("deputy")), ("Ann", json!(null)), ("", json!(null)), ("", json!(null))])[..2]);
+}

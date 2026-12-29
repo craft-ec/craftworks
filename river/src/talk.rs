@@ -156,6 +156,15 @@ pub fn read(token: &str, state: &[u8]) -> Result<Value, String> {
         (p["newcomer"], p["kem"], p["mayAccept"], p["mayRemove"]) = (json!(true), json!(false), json!(accept && *id != me), json!(ban && *id != me));
         p
     }));
+    // (WHO LOOKS LIKE THE OWNER OR A DEPUTY by name, and is somebody else: said beside the name, as River's app does.)
+    let look = |id: MemberId| names.get(&id).filter(|n| crate::names::chosen(n)).and_then(|n| crate::names::Look::of(n));
+    let known: Vec<_> = std::iter::once(&owner).chain(&deputies).filter_map(|id| Some((member_id_to_hex(*id), if *id == owner { "owner" } else { "deputy" }, look(*id)?))).collect();
+    for p in people.iter_mut() {
+        let Some(l) = p["name"].as_str().and_then(crate::names::Look::of) else { continue };
+        if let Some((_, role, _)) = known.iter().find(|(id, _, k)| p["id"] != id.as_str() && k.like(&l)) {
+            p["like"] = json!(role);
+        }
+    }
     people.sort_by_key(|p| (p["owner"] != true, p["deputy"] != true, p["newcomer"] == true));
     let here = me == owner || s.members.members.iter().any(|m| m.member.id() == me);
     let keyed = !private || secrets.contains_key(&s.secrets.current_version);

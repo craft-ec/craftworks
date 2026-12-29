@@ -230,7 +230,7 @@ export async function start(ctx) {
         mark.onclick = card;
         li.prepend(mark);
       }
-      if (first && !(source && m.kind === "system")) li.append(el("div", {}, el("span", { className: did ? "who" : "who unlinked", title: source ? `${source.nick(m.by)} in River` : (m.by ?? ""), onclick: card }, ...(did ? theme.named(nameOf(m.by)) : [nameOf(m.by)])), theme.time(m.at, hourOf)));
+      if (first && !(source && m.kind === "system")) li.append(el("div", {}, el("span", { className: did ? "who" : "who unlinked", title: source ? `${source.nick(m.by)} in River` : (m.by ?? ""), onclick: card }, ...(did ? theme.named(nameOf(m.by)) : [nameOf(m.by)])), ...[source?.mark?.(m)].filter(Boolean), theme.time(m.at, hourOf)));
       if (editing === m.id) {
         // EDITING: the same editor, its text and files; Enter saves, Escape leaves it as it was.
         const epick = source ? null : attachments.picker({ space: conversation.scope ?? null, from: { app: "chat" }, media: true });

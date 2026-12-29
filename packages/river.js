@@ -25,7 +25,7 @@
 //   await river.talk(owner)  // the room to talk in, as `room` shows one: { me, name, settled, list, post, edit, react, … }
 //   await river.direct(owner, member)  // the same, of the DIRECT MESSAGES with one member of it (rooms()[].directs lists them)
 //   await river.create({ name, nick, private })   // a new room of this person's own: its owner's key
-//   await river.invite(owner)        // a new invite to it: { code, link } (whoever has it can join)
+//   await river.invite(owner)        // a new invite to it: { code, link, qr } (whoever has it can join; `qr`: its code's squares, 1 is dark, or null)
 //   await river.guests(owner)        // whom one can be sent to, in a direct message: [{ room, member, name, where }]
 //   await river.sendInvite(owner, { room, member, name }, note)
 //   await river.kindOf(text)          // "invite", "room" (the public address of one), or ""
@@ -671,7 +671,11 @@ export async function start(ctx) {
     if (!state) throw refused("not found", new Error("The room was not found on the network just now. Try again in a few minutes."));
     try {
       const code = g.invite_new(r.token, state, crypto.getRandomValues(new Uint8Array(32)));
-      return { code, link: LINK + code };
+      let qr = null;
+      try {
+        qr = g.qr(code);
+      } catch { /* (too long for one: the text is there) */ }
+      return { code, link: LINK + code, qr };
     } catch (e) {
       throw refused("an invite", e);
     }
