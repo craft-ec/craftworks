@@ -52,13 +52,14 @@ export async function start(ctx) {
     }
   }
 
-  // SENT AGAIN as this node holds it. true: another node has it. false: not said in time. null: not held here (nothing to send).
+  // SENT AGAIN as this node holds it, behind every other write, a few at a time (`node.ask` `last`: sent all at once they took
+  // the places of what is saved meanwhile, k167). true: another node has it. false: not said in time. null: not held here (nothing to send).
   async function again(id) {
     if (!(await node.whole(id, "what is to be sent again"))) return null;
     const [key, frames] = core.frames_again(bytes(id)) ?? [];
     if (!key) return null;
     const t0 = performance.now();
-    const a = await ctx.optional("sending: sent again", ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", "a write sent again", WAIT.save, null, { bulk: true }), () => null);
+    const a = await ctx.optional("sending: sent again", ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", "a write sent again", WAIT.save, null, { last: true }), () => null);
     return a?.kind === "put" && performance.now() - t0 < SAID_MS;
   }
   async function until(id, first) {
@@ -71,7 +72,7 @@ export async function start(ctx) {
         const said = await again(id);
         if (said === false) throw new Fault("transient", "sending a write again", { message: `${id.slice(0, 8)}: no other node has said it has it` });
         return said;
-      }, { policy: { transient: { tries: TRIES, report: "never" } } });
+      }, { policy: { transient: { tries: TRIES, wait: n => 30000 * 2 ** n, report: "never" } } });
     })(), () => false);
     if (!ok && !owed.get(id).noted) await ctx.optional("sending: noted", noted(), () => null);
     owed.delete(id);

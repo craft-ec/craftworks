@@ -1,7 +1,7 @@
 // SAVES WHILE ANOTHER NODE STANDS STILL (12-29): a silent node further on costs a write 15 s and then 60 s before freenet
 // answers "kept". One of the four nodes (fz) loses every large packet, and only those: it stays connected and never answers a
 // write (a stopped one is dropped after 25 to 30 s; STOP=1 tries that). Needs root and iptables in the nodes' own network. A (fx) makes 12 tables, one every 2 s (each a large write), while the
-// lifecycle journal's kind of table takes six full batches. No save may read as failed, and the journal's go last. A second page
+// lifecycle journal's kind of table takes two full batches (a visit's own writes one day's table, a batch at a time). No save may read as failed, and the journal's go last. A second page
 // on the same node, a connection of its own as another app has, saves four tables meanwhile. Then the page is loaded again with some
 // still on their way: fz answers again, and the next page sends them until none is owed (the table `unsent` empty).
 //   PRIVATE_NODES=<the node set> node k167-silent-node.mjs <fresh>
@@ -56,7 +56,7 @@ try {
       return { ms: Math.round(performance.now() - t), error };
     };
     const wait = ms => new Promise(r => setTimeout(r, ms));
-    const journal = Promise.all([0, 1, 2, 3, 4, 5].map(d => timed(async () => {
+    const journal = Promise.all([0, 1].map(d => timed(async () => {
       const t = await storage.table(`moves-2020010${d + 1}`);
       await t.putRows(Array.from({ length: 64 }, (_, i) => [`${i}`, "x".repeat(200)]), false);
     })));

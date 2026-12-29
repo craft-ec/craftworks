@@ -293,7 +293,7 @@ export async function start(ctx) {
   // that the node had not begun (k167 on 1.0.0). Here in the page's queue the person's own go first, and no clock runs.
   const LARGE_AT_ONCE = RUNS * (1 + SIDES) + 1;
   const largeSlot = places("large write", () => (bounded ? LARGE_AT_ONCE : 32), () => (bounded ? LARGE_AT_ONCE - 3 : 24));
-  const lastSlot = places("journal write", () => (bounded ? 2 : 8), () => (bounded ? 2 : 8));
+  const lastSlot = places("write nobody waits for", () => (bounded ? 2 : 8), () => (bounded ? 2 : 8));
   const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false, last = false, own = null } = {}) => {
     let sent = null;
     const out = new Promise(r => (sent = r));
