@@ -13,7 +13,7 @@ description = "RIVER (Freenet's group chat) for the page: what an identity token
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-river-core = { version = "=0.7.0", features = ["pq-kem-randomized", "migration", "mentions", "invitation"] }
+river-core = { version = "=0.7.0", features = ["pq-kem-randomized", "migration", "mentions", "invitation", "admission"] }
 freenet-migrate = "0.8"
 ed25519-dalek = "2"
 freenet-scaffold = "0.2"

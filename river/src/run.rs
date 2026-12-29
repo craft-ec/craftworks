@@ -90,6 +90,9 @@ pub fn invite(token: &str, state: &[u8], seed: &[u8]) -> Result<String, String> 
     let s = state_of(state)?;
     let me = MemberId::from(&e.signing_key.verifying_key());
     if !mine(&e) && !s.members.members.iter().any(|m| m.member.id() == me) {
+        if crate::open::is_guest(&e) {
+            return Err("You are a newcomer here. You can invite others once a member has accepted you.".into());
+        }
         return Err("The room let you go because you had not written for a while. Write something there first, then invite.".into());
     }
     let keys = super::secrets(&e, &s);
@@ -170,6 +173,9 @@ pub(super) fn own(e: &IdentityExport, s: &ChatRoomStateV1, nick: &str, w: &Value
 /// `{ do: "out", id }`: SOMEBODY REMOVED, with whoever they let in, and not to come back with that key.
 pub(super) fn out(e: &IdentityExport, s: &ChatRoomStateV1, nick: &str, now_ms: u64, who: &str) -> Result<(String, ChatRoomStateV1Delta), String> {
     let (me, owner) = (MemberId::from(&e.signing_key.verifying_key()), MemberId::from(&e.room_owner));
+    if let Some(r) = crate::open::out(e, s, time(now_ms)?, who) {
+        return r;
+    }
     let id = s.members.members.iter().map(|m| m.member.id()).find(|id| member_id_to_hex(*id) == who).ok_or("They are not in the room any more.")?;
     if !may_remove(s, me, owner, id) {
         return Err("Only the room's owner, or whoever let them in, can remove them.".into());
@@ -223,7 +229,7 @@ pub(super) fn keys(e: &IdentityExport, s: &ChatRoomStateV1, now_ms: u64) -> Resu
 pub(super) fn about(e: &IdentityExport, s: &ChatRoomStateV1) -> Value {
     let c = &s.configuration.configuration;
     let open = |b: &SealedBytes| unseal_bytes_with_secrets(b, &super::secrets(e, s)).ok().map(|b| String::from_utf8_lossy(&b).trim().chars().take(2000).collect::<String>());
-    json!({ "name": open(&c.display.name).map(|n| line(&n)), "description": c.display.description.as_ref().and_then(open), "members": c.max_members, "messages": c.max_recent_messages, "size": c.max_message_size })
+    json!({ "name": open(&c.display.name).map(|n| line(&n)), "description": c.display.description.as_ref().and_then(open), "members": c.max_members, "messages": c.max_recent_messages, "size": c.max_message_size, "open": crate::open::about(c) })
 }
 /// `{ do: "set", name?, description?, members?, messages?, size? }`: THE ROOM's SETTINGS, its owner's alone.
 pub(super) fn set(e: &IdentityExport, s: &ChatRoomStateV1, w: &Value) -> Result<(String, ChatRoomStateV1Delta), String> {
@@ -250,6 +256,9 @@ pub(super) fn set(e: &IdentityExport, s: &ChatRoomStateV1, w: &Value) -> Result<
     if let Some(d) = w["description"].as_str().map(str::trim) {
         fits("The description", d, c.max_room_description)?;
         c.display.description = if d.is_empty() { None } else { Some(seal(d)?) };
+    }
+    if let Some(on) = w["open"].as_bool() {
+        crate::open::set(&mut c, on, w["epoch"].as_u64().ok_or("no epoch")? as u32)?;
     }
     // (Within what a room can carry: its whole state goes to every member at each change.)
     for (k, name, at, range) in [("members", "Members", &mut c.max_members, 1..=1000), ("messages", "Messages kept", &mut c.max_recent_messages, 10..=1000), ("size", "The longest message", &mut c.max_message_size, 100..=10_000)] {
@@ -281,7 +290,7 @@ pub(super) fn is_in(s: &ChatRoomStateV1, id: &str) -> Option<bool> {
         "key" => Some(s.secrets.encrypted_secrets_v2.iter().any(|b| member_id_to_hex(b.secret.member_id) == who && Some(b.secret.secret_version) == v)),
         "own" => Some(s.member_info.member_info.iter().map(|i| &i.member_info).any(|i| format!("own:{}:{}:{}", member_id_to_hex(i.member_id), i.version, i.deputies.len()) == id)),
         "set" => Some(set_id(&s.configuration) == id),
-        _ => None,
+        _ => crate::open::is_in(s, what, who),
     }
 }
 

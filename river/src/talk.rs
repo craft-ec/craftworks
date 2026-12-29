@@ -149,10 +149,17 @@ pub fn read(token: &str, state: &[u8]) -> Result<Value, String> {
     let mut people = vec![one(owner, &e.room_owner)];
     // (An invite's own key is nobody: River's clients leave it out too.)
     people.extend(s.members.members.iter().map(|m| (m.member.id(), &m.member.member_vk)).filter(|(id, _)| *id == me || is_somebody(&s, *id)).map(|(id, vk)| one(id, vk)));
-    people.sort_by_key(|p| (p["owner"] != true, p["deputy"] != true));
+    // (NEWCOMERS, of a room anyone can join.)
+    let (accept, ban) = (crate::open::may_accept(&e, &s), crate::open::may_ban(&e, &s));
+    people.extend(crate::open::newcomers(&s, owner).iter().map(|(id, vk)| {
+        let mut p = one(*id, vk);
+        (p["newcomer"], p["kem"], p["mayAccept"], p["mayRemove"]) = (json!(true), json!(false), json!(accept && *id != me), json!(ban && *id != me));
+        p
+    }));
+    people.sort_by_key(|p| (p["owner"] != true, p["deputy"] != true, p["newcomer"] == true));
     let here = me == owner || s.members.members.iter().any(|m| m.member.id() == me);
     let keyed = !private || secrets.contains_key(&s.secrets.current_version);
-    Ok(json!({ "me": member_id_to_hex(me), "private": private, "here": here, "keyed": keyed, "mayName": crate::run::may_name(&s, me, owner), "about": crate::run::about(&e, &s), "people": people, "messages": messages }))
+    Ok(json!({ "me": member_id_to_hex(me), "private": private, "here": here, "guest": !here && crate::open::is_guest(&e), "keyed": keyed, "mayName": crate::run::may_name(&s, me, owner), "about": crate::run::about(&e, &s), "people": people, "messages": messages }))
 }
 
 /// THE TIME of what is written now: never before the newest message here (its writer's clock may run ahead), but one far
@@ -193,6 +200,10 @@ pub(super) fn membership(e: &IdentityExport, s: &ChatRoomStateV1, nick: &str) ->
     let vk = e.signing_key.verifying_key();
     let here: HashSet<MemberId> = s.members.members.iter().map(|m| m.member.id()).collect();
     let missing = vk != e.room_owner && !here.contains(&MemberId::from(&vk));
+    // (A newcomer is in no list of members: their entry goes with what they write, `open::with`.)
+    if missing && crate::open::is_guest(e) {
+        return (None, record(e, s, nick, false).map(|r| vec![r]));
+    }
     let members = missing.then(|| MembersDelta::new(std::iter::once(&e.authorized_member).chain(e.invite_chain.iter().filter(|m| !here.contains(&m.member.id()))).cloned().collect()));
     (members, record(e, s, nick, missing).map(|r| vec![r]))
 }
@@ -229,6 +240,7 @@ pub fn write(token: &str, state: &[u8], nick: &str, now_ms: u64, what: &str) -> 
     // (What runs the room: `run`.)
     if let Some((id, d)) = match w["do"].as_str() {
         Some("out") => Some(crate::run::out(&e, &s, nick, now_ms, w["id"].as_str().unwrap_or_default())?),
+        Some("accept") => Some(crate::open::accept(&e, &s, w["id"].as_str().unwrap_or_default())?),
         Some("set") => Some(crate::run::set(&e, &s, &w)?),
         Some("name" | "deputy") => Some(crate::run::own(&e, &s, nick, &w)?),
         _ => None,
@@ -289,7 +301,8 @@ pub fn write(token: &str, state: &[u8], nick: &str, now_ms: u64, what: &str) -> 
     }
     let message = AuthorizedMessageV1::new(MessageV1 { room_owner: MemberId::from(&e.room_owner), author: me, time: when(&s, now_ms)?, content }, &e.signing_key);
     let id = mid(&message.id());
-    Ok((id, bytes(&ChatRoomStateV1Delta { recent_messages: Some(vec![message]), members, member_info, ..Default::default() })?))
+    let provisional = crate::open::with(&e, &s, w["nonce"].as_u64())?;
+    Ok((id, bytes(&ChatRoomStateV1Delta { recent_messages: Some(vec![message]), members, member_info, provisional, ..Default::default() })?))
 }
 
 /// WHAT THE ROOM's PROGRAM MADE OF A WRITE, read with nothing assumed of its version: what was written (`id`) is in it, and nobody's

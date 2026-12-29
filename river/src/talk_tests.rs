@@ -6,27 +6,27 @@ use river_core::room_state::configuration::{AuthorizedConfigurationV1, Configura
 use river_core::room_state::member::{AuthorizedMember, Member};
 use river_core::room_state::ChatRoomStateV1Delta;
 
-const NOW: u64 = 1_800_000_000_123;
-fn sk(n: u8) -> SigningKey {
+pub(super) const NOW: u64 = 1_800_000_000_123;
+pub(super) fn sk(n: u8) -> SigningKey {
     SigningKey::from_bytes(&[n; 32])
 }
 fn let_in(owner: &SigningKey, by: &SigningKey, who: &SigningKey) -> AuthorizedMember {
     AuthorizedMember::new(Member { owner_member_id: (&owner.verifying_key()).into(), invited_by: (&by.verifying_key()).into(), member_vk: who.verifying_key() }, by)
 }
-fn bytes<T: serde::Serialize>(t: &T) -> Vec<u8> {
+pub(super) fn bytes<T: serde::Serialize>(t: &T) -> Vec<u8> {
     let mut b = vec![];
     ciborium::ser::into_writer(t, &mut b).unwrap();
     b
 }
-fn room(owner: &SigningKey) -> Vec<u8> {
+pub(super) fn room(owner: &SigningKey) -> Vec<u8> {
     let c = Configuration { owner_member_id: (&owner.verifying_key()).into(), ..Default::default() };
     bytes(&ChatRoomStateV1 { configuration: AuthorizedConfigurationV1::new(c, owner), ..Default::default() })
 }
-fn owners(o: &SigningKey) -> String {
+pub(super) fn owners(o: &SigningKey) -> String {
     IdentityExport { room_owner: o.verifying_key(), signing_key: o.clone(), authorized_member: let_in(o, o, o), invite_chain: vec![], member_info: None, room_name: None, self_nickname: None, invitation_secrets: Default::default() }.to_armored_string()
 }
 /// As River's room program applies it, and then checks the room.
-fn apply(owner: &SigningKey, state: &[u8], delta: &[u8]) -> Vec<u8> {
+pub(super) fn apply(owner: &SigningKey, state: &[u8], delta: &[u8]) -> Vec<u8> {
     use freenet_scaffold::ComposableState;
     let mut s = state_of(state).unwrap();
     let d: ChatRoomStateV1Delta = ciborium::de::from_reader(delta).unwrap();
@@ -35,7 +35,7 @@ fn apply(owner: &SigningKey, state: &[u8], delta: &[u8]) -> Vec<u8> {
     s.verify(&s, &p).unwrap();
     bytes(&s)
 }
-fn done(o: &SigningKey, token: &str, state: &[u8], nick: &str, at: u64, what: Value) -> (String, Vec<u8>) {
+pub(super) fn done(o: &SigningKey, token: &str, state: &[u8], nick: &str, at: u64, what: Value) -> (String, Vec<u8>) {
     let (id, d) = write(token, state, nick, at, &what.to_string()).unwrap();
     let after = apply(o, state, &d);
     took(state, &after, &id).unwrap();

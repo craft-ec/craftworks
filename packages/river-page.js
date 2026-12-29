@@ -47,7 +47,7 @@ export async function start(ctx) {
   const people = n => `${n} ${n === 1 ? "person" : "people"}`;
   function facts(r) {
     if (r.state !== "here") return STATE[r.state];
-    return [r.private ? "Private" : "Public", r.members && people(r.members), r.messages != null && `${r.messages} message${r.messages === 1 ? "" : "s"}`, r.bytes && theme.size(r.bytes)].filter(Boolean).join(" · ");
+    return [r.private ? "Private" : r.open ? "Anyone can join" : "Public", r.members && people(r.members), r.messages != null && `${r.messages} message${r.messages === 1 ? "" : "s"}`, r.bytes && theme.size(r.bytes)].filter(Boolean).join(" · ");
   }
   // A DIALOG that does one thing: made when asked for, gone when closed.
   function dialog(box, { title, sub, parts, go, submit, cancel = "Cancel" }) {
@@ -70,20 +70,26 @@ export async function start(ctx) {
     return d;
   }
   const line = (value = "", max = 100) => h("input", { type: "text", autocomplete: "off", maxLength: max, value });
+  const OPEN = "Newcomers are marked, and the room keeps only their newest two messages until a member accepts them. You can remove them.";
   function create(box) {
-    const [name, nick, closed] = [line(), line("", 50), h("input", { type: "checkbox", className: "cw-switch" })];
+    const [name, nick, closed, open] = [line(), line("", 50), ...[0, 1].map(() => h("input", { type: "checkbox", className: "cw-switch" }))];
+    closed.onchange = () => closed.checked && (open.checked = false);
+    open.onchange = () => open.checked && (closed.checked = false);
     dialog(box, {
       title: "Create a River room",
-      sub: "People join it with an invite from you, in Craftworks or in River.",
-      parts: [theme.field("Name of the room", name), theme.field("Your name in this room", nick, "Everyone in the room sees it. It is not linked to your Craftworks account."), theme.field("Private room", closed, "Only its members can read it. In a public room, anyone who knows its address can. You can't change this later.")],
+      sub: "People join it in Craftworks or in River, with an invite from you.",
+      parts: [theme.field("Name of the room", name), theme.field("Your name in this room", nick, "Everyone in the room sees it. It is not linked to your Craftworks account."), theme.field("Private room", closed, "Only its members can read it. In a public room, anyone who knows its address can. You can't change this later."), theme.field("Anyone can join", open, `No invite needed. ${OPEN}`)],
       go: "Create the room",
-      submit: async () => (location.hash = hrefOf({ owner: await river.create({ name: name.value, nick: nick.value, private: closed.checked }) })),
+      submit: async () => (location.hash = hrefOf({ owner: await river.create({ name: name.value, nick: nick.value, private: closed.checked, open: open.checked }) })),
     });
     name.focus();
   }
   async function invites(box, r, name) {
     const { link } = await river.invite(r.owner);
     const guests = await river.guests(r.owner);
+    const address = r.open ? await river.addressOf(r.owner) : null;
+    const open = address && h("button", { type: "button", className: "cw-btn", textContent: "Copy the room's link" });
+    if (open) open.onclick = () => theme.copy(address).then(() => (open.textContent = "Copied"));
     const text = h("textarea", { className: "key", rows: 4, readOnly: true, value: link });
     const copy = h("button", { type: "button", className: "cw-btn", textContent: "Copy the invite" });
     copy.onclick = () => theme.copy(link).then(() => (copy.textContent = "Copied"));
@@ -92,7 +98,7 @@ export async function start(ctx) {
     dialog(box, {
       title: `Invite someone to ${name}`,
       sub: "Anyone who has this invite can join, so give it only to the person you mean. They paste it in Craftworks under River rooms, or open it in River.",
-      parts: [theme.field("Invite", text), h("div", { className: "row" }, copy), ...(guests.length ? [theme.field("Or send one privately to", who, "People in your other River rooms."), theme.field("A few words with it", note)] : [])],
+      parts: [...(open ? [h("p", { className: "note", textContent: "Anyone can join this room by its link, here or in River. An invite makes them a member at once." }), h("div", { className: "row" }, open)] : []), theme.field("Invite", text), h("div", { className: "row" }, copy), ...(guests.length ? [theme.field("Or send one privately to", who, "People in your other River rooms."), theme.field("A few words with it", note)] : [])],
       go: guests.length ? "Send privately" : null,
       cancel: "Close",
       submit: () => river.sendInvite(r.owner, guests[+who.value], note.value),
@@ -102,13 +108,14 @@ export async function start(ctx) {
     const a = source.about();
     const number = value => h("input", { type: "number", min: 1, value });
     const [name, words, members, messages, size] = [line(a.name ?? ""), h("textarea", { rows: 3, value: a.description ?? "" }), number(a.members), number(a.messages), number(a.size)];
+    const open = !source.isPrivate() && h("input", { type: "checkbox", className: "cw-switch", checked: !!a.open });
     dialog(box, {
       title: "Room settings",
-      parts: [theme.field("Name of the room", name), theme.field("Description", words), theme.field("Most members", members), theme.field("Messages kept", messages, "River keeps this many of the newest. Older ones disappear for everyone."), theme.field("Longest message", size, "In bytes: about one for each letter.")],
+      parts: [theme.field("Name of the room", name), theme.field("Description", words), theme.field("Most members", members), theme.field("Messages kept", messages, "River keeps this many of the newest. Older ones disappear for everyone."), theme.field("Longest message", size, "In bytes: about one for each letter."), open && theme.field("Anyone can join", open, `No invite needed. ${OPEN} If you turn this off, newcomers and their messages are removed.`)].filter(Boolean),
       go: "Save",
       // (Only what was changed: another of the owner's devices may have set the rest.)
       submit: async () => {
-        const now = { name: name.value.trim(), description: words.value.trim(), members: +members.value, messages: +messages.value, size: +size.value };
+        const now = { name: name.value.trim(), description: words.value.trim(), members: +members.value, messages: +messages.value, size: +size.value, ...(open ? { open: open.checked } : {}) };
         const some = Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== (a[k] ?? "")));
         if (Object.keys(some).length) await source.set(some);
       },
@@ -135,6 +142,7 @@ export async function start(ctx) {
   function yours(r, name, say, failed, gone = () => {}) {
     const save = h("button", { type: "button", className: "cw-btn", textContent: "Copy identity" });
     save.onclick = async () => {
+      if (r.guest) return failed(new Error("You can take your identity elsewhere once a member of the room has accepted you."));
       if (!(await theme.ask(save, { text: "This text is your key to the room. Anyone who has it can write as you there. Copy it?", ok: "Copy" }))) return;
       await river.token(r.owner).then(t => theme.copy(t)).then(() => say(`Your identity in ${name} is copied. Paste it somewhere safe, or in River under Import identity.`), failed);
     };
@@ -170,15 +178,15 @@ export async function start(ctx) {
     let looked = 0;
     text.oninput = async () => {
       const n = ++looked;
-      const is = !!text.value.trim() && (await ctx.optional("river-page: an invite", river.isInvite(text.value), () => false));
+      const is = !!text.value.trim() && (await ctx.optional("river-page: an invite", river.kindOf(text.value), () => ""));
       if (n === looked) (named.hidden = !is), (go.textContent = is ? "Join the room" : "Add the room");
     };
     const go = h("button", { type: "submit", className: "cw-btn primary", textContent: "Add the room" });
     const dialog = h("dialog", { className: "river-add" });
     const form = theme.make({
       title: "Add a River room",
-      sub: "Paste an invite to join a room. For a room you are in already, open it in River, choose Export identity, and paste that text.",
-      parts: [theme.field("Invite or identity", text, "Craftworks keeps your key to the room encrypted with your account."), named],
+      sub: "Paste an invite, or the link of a room anyone can join. For a room you are in already, open it in River, choose Export identity, and paste that text.",
+      parts: [theme.field("Invite, room link or identity", text, "Craftworks keeps your key to the room encrypted with your account."), named],
       go,
       cancel: () => dialog.close(),
       said: h("p", { className: "said", role: "alert", hidden: true }),
@@ -187,8 +195,8 @@ export async function start(ctx) {
         wrong.hidden = true;
         go.disabled = true;
         try {
-          const joins = await river.isInvite(text.value);
-          const owner = await (joins ? river.join(text.value, name.value) : river.add(text.value));
+          const joins = await river.kindOf(text.value);
+          const owner = await (joins === "invite" ? river.join(text.value, name.value) : joins ? river.visit(text.value, name.value) : river.add(text.value));
           dialog.close();
           if (joins) location.hash = hrefOf({ owner });
         } catch (e) {
@@ -201,7 +209,7 @@ export async function start(ctx) {
     });
     dialog.append(form);
     // (Closed, the key does not stay in the page.)
-    dialog.onclose = () => ((text.value = ""), (named.hidden = true), (go.textContent = "Add the room"));
+    dialog.onclose = () => ((text.value = ""), (form.querySelector(".said").hidden = true), (named.hidden = true), (go.textContent = "Add the room"));
     // (No value given back: `false` from a handler stops the click, and with it the form.)
     dialog.onclick = e => void (e.target === dialog && dialog.close());
     const add = () => (dialog.showModal(), text.focus());
@@ -266,9 +274,14 @@ export async function start(ctx) {
     const alone = m => (location.hash = `${hrefOf(r)}/${m}`);
     const nameNow = () => source.about?.().name ?? r.name ?? "A River room";
     const name = r.name ?? "A River room";
+    const accept = p => async btn => {
+      btn.disabled = true;
+      await source.accept(p.id).catch(e => theme.ask(btn, { text: `Not accepted: ${ctx.say(e)}`, ok: "OK" }));
+      btn.disabled = false;
+    };
     const gone = p => async btn => {
       const key = !source.isPrivate() ? "" : source.mine() ? " The room gets a new key, so they can't read what is written from now on." : " They can still read new messages until the room's owner is online and its key changes.";
-      if (!(await theme.ask(btn, { text: `Remove ${p.name} from ${nameNow()}? Whoever they invited is removed too. Their messages disappear, and they can't come back as the same member.${key}`, ok: "Remove" }))) return;
+      if (!(await theme.ask(btn, { text: p.newcomer ? `Remove ${p.name} from ${nameNow()}? Their messages disappear.` : `Remove ${p.name} from ${nameNow()}? Whoever they invited is removed too. Their messages disappear, and they can't come back as the same member.${key}`, ok: "Remove" }))) return;
       btn.disabled = true;
       await source.out(p.id).catch(e => ((btn.disabled = false), theme.ask(btn, { text: `Not removed: ${ctx.say(e)}`, ok: "OK" })));
     };
@@ -302,14 +315,15 @@ export async function start(ctx) {
     };
     // (Whose account is linked: their conversation in Craftworks, as from anywhere their name is shown.)
     const inCraftworks = p => btn => person.message(p.did).catch(e => theme.ask(btn, { text: ctx.say(e), ok: "OK" }));
-    const mayName = p => !p.me && !p.owner && (p.named || source.mayName());
+    const mayName = p => !p.me && !p.owner && !p.newcomer && (p.named || source.mayName());
     const tool = (label, icon, run) => h("button", { type: "button", className: "cw-flat", title: label, ariaLabel: label, onclick: e => run(e.currentTarget) }, theme.icon(icon));
     const one = p => h("li", { className: "river-people" }, theme.face(p.name, p.did ?? p.id, { size: 24 }),
       p.did ? h("span", { className: "n", title: `${p.nick} in River`, style: "cursor: pointer", onclick: e => person.open(e.currentTarget, p.did, {}) }, ...theme.named(p.name)) : h("span", { className: "n", textContent: p.name }),
-      h("span", { className: "r", textContent: [p.did && p.nick, p.owner ? "Owner" : p.deputy && "Deputy", p.me && "you"].filter(Boolean).join(", ") }),
+      h("span", { className: "r", textContent: [p.did && p.nick, p.owner ? "Owner" : p.deputy ? "Deputy" : p.newcomer && "New", p.me && "you"].filter(Boolean).join(", ") }),
       ...(member ? [] : p.me ? [Object.assign(tool("Change your name here", "edit", () => rename(p)), { className: "cw-flat own" })] : [
         p.did && tool(`Message ${p.name} in Craftworks`, "send", inCraftworks(p)),
-        tool(p.did ? `Message ${p.name} privately in River` : `Message ${p.name} privately`, "comment", () => alone(p.id)),
+        p.mayAccept && Object.assign(tool(`Accept ${p.name} as a member`, "check", accept(p)), { className: "cw-flat own" }),
+        !p.newcomer && !source.guest() && tool(p.did ? `Message ${p.name} privately in River` : `Message ${p.name} privately`, "comment", () => alone(p.id)),
         mayName(p) && tool(p.named ? `${p.name} is your deputy: take that back` : `Make ${p.name} a deputy`, "shield", deputy(p)),
         p.mayRemove && tool(`Remove ${p.name}`, "close", gone(p)),
       ].filter(Boolean)));
@@ -328,9 +342,12 @@ export async function start(ctx) {
       await source.back().catch(e => away.append(` ${ctx.say(e)}`));
       again.disabled = false;
     };
+    const fresh = h("p", { className: "river-away", hidden: true }, "You are new here. Your first message lets you in, and until a member accepts you, the room keeps only your newest two messages.");
     const who = () => {
       people?.replaceChildren(...source.people().map(one));
       away.hidden = !source.away();
+      fresh.hidden = !source.guest();
+      for (const b of box.querySelectorAll(".for-members")) b.hidden = source.guest();
     };
     who();
     source.onChange(who);
@@ -339,13 +356,13 @@ export async function start(ctx) {
     const more = m => {
       const p = source.people().find(p => p.id === m.by);
       if (p?.me) return [{ label: "Change your name", run: () => rename(p) }];
-      return p ? [...(p.did ? [{ label: "Message in Craftworks", run: inCraftworks(p) }] : []), { label: p.did ? "Message in River" : "Message privately", run: () => alone(p.id) }, ...(mayName(p) ? [{ label: p.named ? "No longer a deputy" : "Make a deputy", run: deputy(p) }] : []), ...(p.mayRemove ? [{ label: "Remove from the room", danger: true, run: gone(p) }] : [])] : [];
+      return p ? [...(p.did ? [{ label: "Message in Craftworks", run: inCraftworks(p) }] : []), ...(p.mayAccept ? [{ label: "Accept as a member", run: accept(p) }] : []), ...(p.newcomer || source.guest() ? [] : [{ label: p.did ? "Message in River" : "Message privately", run: () => alone(p.id) }]), ...(mayName(p) ? [{ label: p.named ? "No longer a deputy" : "Make a deputy", run: deputy(p) }] : []), ...(p.mayRemove ? [{ label: "Remove from the room", danger: true, run: gone(p) }] : [])] : [];
     };
     const shown = await roomUI.show(box, { id: `river:${r.owner}`, kind: "group" }, title, { back, source: Object.assign(source, { more }) });
     const head = box.querySelector(".cw-room > h2");
-    head.after(away);
+    head.after(away, fresh);
     const act = (label, icon, run) => h("button", { type: "button", className: "cw-flat", title: label, ariaLabel: label, onclick: e => Promise.resolve(run()).catch(x => theme.ask(e.target, { text: ctx.say(x), ok: "OK" })) }, theme.icon(icon));
-    const acts = h("span", { className: "acts" }, act("Invite someone", "plus", () => invites(box, r, nameNow())), act("You in this room", "person", you), act("Notifications", "bell", () => notifies(box, r.owner, nameNow())), source.mine() ? act("Room settings", "settings", () => settings(box, source)) : null);
+    const acts = h("span", { className: "acts" }, Object.assign(act("Invite someone", "plus", async () => invites(box, (await river.rooms()).find(x => x.owner === r.owner) ?? r, nameNow())), { className: "cw-flat for-members", hidden: source.guest() }), act("You in this room", "person", you), act("Notifications", "bell", () => notifies(box, r.owner, nameNow())), source.mine() ? act("Room settings", "settings", () => settings(box, source)) : null);
     head.prepend(acts);
     const named = () => {
       const a = source.about();
