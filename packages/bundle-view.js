@@ -38,7 +38,7 @@ export async function start(ctx) {
   document.head.append(style);
 
   // The icon of each domain, for what has no picture of its own.
-  const ICONS = { video: "video", audio: "audio", image: "image", book: "book", text: "board", note: "note", document: "docs", wiki: "wiki", vote: "vote", bundle: "bundle", form: "form", caption: "caption", link: "link", file: "drive", doc: "docs", sheet: "sheets", slides: "slides", request: "search" };
+  const ICONS = { video: "video", audio: "audio", image: "image", book: "book", text: "board", note: "note", document: "docs", wiki: "wiki", vote: "vote", bundle: "bundle", form: "form", caption: "caption", link: "link", file: "drive", doc: "docs", sheet: "sheets", slides: "slides", request: "search", template: "templates", website: "builder" };
   const isPlaylist = it => it?.meta?.playlist === true;
   // A FOLDER: one made in Bookmarks, to keep links and saved things in.
   const isFolder = it => it?.meta?.folder === true;

@@ -7,9 +7,10 @@
 // about to go into something public is asked about first.
 //
 //   const panel = await ctx.require("insert-panel");
-//   await panel.open({ files, attach, isPublic, place, make })
+//   await panel.open({ files, attach, isPublic, place, make, whole })
 //     // files: may hold files (not only items);  attach: files alone, to go below the text;  isPublic: what is written is
-//     // for anyone;  place: its space ({ id, name }) or null;  make: [domain] that can be written new
+//     // for anyone;  place: its space ({ id, name }) or null;  make: [domain] that can be written new;  whole: what an
+//     // item says is copied where it goes (a website), not only its name: asked about in those words
 //     // → { files: [File] } | { ref, asked } | { item, title, page } | { make: domain } — each with `attached`: as a card,
 //     // not displayed — | null (closed)
 const CSS = `@layer components {
@@ -66,7 +67,7 @@ const CSS = `@layer components {
     }
 }`;
 // THE PARTS IT IS DRAWN FROM.
-function pieces({ theme, kinds, items }) {
+function pieces({ theme, kinds, items, named }) {
   const { h, icon } = theme;
   const domainOf = ref => kinds.mediaOf(ref)?.domain ?? "file";
   const nameOf = it => it.title || String(it.body ?? "").replace(/\s+/g, " ").trim().slice(0, 60) || "Untitled";
@@ -74,10 +75,11 @@ function pieces({ theme, kinds, items }) {
   // ONE UPLOAD: its picture (else its kind's), its name, where it was made and when.
   function tile(r, choose) {
     const d = domainOf(r.ref);
+    const name = named(r.ref);
     const src = r.ref.preview ?? (d === "image" && r.ref.inline ? `data:${r.ref.type};base64,${r.ref.inline}` : null);
     const about = [r.where, r.at ? theme.when(r.at) : null].filter(Boolean).join(" · ");
     const mark = src && d !== "image" ? h("i", {}, icon(d === "video" || d === "audio" ? "play" : d)) : null;
-    const t = h("button", { type: "button", className: "up", title: r.ref.name }, h("span", { className: "pic" }, src ? h("img", { src, alt: "", loading: "lazy" }) : theme.blank(d), mark), h("b", { textContent: r.ref.name }), h("small", { textContent: about }));
+    const t = h("button", { type: "button", className: "up", title: name }, h("span", { className: "pic" }, src ? h("img", { src, alt: "", loading: "lazy" }) : theme.blank(d), mark), h("b", { textContent: name }), h("small", { textContent: about }));
     t.onclick = () => choose(t, r);
     return t;
   }
@@ -154,7 +156,7 @@ export async function start(ctx) {
   const [theme, kinds, items, drive, space, card] = await Promise.all(["theme", "kinds", "items", "drive-store", "space", "text-card"].map(n => ctx.require(n)));
   const { h, icon } = theme;
   document.head.append(h("style", { textContent: CSS }));
-  const parts = pieces({ theme, kinds, items });
+  const parts = pieces({ theme, kinds, items, named: card.named });
   const { domainOf, nameOf, button, tile, deviceTile, rowOf, folderTile } = parts;
   const narrow = narrowing({ theme, kinds, space }, parts);
 
@@ -185,7 +187,7 @@ export async function start(ctx) {
   }
   const moreOf = (st, all) => (all > st.n ? button("cw-btn more", "Show more", () => ((st.n += PAGE + 1), st.draw())) : null);
 
-  async function open({ files = true, attach = false, isPublic = false, place = null, make = [] } = {}) {
+  async function open({ files = true, attach = false, isPublic = false, place = null, make = [], whole = false } = {}) {
     return new Promise(done => {
       const st = { attached: false, part: files ? "uploads" : "wrote", type: "", q: "", n: PAGE, drive: null, dir: null, named: null };
       let out = null;
@@ -195,8 +197,8 @@ export async function start(ctx) {
       const sure = async (at, text) => !isPublic || !!(await theme.ask(at, { text, ok: "Insert anyway" }));
       const choose = {
         done: v => finish({ ...v, attached: st.attached }),
-        file: async (at, r) => (r.pub || r.open || (await sure(at, r.sent ? `“${r.ref.name}” was sent only to some. Put here, anyone can open it.` : `“${r.ref.name}” is private now. Put here, anyone can open it.`))) && finish({ ref: r.ref, attached: st.attached, asked: isPublic || !!(r.pub || r.open) }),
-        item: async (at, it) => (!isPublic || (await openToAll(it)) || (await sure(at, `“${nameOf(it)}” is private. Its name will show here, but only those who can read it now can open it.`))) && finish({ item: it.ref, page: items.pageOf(it.ref, it.kind), attached: st.attached, title: it.title || (kinds.of(it.kind)?.label ?? "") }),
+        file: async (at, r) => (r.pub || r.open || (await sure(at, r.sent && r.from.app !== "builder" ? `“${r.ref.name}” was sent only to some. Put here, anyone can open it.` : `“${r.ref.name}” is private now. Put here, anyone can open it.`))) && finish({ ref: r.ref, attached: st.attached, asked: isPublic || !!(r.pub || r.open) }),
+        item: async (at, it) => (!isPublic || (await openToAll(it)) || (await sure(at, whole ? `“${nameOf(it)}” is not open to everyone. What it says now is copied here, and anyone can read it.` : `“${nameOf(it)}” is private. Its name will show here, but only those who can read it now can open it.`))) && finish({ item: it.ref, page: items.pageOf(it.ref, it.kind), attached: st.attached, title: it.title || (kinds.of(it.kind)?.label ?? "") }),
       };
       const find = h("input", { type: "search", ariaLabel: "Search", autocomplete: "off", placeholder: attach ? "Search your uploads" : "Search, or paste a link to anything here" });
       const bar = h("div", { className: "bar-in" });

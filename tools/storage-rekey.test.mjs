@@ -287,7 +287,7 @@ test("a removal in a space: the page writes no salt and re-keys no row of it (G2
   assert.deepEqual(asked.filter(([w, sp]) => w === "recode" && sp), [], `the row due under the node's salt not re-keyed by the page (asked: ${JSON.stringify(asked)})`);
   // `files` — the page's one door to a space's salt — has no rotation at all.
   const fmods = {
-    node: { core: { set_sealed_code: () => {}, set_piece_code: () => {} }, glue: { file_constants: () => JSON.stringify({ inlineMax: 1, gen: 1, extra: 1 }), file_salt_parse: v => v }, hex: b => Buffer.from(b).toString("hex"), bytes: x => x },
+    node: { core: { set_sealed_code: () => {}, set_piece_code: () => {} }, idle: () => new Promise(() => {}), glue: { file_constants: () => JSON.stringify({ inlineMax: 1, gen: 1, extra: 1 }), file_salt_parse: v => v }, hex: b => Buffer.from(b).toString("hex"), bytes: x => x },
     storage: { table: async n => table(n) },
     space: { shared: () => true, tableOf: (_sp, n) => n },
     "sealed-wasm": null,

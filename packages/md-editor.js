@@ -47,6 +47,9 @@ export async function start(ctx) {
     .cw-mde .rich .media { display: inline-block; vertical-align: middle; margin: 4px 0; user-select: none; }
     .cw-mde .rich .media a { pointer-events: none; }
     .cw-mde .rich .media img { max-width: min(320px, 100%); max-height: 200px; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); display: block; }
+    /* A PICTURE displayed: as wide as it will be (in a chat line, small: the line stays one). */
+    .cw-mde:not(.compact) .rich .media:has(> img) { display: block; }
+    .cw-mde:not(.compact) .rich .media > img { width: 100%; max-width: 100%; box-sizing: border-box; max-height: 75vh; object-fit: contain; background: var(--cw-surface); }
     .cw-mde .rich .media .tag { display: inline-block; padding: 6px 10px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-hover); }
     .cw-mde .rich .spoiler { background: var(--cw-hover); color: inherit; outline: 1px dashed var(--cw-line); }
     .cw-mde .none { color: var(--cw-muted); }

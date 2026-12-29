@@ -24,6 +24,7 @@ export async function start(ctx) {
       .cw-page.audio > .cw-media { grid-column: 1; grid-row: 1 / span 30; }
       .cw-page.audio .line { justify-content: flex-start; }
     }
+    .cw-page > .cw-made:empty { display: none; }
     .cw-page h1 { font-size: var(--cw-text-2xl); margin: 0; overflow-wrap: anywhere; }
     .cw-page .line { display: flex; gap: var(--cw-space-3); align-items: center; flex-wrap: wrap; justify-content: space-between; }
     .cw-page .line .who { display: flex; align-items: center; gap: 10px; }
@@ -45,14 +46,19 @@ export async function start(ctx) {
 
   // WHAT SOMEONE WROTE, whole (`markdown`): its media and embedded items where they were written, its other files below.
   // (`own`: the file the page itself plays or shows, not listed again under its description.)
+  // (A template's one file is the template: its app's to read and to replace, never listed or taken out here.)
+  const attached = it => (["template", "website"].includes(it.kind) ? [] : (it.files ?? []));
   const written = (it, own = null) =>
-    h("div", { className: "text" }, it.body ? markdown.render(it.body, it.files ?? [], { item: it.ref, tags: items.tagsOf(it) }) : null, attachments.show((it.files ?? []).filter(f => f !== own && !markdown.inlined(it.body).has(markdown.keyOf(f)))));
+    h("div", { className: "text" }, it.body ? markdown.render(it.body, it.files ?? [], { item: it.ref, tags: items.tagsOf(it) }) : null, attachments.show(attached(it).filter(f => f !== own && !markdown.inlined(it.body).has(markdown.keyOf(f)))));
 
   // EDIT one's own in place: its text and its files (kept where it is — its space's, public as it is; or the profile's),
   // saved as a new version (shown "(edited)").
   async function editIn(host, it, done) {
     // (A link: its address, its name and what is said about it, in the form it was made with.)
     if (it.kind === "link") return host.replaceChildren((await ctx.require("links")).form({ item: it, cancel: () => done(), done: () => done() }));
+    // (A template: its name, what it is for, its tags; what is in it is changed in its app.)
+    // (A website: the same, its name being the site's own.)
+    if (["template", "website"].includes(it.kind)) return host.replaceChildren((await ctx.require("template-form")).form({ item: it, cancel: () => done(), done: () => done() }));
     // (Where it is and whether it is public: `items.placeOf`, the one answer.)
     const at = await items.placeOf(it);
     const sp = at.place;
@@ -190,6 +196,7 @@ export async function start(ctx) {
     // ITS LOOK, WHOLE.
     if (parts.look === "player" || parts.look === "picture" || parts.look === "reader") {
       const m = (await ctx.require("media-look")).full(it, { outside, list, turnTo: back ? turnTo : null });
+      await m.ready; // (its shape is known: nothing under it moves as it loads)
       const k = kinds.of(it.kind);
       // WHO MADE IT, WHAT IT IS OF (`media-catalog`): each a way to everything else of theirs, in this place.
       const M = back && ["audio", "video", "book"].includes(kinds.domain(it.kind)) ? await ctx.require("media-catalog") : null;
@@ -221,6 +228,7 @@ export async function start(ctx) {
           fields.length ? h("div", { className: "fields" }, ...fields) : null,
           others,
           cards.marks(it),
+          m.making ?? null,
           m.said ?? null,
           parts.about && it.body ? h("div", { className: "about" }, written(it, m.file)) : null,
         ].filter(Boolean),

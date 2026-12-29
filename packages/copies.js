@@ -13,10 +13,13 @@
 //   await copies.back(id)                          // a table's head or blocks not found: its copies put back; true: it is
 //                                                 // there again; false: no copy here; null: not yet, or no answer
 //   await copies.copy(id)                          // the state of the copy here, bytes; null: none
+//   await copies.held(id)                          // the ids of a table's pieces copied here (its head's too); null: no copy
+//   copies.short(name)                             // the ids left out of a list as last handed: this node had them not
+//   copies.room                                    // how many contracts it takes (`copies/src/lib.rs`: IDS_MAX; and 40 MB)
 //   copies.build                                   // which build of it this is
 export async function start(ctx) {
   const node = await ctx.require("node");
-  const { core, ask, bytes } = node;
+  const { core, ask, bytes, hex } = node;
   // `<key>:<code hash>` a line: this release's build, then the earlier ones.
   const [build, ...earlier] = new TextDecoder().decode(await ctx.require("copies-build")).split("\n").filter(Boolean);
   const keyOf = b => b.split(":")[0];
@@ -37,8 +40,7 @@ export async function start(ctx) {
       here = null;
       throw e;
     }));
-  // REGISTERED on a node that lacks it, once a page; the builds before it told to let go, then unregistered (each would go
-  // on putting back what it last held).
+  // REGISTERED on a node that lacks it, once a page.
   let ready = null;
   const registered = () =>
     (ready ??= (async () => {
@@ -47,11 +49,27 @@ export async function start(ctx) {
       if (reg.kind !== "registered") throw new Error(`the node refused the copies delegate: ${reg.said}`);
       here = Promise.resolve(true);
       ctx.log("copies", { what: "the copies delegate registered on this node" });
-      for (const b of earlier) if (await to(b, core.frames_copies_clear(b), "an earlier copies delegate to let go")) ctx.background("copies: an earlier build unregistered", ask(core.frames_unregister_prior(b), s => s.kind !== "partial", "unregistering an earlier copies delegate", 30000));
     })().catch(e => {
       ready = null;
       throw e;
     }));
+
+  // THE BUILDS BEFORE IT told to let go, then unregistered: each would go on putting back what it last held, tables let go
+  // since too. By EVERY page once, as soon as this build has been handed what is to be copied (`look`) — not by the one that
+  // registered it alone: that page closed, or an answer that never came, and no later one ever told them (12-29, a live
+  // node: v496's build still copying beside v501's at v507). Not there: "missing", at once.
+  let tries = 3;
+  let ending = null;
+  const endEarlier = () =>
+    (ending ??= (async () => {
+      const left = [];
+      for (const b of earlier) {
+        const a = await ctx.optional("copies: an earlier build to let go", to(b, core.frames_copies_clear(b), "an earlier copies delegate to let go"), () => false);
+        if (a === false) left.push(b);
+        else if (a) await ctx.optional("copies: an earlier build unregistered", ask(core.frames_unregister_prior(b), s => s.kind !== "partial", "unregistering an earlier copies delegate", 30000), () => null);
+      }
+      if (left.length && --tries > 0) (earlier.splice(0, earlier.length, ...left), (ending = null)); // (The next look's.)
+    })());
 
   // HOW ONE IS MADE, told: false — this node has it not (asked again when its list is next handed).
   async function tell(id) {
@@ -62,6 +80,9 @@ export async function start(ctx) {
     else core.copies_told(bytes(id));
     return !!a?.taken;
   }
+  // WHAT WAS LEFT OUT of a list as last handed: the ids this node could not tell the making of (12-29, 0.2.160: a question
+  // with no answer, and a conversation copied in part was taken for whole).
+  const short = new Map(); // a list's name → those ids
   async function handed(name, rank, ids, add, root) {
     await registered();
     const { self } = await (await ctx.require("space")).account.strict();
@@ -73,6 +94,7 @@ export async function start(ctx) {
       const want = (a?.wanted ?? []).filter(id => !missed.has(id));
       if (!a?.wanted) return false;
       if (!want.length) {
+        missed.size ? short.set(name, missed) : short.delete(name);
         if (!missed.size || !root) return missed.size === 0;
         // (A tree with some of its blocks here nowhere: copied without them — its groups rebuild those.)
         const rest = ids.filter(id => !missed.has(id));
@@ -94,11 +116,14 @@ export async function start(ctx) {
       return null;
     }
   }
-  async function putBack(id) {
-    if (!(await isHere())) return false; // (no copy of anything here)
+  async function codes() {
     core.set_tail_code(await ctx.require("tail-wasm"));
     core.set_sealed_code(await ctx.require("sealed-wasm"));
     core.set_block_code(await ctx.require("block-wasm"));
+  }
+  async function putBack(id) {
+    if (!(await isHere())) return false; // (no copy of anything here)
+    await codes();
     for (let after, n = 0; ; ) {
       const a = await to(build, core.frames_copies_back(build, bytes(id), after), "a table's copies, to put back");
       if (!a?.had) return false;
@@ -121,6 +146,24 @@ export async function start(ctx) {
     const p = a?.puts.at(-1);
     return p ? bytes(p.state) : null;
   }
+  // WHICH of a table's are copied: read off what it would put back (its answers carry the states, so only where the counts
+  // of `look` say that something is not copied).
+  async function heldOf(id) {
+    await registered();
+    await codes();
+    const ids = new Set();
+    for (let after; ; ) {
+      const a = await to(build, core.frames_copies_back(build, bytes(id), after), "which of a table's pieces are copied");
+      if (!a) throw new Error("the copies delegate did not answer");
+      if (!a.had) return null;
+      for (const p of a.puts) {
+        const at = core.frames_copy(p.code, p.params, p.state)?.[0];
+        if (at) ids.add(hex(node.glue.CraftworksCore.id_bytes(at)));
+      }
+      if (!a.next) return ids;
+      after = a.next;
+    }
+  }
   async function gone(under) {
     if (!(await isHere())) return true; // (nothing is held here)
     const { self } = await (await ctx.require("space")).account.strict();
@@ -128,10 +171,19 @@ export async function start(ctx) {
   }
   return {
     build,
+    room: 4096,
+    short: name => short.get(name) ?? new Set(),
+    held: id => inTurn(() => heldOf(id)),
     back,
     letGo: under => inTurn(() => gone(under)),
     copy,
     hand: (name, rank, ids, { add = false, root } = {}) => inTurn(() => handed(name, rank, ids, add, root ?? undefined)),
-    look: () => inTurn(async () => (await registered(), to(build, core.frames_copies_status(build), "what is copied"))),
+    look: () =>
+      inTurn(async () => {
+        await registered();
+        const st = await to(build, core.frames_copies_status(build), "what is copied");
+        if (st?.known) ctx.background("copies: the earlier builds ended", endEarlier());
+        return st;
+      }),
   };
 }

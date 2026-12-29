@@ -8,7 +8,7 @@ const { SITE, traced, traceDir, pageReady, until, register } = await import(new 
 const TRACE = traceDir(import.meta.url);
 const [fresh] = process.argv.slice(2);
 const ONLY = process.env.ONLY?.split(",");
-const NEEDS = { quality: ["film"], av1: ["av1"], plain: ["plain"], keys: ["film"], finger: ["film"], stuck: ["plain"], talk: ["talk"], book: ["book"], kept: ["film"], photos: ["pic0", "pic1", "pic2", "post"] };
+const NEEDS = { quality: ["film"], av1: ["av1"], plain: ["plain"], keys: ["film"], finger: ["film"], stuck: ["plain"], talk: ["talk"], book: ["book"], kept: ["film"], photos: ["pic0", "pic1", "pic2", "post"], steady: ["pic1", "old", "tall", "film", "book"], kinds: ["film", "talk", "book", "pic1"] };
 const PORT = process.env.PORT_A ?? 17691;
 const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const fails = [];
@@ -46,6 +46,8 @@ async function make() {
   await pg.setContent(Array.from({ length: 5 }, (_, i) => `<h1 style="page-break-before:always">Chapter ${i + 1}</h1><p>${fresh}</p>`).join(""));
   writeFileSync(`${dir}/book.pdf`, await pg.pdf());
   for (const i of [0, 1, 2]) ff("-f", "lavfi", "-i", `gradients=s=1600x1000:n=3:seed=${seed + i}:d=1`, "-frames:v", "1", `${dir}/pic${i}.jpg`);
+  ff("-f", "lavfi", "-i", `gradients=s=1500x1100:n=3:seed=${seed + 7}:d=1`, "-frames:v", "1", `${dir}/old.jpg`);
+  ff("-f", "lavfi", "-i", `gradients=s=900x1600:n=3:seed=${seed + 8}:d=1`, "-frames:v", "1", `${dir}/tall.jpg`);
   const u = await open("made", "#/settings");
   if (await u.ev(async () => !!(await (await app.require("auth")).check()))) {
     await u.ev(async () => (await app.require("auth")).logout()).catch(() => {});
@@ -57,14 +59,16 @@ async function make() {
   await u.ev(() => { const soft = ({ hardwareAcceleration, ...c }) => c; const [can, set] = [VideoEncoder.isConfigSupported.bind(VideoEncoder), VideoEncoder.prototype.configure]; VideoEncoder.isConfigSupported = c => (/^(av01|hvc1|hev1)/.test(c.codec) ? Promise.resolve({ supported: false, config: c }) : can(soft(c))); VideoEncoder.prototype.configure = function (c) { return set.call(this, soft(c)); }; });
   const out = {};
   const asked = ONLY ? new Set(ONLY.flatMap(s => NEEDS[s])) : null;
-  for (const [k, name, type, kind, title] of [["film", "film.mp4", "video/mp4", "movie", "Ferry"], ["av1", "av1.mp4", "video/mp4", "movie", "Ferry, AV1"], ["plain", "plain.mp4", "video/mp4", "video", "As it came"], ["talk", "talk.mp3", "audio/mpeg", "podcast", "A talk"], ["book", "book.pdf", "application/pdf", "book", "Notes"], ...[0, 1, 2].map(i => [`pic${i}`, `pic${i}.jpg`, "image/jpeg", "photo", `Picture ${i + 1}`])].filter(x => !asked || asked.has(x[0])))
+  for (const [k, name, type, kind, title] of [["film", "film.mp4", "video/mp4", "movie", "Ferry"], ["av1", "av1.mp4", "video/mp4", "movie", "Ferry, AV1"], ["plain", "plain.mp4", "video/mp4", "video", "As it came"], ["talk", "talk.mp3", "audio/mpeg", "podcast", "A talk"], ["book", "book.pdf", "application/pdf", "book", "Notes"], ...[0, 1, 2].map(i => [`pic${i}`, `pic${i}.jpg`, "image/jpeg", "photo", `Picture ${i + 1}`]), ["old", "old.jpg", "image/jpeg", "photo", "An older one"], ["tall", "tall.jpg", "image/jpeg", "photo", "A tall one"]].filter(x => !asked || asked.has(x[0])))
     out[k] = await u.ev(async ([d, k, name, type, kind, title]) => {
       const file = new File([Uint8Array.from(atob(d), c => c.charCodeAt(0))], name, { type });
       const o = { public: true, app: k === "book" ? "book" : type.split("/")[0] };
       const r = k === "plain" || k === "book" ? { ...(await (await app.require("files")).put(file, { ...o, inline: false })), name, ...(k === "book" ? { book: true } : {}) } : type.startsWith("image/") ? await (await app.require("image-studio")).make(file, o) : await (await app.require("video-studio")).make(file, o);
+      if (k === "old") delete r.width, delete r.height; // (as one from before they were kept)
+      const said = /photo|book/.test(kind);
       const items = await app.require("items");
-      const item = await items.submit({ kind, title, body: "", files: [r], audience: "public" });
-      return { item, file: r, at: await items.pageOf(item) };
+      const item = await items.submit({ kind, title, body: said ? "What it is" : "", files: [r], audience: "public" });
+      return { item, said, file: r, at: await items.pageOf(item) };
     }, [readFileSync(`${dir}/${name}`).toString("base64"), k, name, type, kind, title]);
   if (out.pic2) out.post = await u.ev(async files => {
     const [md, items] = [await app.require("markdown"), await app.require("items")];
@@ -91,6 +95,39 @@ async function started(u) {
   await until("it plays", () => v(f, "v.currentTime > 0.5 && v.videoHeight"), 40000, { every: 200 });
   return f;
 }
+const look = async (name, k, app, phone = false, own = {}) => {
+  const u = await open(`steady ${name}`, "#/settings", { phone });
+  await u.p.addInitScript(() => {
+    const seen = (globalThis.__seen = []);
+    const tick = () => {
+      const m = document.querySelector(".cw-page > .cw-media"), t = document.querySelector(".cw-page > h1");
+      if (m && t?.offsetHeight) {
+        const [a, b] = [m.getBoundingClientRect(), t.getBoundingClientRect()];
+        const img = m.querySelector(".frame img"), i = img?.getBoundingClientRect();
+        const s = `${Math.round(b.top - a.top)}`;
+        if (seen.at(-1)?.s !== s) seen.push({ s, of: t.textContent });
+        if (i && img.naturalWidth) { const w = [Math.round(i.width), Math.round(i.height), /^blob/.test(img.src) ? "whole" : "preview"].join(" "); (globalThis.__img ??= new Set()).add(w); }
+      }
+      requestAnimationFrame(() => setTimeout(tick)); // (as painted, not before its layout is done)
+    };
+    tick();
+  });
+  await u.p.goto(`http://127.0.0.1:${PORT}/v1/contract/web/${SITE}/?fresh=${Date.now()}${own.at ?? page(k, app)}`);
+  await pageReady(u.p);
+  const f = await u.where(".cw-page > h1");
+  if (app === "image") await until("whole", () => f.evaluate(() => /^blob/.test(document.querySelector(".frame img").src)), 30000);
+  if (app === "book") await until("a page", () => f.evaluate(() => !!document.querySelector(".cw-bv .pages canvas")), 40000);
+  if (app === "video" && !own.at) (await started({ ...u, where: u.where }), await wait(1500));
+  await wait(1200);
+  const [seen, img, shot] = await f.evaluate(() => [globalThis.__seen, [...(globalThis.__img ?? [])], { files: [...document.querySelectorAll(".cw-page .about .cw-att > *")].map(x => x.innerText.split("\n")[0]), about: document.querySelector(".cw-page .about")?.innerText }]);
+  check(`${name}: nothing under it moved while it loaded`, seen.length === 1, seen);
+  if (img.length) check(`${name}: its preview had its very size`, new Set(img.map(x => x.replace(/ \w+$/, ""))).size === 1 && (name.includes("cached") || img.some(x => /preview/.test(x))), img);
+  if (own.at) check(`${name}: under its description only the file added on purpose`, /What it is/.test(shot.about) && shot.files.length === 1 && /extra\.txt/.test(shot.files[0]), shot);
+  else if (R[k].said) check(`${name}: its own file is not listed again under its description`, shot.about && !shot.files.length, shot);
+  check(`${name}: no page error`, !u.errs.length, u.errs);
+  if (process.env.SHOTS) await u.p.screenshot({ path: `${process.env.SHOTS}/${name.replace(/\W+/g, "-")}.png` });
+  return [u, f];
+};
 const steps = {
   async quality() {
     const u = await open("quality", page("film", "video"));
@@ -192,6 +229,69 @@ const steps = {
     check("the last has no next there either", !(await g.locator(".cw-md-full button.after").isVisible()));
     await w.p.keyboard.press("Escape");
     check("Escape shuts it", await until("shut", async () => !(await g.locator(".cw-md-full").count()), 5000).catch(() => 0));
+    await w.p.close();
+  },
+  // ONE SIZE from the first moment: nothing under a picture, a film or a book moves as it loads, nor from one picture to the
+  // next; and its own file is not listed again under what is said about it.
+  async steady() {
+    for (const phone of [false, true]) {
+      const on = phone ? "phone" : "computer";
+      for (const k of ["pic1", "old", "tall"]) await (await look(`${k}, ${on}`, k, "image", phone))[0].p.close();
+      await (await look(`film, ${on}`, "film", "video", phone))[0].p.close();
+      await (await look(`book, ${on}`, "book", "book", phone))[0].p.close();
+    }
+    const [u, f] = await look("from one to the next", "old", "image", false);
+    const top = () => f.evaluate(() => Math.round(document.querySelector(".cw-page > h1").getBoundingClientRect().top - document.querySelector(".cw-page > .cw-media").getBoundingClientRect().top));
+    const name = () => f.locator("h1").first().innerText();
+    const [was, first] = [await top(), await name()];
+    await until("around", () => f.locator(".pic .turn.before").isVisible(), 20000);
+    await f.locator(".pic .turn.before").click();
+    await until("the other", async () => (await name()) !== first, 10000);
+    check("the frame is the same for the next picture", (await top()) === was, [was, await top()]);
+    await u.p.close();
+  },
+  // EVERY KIND of media, with a second file put there on purpose, one's own and in a space: that file is under its
+  // description, its own is not, and nothing moves as it loads. In a post it shows itself, no file beside it.
+  async kinds() {
+    const u = await open("kinds made", "#/settings");
+    const made = await u.ev(async R => {
+      const [items, files, space] = await Promise.all(["items", "files", "space"].map(n => app.require(n)));
+      const extra = { ...(await files.put(new File(["more"], "extra.txt", { type: "text/plain" }), { public: true, app: "text" })), name: "extra.txt" };
+      const sp = await space.create("server", "Film club");
+      const KINDS = [["video", "film"], ["movie", "film"], ["episode", "film"], ["music-video", "film"], ["short", "film"], ["audio", "talk"], ["music", "talk"], ["podcast", "talk"], ["audiobook", "talk"], ["image", "pic1"], ["photo", "pic1"], ["artwork", "pic1"], ["book", "book"], ["comic", "book"]];
+      const META = { episode: { show: "Boats", season: "1", episode: "2" }, music: { artist: "The Tide", album: "Low water", track: "1" }, podcast: { show: "Harbour talk" }, audiobook: { book: "The sea", author: "A. Writer" } };
+      const out = [];
+      for (const [where, board] of [["own", null], ["in a space", sp.id]])
+        for (const [kind, k] of KINDS.filter(([x]) => !board || ["movie", "music", "photo", "book"].includes(x))) {
+          const item = await items.submit({ ...(board ? { board, audience: "members" } : { audience: "public" }), kind, title: `${kind}, ${where}`, body: "What it is", files: [R[k].file, extra], meta: META[kind] ?? {} });
+          out.push({ name: `${kind}, ${where}`, item, kind, app: { film: "video", talk: "audio", pic1: "image", book: "book" }[k], at: await items.pageOf(item, kind) });
+        }
+      const text = out.filter(x => ["movie, own", "music, own", "photo, own", "book, own"].includes(x.name)).map(x => `![${x.name}](item:${x.item})`).join("\n\n");
+      const item = await items.submit({ kind: "post", title: "Things to see", body: text, files: [], audience: "public" });
+      const of = ["photo, own", "music, own"].map(n => out.find(x => x.name === n).item);
+      const album = await items.submit({ kind: "bundle", title: "An album", body: "What is in it", files: [], meta: { members: of }, audience: "public" });
+      return { out, post: await items.pageOf(item), album: await items.pageOf(album, "bundle") };
+    }, R);
+    await u.p.close();
+    const queue = [...made.out];
+    await Promise.all([0, 1, 2].map(async () => { while (queue.length) { const x = queue.shift(); await look(x.name, x.name, x.app, false, { at: x.at.replace(/^#\/board/, `#/${x.app}`) }).then(([w]) => w.p.close(), e => check(`${x.name}: ${e.message.slice(0, 200)}`, false, x.at)); } }));
+    for (const [name, at] of [["an album made by hand", made.album], ["an album of songs", made.out.find(x => x.name === "music, own").at.replace(/^#\/board/, "#/audio")]]) {
+      const l = await open(name, at);
+      // (Songs' own album: by its name on one of them.)
+      if (/songs/.test(name)) await (await l.where(".cw-page .fields a >> text=Low water")).locator(".cw-page .fields a", { hasText: "Low water" }).click();
+      await wait(6000);
+      const got = await Promise.all(l.p.frames().map(f => f.evaluate(() => ({ files: document.querySelectorAll(".cw-att").length, text: document.body.innerText.replace(/\s+/g, " ").slice(0, 400) })).catch(() => null)));
+      check(`${name}: what is in it, no file listed`, got.some(x => /music, own/.test(x?.text)) && !got.some(x => x?.files), got.filter(Boolean).map(x => x.text.slice(-250)));
+      if (process.env.SHOTS) await l.p.screenshot({ path: `${process.env.SHOTS}/${name.replace(/\W+/g, "-")}.png` });
+      await l.p.close();
+    }
+    const w = await open("in a post", made.post);
+    const g = await w.where(".cw-embed");
+    const drawn = await until("four things", () => g.evaluate(() => { const l = [...document.querySelectorAll(".cw-embed")].map(e => e.innerText.replace(/\s+/g, " ").trim()); return l.length === 4 && !l.some(x => x === "…") && l; }), 30000).catch(() => null);
+    await wait(2500);
+    const got = await g.evaluate(() => ({ texts: [...document.querySelectorAll(".cw-embed")].map(e => e.innerText.replace(/\s+/g, " ").trim()), files: document.querySelectorAll(".cw-att").length }));
+    check("in a post each shows itself, no file beside it", drawn && !got.files && !got.texts.some(t => /extra\.txt|pic1\.jpg|book\.pdf|film\.mp4|talk\.mp3/.test(t)), got);
+    if (process.env.SHOTS) await w.p.screenshot({ path: `${process.env.SHOTS}/post.png` });
     await w.p.close();
   },
   async plain() {

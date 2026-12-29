@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
     let contracts = app.join("contracts");
-    vec![
+    let mut all = vec![
         // The look: design tokens and base styles, applied by the loader before anything mounts.
         ("theme", "service", app.join("packages/theme.js")),
         ("header", "module", app.join("packages/header.js")),
@@ -191,6 +191,7 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("now-playing", "service", app.join("packages/now-playing.js")),
         ("play-row", "service", app.join("packages/play-row.js")),
         ("player-window", "service", app.join("packages/player-window.js")),
+        ("outbox", "service", app.join("packages/outbox.js")),
         ("comments", "service", app.join("packages/comments.js")),
         ("media-look", "service", app.join("packages/media-look.js")),
         ("item-page", "service", app.join("packages/item-page.js")),
@@ -255,5 +256,56 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         // SUPPORT (`{ support }`: its X25519 public key, hex; SUPPORT_CONFIG names the file): `index.health` seals each
         // report to it — the health bag is public, only support (tools/health-watch, its secret) reads a report.
         ("support-config", "bytes", std::env::var("SUPPORT_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|_| app.join("packages/support-config.json"))),
+    ];
+    all.extend(builder(app, built, &contracts));
+    all
+}
+
+fn builder(app: &Path, built: &Path, contracts: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
+    vec![
+        // BUILDER: a person's own websites, each a site of its own on Freenet. What a site is and the pages made of it, its
+        // text (what an agent changes, what a sample is), what can be put in one, and the drafts, keys and publishing.
+        ("builder", "module", app.join("packages/builder.js")),
+        ("site-build", "module", app.join("packages/site-build.js")),
+        ("site-file", "module", app.join("packages/site-file.js")),
+        ("site-xz", "module", app.join("packages/site-xz.js")),
+        ("site-kit", "service", app.join("packages/site-kit.js")),
+        ("site-master", "service", app.join("packages/site-master.js")),
+        ("site-text", "service", app.join("packages/site-text.js")),
+        ("site-items", "service", app.join("packages/site-items.js")),
+        ("sites", "service", app.join("packages/sites.js")),
+        ("site-listing", "service", app.join("packages/site-listing.js")),
+        ("site-samples", "bytes", app.join("packages/site-samples.json")),
+        ("site-wasm", "bytes", contracts.join("site.wasm")),
+        // …its editor, in parts.
+        ("builder-look", "module", app.join("packages/builder-look.js")),
+        ("builder-editor", "service", app.join("packages/builder-editor.js")),
+        ("builder-save", "service", app.join("packages/builder-save.js")),
+        ("builder-draw", "service", app.join("packages/builder-draw.js")),
+        ("builder-tree", "service", app.join("packages/builder-tree.js")),
+        ("builder-canvas", "service", app.join("packages/builder-canvas.js")),
+        ("builder-left", "service", app.join("packages/builder-left.js")),
+        ("builder-right", "service", app.join("packages/builder-right.js")),
+        ("builder-insert", "service", app.join("packages/builder-insert.js")),
+        ("builder-master", "service", app.join("packages/builder-master.js")),
+        ("builder-do", "service", app.join("packages/builder-do.js")),
+        ("builder-agent", "service", app.join("packages/builder-agent.js")),
+        ("builder-templates", "service", app.join("packages/builder-templates.js")),
+        // …a site, a layout or a section kept for others to begin from, how one looks, and using one.
+        ("site-template", "service", app.join("packages/site-template.js")),
+        ("site-preview", "service", app.join("packages/site-preview.js")),
+        ("builder-everyone", "service", app.join("packages/builder-everyone.js")),
+        ("builder-from", "service", app.join("packages/builder-from.js")),
+        // TEMPLATES, every app's in one catalog: its page, a list and one of them large, and the form its maker changes it with.
+        ("templates", "module", app.join("packages/templates.js")),
+        ("template-view", "service", app.join("packages/template-view.js")),
+        ("template-form", "service", app.join("packages/template-form.js")),
+        // …media by link in a published site: the site's one script, and what it reads files with.
+        ("site-reader", "bytes", app.join("media-read/reader.js")),
+        ("site-reader-wasm", "bytes", built.join("site-reader.wasm")),
+        // …an agent let into a draft: the line to it, its words, and its side as a file to keep.
+        ("site-agent", "service", app.join("packages/site-agent.js")),
+        ("site-guide", "bytes", app.join("packages/site-guide.md")),
+        ("site-connector", "bytes", app.join("packages/site-connector.mjs")),
     ]
 }

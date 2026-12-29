@@ -42,7 +42,7 @@ for (const [i, n] of NAMES.entries()) {
 }
 if (PICS) for (const n of NAMES) pics[n].name = `${n}.jpg`;
 const name = n => pics[n].name;
-const drive = (sp = null) => A.ev(async sp => { const s = sp && (await (await app.require("space")).mine()).find(x => x.id === sp); return (await (await app.require("drive-store")).list(s || null)).map(r => ({ n: r.ref.name, h: r.ref.h ?? r.ref.root ?? r.ref.inline?.slice(-40), where: r.where ?? null, pub: r.pub, at: r.at })); }, sp);
+const drive = (sp = null) => A.ev(async sp => { const s = sp && (await (await app.require("space")).mine()).find(x => x.id === sp); return (await (await app.require("drive-store")).list(s || null)).map(r => ({ n: r.ref.name, h: r.ref.h ?? r.ref.root ?? r.ref.inline?.slice(-40), where: r.where ?? null, pub: r.pub, at: r.at, ids: [r.ref.h, r.ref.id, r.ref.root].map(x => x?.slice(0, 8)), id: r.id.slice(-24) })); }, sp);
 const start = Date.now();
 const mine = async () => (await drive()).filter(r => r.at > start - 5000);
 
@@ -102,8 +102,9 @@ await A.press("form.cw-pub button.primary, form.cw-pub button[type=submit]");
 const post = await until("published", () => A.ev(async start => { const items = await app.require("items"); const it = (await items.feed({ yours: true }, { kinds: ["post"], sort: "new", window: "all" })).find(x => x.title === "Two good days out" && x.at > start); return it && { ref: it.ref, link: items.linkOf(it.ref, "post"), files: it.files.map(f => [f.name, f.h ?? f.root, f.root ?? null]) }; }, start), 60000);
 check("two files on it, one of them put in twice", post.files.length === 2, post);
 check("the public one was not sent again", post.files.some(f => f[2] === (refs[2].root ?? null) && f[0] === name("snow-field")), [post, refs[2].root]);
-const after = (await mine()).map(r => r.n);
-check("Drive has each once still", after.length === 5 && new Set(after).size === 5, after);
+const listed = await mine();
+const after = listed.map(r => r.n);
+check("Drive has each once still", after.length === 5 && new Set(after).size === 5, listed);
 
 // THREE: a visitor on another node sees both.
 const V = await open(17692, post.link.slice(post.link.indexOf("#")));
@@ -201,6 +202,9 @@ const reads = u => until("read", async () => { for (const f of u.p.frames().slic
 const W = await open(17692, two.page);
 const read = await reads(W).catch(() => null);
 check("a visitor sees the picture and two cards", read?.pictures === 1 && read.cards.join() === `${name("snow-field")},Two good days out`, read);
+const widths = async u => { for (const f of u.p.frames().slice(1)) { const r = await f.evaluate(() => { const i = [...document.querySelectorAll(".cw-md img.cw-md-media")].find(x => x.offsetParent && x.naturalWidth > 100); return i && [Math.round(i.getBoundingClientRect().width), i.closest(".cw-md").clientWidth, Math.round(i.getBoundingClientRect().height)]; }).catch(() => null); if (r) return r; } return null; };
+const w = await widths(W);
+check("displayed as wide as the text", !!w && Math.abs(w[0] - w[1]) <= 1 && w[1] > 400, w);
 await W.shot("both-ways-read");
 await W.press(`.cw-tcard:has-text("${name("snow-field")}")`);
 check("a picture's card opens it", !!(await W.see("dialog.cw-att-full img", 15000).catch(() => null)));

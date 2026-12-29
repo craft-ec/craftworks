@@ -23,7 +23,7 @@
 //   const ref2 = await files.adopt(ref, space)          // a file from another space: listed in this one (then copied)
 //   await files.publicity(refs, space, pub, dom)        // the items holding them are (not) read by anyone now; dom: their domain
 export async function start(ctx) {
-  const { core, glue, ask, get: nodeGet } = await ctx.require("node");
+  const { core, glue, ask, idle, get: nodeGet } = await ctx.require("node");
   const [storage, space] = await Promise.all(["storage", "space"].map(n => ctx.require(n)));
   core.set_sealed_code(await ctx.require("sealed-wasm"));
   core.set_piece_code(await ctx.require("piece-wasm"));
@@ -65,7 +65,7 @@ export async function start(ctx) {
     const o = v ? glue.file_salt_parse(v) : null;
     return o ? (x => ({ ...x, s: bytes(x.s) }))(JSON.parse(o)) : null;
   };
-  const { Fault, say: words } = await ctx.require("fault");
+  const { Fault, attempt, say: words } = await ctx.require("fault");
   // One salt asked or made at a time per space here (the first upload and `file-keys` asking at once made two).
   const making = new Map();
   async function salt(sp) {
@@ -267,13 +267,37 @@ export async function start(ctx) {
   }
 
   // One PUT: whether the node stored it (a refusal or no answer in 60 s: not).
-  const putOne = ([, id, frames], what) =>
-    ctx.optional("files: ask", ask(frames, x => (x.kind === "put" && x.key === id) || x.kind === "refused", what, 60000, null, { bulk: true }).then(x => x.kind === "put"), () => false);
+  const putOne = ([, id, frames], what, { bulk = true } = {}) =>
+    ctx.optional("files: ask", ask(frames, x => (x.kind === "put" && x.key === id) || x.kind === "refused", what, 60000, null, { bulk }).then(x => x.kind === "put"), () => false);
 
+  // ROWS OF MANY SMALL FILES IN ONE STEP: what comes while one step is written is the next (one row a step, a website's
+  // pictures waited in line for the table, some seconds each: 12-29, live). `write(rows)`: `[[key, value]]`; a row
+  // whose `still()` is false by then is left out. Each is answered with its own step.
+  function together(write) {
+    let next = null; // { rows, done }
+    let last = Promise.resolve();
+    return (key, value, still = () => true) => {
+      if (!next) {
+        const mine = (next = { rows: [], done: null });
+        const step = async () => {
+          await last;
+          next = null;
+          const rows = mine.rows.filter(r => r.still()).map(r => [r.key, r.value]);
+          if (rows.length) await write(rows);
+        };
+        mine.done = step();
+        last = ctx.optional("files: rows together", mine.done, () => null);
+      }
+      next.rows.push({ key, value, still });
+      return next.done;
+    };
+  }
+  const ownRow = together(async rows => (await table(null)).putRows(rows));
+  const inPage = new Map(); // file key → its upload's progress, kept by this page alone
   // `bare`: its PIECES only — no row in the files table, no upload progress (a key operation stored as a file, from
   // inside its group's own queue: those tables are sealed by that group, and the write would wait on the queue making
   // the tree clean — 10-29 inventory; a public piece set its row names in full needs neither).
-  async function put(file, { space: sp = null, public: pub = false, app = null, inline = true, made = false, of = null, draft = null, bare = false, onProgress = () => {} } = {}) {
+  async function put(file, { space: sp = null, public: pub = false, app = null, inline = true, made = false, of = null, draft = null, bare = false, passing = false, onProgress = () => {} } = {}) {
     const size = file.size;
     const name = file.name ?? "file";
     const type = file.type || "application/octet-stream";
@@ -293,14 +317,15 @@ export async function start(ctx) {
     const kept = { ...(made ? { made: true } : {}), ...(of ? { of: { name: of.name, size: of.size } } : {}), ...(draft ? { draft, place: pub ? "public" : inOf(sp) ? "space" : "own" } : {}) };
     const { burn, secret } = pub ? { burn: new Uint8Array(32), secret: null } : shared(sp) ? await burnOf(sp, keyHex, size, name, type, kept) : await secretOf(st.s, key).then(async x => ({ burn: await sha(x), secret: x }));
     if (secret && shared(sp)) kept.x = hex(secret);
-    // (A bare put's progress: this page's own, in memory — nothing written.)
-    let mem = null;
-    const noRow = { read: () => mem, write: v => (mem = v), done: () => (mem = null) };
-    const root = await store(key, size, name, type, (a, b) => file.slice(a, b).arrayBuffer().then(x => new Uint8Array(x)), onProgress, bare ? noRow : null, burn, kept);
+    // (A bare put's progress: this page's own, in memory — nothing written. `passing` the same: many small files whose
+    // bytes only this page holds — a website's pictures — can't go on in another one, and five saves of `uploads` each
+    // took longer than the files: 12-29, live, 20 minutes for 17. Put again here, it goes on from what is stored.)
+    const noRow = { read: () => inPage.get(keyHex) ?? null, write: v => inPage.set(keyHex, v), done: () => inPage.delete(keyHex) };
+    const root = await store(key, size, name, type, (a, b) => file.slice(a, b).arrayBuffer().then(x => new Uint8Array(x)), onProgress, bare || passing ? noRow : null, burn, kept);
     const id = root;
     // The person's own row keeps the BURN SECRET (`x`): whichever of their nodes re-keys the file burns these pieces with
     // it. A space's row never does: its members all read it.
-    if (!bare && !(await ctx.optional("files: rowOf", rowOf(sp, id), () => null))) await setRow(sp, { id, key: keyHex, root, b: hex(burn), ...(secret && !shared(sp) ? { x: hex(secret) } : {}), h: hex(hash), pub: !!pub, app, n: pub ? -1 : st.n });
+    if (!bare && !(await ctx.optional("files: rowOf", rowOf(sp, id), () => null))) await (passing && !shared(sp) ? row => ownRow(...written(row)) : row => setRow(sp, row))({ id, key: keyHex, root, b: hex(burn), ...(secret && !shared(sp) ? { x: hex(secret) } : {}), h: hex(hash), pub: !!pub, app, n: pub ? -1 : st.n });
     // AN UPLOAD TO A SPACE recorded in this person's OWN files (`u/<id>`: G2c 4a unit c — one owner per fact): the node
     // keeps it as theirs once they leave that space (`rekey_round::keep_own`; file-keys.js `keepOwn` before).
     if (!bare && shared(sp)) await uploaded(sp, { id, key: keyHex, root, b: hex(burn), h: hex(hash), app, ...(secret ? { x: hex(secret) } : {}) });
@@ -351,26 +376,37 @@ export async function start(ctx) {
       },
       // (`full`: kept until what it is for is posted — `sent` — so that a page closed in between sends nothing again.)
       done: async full => {
-        if (full) return ups.put(keyHex, JSON.stringify({ ...parsed(has.get(keyHex)), full: true, at: Date.now() }));
-        for (const r of rows()) await ups.remove(r.key);
+        if (full) return ups.put(keyHex, JSON.stringify({ ...parsed(has.get(keyHex)), full: true, late: undefined, at: Date.now() }));
+        await gone(ups, rows());
       },
     };
   };
-  // THE UPLOADS OF ONE DRAFT (`publishing`) over: posted, or thrown away.
-  async function sent(draft) {
+  const gone = async (ups, rows) => rows.length && ups.putRows(rows.map(r => [r.key, null]));
+  // THE UPLOADS OF ONE DRAFT (`publishing`) over: posted, or thrown away. One with pieces still on their way (`late`) stays
+  // remembered until they are stored, no draft's any more. (What this page still notes of it is written first.)
+  const over = new Set();
+  const whole = new Set(); // keys stored whole here, no draft's: no list shows them while their rows go
+  const noting = new Map(); // draft → its uploads' notes under way here
+  async function sent(draft, { posted = false } = {}) {
+    over.add(draft);
+    await Promise.all((noting.get(draft) ?? []).map(f => f()));
     const ups = await storage.table("uploads");
     await ups.settled;
-    const of = ups.rows().filter(r => r.value && !r.key.includes("/") && draftOf(r.value) === draft).map(r => r.key);
-    for (const r of ups.rows().filter(r => r.value && of.includes(r.key.split("/")[0]))) await ups.remove(r.key);
+    const of = ups.rows().filter(r => r.value && !r.key.includes("/") && draftOf(r.value) === draft);
+    const stays = posted ? of.filter(r => JSON.parse(r.value).late) : [];
+    const ended = of.filter(r => !stays.includes(r)).map(r => r.key);
+    if (stays.length) await ups.putRows(stays.map(r => [r.key, JSON.stringify({ ...JSON.parse(r.value), draft: undefined, made: true })]));
+    await gone(ups, ups.rows().filter(r => r.value && ended.includes(r.key.split("/")[0])));
   }
-  const draftOf = v => { try { return JSON.parse(v).draft ?? null; } catch { return null; } };
+  const saidIn = v => { try { return JSON.parse(v); } catch { return null; } };
+  const draftOf = v => saidIn(v)?.draft ?? null;
   // `extra`: kept with its progress (`made`: bytes a page made, not a file a person picked — not listed as their upload;
   // `of`: a picked file's own bytes in another package, listed as that file — picking it again goes on with these;
   // `draft`: the unfinished publish it is for, which lists it itself; `place`: whose key it is under, as another one's
   // pieces are other pieces: who sees it changed between them, the file is sent from its start).
   async function store(key, size, name, type, slice, onProgress = () => {}, progress = null, burn = new Uint8Array(32), extra = {}) {
     const keyHex = hex(key);
-    const plan = JSON.parse(glue.file_plan(size));
+    whole.delete(keyHex);
     // RESUME: the generations already stored (the same key: the same fragments at the same addresses).
     const prog = progress ?? (await uploadsProgress(keyHex));
     let prev = null;
@@ -378,93 +414,199 @@ export async function start(ctx) {
       prev = JSON.parse(prog.read() ?? "null");
     } catch {}
     const stored = prev?.key === undefined || prev.key === keyHex ? (prev?.stored ?? []) : [];
-    const genBytes = (plan.chunk * GEN);
-    // SEVERAL GENERATIONS IN FLIGHT: one generation waits on its slowest put (a round trip through the network, up to
-    // the put's deadline), so one at a time ran at that latency, not the link (measured 2026-10-06: 56 KB/s of a
-    // 1.36 MB/s link). Each finished generation is recorded at once, so a resume still skips exactly the stored ones.
-    // (HOW FAR: each generation by the pieces of it that are stored.)
-    const bytesOf = (s, g) => Math.min(1, (s?.length ?? 0) / (Math.min(GEN, plan.chunks - g * GEN) + EXTRA)) * Math.min(genBytes, size - g * genBytes);
-    const sending = () => onProgress({ phase: "sending", done: Math.min(size, stored.reduce((n, s, g) => n + bytesOf(s, g), 0)), size });
-    let recording = Promise.resolve();
-    // (One write waits at most, saying what is stored when its turn comes.)
-    let waiting = false;
-    const record = () => waiting || ((waiting = true), (recording = recording.then(() => ((waiting = false), ctx.background("files: prog.write", prog.write(JSON.stringify({ key: keyHex, name, size, type, stored, at: Date.now(), ...extra })))))));
-    // PIECES are remembered as they are stored, not whole generations alone: six at a time are on their way, all of a
-    // file of 25 MB, and a page closed then had sent them for nothing. (Every RECORD_MS: each is a write.)
-    const RECORD_MS = 2000;
-    let last = Date.now();
-    const now = () => Date.now() - last > RECORD_MS && ((last = Date.now()), record());
-    if (!prev) record();
-    let nextGen = 0;
-    let failed = null;
-    const worker = async () => {
-      while (!failed && nextGen < plan.gens) {
-        const g = nextGen++;
-        try {
-          await generation(g);
-        } catch (e) {
-          failed ??= e;
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(GENS_IN_FLIGHT, plan.gens) }, worker));
-    await recording;
-    if (failed) throw failed;
-    // THE SAME FILE, THE SAME INDEX: its first fragments are the same for everyone, one minted in place of another is not.
-    // So where some were not stored, they are asked once more now that the rest is up, and a generation that then has all
-    // of them lists only them: the same file uploaded again gives the same root, and what an older entry lost is back.
-    // (Not stored even now: the minted ones stay, the file reads as well.)
-    const first = g => Math.min(GEN, plan.chunks - g * GEN) + EXTRA;
-    const patched = Array.from({ length: plan.gens }, (_, g) => g).filter(g => stored[g].filter(x => x[0] < first(g)).length < first(g));
-    // (One still refused, and the root is another anyway: the rest is not asked for.)
-    const again = async () => {
-      for (let g; (g = patched.shift()) !== undefined; ) if (!(await patch(g))) patched.length = 0;
-    };
-    await Promise.all(Array.from({ length: GENS_IN_FLIGHT }, again));
-    await recording;
-    async function patch(g) {
-      const plain = await slice(g * genBytes, Math.min(size, (g + 1) * genBytes));
-      const have = new Set(stored[g].map(x => x[0]));
-      const missing = Array.from(core.file_encode(key, size, g, plain, EXTRA, burn)).filter(f => !have.has(f[0]));
-      const got = await Promise.all(missing.map(f => putOne(f, `${name}: generation ${g}, fragment ${f[0]} again`)));
-      if (got.includes(false)) return false;
-      stored[g] = [...stored[g].filter(x => x[0] < first(g)), ...missing.map(f => [f[0], f[3]])].sort((a, b) => a[0] - b[0]);
-      record();
-      return true;
+    // THE UPLOAD, as its steps below share it: `stored`: g → its fragments stored, `coded`: g → its first ones, as listed
+    // ([j, hash]); `late`: published with some pieces still on their way — what finishing it later needs.
+    const u = { key, keyHex, size, name, type, slice, burn, extra, prog, bare: !!progress, plan: JSON.parse(glue.file_plan(size)), stored, coded: [], late: null, failed: null, indexes: new Map() };
+    u.bar = barOf(u, onProgress);
+    u.notes = notesOf(u);
+    u.enough = enoughOf(u);
+    if (!prev) u.notes.record();
+    const working = sendAll(u);
+    const all = await Promise.race([working, u.enough.early]);
+    u.enough.stop();
+    if (!all) {
+      const root = await index(u, u.coded).finally(u.bar.quiet);
+      u.late = { root, b: hex(burn) };
+      if (!extra.draft) whole.add(keyHex);
+      u.notes.record();
+      ctx.background("files: the rest of an upload", working.then(() => rest(u)));
+      onProgress({ phase: "done", done: size, size });
+      return root;
     }
-    async function generation(g) {
-      const k = Math.min(GEN, plan.chunks - g * GEN);
-      if ((stored[g]?.length ?? 0) >= k + EXTRA) return;
-      const plain = await slice(g * genBytes, Math.min(size, (g + 1) * genBytes));
-      const have = new Set((stored[g] ?? []).map(x => x[0]));
-      const ok = [...(stored[g] ?? [])];
-      const sent = Array.from(core.file_encode(key, size, g, plain, EXTRA, burn)).filter(f => !have.has(f[0]));
-      const took = f => (ok.push([f[0], f[3]]), (stored[g] = [...ok].sort((a, b) => a[0] - b[0])), sending(), now());
-      await Promise.all(sent.map(f => putOne(f, `${name}: generation ${g}`).then(y => y && took(f))));
-      // RATELESS (`files::store_next`, the node's too): a fragment not stored is replaced by a new one, not waited on.
-      let next = Math.max(k + EXTRA, ...ok.map(x => x[0] + 1), ...sent.map(f => f[0] + 1));
-      for (;;) {
-        const s = glue.file_store_next(size, g, ok.length, next, 0);
-        if (s === "done") break;
-        if (s === "failed") throw new Error(`${name}: generation ${g} could not be stored (${ok.length} of the ${k} it needs)`);
-        next = s + 1;
-        const f = core.file_mint(key, size, g, plain, s, burn);
-        if (await putOne(f, `${name}: generation ${g}, fragment ${f[0]}`)) ok.push([f[0], f[3]]);
-      }
-      stored[g] = ok.sort((a, b) => a[0] - b[0]);
-      record();
-      sending();
-    }
+    if (u.failed) throw u.bar.quiet(), u.failed;
+    await patchAll(u);
     // The INDEX last: once it is there, the file reads.
     // HASH-ADDRESSED: each index piece at its own hash's address — two uploads of one file that stored other
     // fragments never meet at one address (the network keeps the first; the second would read as forged).
-    const idx = core.file_index(key, size, JSON.stringify(stored), burn);
-    const puts = Array.from(idx.puts);
-    const ok = await Promise.all(puts.slice(0, -1).map(p => putOne([0, ...p], `${name}: its index`)));
-    if (ok.includes(false) || !(await putOne([0, ...puts.at(-1)], `${name}: its root`))) throw new Error(`${name}: its index could not be stored (the upload resumes)`);
-    await ctx.background("files: prog.done", prog.done(!!extra.draft));
+    const root = await index(u, stored).finally(u.bar.quiet);
+    if (!extra.draft) whole.add(keyHex);
+    u.notes.done(); // (beside the work, never waited on by it: `sent` waits for it)
     onProgress({ phase: "done", done: size, size });
-    return idx.root;
+    return root;
+  }
+  const kOf = (u, g) => Math.min(GEN, u.plan.chunks - g * GEN);
+  const first = (u, g) => kOf(u, g) + EXTRA;
+  const listedIn = (u, g) => (u.stored[g] ?? []).filter(x => x[0] < first(u, g)); // its first fragments, those stored
+  const lacking = u => Array.from({ length: u.plan.gens }, (_, g) => g).filter(g => listedIn(u, g).length < first(u, g));
+  const byPlace = l => l.sort((a, b) => a[0] - b[0]);
+  const plainOf = (u, g) => u.slice(g * u.plan.chunk * GEN, Math.min(u.size, (g + 1) * u.plan.chunk * GEN));
+  // HOW FAR: each generation by the pieces of it that are stored.
+  // (SLOW: nothing more stored for SLOW_MS, with some still on their way — said, or a bar that stands still says nothing.)
+  const SLOW_MS = 5000;
+  function barOf(u, onProgress) {
+    const genBytes = u.plan.chunk * GEN;
+    const bytesOf = (s, g) => Math.min(1, (s?.length ?? 0) / first(u, g)) * Math.min(genBytes, u.size - g * genBytes);
+    let still = null;
+    const quiet = () => (clearTimeout(still), (still = false));
+    const tell = (e, slow = false) => {
+      if (still === false) return; // (over: what is still on its way is nobody's bar)
+      clearTimeout(still);
+      if (!slow) still = setTimeout(() => tell(e, true), SLOW_MS);
+      onProgress(slow ? { ...e, slow } : e);
+    };
+    return { quiet, sending: () => tell({ phase: "sending", done: Math.min(u.size, u.stored.reduce((n, s, g) => n + bytesOf(s, g), 0)), size: u.size }) };
+  }
+  // WHAT IS STORED, REMEMBERED: one write waits at most, saying what is stored when its turn comes.
+  // PIECES are remembered as they are stored, not whole generations alone: six at a time are on their way, all of a
+  // file of 25 MB, and a page closed then had sent them for nothing. (Every RECORD_MS: each is a write.)
+  const RECORD_MS = 2000;
+  function notesOf(u) {
+    const { extra, prog } = u;
+    let recording = Promise.resolve();
+    let waiting = false;
+    let last = Date.now();
+    const tag = () => ({ ...extra, ...(u.late ? { late: u.late } : {}), ...(over.has(extra.draft) ? { draft: undefined, made: true } : {}) });
+    const said = () => JSON.stringify({ key: u.keyHex, name: u.name, size: u.size, type: u.type, stored: u.stored, at: Date.now(), ...tag() });
+    const record = () => waiting || ((waiting = true), (recording = recording.then(() => ((waiting = false), ctx.background("files: prog.write", prog.write(said()))))));
+    const finished = () => prog.done(!!extra.draft && !over.has(extra.draft));
+    if (extra.draft) noting.set(extra.draft, [...(noting.get(extra.draft) ?? []), () => recording]);
+    return {
+      record,
+      now: () => Date.now() - last > RECORD_MS && ((last = Date.now()), record()),
+      settled: () => recording,
+      finished,
+      done: () => (recording = recording.then(() => ctx.background("files: prog.done", finished()))),
+    };
+  }
+  // ENOUGH IS STORED BEFORE ALL OF IT IS (12-29: one photo's 24 pieces, the slowest taking 74 s, and it was in no list until
+  // then): any `k` of a generation's rebuild it, so with SPARE more in each the file is whole for whoever reads it, and what
+  // is on its way goes on in the background, asked for again until stored, after a reload too (`finishLate`).
+  // Fewer than that: waited for, as ever. (A slow one is one in seven: SPARE of 8 come at once in most, SPARE_LATE in nearly all.)
+  const [SPARE, SPARE_LATE, LATE_MS] = [EXTRA / 2, EXTRA / 4, 10000];
+  function enoughOf(u) {
+    let spare = SPARE;
+    let enough;
+    let relax = null;
+    const early = u.bare ? new Promise(() => {}) : new Promise(r => (enough = r));
+    const look = () => {
+      if (u.bare || u.late || u.coded.filter(Boolean).length < u.plan.gens) return; // (one listing others already: waited for whole)
+      relax ??= setTimeout(() => ((spare = SPARE_LATE), look()), LATE_MS);
+      if (u.coded.every((_, g) => listedIn(u, g).length >= kOf(u, g) + spare)) enough(false);
+    };
+    return { early, look, stop: () => clearTimeout(relax) };
+  }
+  // SEVERAL GENERATIONS IN FLIGHT: one generation waits on its slowest put (a round trip through the network, up to
+  // the put's deadline), so one at a time ran at that latency, not the link (measured 2026-10-06: 56 KB/s of a
+  // 1.36 MB/s link). Each finished generation is recorded at once, so a resume still skips exactly the stored ones.
+  function sendAll(u) {
+    let next = 0;
+    const worker = async () => {
+      while (!u.failed && next < u.plan.gens)
+        try {
+          await sendGeneration(u, next++);
+        } catch (e) {
+          u.failed ??= e;
+        }
+    };
+    return Promise.all(Array.from({ length: Math.min(GENS_IN_FLIGHT, u.plan.gens) }, worker)).then(() => true);
+  }
+  async function sendGeneration(u, g) {
+    const { stored, coded, name } = u;
+    const k = kOf(u, g);
+    if ((stored[g]?.length ?? 0) >= k + EXTRA) {
+      const listed = listedIn(u, g);
+      coded[g] = listed.length === first(u, g) ? listed : null;
+      return u.enough.look();
+    }
+    const plain = await plainOf(u, g);
+    const have = new Set((stored[g] ?? []).map(x => x[0]));
+    const ok = [...(stored[g] ?? [])];
+    const made = Array.from(core.file_encode(u.key, u.size, g, plain, EXTRA, u.burn));
+    const sent = made.filter(f => !have.has(f[0]));
+    coded[g] = made.map(f => [f[0], f[3]]);
+    const took = f => (ok.push([f[0], f[3]]), (stored[g] = byPlace([...ok])), u.bar.sending(), u.notes.now(), u.enough.look());
+    // (All of it fits in one generation: its index is known now, and goes with it.)
+    if (u.plan.gens === 1 && !u.bare) ctx.optional("files: its index", index(u, coded), () => null);
+    u.enough.look();
+    await Promise.all(sent.map(f => putOne(f, `${name}: generation ${g}`).then(y => y && took(f))));
+    // RATELESS (`files::store_next`, the node's too): a fragment not stored is replaced by a new one, not waited on.
+    let next = Math.max(k + EXTRA, ...ok.map(x => x[0] + 1), ...sent.map(f => f[0] + 1));
+    // (Its index out: only what it lists is of use.)
+    while (!u.late) {
+      const s = glue.file_store_next(u.size, g, ok.length, next, 0);
+      if (s === "done") break;
+      if (s === "failed") throw new Error(`${name}: generation ${g} could not be stored (${ok.length} of the ${k} it needs)`);
+      next = s + 1;
+      const f = core.file_mint(u.key, u.size, g, plain, s, u.burn);
+      if (await putOne(f, `${name}: generation ${g}, fragment ${f[0]}`)) ok.push([f[0], f[3]]);
+    }
+    if (!u.late) stored[g] = byPlace(ok);
+    u.notes.record();
+    u.bar.sending();
+  }
+  // THE INDEX of what is listed, put (each list once): hash-addressed, so nobody meets it before the reference is given out,
+  // and its root goes with the rest of it.
+  function index(u, lists) {
+    const said = JSON.stringify(lists);
+    return ctx.cache(u.indexes, said, async () => {
+      const idx = core.file_index(u.key, u.size, said, u.burn);
+      const put = async p => {
+        for (let n = 0; n < 3; n++) if (await putOne([0, ...p], `${u.name}: its index`, { bulk: false })) return true;
+        return false;
+      };
+      if ((await Promise.all(Array.from(idx.puts).map(put))).includes(false)) throw new Error(`${u.name}: its index could not be stored (the upload resumes)`);
+      return idx.root;
+    });
+  }
+  // THE REST of a file whose index is out: what it lists and is not stored, asked for until it is — here a while, then by
+  // the next page (`finishLate`).
+  async function rest(u) {
+    const some = async () => {
+      for (const g of lacking(u)) await patch(u, g);
+      const n = lacking(u).length;
+      if (n) throw new Fault("transient", "storing the rest of an upload", { message: `${u.name}: ${n} of its ${u.plan.gens} parts have pieces not stored yet` });
+    };
+    await ctx.optional("files: the rest of an upload", attempt("files", "storing the rest of an upload", some, { policy: { transient: { tries: 5 } } }), () => null);
+    u.notes.record();
+    await u.notes.settled();
+    if (!lacking(u).length) await u.notes.finished();
+  }
+  // THE SAME FILE, THE SAME INDEX: its first fragments are the same for everyone, one minted in place of another is not.
+  // So where some were not stored, they are asked once more now that the rest is up, and a generation that then has all
+  // of them lists only them: the same file uploaded again gives the same root, and what an older entry lost is back.
+  // (Not stored even now: the minted ones stay, the file reads as well.)
+  async function patchAll(u) {
+    const patched = lacking(u);
+    // (One still refused, and the root is another anyway: the rest is not asked for.)
+    const again = async () => {
+      for (let g; (g = patched.shift()) !== undefined; ) if (!(await patch(u, g))) patched.length = 0;
+    };
+    await Promise.all(Array.from({ length: GENS_IN_FLIGHT }, again));
+  }
+  async function patch(u, g) {
+    const { stored } = u;
+    const plain = await plainOf(u, g);
+    const have = new Set(stored[g].map(x => x[0]));
+    const missing = Array.from(core.file_encode(u.key, u.size, g, plain, EXTRA, u.burn)).filter(f => !have.has(f[0]));
+    const got = await Promise.all(missing.map(f => putOne(f, `${u.name}: generation ${g}, fragment ${f[0]} again`)));
+    if (got.includes(false)) {
+      // (Its index out: each one stored counts.)
+      if (u.late) stored[g] = byPlace([...stored[g], ...missing.filter((_, i) => got[i]).map(f => [f[0], f[3]])]);
+      return false;
+    }
+    stored[g] = byPlace([...listedIn(u, g), ...missing.map(f => [f[0], f[3]])]);
+    u.notes.record();
+    return true;
   }
 
   // One GET: the state, taken (a file's pieces are read once, never kept in the core), or null. A piece's state is
@@ -733,21 +875,59 @@ export async function start(ctx) {
       .filter(r => r.value)
       .flatMap(r => {
         try {
-          if (r.key.includes("/")) return [];
+          if (r.key.includes("/") || whole.has(r.key)) return [];
           const v = JSON.parse(r.value);
           // A rendition's (rows from before `made` named it by its codec and height).
+          if (v.late && !v.draft) return []; // (posted, a few of its pieces on their way)
           if (v.of) v.name = v.of.name;
           else if (v.made || /\.(avc|hevc|av1|aac)\.\d+p\.mp4$/.test(v.name ?? "")) return [];
           const plan = JSON.parse(glue.file_plan(v.size));
           const all = plan.chunks + plan.gens * EXTRA;
           const n = v.n ?? (v.stored ?? []).reduce((n, s) => n + (s?.length ?? 0), 0);
-          return [{ name: v.name, size: v.of?.size ?? v.size, done: v.full ? 1 : Math.min(1, n / Math.max(1, all)), at: v.at, draft: v.draft ?? null, place: v.place ?? null, full: !!v.full }];
+          return [{ name: v.name, size: v.of?.size ?? v.size, done: v.full || v.late ? 1 : Math.min(1, n / Math.max(1, all)), at: v.at, draft: v.draft ?? null, place: v.place ?? null, full: !!v.full }];
         } catch {
           return [];
         }
       });
   }
+  // WHAT AN EARLIER PAGE LEFT ON ITS WAY (`late`): its file read back, what is not stored made again and put. Not there to
+  // read, or a piece refused: tried again by the next page, for a week.
+  const LATE_AFTER = 120000; // (the page that sent it may be at it still)
+  const LATE_FOR = 7 * 86400e3;
+  async function finishLate() {
+    if (!(await space.account())) return;
+    const ups = await storage.table("uploads");
+    await ups.settled;
+    const [fresh, old] = [Date.now() - LATE_AFTER, Date.now() - LATE_FOR];
+    for (const r of ups.rows().filter(r => r.value && !r.key.includes("/"))) {
+      const v = saidIn(r.value);
+      // (A draft's: only once it is posted, its own row gone — the page closed before this one could say so.)
+      if (!v?.late || v.at > fresh || (v.draft && ups.rows().some(d => d.value && d.key === `d/${v.draft}`))) continue;
+      const prog = await uploadsProgress(r.key);
+      const { stored } = JSON.parse(prog.read());
+      const ref = { key: r.key, root: v.late.root, b: v.late.b, name: v.name, size: v.size, type: v.type };
+      const done = v.at < old || (await ctx.optional("files: the rest of an upload", finish(ref, stored), () => false));
+      if (done) await prog.done(false);
+    }
+  }
+  async function finish(ref, stored) {
+    const f = await open(ref);
+    let ok = true;
+    for (let g = 0; g < f.plan.gens; g++) {
+      const have = new Set((stored[g] ?? []).map(x => x[0]));
+      const missing = (await f.listed(g)).map(x => x[0]).filter(j => !have.has(j));
+      if (!missing.length) continue;
+      const plain = await generation(ref, f, g);
+      const got = await Promise.all(missing.map(j => putOne(core.file_mint(f.key, f.plan.size, g, plain, j, bytes(ref.b)), `${ref.name}: the rest of it`)));
+      ok &&= !got.includes(false);
+    }
+    return ok;
+  }
+  let finishing = null; // (one at a time)
+  const left = () => (finishing ??= ctx.background("files: what was left on its way", idle().then(finishLate).finally(() => (finishing = null))));
+  left();
+  addEventListener("craftworks:auth", e => e.detail?.did && left());
   // Told when the uploads change (a page's or another device's): what shows them redraws then, never on a timer.
   const onUploads = async fn => (await storage.table("uploads")).onChange(fn);
-  return { put, uploads, onUploads, sent, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), rowFor: ctx.total("files.rowFor", () => null, rowFor), salt, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
+  return { put, together, uploads, onUploads, sent, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), rowFor: ctx.total("files.rowFor", () => null, rowFor), salt, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
 }

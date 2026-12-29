@@ -18,6 +18,8 @@ pub const PAGES: &[(&str, &str)] = &[
     ("/docs", "docs"),
     ("/sheets", "sheets"),
     ("/slides", "slides"),
+    ("/builder", "builder"),
+    ("/templates", "templates"),
     ("/bundle", "bundle-app"),
     ("/spaces", "spaces-app"),
     ("/store", "store"),

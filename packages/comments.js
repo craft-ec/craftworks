@@ -27,9 +27,36 @@ function strangers(h, threads, n, { folded, onfold }) {
   return [line, box];
 }
 
+// THOSE OF THIS PERSON'S NOT SAVED YET on `ref` (`outbox`), as `one(m)` draws them: `under(re)`, where those that answer `re`
+// stand (one whose comment is not shown: with those on the item itself). `read(comments)`: which are here now. `saved(m)`: saved,
+// and shown as it is until the thread is read again (not while something is being written in it). `within(el)`: el is of this thread.
+function notSaved({ h, outbox, key, ref, one, within, drawn }) {
+  const box = outbox.of(key);
+  const places = new Map();
+  let here = new Set(), saved = [];
+  const draw = () => {
+    const now = [...saved, ...box.list().filter(m => !saved.includes(m))].filter(m => !here.has(m.id));
+    drawn(now.length);
+    const by = Map.groupBy(now, m => (places.has(m.re) && within(places.get(m.re)) ? m.re : ref));
+    for (const [re, el] of places) within(el) || re === ref ? (el.hidden = !by.get(re), el.replaceChildren(...(by.get(re) ?? []).map(m => one(m, saved.includes(m))))) : places.delete(re);
+  };
+  box.onChange(draw);
+  return {
+    box,
+    draw,
+    saved: m => (saved = [...saved, m]),
+    under: re => places.set(re, h("div", { className: "tree", hidden: true })).get(re),
+    read(comments) {
+      here = new Set(comments.map(c => String(c.ref).split("/").pop()));
+      saved = saved.filter(m => !here.has(m.id));
+      for (const m of box.list()) if (m.state === "failed" && here.has(m.id)) queueMicrotask(() => box.arrived(m));
+    },
+  };
+}
+
 export async function start(ctx) {
-  const [items, directory, person, theme, space, roles, attachments, markdown, mdEditor] = await Promise.all(
-    ["items", "directory", "person", "theme", "space", "roles", "attachments", "markdown", "md-editor"].map(n => ctx.require(n)),
+  const [items, directory, person, theme, space, roles, attachments, markdown, mdEditor, outbox] = await Promise.all(
+    ["items", "directory", "person", "theme", "space", "roles", "attachments", "markdown", "md-editor", "outbox"].map(n => ctx.require(n)),
   );
   const actionsCap = await ctx.require("actions");
   const style = document.createElement("style");
@@ -127,25 +154,26 @@ export async function start(ctx) {
       const said = h("p", { className: "said", hidden: true });
       const ed = editorFor({ placeholder: re === ref ? "What are your thoughts?" : "Write a reply", label });
       const f = h("form", { className: "reply" }, ed.el, h("div", { className: "row" }, said, cancel ? h("button", { type: "button", className: "ghost", textContent: "Cancel", onclick: cancel }) : null, h("button", { className: "go", textContent: label })));
-      // SENT ONCE (`theme.action`): the button locked and saying "Sending…" from the first press.
-      const send = theme.action(
-        f.querySelector("button.go"),
-        async () => {
-          await items.comment(ref, re, ed.value(), { files: ed.files(), outside });
-          ed.clear();
-          cancel?.();
-          await refresh();
-        },
-        { busy: "Sending…", done: "Sent ✓" },
-      );
       f.onsubmit = e => {
         e.preventDefault();
         said.hidden = true;
         if (ed.busy()) return errorTo(said)(new Error("Still sending the files: a moment…"));
-        send().catch(err => errorTo(said)(err));
+        const what = { body: ed.value(), files: ed.files(), re };
+        if (!what.body && !what.files.length) return errorTo(said)(new Error("Write something first."));
+        // The box is empty at once; the comment stands in the thread from here, "Sending…" (`outbox`).
+        ed.clear();
+        cancel?.();
+        unsent.box.send(what, async m => {
+          await items.comment(ref, m.re, m.body, { files: m.files, outside, id: m.id });
+          unsent.saved(m);
+          if (!writing()) await ctx.optional("comments: read again", refresh(), () => null);
+        });
       };
       return f;
     }
+
+    // THOSE NOT SAVED YET (`outbox`), each under what it answers.
+    const unsent = notSaved({ h, outbox, key: `${me}|${ref}`, ref, within: x => el.contains(x), drawn: n => none && (none.hidden = n > 0), one: (m, saved) => h("div", { className: "c" }, h("div", { className: "rail" }, directory.faceEl(me, 28)), h("div", { className: "body" }, h("div", { className: "meta" }, who(me)), bodyOf(m), saved ? null : outbox.line(m))) });
 
     // A COMMENT and its replies.
     function commentTree(c) {
@@ -184,6 +212,7 @@ export async function start(ctx) {
           acts,
           said,
           replyAt,
+          unsent.under(c.ref),
           kids,
         ),
       );
@@ -213,6 +242,8 @@ export async function start(ctx) {
       at.scrollIntoView({ block: "center" });
     }
 
+    const writing = () => !!tree.querySelector(".reply"); // (a reply or an edit open in it)
+    let none = null;
     const tree = h("div", { className: "tree" }, theme.loading("Reading the comments…"));
     // HOW MANY: every comment drawn, replies included (`onCount`: the page's heading shows it).
     const counted = [];
@@ -222,13 +253,15 @@ export async function start(ctx) {
       // (Its rule changed since — comments turned off or on by its maker, elsewhere: as it is now.)
       if (now && JSON.stringify(now.meta?.write) !== JSON.stringify(item.meta?.write)) await ruled(now.meta);
       soughtBox = null;
+      unsent.read(all_(cs));
       const [near, far] = apart(cs, c => c.followed || c.by === me || c.by === item.by || !!r?.role(c.by));
       // (Nobody one knows wrote here but oneself and the item's maker: one list, as for a visitor.)
       const split = me && far.length && all_(near).some(c => c.followed || (c.by !== me && !!r?.role(c.by)));
       const first = (split ? near : cs).map(commentTree);
       const last = split ? far.map(commentTree) : [];
       if (soughtBox && last.some(x => x.contains(soughtBox))) farFolded = false;
-      tree.replaceChildren(...first, ...(split ? strangers(h, last, all_(far).length, { folded: farFolded, onfold: on => (farFolded = on) }) : []), ...(cs.length || off() ? [] : [theme.state("No comments yet.")]));
+      tree.replaceChildren(...first, ...(split ? strangers(h, last, all_(far).length, { folded: farFolded, onfold: on => (farFolded = on) }) : []), ...(cs.length || off() ? [] : [(none = theme.state("No comments yet."))]));
+      unsent.draw();
       requestAnimationFrame(goToSought);
       lastCount = all_(cs).length;
       counted.forEach(f => f(lastCount));
@@ -265,14 +298,14 @@ export async function start(ctx) {
       off() ? h("p", { className: "none", textContent: "Comments are off." }) : mayComment && !me ? h("div", {}, h("button", { type: "button", className: "cw-btn", textContent: "Log in to comment", onclick: () => void space.loginNeeded() })) : mayComment ? replyForm(ref, "Comment") : outside ? h("p", { className: "none", textContent: "Only the space's members comment here." }) : h("p", { className: "none", textContent: ({ friends: `Only ${directory.shown(item.by)}'s friends comment here.`, followers: `Only ${directory.shown(item.by)}'s followers comment here.`, author: "Only its author comments here." })[closedBy] ?? "Comments are closed to you here." });
     const top = h("div", { className: "cm-top" });
     drawTop();
-    const el = h("div", { className: "cw-cm" }, top, tree);
+    const el = h("div", { className: "cw-cm" }, top, unsent.under(ref), tree);
     ctx.background("comments: refresh", refresh());
     // Read again as what it is read from ARRIVES (each profile's read is bounded: shown within a wait, the rest merged
     // later) — a comment read late shows then. Never under a reply or an edit being written (drawn once it is done).
     let again = null;
     items.onChange(() => {
       if (!el.isConnected || again) return;
-      again = setTimeout(() => ((again = null), tree.querySelector("form") ? null : ctx.background("comments: refresh", refresh())), 300);
+      again = setTimeout(() => ((again = null), writing() ? null : ctx.background("comments: refresh", refresh())), 300);
     });
     return { el, refresh, onCount: f => (counted.push(f), lastCount !== null && f(lastCount)) };
   }

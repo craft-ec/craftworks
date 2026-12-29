@@ -261,25 +261,31 @@ export async function start(ctx) {
   // Account page's Storage section): the directory's channels and every writer's catalog. Only the
   // tables this site uses, or this page already opened, are opened: another app's table is listed by its name
   // (`{ name, closed: true }`), never asked for — no prompt from a list.
-  async function describe() {
+  // `all` (keeping, 12-29: a document no page had opened since was neither kept nor copied): EVERY one opened that this
+  // site has the key of; `closed` is then one it has not, `failed` one that did not open.
+  // What only the DIRECTORY names is a public table, one of the account's own key (`listInDirectory`), and is read as one.
+  async function describe({ all = false } = {}) {
     const sp = await space.account.strict();
     const d = await directory();
     const cats = await Promise.all([sp.self, ...(await writers(sp.self))].map(catalogOf));
-    const names = new Set(d.rows().map(r => r.key).filter(n => n !== CATALOG && !n.startsWith("node:")));
-    for (const c of cats) for (const r of listedIn(c)) names.add(r.key);
+    const names = new Set(cats.flatMap(c => listedIn(c).map(r => r.key)));
+    const open = d.rows().filter(r => r.value).map(r => r.key).filter(n => n !== CATALOG && !n.startsWith("node:") && (!names.has(n) || n === CARD || PUBLIC.includes(n)));
     const out = [];
-    for (const name of names) {
+    for (const [name, pub] of [...open.map(n => [n, true]), ...[...names].map(n => [n, false])]) {
       if (CHANNELS.has(name)) {
         const c = await channel(name);
         out.push({ name, sealed: !!c.sealed, ...(c.info ?? { rows: c.rows().length, pending: 0, flushed: false, legacy: 0, unreadable: 0 }), feeds: 1 });
         continue;
       }
-      if (!ctx.uses.includes(name) && !openedNames.has(name)) {
+      if (!ctx.uses.includes(name) && !openedNames.has(name) && !(all && (pub || (await access.may(name))))) {
         out.push({ name, closed: true });
         continue;
       }
-      const t = await ctx.optional("storage: table", table(name), () => null);
+      const t = await ctx.optional("storage: table", pub ? publicTail(name, sp.shared, { unlisted: name !== CARD && !PUBLIC.includes(name) }) : table(name), () => null);
+      if (all && t) await t.settled;
+      if (t && pub) openedNames.add(name);
       if (t) out.push({ name, sealed: !!t.sealed, ...t.info, address: await addressOf(name) });
+      else if (all) out.push({ name, closed: true, failed: true });
     }
     return out;
   }
@@ -288,20 +294,24 @@ export async function start(ctx) {
   const hexOf = id => (id ? hex(id) : null);
   const addressOf = async name => hexOf((await ownTables()).find(t => t.app === name)?.id);
   // EACH SPACE's tables this node writes — its catalog there, and every table it lists — read as `describe` reads the
-  // account's (the Storage page; opened, so "Keep all now" keeps them too).
-  async function describeSpaces() {
+  // account's (the Storage page; opened, so "Keep all now" keeps them too). `all`: every kind of space, a direct
+  // conversation, a group, an audience; `failed`: one, or a table of it, that did not open.
+  async function describeSpaces({ all = false } = {}) {
     const out = [];
-    for (const sp of (await space.mine.strict()).filter(s => s.kind === "server")) {
+    for (const sp of (await space.mine.strict()).filter(s => all || s.kind === "server")) {
       const scope = scopeOf(sp);
       const cat = await ctx.optional("storage: scope.catalogOf", scope.catalogOf(scope.self), () => null);
+      if (!cat && all) out.push({ space: { id: sp.id, name: sp.name, kind: sp.kind }, tables: [], failed: true });
       if (!cat) continue;
       await cat.answer?.();
       const tables = [{ name: sp.tables.catalog, sealed: !!cat.sealed, rows: own(cat).length, flushed: true, pending: 0, catalog: true, absent: !!cat.absent, address: hexOf(cat.id) }];
       for (const r of own(cat).filter(x => x.value && placeOf(cat, x.key) !== "none")) {
         const t = await ctx.optional("storage: table", table(r.key, sp), () => null);
+        if (all && t) await t.settled;
         if (t) tables.push({ name: r.key, sealed: !!t.sealed, ...t.info, address: await addressOf(r.key) });
+        else if (all) tables.push({ name: r.key, closed: true, failed: true });
       }
-      out.push({ space: { id: sp.id, name: sp.name }, tables });
+      out.push({ space: { id: sp.id, name: sp.name, kind: sp.kind }, tables });
     }
     return out;
   }
@@ -488,6 +498,16 @@ export async function start(ctx) {
     return [...live.values()].filter(t => mine.has(t.owner) && !t.absent);
   }
 
+  // …the same once each ANSWERED: one slower than WAIT.hint is shown as not there meanwhile, and keeping passed it over
+  // unsaid (12-29: a document of 1,232 pieces). `missing`: those that did not answer, and those their catalog lists that are
+  // found nowhere (one it does not list is `assumed` absent).
+  async function ownAnswered() {
+    const sp = await space.account.strict();
+    const mine = new Set([sp?.self, sp?.shared, ...ownKeys].filter(Boolean));
+    const all = [...live.values()].filter(t => mine.has(t.owner));
+    await Promise.all(all.map(t => ctx.optional("storage: own answered", t.answer(), () => null)));
+    return { tables: all.filter(t => !t.absent), missing: all.filter(t => t.absent && !t.assumed && (t.state?.s === "absent" ? t.blinded : true)).map(t => t.app) };
+  }
   // …and those OTHERS WROTE, open here: a space's other members', this account's other devices' (`keep`: their heads are
   // kept too — a member's own node may be gone).
   async function othersTables() {
@@ -554,5 +574,5 @@ export async function start(ctx) {
     if (v.upkeep?.[key] !== value) await d.put(CATALOG, JSON.stringify({ ...v, upkeep: { ...(v.upkeep ?? {}), [key]: value } }));
   };
   Object.assign(our, { hexOf, soon });
-  return { decided, isPublicTable, has, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, others: othersTables, siblings: siblingTables, namedByOthers, table, setRetention, log, publicTail, listPublicTables, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (our.refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
+  return { decided, isPublicTable, has, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, ownAnswered, others: othersTables, siblings: siblingTables, namedByOthers, table, setRetention, log, publicTail, listPublicTables, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (our.refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
 }

@@ -11,6 +11,7 @@ const table = {
   rows: () => [...rows].map(([key, value]) => ({ key, value })),
   put: async (k, v) => (assert.ok(Buffer.byteLength(v) <= 64 * 1024, `${k}: ${Buffer.byteLength(v)}`), writes++, rows.set(k, v)),
   remove: async k => rows.delete(k),
+  putRows: async l => l.forEach(([k, v]) => (v === null ? rows.delete(k) : rows.set(k, v))),
 };
 const gone = [];
 let ups = [{ draft: "a", size: 9, done: 0.4, at: 1 }];

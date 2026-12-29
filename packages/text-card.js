@@ -52,7 +52,10 @@ export async function start(ctx) {
 
   const LABEL = { file: "File" };
   const drawn = (pic, name, about, href = "#") => h("a", { className: "cw-tcard", href, title: name }, h("span", { className: "ic" }, icon(pic)), h("b", { textContent: name }), h("small", { textContent: about }));
-  const file = ref => drawn(domainOf(ref), ref.name || "file", [LABEL[domainOf(ref)] ?? kinds.media().find(m => m.domain === domainOf(ref))?.label, theme.size(ref.size ?? 0)].filter(Boolean).join(" · "));
+  // (A film or a song is kept as the list of its versions, `x.mp4.video.json`: named as what it was, the list's size not said.)
+  const LIST = /\.(video|audio)\.json$/;
+  const named = ref => String(ref?.name ?? "").replace(LIST, "") || "file";
+  const file = ref => drawn(domainOf(ref), named(ref), [LABEL[domainOf(ref)] ?? kinds.media().find(m => m.domain === domainOf(ref))?.label, LIST.test(ref.name ?? "") ? null : theme.size(ref.size ?? 0)].filter(Boolean).join(" · "));
   function item(title, page) {
     const app = PAGE.exec(page)?.[1] ?? "board";
     return drawn(app, title || "Untitled", app === "board" ? "Post" : app === "blog" ? "Article" : `${app[0].toUpperCase()}${app.slice(1)}`, page);
@@ -90,5 +93,5 @@ export async function start(ctx) {
     addEventListener("keydown", close, true);
     return box;
   }
-  return { fileMd, itemMd, read, isFile, displays, file, item, pick, menu };
+  return { named, fileMd, itemMd, read, isFile, displays, file, item, pick, menu };
 }

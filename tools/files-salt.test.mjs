@@ -38,7 +38,7 @@ async function filesWith(state, { shared = true, node = () => {}, rows = [] } = 
     },
   };
   const mods = {
-    node: { core: { set_sealed_code: () => {}, set_piece_code: () => {} }, glue, hex: b => Buffer.from(b).toString("hex"), bytes: x => x },
+    node: { core: { set_sealed_code: () => {}, set_piece_code: () => {} }, idle: () => new Promise(() => {}), glue, hex: b => Buffer.from(b).toString("hex"), bytes: x => x },
     storage: { table: async () => t },
     space: { shared: () => shared, tableOf: (_sp, n) => n },
     fault: { Fault },

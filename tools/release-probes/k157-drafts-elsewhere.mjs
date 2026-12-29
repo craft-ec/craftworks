@@ -116,6 +116,7 @@ await step("a file replaced", async () => {
   await (await input(u, '.st [name="replace"]')).setInputFiles(second);
   await until("replaced", () => u.ev(async () => (await (await app.require("publishing")).list()).some(j => j.replace && j.state === "done")), 120000);
   const now = await u.ev(async r => { const x = await (await app.require("items")).get(r); return { files: JSON.stringify(x.files), title: x.title }; }, film1);
+  await until("nothing kept of it", async () => (await rows(u)) === 0, 60000).catch(() => {});
   check("a file replaced: gone on with, same address, no draft left", now.files !== edit && now.title === "The ferry" && !(await kept(u)).length && !(await rows(u)), { said, title: now.title, drafts: (await kept(u)).length, rows: await rows(u) });
 }, "3");
 

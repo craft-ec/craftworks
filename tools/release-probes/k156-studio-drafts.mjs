@@ -186,6 +186,8 @@ const it = await v.ev(async () => {
   return x && { title: x.title, body: x.body, tags: x.meta?.tags, pub: (await items.placeOf(x.ref)).public, captions: (await (await app.require("caption-store")).tracksFor(x.ref)).length };
 });
 check("published with its details", it?.title === "Evening boats in the harbour" && /old pier/.test(it.body) && it.tags?.join() === "sea,boats" && it.pub === true && it.captions === 1, it);
+// (What was kept of it goes just after "Published" is said, with the last of its pieces stored.)
+await until("nothing kept of it", async () => (await rows(v)) === 0, 60000).catch(() => {});
 check("no draft and nothing of its upload is left", (await kept(v)).length === 0 && (await rows(v)) === 0, { drafts: (await kept(v)).length, rows: await rows(v) });
 
 // 4. EACH KIND.

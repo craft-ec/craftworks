@@ -26,6 +26,17 @@ function options(li, tools, msgs, leave) {
   for (const e of ["mouseenter", "focusin", "click"]) li.addEventListener(e, place);
   li.addEventListener("mouseleave", () => HOVER.matches && leave());
 }
+// THE MESSAGES OF A ROOM with those of this person not saved yet, last (`outbox`). One that came though its save is not
+// answered, or was refused, is the room's own from then on: by its id, or, in a room that gives ids of its own (`source`), by
+// its words since it was sent.
+const words = text => String(text ?? "").replace(/@?\[@?([^\]]*)\]\([^)]*\)/g, "@$1").trim();
+function withUnsent(list, unsent, me, source) {
+  const here = m => list.some(x => (source ? x.by === me && m.started && x.at >= Math.floor(m.started / 1000) * 1000 && words(x.body) === words(m.body) : x.id === m.id));
+  const waiting = [];
+  for (const m of unsent.list()) if (!here(m)) waiting.push({ id: m.id, kind: "message", by: me, at: m.at, body: m.body, files: m.files, re: m.re, reactions: {}, unsent: m });
+    else if (m.state === "failed") queueMicrotask(() => unsent.arrived(m));
+  return waiting.length ? [...list, ...waiting] : list;
+}
 // By keyboard, from one message to the next (on a message itself, never in what is on it). What it gives is called before
 // the messages are drawn again; what that gives, after: the message the keyboard is on stays the one it is on.
 function keyboard(msgs) {
@@ -46,7 +57,7 @@ function keyboard(msgs) {
   };
 }
 export async function start(ctx) {
-  const [directory, space, attachments, markdown, mdEditor] = await Promise.all(["directory", "space", "attachments", "markdown", "md-editor"].map(n => ctx.require(n)));
+  const [directory, space, attachments, markdown, mdEditor, outbox] = await Promise.all(["directory", "space", "attachments", "markdown", "md-editor", "outbox"].map(n => ctx.require(n)));
   // The emoji offered: the react signal's (`signals`: one list for messages and every kind).
   const EMOJI = (await ctx.require("signals")).of("react").choices;
   const PAGE = 60;
@@ -82,7 +93,7 @@ export async function start(ctx) {
     .cw-room .msg .who.unlinked { cursor: default; text-decoration: none; }
     .cw-room .msg time, .cw-room .msg .edited { color: var(--cw-muted); font-size: var(--cw-text-xs); }
     .cw-room .msg .edited { margin-left: var(--cw-space-1); }
-    .cw-room .msg .text { overflow-wrap: anywhere; }
+    .cw-room .msg .text { overflow-wrap: anywhere; --cw-media-h: min(60vh, 560px); }
     .cw-room .msg .editing .hint { color: var(--cw-muted); font-size: var(--cw-text-xs); }
     .cw-room .msg .quote { color: var(--cw-muted); font-size: var(--cw-text-sm); border-left: 2px solid var(--cw-line); padding-left: var(--cw-space-2);
       margin-bottom: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -166,9 +177,8 @@ export async function start(ctx) {
     const suggestPeople = async q => source ? source.suggest(q) : (await ctx.require("person")).mentionable(q, { extra: (await candidates()).map(p => p.did) });
     const ed = mdEditor.create({ compact: true, pick, placeholder, label: placeholder, onSubmit: () => form.requestSubmit(), suggest: suggestPeople, insert: !source });
     ed.disable(true, placeholder);
-    // SEND, a button too (touch has no Enter): the one way a write is sent (`theme.action`, as a comment is) — the text
-    // kept and "Sending…" said until it is saved, cleared only then; refused, it stays with why (10-22: the text was
-    // cleared at once and a refusal came up to 2 minutes later, after the person had left — a message "lost").
+    // SEND, a button too (touch has no Enter): the box is empty at once, and what was in it stands in the list, "Sending…",
+    // until it is saved; refused, it stays there with why, to send again (`outbox`).
     const sendBtn = el("button", { type: "submit", className: "cw-btn primary send", textContent: "Send" });
     const line = el("div", { className: "line" }, ed.el, sendBtn);
     form.append(replying, line);
@@ -191,6 +201,7 @@ export async function start(ctx) {
       settled = true;
       if (open) draw();
     });
+    const unsent = outbox.of(`${me}|${conversation.scope?.id ?? ""}|${conversation.id}`);
     const names = new Map();
     const nameOf = did => {
       if (!did) return "?";
@@ -305,7 +316,8 @@ export async function start(ctx) {
           ),
         );
       if (m.act) li.append(el("button", { type: "button", className: "cw-btn act", textContent: m.act.label, onclick: m.act.run }));
-      if (m.kind === "system" || m.closed || editing === m.id) return li;
+      if (m.unsent) li.append(outbox.line(m.unsent));
+      if (m.kind === "system" || m.closed || m.unsent || editing === m.id) return li;
       const tools = el("div", { className: "tools", role: "toolbar", ariaLabel: "Message options" });
       // A TAP on the message (not on a link or a button in it) opens its tools — a touch screen has no hover.
       li.addEventListener("click", e => !HOVER.matches && !e.target.closest("button, a, input, textarea, video, audio, .who") && tools.classList.toggle("open"));
@@ -326,7 +338,7 @@ export async function start(ctx) {
 
     function draw() {
       // A conversation (Messages) shows what people said, never lines about it ("started the conversation", "joined").
-      const items = room.list().filter(m => !(m.kind === "system" && !source && (conversation.kind === "direct" || conversation.kind === "group")));
+      const items = withUnsent(room.list(), unsent, me, source).filter(m => !(m.kind === "system" && !source && (conversation.kind === "direct" || conversation.kind === "group")));
       if (!items.length) {
         if (!settled) return;
         msgs.replaceChildren(el("li", { className: "empty", textContent: title ? `This is the start of ${title}.` : "This is the start of your conversation." }));
@@ -423,6 +435,7 @@ export async function start(ctx) {
     };
 
     room.onChange(() => open && editing === null && draw());
+    const unwatch = unsent.onChange(() => open && editing === null && draw());
     draw();
     form.onsubmit = async e => {
       e.preventDefault();
@@ -431,21 +444,14 @@ export async function start(ctx) {
       const withFiles = pick?.files() ?? [];
       if (!text && !withFiles.length) return;
       say(null);
-      await send(text, withFiles).catch(fail("Not sent"));
+      if (wanted?.marked) wanted = null;
+      atEnd = true;
+      const re = replyTo?.id ?? null;
+      ed.clear();
+      replyTo = null;
+      drawReplying();
+      unsent.send({ body: text, files: withFiles, re }, m => room.post("message", m.body, { re: m.re, files: m.files, id: m.id }));
     };
-    const send = theme.action(
-      sendBtn,
-      async (text, withFiles) => {
-        if (wanted?.marked) wanted = null;
-        atEnd = true;
-        await room.post("message", text, { re: replyTo?.id ?? null, files: withFiles });
-        // (Cleared only if nothing new was typed meanwhile.)
-        if (ed.value() === text) ed.clear();
-        replyTo = null;
-        drawReplying();
-      },
-      { busy: "Sending…", done: "Sent ✓" },
-    );
     // Who may post here (the app's setting in the space): the composer says so when this person may not.
     let mayPostNow = false;
     const gate = () => {
@@ -468,6 +474,7 @@ export async function start(ctx) {
         if (redraw === mine) redraw = null;
         if (wanted?.in === conversation.id && wanted.marked) wanted = null;
         source?.close();
+        unwatch();
         activity.showing(null);
       },
       settled: room.settled,

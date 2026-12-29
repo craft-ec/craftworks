@@ -73,7 +73,8 @@ export function jsFunctions(src) {
   const whole = new Set();
   for (const { type, declaration: d } of ast.body) if (type === "ExportNamedDeclaration" && d) {
     const f = d.type === "FunctionDeclaration" && d.id.name === "start" ? d : d.type === "VariableDeclaration" && d.declarations[0].id.name === "start" ? d.declarations[0].init : null;
-    if (f) whole.add(f).add(f.body);
+    // (What `start` returns: its body itself, or — a part with something to do first — its last line's.)
+    if (f) whole.add(f).add(f.body).add(f.body.body?.at?.(-1)?.argument);
   }
   const walk = (n, name) => {
     if (!n || typeof n.type !== "string") return;

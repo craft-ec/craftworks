@@ -95,7 +95,13 @@ export const start = async ctx => our => {
     pointed.add(ref);
   }
 
-  async function comment(post, re, body, { files = [], outside = null } = {}) {
+  // `id`: its own, given by whoever sends it (`outbox`), so that sent again it is the same comment. Never another item's.
+  const ID = /^t[0-9a-z]{9}[0-9a-f]{8}$/;
+  const postAs = (room, id, body, opts) => {
+    if (id && (!ID.test(id) || room.list().some(x => x.id === id && x.kind !== "comment"))) throw new Error("that id is not a new comment's");
+    return room.post("comment", body, { ...opts, ...(id ? { id } : {}) });
+  };
+  async function comment(post, re, body, { files = [], outside = null, id = null } = {}) {
     if (!(await me())) throw space.loginNeeded();
     // Its files where the item it is about is, public exactly when that item is (what attaches follows its item).
     if (files?.length && !outside) {
@@ -109,7 +115,7 @@ export const start = async ctx => our => {
       if (!sp) {
         // NOT IN IT (public participation): in this person's own profile, pointed in the space's bag.
         if (!outside || !(await mayWriteOn(await get(post, { outside }), "comment", { outside }))) throw new Error("only its members comment here");
-        await (await profileRoom(await me())).post("comment", body, { re: re ?? post, in: post, files });
+        await postAs(await profileRoom(await me()), id, body, { re: re ?? post, in: post, files });
         await pointToSpace(outside);
         return;
       }
@@ -117,13 +123,13 @@ export const start = async ctx => our => {
       // Its post's rule (the one check): a credential cited where only its author's friends or followers comment.
       const it = room.list().find(x => x.id === idOf(post));
       const cred = it ? await roles.credToCite(it, "comment", await roles.of.strict(sp)) : null;
-      await room.post("comment", body, { re: idOf(re ?? post), in: idOf(post), files, ...(cred ? { meta: { cred } } : {}) });
+      await postAs(room, id, body, { re: idOf(re ?? post), in: idOf(post), files, ...(cred ? { meta: { cred } } : {}) });
       return;
     }
     const mine = await profileRoom(await me());
     // Its post's rule: the credential this person cites where only its author's friends or followers comment.
     const cred = await writeCred(post, "comment");
-    await mine.post("comment", body, { re: re ?? post, in: post, files, ...(cred ? { meta: { cred } } : {}) });
+    await postAs(mine, id, body, { re: re ?? post, in: post, files, ...(cred ? { meta: { cred } } : {}) });
     // On a private post: private too, and no pointer anywhere.
     await mine.whenPrivate?.();
     if (!mine.isPrivate?.(post)) await pointTo(post);

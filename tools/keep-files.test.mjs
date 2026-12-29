@@ -2,6 +2,7 @@
 // played filled it. Here: none of them read or handed, those handed before let go, once a build on each node.
 // Run with no node and no page:   node --test tools/keep-files.test.mjs
 // NEGATIVE CONTROL: `KEEP_JS` = 03c8a850's packages/keep.js — the first three fail.
+import { start as startFault } from "../packages/fault.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
@@ -17,7 +18,7 @@ function node(lists = {}, { silentAfter = Infinity } = {}) {
   const asked = [];
   return { on, asked, keep: (name, l) => (asked.push(name), asked.length > silentAfter ? null : (l.length ? on.set(name, l) : on.delete(name), { kept: l.length > 0 })) };
 }
-async function page(n, { files = [], played = [], records = {}, build = "b1", self = "me", keysGone = false, others = [], siblings = [], mine = [], left = [] } = {}) {
+async function page(n, { files = [], played = [], records = {}, build = "b1", self = "me", keysGone = false, others = [], siblings = [], mine = [], left = [], more = [], room = 4096, listed = {} } = {}) {
   const table = rows => ({ settled: Promise.resolve(), rows: () => [...rows].map(([key, value]) => ({ key, value })), put: async (k, v) => void rows.set(k, v), remove: async k => void rows.delete(k), removed: () => [] });
   const strict = f => Object.assign(f, { strict: f });
   const read = [];
@@ -26,17 +27,18 @@ async function page(n, { files = [], played = [], records = {}, build = "b1", se
   const mls = { ...table(new Map()), id: CH, app: "mls", answer: async () => {}, rootNow: () => "r", blocksNow: () => ["b1", "b2"], keep: async () => ({ name: "mls", at: Date.now(), ids: [CH, "b1", "b2"] }) };
   const tables = { keep: table(keep), mls: null, kept: table(new Map(played.map(r => [`w/${r}`, "{}"]))) };
   const mods = {
-    copies: { build: "c1", hand: async (name, _r, l) => (n.copied?.push(name), n.lists?.set(name, l), true), look: async () => null, letGo: async u => (n.gone?.push(...u), true) },
-    storage: { table: async t => (t === "mls" ? (keysGone ? assert.fail("its tree is lost") : (tables.mls = mls)) : tables[t]), own: async () => [tables.mls].filter(Boolean), others: async () => others, namedByOthers: async () => [], siblings: async () => siblings, describe: async () => {}, describeSpaces: async () => {} },
+    copies: { build: "c1", room, short: name => new Set(n.short?.(name) ?? []), held: async id => n.held?.(id) ?? null, hand: async (name, _r, l) => (n.copied?.push(name), n.lists?.set(name, l), true), look: async () => n.look?.() ?? null, letGo: async u => (n.gone?.push(...u), true) },
+    storage: { table: async t => (t === "mls" ? (keysGone ? assert.fail("its tree is lost") : (tables.mls = mls)) : tables[t]), own: async () => [tables.mls, ...(n.open ? more : [])].filter(Boolean), ownAnswered: async () => ({ tables: [tables.mls, ...(n.open ? more : [])].filter(Boolean), missing: listed.missing ?? [] }), others: async () => others, namedByOthers: async () => [], siblings: async () => siblings, describe: async o => ((n.open = !!o?.all), listed.mine ?? []), describeSpaces: async o => (o?.all ? listed.spaces ?? [] : []) },
     space: { tables: { channel: "mls" }, account: strict(async () => ({ idBytes: "me", self })), mine: strict(async () => mine), left: async () => new Set(left) },
     files: { rows: async () => files, keep: async (_sp, row) => (read.push(row.id), { id: row.id, at: Date.now(), gens: 1, whole: 1, ids: ids(row.id, 26) }) },
-    node: { hex: x => x, didBytes: x => x, glue: { CraftworksCore: { id_bytes: a => a } } },
+    node: { within: p => p, hex: x => x, didBytes: x => x, glue: { CraftworksCore: { id_bytes: a => a } } },
     identity: { build, keepOnNode: async (name, l) => n.keep(name, l), contractsOf: async () => [], contractsPut: () => [] },
     index: { inboxId: async () => "inbox", spaceBags: async () => [], pointersId: async r => r, bag: {} },
     bags: { found: () => false, wrote: () => [] },
     conversation: { members: strict(async () => []) },
     yours: { open: async () => [] },
     lifecycle: { job: (_n, o) => (run = o.run) },
+    fault: await startFault({ log: () => {}, require: async () => ({}), background: () => {}, optional: async (_w, p, d) => Promise.resolve(p).catch(d) }),
     auth: { check: async () => ({ member: "aa" }) },
   };
   const failed = [];
@@ -45,7 +47,7 @@ async function page(n, { files = [], played = [], records = {}, build = "b1", se
     optional: (_w, p, d) => p.catch(d), background: (_w, p) => p, total: (_n, _d, f) => f, cache: (m, k, f) => m.get(k) ?? m.set(k, f()).get(k),
     failed: (_w, e, m) => failed.push(m ?? e.message), log: () => {}, sitePieces: async () => ids("app", 1700),
   });
-  return { keep, read, failed, now: K.now, ticks: async t => { for (let i = 0; i < t; i++) await run(); KEEP_JS_GIVEN || keysGone || assert.deepEqual(failed, []); } };
+  return { keep, read, failed, now: K.now, goOn: K.goOn, onRun: K.onRun, ticks: async t => { for (let i = 0; i < t; i++) await run(); KEEP_JS_GIVEN || keysGone || assert.deepEqual(failed, []); } };
 }
 const CH = "ab".repeat(32); // (a contract's id: the records are read by them)
 const OPEN = { id: "song", pub: true }, MINE = { id: "letter", pub: false, n: 0 };
@@ -112,4 +114,103 @@ test("others' tables in one's spaces are handed last, under their space, and let
   await p.ticks(3);
   assert.deepEqual(handed(), ["o/sp1/t/ann", "o/sp1/t/bob"], "each once while it stands; no other space's, none half here");
   assert.deepEqual(n.gone, ["o/sp2/"], "the space left, once");
+});
+
+// EVERY TABLE (12-29): what other apps wrote and no page had open was neither kept nor copied; and where not all fits, the
+// largest whole tables give way and are named. NEGATIVE CONTROL: baf88157's keep.js — both fail.
+const asked = [];
+const doc = (name, k, count) => { const id = k.repeat(64), ids = Array.from({ length: count }, (_, i) => `${k}${i}`); return { id, app: name, rootNow: () => "r", blocksNow: () => ids, keep: async how => (asked.push([name, how.history]), { name, at: Date.now(), blocks: count, ids: [id, ...ids] }) }; };
+test("a document no page has open is opened, kept and copied: by the button, and once a week with no one asking", async () => {
+  const more = [doc("doc-1", "1", 3)];
+  const n = Object.assign(node(), { lists: new Map(), look: () => ({ known: 7, copies: 7, bytes: 1 }) });
+  const p = await page(n, { more, listed: { mine: [{ name: "doc-1" }, { name: "locked", closed: true }], spaces: [{ space: { name: "Ann", kind: "direct" }, tables: [], failed: true }], missing: ["lost"] } });
+  const out = await p.now();
+  assert.deepEqual(n.lists.get(`t/${more[0].id}`), ["10", "11", "12"]);
+  assert.deepEqual(out.filter(k => k.error).map(k => k.name), ["locked", "Ann", "lost"], "what did not open, or is nowhere, is named");
+  assert.deepEqual(out.copies, { known: 7, copies: 7, of: 7, room: [], not: [], full: false });
+  const m = Object.assign(node(), { lists: new Map() });
+  const q = await page(m, { more });
+  await q.ticks(2);
+  assert.equal(q.keep.has("every/me"), false, "not noted as done while one is still due");
+  await q.ticks(3);
+  assert.deepEqual(m.lists.get(`t/${more[0].id}`), ["10", "11", "12"]);
+  assert.equal(q.keep.has("every/me"), true);
+});
+test("not all fits: the largest tables give way whole, the page's journals before them, and all are named", async () => {
+  const more = [doc("moves-20261229", "1", 5), doc("big", "2", 60), doc("small", "3", 10), doc("middle", "4", 20), doc("x0123456789ab-tables", "5", 9)];
+  const n = Object.assign(node(), { gone: [], lists: new Map([[`t/${"2".repeat(64)}`, ["20"]]]), look: () => ({ known: 50, copies: 48, bytes: 1 }), held: id => (id[0] === "4" ? new Set(["40"]) : new Set([...Array(60).keys()].flatMap(i => [1, 3, 5].map(k => `${k}${i}`)).concat("b1", "b2"))) });
+  const p = await page(n, { more, room: 50 }); // (7 heads and the like, 2 + 9 of catalogs: 32 left)
+  const out = await p.now();
+  assert.deepEqual(n.gone.filter(u => u[2] === "2"), [`t/${"2".repeat(64)}`], "let go of, once");
+  assert.deepEqual(n.lists.get(`t/${"2".repeat(64)}`), ["20"], "never handed");
+  for (const [k, count] of [["3", 10], ["4", 20], ["5", 9]]) assert.equal(n.lists.get(`t/${k.repeat(64)}`).length, count);
+  assert.deepEqual(out.copies.room, ["big", "moves-20261229"]);
+  assert.equal(out.copies.of, 50 + 65);
+  assert.deepEqual(out.copies.not, ["middle"], "one the delegate has not whole, though it was to fit");
+  assert.equal(JSON.parse(p.keep.get("2".repeat(64))).room, false);
+  assert.equal(JSON.parse(p.keep.get("3".repeat(64))).room, undefined);
+});
+
+// ONE RUN A PAGE, GONE ON WITH BY THE NEXT (owner 12-29: "the status doesn't show. i'm not sure if it is still in progress").
+test("a run says how far it is, is joined by whoever asks again, and one a closed page left is gone on with", async () => {
+  const more = [doc("doc-1", "1", 3), doc("doc-2", "2", 3)];
+  const n = Object.assign(node(), { lists: new Map(), look: () => ({ known: 7, copies: 7, bytes: 1 }) });
+  const at = Date.now() - 60000;
+  const p = await page(n, { more, records: { "now/me": JSON.stringify({ at }), [more[0].id]: JSON.stringify({ name: "doc-1", at: at + 5, onNode: true, by: "b1", copied: "c1" }) } });
+  asked.length = 0;
+  const said = [];
+  p.onRun(r => said.push(r));
+  p.onRun(() => { throw new Error("not drawn"); }); // (whoever looks never stops it)
+  assert.equal((await p.goOn()).at, at, "gone on with, not begun anew");
+  const kept = await p.now();
+  assert.deepEqual(asked, [["doc-2", true]], "one kept since it began is not read again");
+  assert.deepEqual(n.lists.get(`t/${more[0].id}`), ["10", "11", "12"], "its pieces are handed all the same");
+  assert.equal(kept.length, 3);
+  assert.ok(said.some(r => r.of === 3 && r.name === "doc-2"));
+  const end = JSON.parse(p.keep.get("now/me"));
+  assert.deepEqual([end.at, end.of, end.bad, end.result.copies], [at, 3, [], 7]);
+  const later = await page(n, { more, records: Object.fromEntries(p.keep) });
+  assert.equal((await later.goOn()).end, end.end, "the next page says what it came to, and begins nothing");
+});
+test("a piece the node had no answer for is asked for again; one that stays so is counted, and its table named", async () => {
+  const more = [doc("doc-1", "1", 3), doc("doc-2", "2", 3)];
+  const n = Object.assign(node(), { copied: [], look: () => ({ known: 7, copies: 7, bytes: 1 }) });
+  // (doc-1's comes at the third time of asking; doc-2's never.)
+  const times = id => n.copied.filter(x => x === `t/${id.repeat(64)}`).length;
+  n.short = name => (name === `t/${"1".repeat(64)}` && times("1") < 3 ? ["10"] : name === `t/${"2".repeat(64)}` ? ["21", "22"] : []);
+  const out = await (await page(n, { more })).now();
+  assert.equal(times("1"), 3);
+  assert.deepEqual(out.copies.not, ["doc-2"]);
+  assert.deepEqual([out.copies.copies, out.copies.of], [7, 9]);
+});
+test("a piece the node did not hold at the delegate's look: its table is read and handed again at once", async () => {
+  const more = [doc("doc-1", "1", 3)];
+  const n = Object.assign(node(), { copied: [] });
+  const times = () => n.copied.filter(x => x === `t/${"1".repeat(64)}`).length;
+  let first;
+  n.look = () => ((first ??= times()), { known: 7, copies: times() > first ? 7 : 5, missing: 2 });
+  n.held = id => new Set(id[0] === "1" ? (times() > first ? ["10", "11", "12"] : ["10"]) : ["b1", "b2"]);
+  const out = await (await page(n, { more })).now();
+  assert.equal(times(), first + 1);
+  assert.deepEqual([out.copies.copies, out.copies.of, out.copies.not], [7, 7, []]);
+});
+test("pressed again within the day: the current pieces alone are asked for, and the daily keeping stays due", async () => {
+  const more = [doc("doc-1", "1", 3)];
+  const n = Object.assign(node(), { lists: new Map(), look: () => ({ known: 7, copies: 7, bytes: 1 }) });
+  const full = Date.now() - 3600e3;
+  const p = await page(n, { more, records: { [more[0].id]: JSON.stringify({ name: "doc-1", at: full, onNode: true, by: "b1", copied: "c1" }) } });
+  asked.length = 0;
+  await p.now();
+  assert.deepEqual(asked, [["doc-1", false]]);
+  const rec = JSON.parse(p.keep.get(more[0].id));
+  assert.deepEqual([rec.full, rec.onNode, rec.ids], [full, true, undefined]);
+});
+
+test("a table that could not be asked whole is copied all the same, and named", async () => {
+  const slow = { ...doc("doc-long", "1", 3), keep: async () => { throw new Error("not kept in 2 min"); } };
+  const n = Object.assign(node(), { lists: new Map(), look: () => ({ known: 7, copies: 7, bytes: 1 }) });
+  const p = await page(n, { more: [slow] });
+  const out = await p.now();
+  assert.deepEqual(n.lists.get(`t/${slow.id}`), ["10", "11", "12"]);
+  assert.deepEqual(out.filter(k => k.error).map(k => k.name), ["doc-long"]);
 });

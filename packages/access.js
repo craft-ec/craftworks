@@ -56,6 +56,9 @@ export async function start(ctx) {
     return k?.tableKey ? { key: k.tableKey } : { why: k?.refused ?? "no key" };
   }
 
+  // Whether this site has its key ALREADY (the home site has every table's), asked without a prompt.
+  const may = async table => !!(await ctx.optional("access: a table's key", auth.identity.tableKey(table), () => null))?.tableKey;
+
   // The key of one of the account's EPOCHS for a table (`epoch` omitted: the newest this node holds): `{ epoch, key }`,
   // or `{ why }` (no grant, or no key for that epoch here — a node removed from the account has none after it). The
   // same grant as the table's own key.
@@ -70,5 +73,5 @@ export async function start(ctx) {
   const grants = async () => (await auth.identity.grants()).grants ?? [];
   const revoke = (app, table) => auth.identity.revoke(app, table);
 
-  return { allowed, key, held, keyAt, grants, revoke };
+  return { allowed, may, key, held, keyAt, grants, revoke };
 }

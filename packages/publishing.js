@@ -42,9 +42,9 @@ const STAGES = [
   [/^storing/, "Uploading", 0.65, 0.95],
   [/^uploading/, "Uploading", 0.05, 0.95],
 ];
-export function progressOf({ stage = "", p = 0 } = {}) {
+export function progressOf({ stage = "", p = 0, slow = false } = {}) {
   const [, said, from, to] = STAGES.find(([re]) => re.test(stage)) ?? [null, "Finishing", 0.95, 0.97];
-  return { said, p: from + (to - from) * Math.max(0, Math.min(1, p || 0)) };
+  return { said: slow ? `${said}. The network is slow to take some pieces` : said, p: from + (to - from) * Math.max(0, Math.min(1, p || 0)) };
 }
 
 export async function start(ctx) {
@@ -69,12 +69,13 @@ export async function start(ctx) {
     const up = j.replace ? { space: j.place.place, public: j.place.public } : j.outside ? { space: null, public: true } : await items.uploadPlace({ board: j.space?.id ?? null, audience: j.audience });
     const opts = { space: up.space, public: up.public, app: j.app ?? j.domain, keepOriginal: j.keepOriginal, draft: j.id, onProgress };
     // (A book was opened in its app's frame — a stranger's PDF is never read in this page: here its bytes are put.)
-    if (j.book) return { ...(await files.put(j.file, { space: up.space, public: up.public, app: opts.app, draft: j.id, onProgress: e => e.phase !== "reading" && onProgress({ stage: "uploading", p: e.done / Math.max(1, e.size) }) })), name: j.file.name, ...j.book };
+    if (j.book) return { ...(await files.put(j.file, { space: up.space, public: up.public, app: opts.app, draft: j.id, onProgress: e => e.phase !== "reading" && onProgress({ stage: "uploading", slow: !!e.slow, p: e.done / Math.max(1, e.size) }) })), name: j.file.name, ...j.book };
     const maker = makerOf(j.domain);
     if (maker === AV) return (await ctx.require("video-studio")).make(j.file, opts);
     if (maker === "image-studio") return (await ctx.require("image-studio")).make(j.file, opts);
     throw new Error(`${j.domain}: not a kind that is published`);
   }
+  let tidying = 0;
   async function run(j) {
     j.state = "running";
     j.said = "Reading the file";
@@ -91,14 +92,16 @@ export async function start(ctx) {
         j.task.update({ p: j.p, step: at.said });
         told(false);
       });
-      j.said = "Finishing";
+      j.said = "Uploaded. Publishing it";
       j.p = Math.max(j.p, 0.97);
       j.task.update({ step: "Adding it to the page" });
       told();
       j.item ??= await publish(j);
       await words(j);
-      await draft;
-      await ctx.optional("publishing: draft over", kept.drop(j.id), () => null);
+      // (PUBLISHED: its draft goes behind it — no list shows it from here, and the browser asks before a page still at it
+      // is closed.)
+      tidying++;
+      ctx.background("publishing: draft over", draft.then(() => kept.drop(j.id, { posted: true })).finally(() => tidying--));
       j.href = j.replace ? j.page : j.page ? `${j.page}${encodeURIComponent(j.item)}` : await items.pageOf(j.item, j.kind);
       Object.assign(j, { state: "done", p: 1, said: j.missed.length ? `Published, but not added: ${j.missed.join(", ")}` : j.replace ? "Replaced" : "Published" });
       j.task.done({ what: `${j.replace ? "Replaced the file of" : "Published"} “${j.title}”${j.missed.length ? `, but not added: ${j.missed.join(", ")}` : ""}`, href: j.href });
@@ -203,18 +206,19 @@ export async function start(ctx) {
   }
   // ITS DRAFTS (`upload-drafts`): those under way here are the jobs above, never listed twice.
   const going = id => ["running", "waiting"].includes(jobs.get(id)?.state);
+  const done = id => jobs.get(id)?.state === "done";
   async function saveDraft(list) {
     const ids = [];
     for (const x of list) {
       const id = x.draft ?? kept.newId();
-      if (!going(id) && jobs.get(id)?.state !== "done") await kept.keep(id, x);
+      if (!going(id) && !done(id)) await kept.keep(id, x);
       ids.push(id);
     }
     return ids;
   }
-  const drafts = async () => (await kept.list()).filter(d => !going(d.id)).map(d => ({ ...d, said: jobs.get(d.id)?.state === "failed" ? jobs.get(d.id).said : null }));
+  const drafts = async () => (await kept.list()).filter(d => !going(d.id) && !done(d.id)).map(d => ({ ...d, said: jobs.get(d.id)?.state === "failed" ? jobs.get(d.id).said : null }));
   async function check(id, file) {
-    return kept.check(id, file, going);
+    return kept.check(id, file, x => going(x) || done(x));
   }
   async function one(id) {
     return kept.one(id);
@@ -229,7 +233,7 @@ export async function start(ctx) {
   // THE PAGE STAYS WHILE SOMETHING IS SENT: a newer version waits (the loader asks `drafts` first), and the browser asks
   // before the tab is closed or loaded again.
   // (A draft still being saved too: closed then, the page opened next would show it as it was before.)
-  const busy = () => kept.saving() || [...jobs.values()].some(j => ["running", "waiting"].includes(j.state));
+  const busy = () => tidying > 0 || kept.saving() || [...jobs.values()].some(j => ["running", "waiting"].includes(j.state));
   (await ctx.require("drafts")).holds(busy);
   addEventListener("beforeunload", e => busy() && (e.preventDefault(), (e.returnValue = "Your upload stops, or your last change is lost, if you leave.")));
   // (Another device's, or this page's own: told as they change.)

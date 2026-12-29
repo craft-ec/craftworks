@@ -31,9 +31,9 @@ export async function mount(ctx, el) {
   const said = h("p", { className: "said", role: "alert" });
   const fail = e => (said.textContent = ctx.say(e));
 
-  const NAMES = { link: "Links", text: "Posts", note: "Notes", file: "Files", form: "Forms", wiki: "Wiki pages", vote: "Votes", doc: "Documents", sheet: "Spreadsheets", slides: "Presentations", chat: "Channels", request: "Requests", bundle: "Bundles" };
+  const NAMES = { link: "Links", text: "Posts", note: "Notes", file: "Files", form: "Forms", wiki: "Wiki pages", vote: "Votes", doc: "Documents", sheet: "Spreadsheets", slides: "Presentations", chat: "Channels", request: "Requests", bundle: "Bundles", template: "Templates", website: "Websites" };
   const typeName = d => NAMES[d] ?? kinds.domainName(d);
-  const ICONS = { link: "link", text: "board", file: "drive", doc: "docs", sheet: "sheets", request: "search" };
+  const ICONS = { link: "link", text: "board", file: "drive", doc: "docs", sheet: "sheets", request: "search", template: "templates", website: "builder" };
   const coverOf = it => it.files?.find(x => x.preview)?.preview ?? null;
   const isFolder = look.isFolder;
   const isList = look.isPlaylist;

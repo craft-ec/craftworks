@@ -11,7 +11,7 @@ const sentOf = (r, { h, theme, forget }) => [
     textContent: "Remove from Drive",
     onclick: async e => {
       e.stopPropagation();
-      if (await theme.ask(e.currentTarget, { text: `Take “${r.ref.name}” off this list? It stays where you sent it.`, ok: "Remove" })) await forget();
+      if (await theme.ask(e.currentTarget, { text: `Take “${r.ref.name}” off this list? It stays ${r.from.app === "builder" ? "in your website" : "where you sent it"}.`, ok: "Remove" })) await forget();
     },
   }),
 ];
