@@ -303,7 +303,7 @@ export async function start(ctx) {
   // THE TRUST CORE stays here (the node, the keys, the tables, the identity, the spaces and their items): a frame gets
   // it only as proxies, each call checked. EVERYTHING ELSE — UI, pure libraries, an app's own logic — is loaded into the
   // frame by its hash (as a phone's frameworks into an app's process), its own requires resolved the same way there.
-  const HOST = new Set(["node", "storage", "identity", "auth", "keys", "access", "index", "files", "membership", "conversation", "space", "items", "roles", "directory", "lifecycle", "activity", "usage", "upkeep", "edge", "drafts", "installed", "yours", "catalog", "apphost", "places", "login", "blocks", "account", "ordering", "vote-tally", "person", "keep", "video-studio", "moderation", "wiki-pages", "blog-press", "app-settings", "share", "codoc", "publishing", "now-playing", "requests", "bulk", "send-panel", "drive-store", "uploaded", "insert-panel"]);
+  const HOST = new Set(["node", "storage", "identity", "auth", "keys", "access", "index", "files", "membership", "conversation", "space", "items", "roles", "directory", "lifecycle", "activity", "usage", "upkeep", "edge", "drafts", "installed", "yours", "catalog", "apphost", "places", "login", "blocks", "account", "ordering", "vote-tally", "person", "keep", "video-studio", "moderation", "wiki-pages", "blog-press", "app-settings", "share", "codoc", "publishing", "now-playing", "requests", "bulk", "send-panel", "drive-store", "uploaded", "insert-panel", "sites", "site-agent"]);
   const FRAME_LOCAL = { has: name => !HOST.has(name) };
   const { SOURCE: RUNTIME_CTX } = await ctx.require("frame-runtime");
   // (`bytes`: a module given as it is — a probe's — in place of a package by name.)
@@ -430,6 +430,9 @@ export async function start(ctx) {
     const READS = new Set(["bagOf", "href", "get", "list", "feed", "placeOf", "uploadPlace", "readsAnyone", "isPublic", "read", "of", "ofPublic", "find", "mine", "me", "account", "shown", "name", "nameEl", "handle", "card", "levelOf", "vouchedOf", "publicOf", "devices", "isListed", "view", "attached", "inPlaces", "mayWriteOn", "mayWrite", "spaceOf", "pollView", "proposalView", "inSpace", "people", "personal", "tagsOf", "pageOf", "appOf", "graphOf", "participation", "delegationChains", "onChange", "onChecked", "onDevices", "followable", "credToCite", "policy", "policyIn", "policiesAt", "members", "role", "allowsIn", "can", "config", "enabled", "capabilities", "apps", "tableOf", "owner", "answer", "rows", "held", "loaded", "isNsfw", "spaceIdOf", "linkOf", "refOf", "loginNeeded", "level", "settled", "ready",
       // (10-16, from what the framed apps' code calls — and the methods of what those calls return.)
       "allows", "asked", "askedCodes", "boardOf", "boards", "following", "history", "mayOpen", "nsfwShown", "outsideOf", "personalPolicy",
+      // (12-29, Builder: a draft is saved, and an agent the person let in is answered, with no click; both only ever touch
+      // that draft. Publishing, deleting and letting in are writes.)
+      "load", "picture", "keepDraft", "keepPicture", "linkOf", "replyAgent", "letOut", "connector",
       "pins", "labels", "people", "prefs", "progress", "publicIn", "publicSpace", "publicSpaces", "range", "reaches", "visible", "waiting", "page", "pages",
       "has", "is", "at", "about", "refs", "lists", "roles", "domains", "acts", "mayEdit", "needsReview", "front", "review", "drafts", "thread", "probe", "editorAt",
       "opened", "reading", "played", "showing", "settings", "policyIn", "config",
@@ -455,7 +458,7 @@ export async function start(ctx) {
     // THE WRITES (the person's gesture): every call an app's frame makes that is not a READ is named here — the build's
     // frame rules (`tools/app-check.mjs`) fail a call on neither list, so a read is never refused for want of a name
     // (10-30: \`share.groups\`, \`editions.section\` were). The gate itself: anything not a READ.
-    const WRITES_DECLARED = new Set(["appPage", "playAll", "rename", "approve", "publish", "saveDraft", "setFront", "create", "mark", "set", "splice", "cancelJoin", "joinLevel", "joinOpen", "adopt", "put", "attach", "comment", "editItem", "remove", "signal", "submit", "vote", "watched", "session", "open", "openMention", "moveTo", "track", "trackItem", "make", "createPoll", "setOpen", "copyToMine", "propose", "begin", "retry", "forget", "play", "toggle", "step", "seek", "enqueue", "ask", "withdraw", "notThis", "setAudience", "edit", "seen", "add", "note", "upload", "mkdir", "move"]);
+    const WRITES_DECLARED = new Set(["appPage", "playAll", "rename", "approve", "publish", "saveDraft", "setFront", "create", "mark", "set", "splice", "cancelJoin", "joinLevel", "joinOpen", "adopt", "put", "attach", "comment", "editItem", "remove", "signal", "submit", "vote", "watched", "session", "open", "openMention", "moveTo", "track", "trackItem", "make", "createPoll", "setOpen", "copyToMine", "propose", "begin", "retry", "forget", "play", "toggle", "step", "seek", "enqueue", "ask", "withdraw", "notThis", "setAudience", "edit", "seen", "add", "note", "upload", "mkdir", "move", "openly", "letIn"]);
     void WRITES_DECLARED;
     const WRITES = { test: name => !READS.has(name) };
     // The files this frame READ through its door (by their root), and the calls that read one.

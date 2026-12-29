@@ -1,0 +1,24 @@
+[package]
+name = "media-read"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "WHAT A PUBLISHED SITE READS MEDIA WITH: the `files` crate with a plain door, no wasm-bindgen, so it is one small file (packages/site-reader.js calls it)."
+
+# Own workspace: own lockfile, so its size settings and what it needs move nothing else.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+craftworks-files = { path = "../files" }
+blake3 = { version = "1", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

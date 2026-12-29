@@ -7,9 +7,10 @@
 // about to go into something public is asked about first.
 //
 //   const panel = await ctx.require("insert-panel");
-//   await panel.open({ files, attach, isPublic, place, make })
+//   await panel.open({ files, attach, isPublic, place, make, whole })
 //     // files: may hold files (not only items);  attach: files alone, to go below the text;  isPublic: what is written is
-//     // for anyone;  place: its space ({ id, name }) or null;  make: [domain] that can be written new
+//     // for anyone;  place: its space ({ id, name }) or null;  make: [domain] that can be written new;  whole: what an
+//     // item says is copied where it goes (a website), not only its name: asked about in those words
 //     // → { files: [File] } | { ref, asked } | { item, title, page } | { make: domain } — each with `attached`: as a card,
 //     // not displayed — | null (closed)
 const CSS = `@layer components {
@@ -185,7 +186,7 @@ export async function start(ctx) {
   }
   const moreOf = (st, all) => (all > st.n ? button("cw-btn more", "Show more", () => ((st.n += PAGE + 1), st.draw())) : null);
 
-  async function open({ files = true, attach = false, isPublic = false, place = null, make = [] } = {}) {
+  async function open({ files = true, attach = false, isPublic = false, place = null, make = [], whole = false } = {}) {
     return new Promise(done => {
       const st = { attached: false, part: files ? "uploads" : "wrote", type: "", q: "", n: PAGE, drive: null, dir: null, named: null };
       let out = null;
@@ -196,7 +197,7 @@ export async function start(ctx) {
       const choose = {
         done: v => finish({ ...v, attached: st.attached }),
         file: async (at, r) => (r.pub || r.open || (await sure(at, r.sent ? `“${r.ref.name}” was sent only to some. Put here, anyone can open it.` : `“${r.ref.name}” is private now. Put here, anyone can open it.`))) && finish({ ref: r.ref, attached: st.attached, asked: isPublic || !!(r.pub || r.open) }),
-        item: async (at, it) => (!isPublic || (await openToAll(it)) || (await sure(at, `“${nameOf(it)}” is private. Its name will show here, but only those who can read it now can open it.`))) && finish({ item: it.ref, page: items.pageOf(it.ref, it.kind), attached: st.attached, title: it.title || (kinds.of(it.kind)?.label ?? "") }),
+        item: async (at, it) => (!isPublic || (await openToAll(it)) || (await sure(at, whole ? `“${nameOf(it)}” is not open to everyone. What it says now is copied here, and anyone can read it.` : `“${nameOf(it)}” is private. Its name will show here, but only those who can read it now can open it.`))) && finish({ item: it.ref, page: items.pageOf(it.ref, it.kind), attached: st.attached, title: it.title || (kinds.of(it.kind)?.label ?? "") }),
       };
       const find = h("input", { type: "search", ariaLabel: "Search", autocomplete: "off", placeholder: attach ? "Search your uploads" : "Search, or paste a link to anything here" });
       const bar = h("div", { className: "bar-in" });

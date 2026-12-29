@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
     let contracts = app.join("contracts");
-    vec![
+    let mut all = vec![
         // The look: design tokens and base styles, applied by the loader before anything mounts.
         ("theme", "service", app.join("packages/theme.js")),
         ("header", "module", app.join("packages/header.js")),
@@ -255,5 +255,44 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         // SUPPORT (`{ support }`: its X25519 public key, hex; SUPPORT_CONFIG names the file): `index.health` seals each
         // report to it — the health bag is public, only support (tools/health-watch, its secret) reads a report.
         ("support-config", "bytes", std::env::var("SUPPORT_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|_| app.join("packages/support-config.json"))),
+    ];
+    all.extend(builder(app, built, &contracts));
+    all
+}
+
+fn builder(app: &Path, built: &Path, contracts: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
+    vec![
+        // BUILDER: a person's own websites, each a site of its own on Freenet. What a site is and the pages made of it, its
+        // text (what an agent changes, what a sample is), what can be put in one, and the drafts, keys and publishing.
+        ("builder", "module", app.join("packages/builder.js")),
+        ("site-build", "module", app.join("packages/site-build.js")),
+        ("site-file", "module", app.join("packages/site-file.js")),
+        ("site-kit", "service", app.join("packages/site-kit.js")),
+        ("site-master", "service", app.join("packages/site-master.js")),
+        ("site-text", "service", app.join("packages/site-text.js")),
+        ("site-items", "service", app.join("packages/site-items.js")),
+        ("sites", "service", app.join("packages/sites.js")),
+        ("site-samples", "bytes", app.join("packages/site-samples.json")),
+        ("site-wasm", "bytes", contracts.join("site.wasm")),
+        // …its editor, in parts.
+        ("builder-look", "module", app.join("packages/builder-look.js")),
+        ("builder-editor", "service", app.join("packages/builder-editor.js")),
+        ("builder-save", "service", app.join("packages/builder-save.js")),
+        ("builder-draw", "service", app.join("packages/builder-draw.js")),
+        ("builder-tree", "service", app.join("packages/builder-tree.js")),
+        ("builder-canvas", "service", app.join("packages/builder-canvas.js")),
+        ("builder-left", "service", app.join("packages/builder-left.js")),
+        ("builder-right", "service", app.join("packages/builder-right.js")),
+        ("builder-insert", "service", app.join("packages/builder-insert.js")),
+        ("builder-master", "service", app.join("packages/builder-master.js")),
+        ("builder-do", "service", app.join("packages/builder-do.js")),
+        ("builder-agent", "service", app.join("packages/builder-agent.js")),
+        // …media by link in a published site: the site's one script, and what it reads files with.
+        ("site-reader", "bytes", app.join("media-read/reader.js")),
+        ("site-reader-wasm", "bytes", built.join("site-reader.wasm")),
+        // …an agent let into a draft: the line to it, its words, and its side as a file to keep.
+        ("site-agent", "service", app.join("packages/site-agent.js")),
+        ("site-guide", "bytes", app.join("packages/site-guide.md")),
+        ("site-connector", "bytes", app.join("packages/site-connector.mjs")),
     ]
 }

@@ -57,6 +57,10 @@ wasm-bindgen --target web --out-name craftworks_feed --out-dir packages/build "$
 (cd river && CARGO_TARGET_DIR="$target/river" cargo build -q --release --locked --target wasm32-unknown-unknown)
 wasm-bindgen --target web --out-name craftworks_river --out-dir packages/build "$target/river/wasm32-unknown-unknown/release/craftworks_river.wasm"
 
+# A SITE's MEDIA BY LINK (media-read/: its own workspace; read by pages people publish with Builder, never by this app).
+(cd media-read && CARGO_TARGET_DIR="$target/media-read" cargo build -q --release --locked --target wasm32-unknown-unknown)
+wasm-opt -Os --enable-bulk-memory-opt --enable-bulk-memory "$target/media-read/wasm32-unknown-unknown/release/media_read.wasm" -o packages/build/site-reader.wasm
+
 for name in craftworks_core craftworks_groups craftworks_feed craftworks_doc craftworks_river; do
   # Optimised for size (binaryen, the same flags freenet-contracts uses): every page load fetches these.
   wasm-opt -Os --enable-bulk-memory-opt --enable-bulk-memory "packages/build/${name}_bg.wasm" -o "packages/build/${name}_bg.opt.wasm"

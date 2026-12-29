@@ -1,0 +1,92 @@
+// BUILDER, an app (`#/builder`): A PERSON'S OWN WEBSITES, made without code and published on Freenet, each at an address
+// of its own. This page is the list of them and a new one — empty, or a copy of a sample; one opened fills the app
+// (`builder-editor`). What is saved, and publishing, are `sites`.
+export async function mount(ctx, el) {
+  const [theme, where, sites, kit, text] = await Promise.all(["theme", "where", "sites", "site-kit", "site-text"].map(n => ctx.require(n)));
+  const { h, icon, head, state } = theme;
+  el.innerHTML = `<style>@layer apps {
+    .bl { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--cw-space-5); padding: var(--cw-space-5) var(--cw-gutter); max-width: var(--cw-page); margin-inline: auto; box-sizing: border-box; width: 100%; }
+    .bl.on { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 0; max-width: none; gap: 0; height: 100%; }
+    .bl .site { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px var(--cw-space-3); padding: var(--cw-space-3) 0; border-bottom: 1px solid var(--cw-line); }
+    .bl .site > a { color: inherit; text-decoration: none; font-weight: 600; overflow-wrap: anywhere; } .bl .site > a:hover { color: var(--cw-accent); } .bl .site > small { grid-column: 1; color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .bl .site > .acts { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 6px; flex-wrap: wrap; justify-content: end; }
+    @media (max-width: 640px) { .bl .site { grid-template-columns: minmax(0, 1fr); } .bl .site > .acts { grid-area: auto; justify-content: start; margin-top: 6px; } }
+    .bl .starts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: var(--cw-space-4); }
+    .bl .starts button { display: grid; gap: 4px; align-content: start; text-align: left; padding: var(--cw-space-4); border-radius: var(--cw-radius); } .bl .starts b { font-size: 1rem; } .bl .starts span { color: var(--cw-muted); font-size: var(--cw-text-sm); font-weight: 400; }
+    .bl .starts i { display: flex; height: 54px; border-radius: var(--cw-radius-sm); overflow: hidden; margin-bottom: 6px; border: 1px solid var(--cw-line); } .bl .starts i > u { flex: 1; } .bl .starts i > u:first-child { flex: 3; }
+    .bl .said { color: var(--cw-danger); margin: 0; }
+  }</style>`;
+  const root = h("div", { className: "bl" });
+  el.append(root);
+  const said = h("p", { className: "said", role: "alert" });
+  const fail = async e => (said.textContent = (await ctx.say(e)) ?? "");
+  const sub = () => (ctx.sub ?? "").replace(/^\//, "");
+  const menu = () => where.menu([{ label: "Your websites", icon: "home", href: "#/builder", on: !sub() }, { label: "New website", icon: "plus", href: "#/builder/new", on: sub() === "new" }], "/builder");
+
+  // ── A NEW ONE ──
+  const samples = async () => JSON.parse(new TextDecoder().decode(await ctx.require("site-samples")));
+  const units = async site => (await ctx.require("builder-editor")).partsOf(site);
+  async function begin(site, pictures = {}) {
+    const id = await sites.make({ units: await units(site), pictures });
+    location.hash = `#/builder/p/${id}`;
+  }
+  const picture = async data => new Blob([Uint8Array.from(atob(data.split(",")[1]), c => c.charCodeAt(0))], { type: "image/webp" });
+  async function copyOf(sample) {
+    const { site, wrong } = text.fromText(JSON.stringify(sample.site), { media: sample.pictures, files: [], listing: null });
+    if (wrong.length) throw new Error(`The sample could not be read: ${wrong[0]}`);
+    const pictures = Object.fromEntries(await Promise.all(Object.entries(sample.pictures).map(async ([k, v]) => [k, await picture(v)])));
+    await begin(site, pictures);
+  }
+  async function fresh() {
+    const name = h("input", { id: "site-name", maxLength: 100, placeholder: "My website" });
+    const start = (title, about, colours, run) => {
+      const b = h("button", { type: "button" }, h("i", { ariaHidden: "true" }, ...colours.map(c => h("u", { style: `background:${theme.colourOf(c)}` }))), h("b", { textContent: title }), h("span", { textContent: about }));
+      b.onclick = () => ((said.textContent = ""), theme.action(b, run, { busy: "Making it…", done: "Made ✓" })().then(null, fail));
+      return b;
+    };
+    const named = site => ({ ...site, name: name.value.trim() || site.name });
+    const list = await samples();
+    return h("div", { style: "display:contents" }, theme.back("#/builder", "Your websites"), head("New website"), theme.field("Its name", name), h("div", { className: "starts" },
+      start("Empty", "One page with a top bar and a bottom bar. Build the rest yourself.", ["#ffffff", "#e9e4d4", "#1b1c1f"], () => begin(kit.emptySite(name.value.trim() || "My website"))),
+      ...list.map(s => start(s.name, s.about, s.site.colors.slice(1, 5).map(c => c.v), () => copyOf({ ...s, site: name.value.trim() ? named(s.site) : s.site })))), said);
+  }
+
+  // ── THE LIST ──
+  function one(s) {
+    const now = s.live ? (s.changed ? "Published, with changes not published yet" : `Published ${theme.when(s.live)}`) : `Not published yet, changed ${theme.when(s.at)}`;
+    const open = s.url ? h("a", { className: "cw-btn", href: s.url, textContent: "Open the site" }) : null;
+    const del = h("button", { type: "button", className: "cw-btn danger", textContent: "Delete" });
+    del.onclick = async () => {
+      const yes = await theme.ask(del, { text: s.live ? `Delete “${s.name}”? Its address will show that the site was taken down. The draft and its pictures are deleted.` : `Delete “${s.name}”? The draft and its pictures are deleted.`, ok: "Delete it" });
+      if (yes) await theme.action(del, async () => (await sites.remove(s.id), view.refresh()), { busy: "Deleting…", done: "Deleted ✓" })().then(null, fail);
+    };
+    return h("div", { className: "site" }, h("a", { href: `#/builder/p/${s.id}`, textContent: s.name }), h("small", { textContent: now }), h("span", { className: "acts" }, h("a", { className: "cw-btn", href: `#/builder/p/${s.id}`, textContent: "Edit" }), open, del));
+  }
+  async function home() {
+    const list = await sites.list();
+    const make = () => h("a", { className: "cw-btn primary", href: "#/builder/new" }, icon("plus"), "New website");
+    return h("div", { style: "display:contents" }, head("Your websites", { acts: list.length ? [make()] : [] }), list.length ? h("div", {}, ...list.map(one)) : state("Make a website of your own, without code, and publish it on Freenet.", { act: make(), icon: "builder" }), said);
+  }
+
+  // ── ONE SCREEN AT A TIME (`ctx.view`); a site open is never drawn again under the person ──
+  let editor = null; // { id, close }
+  let host = null;
+  async function draw() {
+    const id = /^p\/([0-9a-f]{16})$/.exec(sub())?.[1] ?? null;
+    if (editor && editor.id === id) return host;
+    if (editor) {
+      const was = editor;
+      editor = null;
+      await was.close();
+    }
+    menu();
+    root.classList.toggle("on", !!id);
+    el.classList.toggle("cw-fill", !!id);
+    if (!id) return sub() === "new" ? fresh() : home();
+    host = h("div", { style: "display:contents" });
+    editor = { id, ...(await (await ctx.require("builder-editor")).open(host, id)) };
+    return host;
+  }
+  const view = ctx.view(root, { render: draw, hold: () => !!root.querySelector(".bd") && sub() === `p/${editor?.id}` });
+  where.onMove(el, () => view.refresh(), "/builder");
+}

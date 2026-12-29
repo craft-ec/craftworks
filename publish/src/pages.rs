@@ -9,7 +9,7 @@
 // (An app with a PUBLIC side is not here: a link to a public note or file opens for anyone — 12-27; its own page sends a
 // guest to its Discover, `where`. CHAT and CONTACT are: their own page is a person's messages and people, and only their
 // Discover is public — the loader's rule.)
-pub const LOGIN_ONLY: &[&str] = &["/studio", "/store", "/settings", "/docs", "/sheets", "/slides", "/chat", "/mail", "/contact"];
+pub const LOGIN_ONLY: &[&str] = &["/studio", "/store", "/settings", "/docs", "/sheets", "/slides", "/builder", "/chat", "/mail", "/contact"];
 pub const PAGES: &[(&str, &str)] = &[
     ("/about", "about-page"),
     ("/bookmarks", "bookmarks"),
@@ -18,6 +18,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("/docs", "docs"),
     ("/sheets", "sheets"),
     ("/slides", "slides"),
+    ("/builder", "builder"),
     ("/bundle", "bundle-app"),
     ("/spaces", "spaces-app"),
     ("/store", "store"),

@@ -30,6 +30,7 @@ const read = out => {
 };
 for (const [p, features] of BUILT) read(tree(root, ["-p", p, ...(features ? ["--features", features] : [])]));
 read(tree(join(root, "river"), []));
+read(tree(join(root, "media-read"), []));
 
 if (process.argv.includes("--check")) {
   const has = existsSync(FILE) ? readFileSync(FILE, "utf8") : "";
