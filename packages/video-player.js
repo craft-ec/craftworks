@@ -182,7 +182,9 @@ export async function start(ctx) {
   const manifests = new Map();
   const manifest = ref => {
     const k = ref.root ?? ref.inline?.slice(0, 64);
-    return ctx.cache(manifests, k, () => files.get(ref).then(b => b.text()).then(JSON.parse));
+    // (Its own gone: `base`, the one every upload of the same film shares — `video-studio`.)
+    const read = r => files.get(r).then(b => b.text()).then(JSON.parse);
+    return ctx.cache(manifests, k, () => read(ref).catch(e => (e?.kind === "gone" && ref.base ? read(ref.base) : Promise.reject(e))));
   };
 
   // ADAPTIVE: one SourceBuffer; fragments appended in order ahead of the playhead; the rendition picked per fragment.
