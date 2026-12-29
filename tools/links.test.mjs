@@ -54,7 +54,7 @@ test("so in a text's HTML", async () => {
   globalThis.location = new URL(SITE);
   globalThis.addEventListener ??= () => {};
   const links = await start({ site: SITE, system: async () => null, require: async () => ({}) });
-  const md = await (await import("../packages/markdown.js")).start({ require: async n => (n === "links" ? links : { mediaOf: () => null }) });
+  const md = await (await import("../packages/markdown.js")).start({ require: async n => (n === "links" ? links : { mediaOf: () => null, read: () => null, isFile: () => false }) });
   const a = t => [...md.html(t).matchAll(/<a [^>]*href="([^"]*)"[^>]*>(.*?)<\/a>/g)].map(m => [m[1], m[2]]);
   const long = `https://example.com/${"x".repeat(60)}?a=1&b=2`;
   assert.deepEqual(a(`see ${long} now`), [[long.replace("&", "&amp;"), "example.com/…"]]);
