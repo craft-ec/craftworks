@@ -273,7 +273,12 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    key the words give) — no MLS group made or joined, no `info`/`e/` rows. The tree places it: the root's maker, a placed
    device's reconcile, or it ENTERS BY ITSELF — a current device the tree does not place adds its own leaf and changes
    the key (a words login with every placed device gone; added meanwhile by another too, both adds converge: `groups`
-   tests). A device REMOVED: the key log rotated with the words and the kept devices credentialed again (as before),
+   tests). WHAT ONLY THE WORDS GIVE GOES WITH THE LOGIN ITSELF (12-29): the credential was made after the escrows were
+   read, seconds later; a page closed before that left a device logged in and on no account for good, the words gone.
+   Now it is made BEFORE the login is sent and kept by the identity (`DeviceCredKeep`, with the member's seed and the
+   words' encryption seed) as the login is answered; the next page lists the device by it (`keys.listAgain`, only a
+   credential naming the member held here). A device stuck so before then holds nothing to be listed by: the page SAYS
+   it, and logging in with the words again mends it. (k161-cut-login.) A device REMOVED: the key log rotated with the words and the kept devices credentialed again (as before),
    then the tree takes it out on its next reconcile — no MLS commit; a device whose node held a credential once and holds
    none on the current key forgets everything. The node's round takes the seed from the delegate; `m/` copies go on
    under the account's LAST MLS epoch — the highest below the first generation (2^24) whose secret the identity KEEPS

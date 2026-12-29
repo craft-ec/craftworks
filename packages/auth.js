@@ -710,7 +710,7 @@ export async function start(ctx) {
     }
   }
   let joining = null;
-  const joined = [];
+  const joined = [], withLogin = [];
   // (`did`: the account the person said is theirs — words that open another are refused before anything is made.)
   async function join(entropy, pin, how = {}) {
     joins += 1;
@@ -730,14 +730,16 @@ export async function start(ctx) {
     const before = fresh ? null : await memberBefore(who, joining.data);
     const replaced = [];
     if (before) await bounded(cancelOldPins(before, who, pin, joining.data, replaced), 60_000, "the old PIN in the earlier builds");
-    const r = await id.provision(joining.member, joining.did, pin, joining.data);
+    // (What goes with the login: made while the words are here; not made — said, and the login goes on.)
+    const node = id.publicOf(joining.member);
+    const also = await Promise.all(withLogin.map(f => ctx.optional("auth: what goes with the login", f({ entropy: joining.entropy, did: joining.did, node, fresh }), () => () => {})));
+    const r = await id.provision(joining.member, joining.did, pin, joining.data, () => also.forEach(f => f()));
     if (r.unlocked) {
       nobody = false; // (a login made here: who is logged in is asked again)
       // Only a REGISTRATION makes an account that has nothing on the network yet; a words login opens one that does.
       if (fresh) made = r.unlocked.did;
       // While the words are still here: whoever needs them to act for the account (the `keys` capability: this node
       // joins the account's MLS group). A failure there is reported, never a failed login.
-      const node = id.publicOf(joining.member);
       // …and to the health bag (`account-recovery`): a recovery that failed is a report, never only a trace line.
       for (const f of joined) {
         const got = await f({ entropy: joining.entropy, did: joining.did, node, fresh }).catch(e => {
@@ -768,6 +770,8 @@ export async function start(ctx) {
     check: ctx.total("auth.check", () => null, check), accept: opened, unlock, accounts, unnamed, unread, namedOf, join, logout, restart, houseKeep, current: () => current, identity: id,
     // `fn({ entropy, did, node, fresh })`, called after a words login or a registration, before the words are wiped.
     onJoined: f => joined.push(f),
+    // `fn({ entropy, did, node, fresh })` → `() => {…}`: what it asks of the identity right behind the login (`provision`'s `also`).
+    onJoining: f => withLogin.push(f),
   };
 }
 
