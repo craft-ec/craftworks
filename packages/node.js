@@ -278,7 +278,7 @@ export async function start(ctx) {
   // (12-29) NO MORE THAN IT RUNS, 4 on each of the three connections: what is queued in the node is not stored yet, and its
   // time to answer runs all the same: with 32 handed over and a silent node taking 75 s of each place, writes were given up
   // that the node had not begun (k167 on 1.0.0). Here in the page's queue the person's own go first, and no clock runs.
-  const largeSlot = places("large write", RUNS * (1 + SIDES), RUNS * SIDES);
+  const largeSlot = places("large write", RUNS * (1 + SIDES), RUNS * (1 + SIDES) - 2);
   const lastSlot = places("journal write", 2, 2);
   const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false, last = false, own = null } = {}) => {
     let sent = null;

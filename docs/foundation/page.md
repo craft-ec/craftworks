@@ -65,7 +65,7 @@ file piece, a table's first PUT), queues 64 and refuses the rest, naming nobody 
 0.2.160 has no such bound). A page sent 72 pieces for a 12 MB file, up to 144 for a larger one. A nameless refusal goes to
 the first question waiting that takes one: a write that landed read as refused, and the one refused was waited on for its
 60 s. Measured on v468, two private nodes: 12 MB in 62 s, a post saved meanwhile 60 s (0.2.160: 2 s and 1 s); k104-saved stopped the same way
-after a sign-up. So `node.ask` sends **at most 12 large writes at once** (4 on each of up to three connections; 8 of them a file's pieces, so a save made
+after a sign-up. So `node.ask` sends **at most 12 large writes at once** (4 on each of up to three connections; 10 of them a file's pieces, so a save made
 during an upload goes ahead), the rest in the page's own queue, whose wait counts against no deadline. Small writes are
 never held. Gate `tools/node-large-writes.test.mjs`.
 
