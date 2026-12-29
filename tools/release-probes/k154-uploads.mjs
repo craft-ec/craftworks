@@ -140,6 +140,39 @@ check("a link finds its one item", !!(await until("found", async () => (await A.
 await A.press("dialog.cw-insert .rows button");
 check("…and it goes in the text", !!(await until("in the text", async () => (await (await A.see("form.cw-pub .rich")).innerText()).includes("Two good days out") || (await (await A.see("form.cw-pub .rich")).innerHTML()).includes("item:"), 15000).catch(() => null)));
 
+// Their Drive's FOLDERS: opened, gone back from, and one of theirs put in; a word typed looks in all of them.
+const trips = `Trips ${fresh}`; // (a run's own: the nodes may have an earlier one's)
+await A.ev(async ([r, folder]) => (await app.require("drive-store")).add(r, { from: { app: "drive" }, folder, public: false }), [refs[2], `/${trips}/Winter`]);
+await A.go("#/board");
+await A.go("#/board/submit");
+await insert();
+const dirs = async () => (await A.see("dialog.cw-insert .grid")).locator(".up.dir").evaluateAll(l => l.map(b => b.innerText.replace(/\s+/g, " ").trim()));
+await A.press("dialog.cw-insert button.dirs");
+await A.see(`dialog.cw-insert .up.dir[title="${trips}"]`);
+check("the folders, as Drive has them", (await dirs()).includes(`${trips} 1 file`) && (await dirs()).some(d => d.startsWith("Images ")), await dirs());
+await A.shot("insert-folders");
+await A.press(`dialog.cw-insert .up.dir[title="${trips}"]`);
+await A.press('dialog.cw-insert .up.dir[title="Winter"]');
+await A.see(tileOf("snow-field"));
+check("only that folder's file in it", (await A.see("dialog.cw-insert .grid").then(g => g.locator(".up").count())) === 1);
+await A.shot("insert-in-a-folder");
+await (await A.see("dialog.cw-insert input[type=search]")).fill(name("red-boathouse").slice(0, 12));
+check("a word typed looks in every folder", !!(await A.see(tileOf("red-boathouse"), 5000).catch(() => null)));
+await (await A.see("dialog.cw-insert input[type=search]")).fill("");
+await A.see(tileOf("snow-field"));
+await A.press("dialog.cw-insert .crumbs button[title=Back]");
+check("back to the folder above", (await dirs()).join() === "Winter 1 file", await dirs());
+await A.press("dialog.cw-insert .crumbs button[title=Back]");
+await A.see(`dialog.cw-insert .up.dir[title="${trips}"]`);
+await A.press("dialog.cw-insert .crumbs button[title=Back]");
+check("…and out to all of them", !!(await A.see("dialog.cw-insert .up.new", 5000).catch(() => null)));
+await A.press("dialog.cw-insert button.dirs");
+await A.press(`dialog.cw-insert .up.dir[title="${trips}"]`);
+await A.press('dialog.cw-insert .up.dir[title="Winter"]');
+await A.press(tileOf("snow-field"));
+// (Its entry in Drive is private, but a public post has the file already: nothing to ask.)
+check("one put in from its folder", !!(await A.see("form.cw-pub .rich .media img", 15000).catch(() => null)));
+
 // SIX: DISPLAY OR ATTACH, said at Insert and changed afterwards; one file both ways is one upload, either taken out leaving
 // the other. A post from before (its file below the text; words that link to it) reads and edits as it did.
 const chips = async () => (await A.see("form.cw-pub .rich")).evaluate(e => [...e.querySelectorAll("[data-md]")].map(x => (x.dataset.md.startsWith("!") ? "display" : "attach") + (x.dataset.md.includes("](file:") ? "" : " item")));
