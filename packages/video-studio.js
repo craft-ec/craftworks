@@ -202,7 +202,7 @@ export async function start(ctx) {
     // (Never inline, however small: renditions are made from it and its key is the video's id — fx 10-16, a short clip
     // kept inline had no key, and was never encoded.)
     const original = own && !keepOriginal ? null : await files.put(file, { space, public: pub, app: "video", inline: false, onProgress: sent(say, "keeping the original") });
-    const renditions = own ? [await storeCopy(own, { space, pub, name: file.name, say, as: now ? "keeping the video" : original ? "storing the copy" : "storing the video" })] : [];
+    const renditions = own ? [await storeCopy(own, { space, pub, file, say, as: now ? "keeping the video" : original ? "storing the copy" : "storing the video" })] : [];
     const source = original ?? renditions[0].ref;
     originals.set(source.id ?? source.root, file);
     // THE VIDEO's ID, fixed now (a re-key later does not change it): from the original's key — public: its content
@@ -316,8 +316,8 @@ export async function start(ctx) {
     return { codec: r.codec, mime: out.mime, width, height: r.height, bitrate: r.bitrate, size: out.bytes.byteLength, ref, index: out.index };
   }
   // A video's OWN PACKETS stored (`video-copy`): its manifest entry. `as`: the stage said, by what else there is to do.
-  async function storeCopy({ bytes, codec, mime, width, height, bitrate, index }, { space, pub, name, say, as }) {
-    const ref = await files.put(new File([bytes], `${name}.${codec}.${height}p.mp4`, { type: "video/mp4" }), { space, public: pub, app: "video", inline: false, made: true, onProgress: sent(say, as) });
+  async function storeCopy({ bytes, codec, mime, width, height, bitrate, index }, { space, pub, file, say, as }) {
+    const ref = await files.put(new File([bytes], `${file.name}.${codec}.${height}p.mp4`, { type: "video/mp4" }), { space, public: pub, app: "video", inline: false, made: true, of: file, onProgress: sent(say, as) });
     return { codec, mime, width, height, bitrate, size: bytes.size, copied: true, ref, index };
   }
   // Never inline: it grows with the video (its fragment index), and the item's row must stay small.

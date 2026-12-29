@@ -238,7 +238,7 @@ export async function start(ctx) {
   // `bare`: its PIECES only — no row in the files table, no upload progress (a key operation stored as a file, from
   // inside its group's own queue: those tables are sealed by that group, and the write would wait on the queue making
   // the tree clean — 10-29 inventory; a public piece set its row names in full needs neither).
-  async function put(file, { space: sp = null, public: pub = false, app = null, inline = true, made = false, bare = false, onProgress = () => {} } = {}) {
+  async function put(file, { space: sp = null, public: pub = false, app = null, inline = true, made = false, of = null, bare = false, onProgress = () => {} } = {}) {
     const size = file.size;
     const name = file.name ?? "file";
     const type = file.type || "application/octet-stream";
@@ -260,7 +260,7 @@ export async function start(ctx) {
     // (A bare put's progress: this page's own, in memory — nothing written.)
     let mem = null;
     const noRow = { read: () => mem, write: v => (mem = v), done: () => (mem = null) };
-    const root = await store(key, size, name, type, (a, b) => file.slice(a, b).arrayBuffer().then(x => new Uint8Array(x)), onProgress, bare ? noRow : null, burn, made ? { made: true } : {});
+    const root = await store(key, size, name, type, (a, b) => file.slice(a, b).arrayBuffer().then(x => new Uint8Array(x)), onProgress, bare ? noRow : null, burn, { ...(made ? { made: true } : {}), ...(of ? { of: { name: of.name, size: of.size } } : {}) });
     const id = root;
     // The row keeps the BURN SECRET (`x`): whoever re-keys the file later burns these pieces with it.
     if (!bare && !(await ctx.optional("files: rowOf", rowOf(sp, id), () => null))) await setRow(sp, { id, key: keyHex, root, b: hex(burn), ...(secret ? { x: hex(secret) } : {}), h: hex(hash), pub: !!pub, app, n: pub ? -1 : st.n });
@@ -292,7 +292,8 @@ export async function start(ctx) {
       done: () => ups.remove(keyHex),
     };
   };
-  // `extra`: kept with its progress (`made`: bytes a page made, not a file a person picked — not listed as their upload).
+  // `extra`: kept with its progress (`made`: bytes a page made, not a file a person picked — not listed as their upload;
+  // `of`: a picked file's own bytes in another package, listed as that file — picking it again goes on with these).
   async function store(key, size, name, type, slice, onProgress = () => {}, progress = null, burn = new Uint8Array(32), extra = {}) {
     const keyHex = hex(key);
     const plan = JSON.parse(glue.file_plan(size));
@@ -650,9 +651,10 @@ export async function start(ctx) {
         try {
           const v = JSON.parse(r.value);
           // A rendition's (rows from before `made` named it by its codec and height).
-          if (v.made || /\.(avc|hevc|av1|aac)\.\d+p\.mp4$/.test(v.name ?? "")) return [];
+          if (v.of) v.name = v.of.name;
+          else if (v.made || /\.(avc|hevc|av1|aac)\.\d+p\.mp4$/.test(v.name ?? "")) return [];
           const gens = JSON.parse(glue.file_plan(v.size)).gens;
-          return [{ name: v.name, size: v.size, done: (v.stored ?? []).filter(Boolean).length / Math.max(1, gens), at: v.at }];
+          return [{ name: v.name, size: v.of?.size ?? v.size, done: (v.stored ?? []).filter(Boolean).length / Math.max(1, gens), at: v.at }];
         } catch {
           return [];
         }
