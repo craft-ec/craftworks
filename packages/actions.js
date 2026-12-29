@@ -313,7 +313,7 @@ export async function start(ctx) {
 
     // SHARING (`share`: the one sharing piece): one's own personal item, or an item shared with chosen people.
     // (Yours — in your space or in a shared one, where its setting says with whom —, or one shared with you.)
-    const shareOf = ctx.optional("actions: share", ctx.require("share").then(async s => (it.by === (await me()) || (await s.isShared(it.ref)) ? s : null)), () => null);
+    const shareOf = ctx.optional("actions: share", ctx.require("share").then(async s => (it.by === (await me()) || (await s.isShared(it.ref)) ? x => s.button(x) : null)), () => null);
     Promise.all([me(), isSaved(it.ref), shareOf]).then(([self, wasSaved, share]) => {
       const mine = it.by === self;
       const n = id => (countOf(it, id) ? ` ${short(countOf(it, id))}` : "");
@@ -335,7 +335,7 @@ export async function start(ctx) {
       // to a person, a conversation or a space's channel); SHARE WITH PEOPLE (`share`: who has it, as owner, editor or
       // viewer) — for what people work on together: media goes to someone in a message. Either counted as the share signal.
       // (`link`: the lens it is read in shares ITS page — Blog an article, not the post's Board page; owner 10-11.)
-      const people = share ? share.button(it) : null;
+      const people = share ? share(it) : null;
       const sharing = shareMenu(h, icon, fit, {
         label: () => [icon("shared"), h("span", { className: "w", textContent: "Share" }), n("share")],
         copy: () => Promise.resolve(ctx.copy(link?.() ?? items.linkOf(it.ref, it.kind))),
