@@ -59,6 +59,22 @@ fn set_done<H: Host>(h: &mut H, m: &[u8; 32], key: String) {
 fn answered_key(space: &str, from: &str, below: u64) -> String {
     format!("answered:{space}|{from}|{below}")
 }
+/// …AND WHICH KEYS an asker was handed here (the same mark, by the epochs of the answer: taken back with it).
+fn same_key(space: &str, from: &str, held: &[(u64, [u8; 32])]) -> String {
+    let all: Vec<u64> = held.iter().map(|(e, _)| *e).collect();
+    format!("answered:{space}|{from}|={}", identity::hex(&blake3::hash(&bincode::serialize(&all).expect("numbers encode")).as_bytes()[..8]))
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (12-29): the same keys handed again for each bound.
+    pub(crate) static SAME_AGAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn same_again() -> bool {
+    #[cfg(test)]
+    return SAME_AGAIN.with(|f| f.get());
+    #[cfg(not(test))]
+    false
+}
 fn answered_once(d: &[String], a: &craftworks_rules::history::Ask) -> bool {
     #[cfg(test)]
     if REANSWER.with(|f| f.get()) {
@@ -757,6 +773,16 @@ fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &
             set_done(h, member, craftworks_rules::history::done_key(&a));
             continue;
         };
+        // (THE SAME KEYS HANDED TO THIS ASKER ALREADY, for another bound of its asks: an answer holds every epoch here,
+        // so one more says nothing new — an answer lost is asked for `again`, and a refused one's mark is taken back.
+        // 12-29, a space of 203 epochs after its four accounts moved to a new build at once: each page's reads asked bound
+        // after bound, every node answered each with the same 16 KB, and their inboxes filled up for good.)
+        let same = same_key(&s, &from, &held);
+        if at == 0 && !same_again() && done(h, member).contains(&same) {
+            set_done(h, member, craftworks_rules::history::done_key(&a));
+            identity::upkeep_trace(h, &[format!("history [{}]: {}'s ask (bound {below}) — these {} epoch(s) handed to it already: not again", &sp[..12], from.get(12..20).unwrap_or(&from), held.len())]);
+            continue;
+        }
         let (Some(key), Some(to)) = (inbox_keys.iter().find(|(d, _)| *d == from).map(|(_, k)| *k), craftworks_account::did_bytes(&from)) else {
             let why = format!("its inbox key not read here ({} key(s) kept: {})", inbox_keys.len(), inbox_keys.iter().map(|(d, _)| d.get(12..20).unwrap_or(d)).collect::<Vec<_>>().join(","));
             left_pending(h, member, &sp, &from, below, why);
@@ -797,6 +823,7 @@ fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &
         given += 1;
         set_done(h, member, craftworks_rules::history::done_key(&a));
         set_done(h, member, answered_key(&s, &from, below));
+        set_done(h, member, same);
         // (Its work-list item closed: the other members skip it — `work_listed`.)
         if let Some(item) = item {
             // (Its result: the generations handed — two nodes that hand the same post one done.)

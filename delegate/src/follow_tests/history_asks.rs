@@ -203,6 +203,40 @@ fn many_joiners_are_closed_in_one_write_and_none_while_dones_are_unread() {
     assert_eq!((blind, io.len()), (0, 1));
 }
 
+/// THE SAME KEYS ARE HANDED TO AN ASKER ONCE, whatever bound its asks name (12-29: 203 epochs, 16 KB, again for each
+/// bound its page's reads found missing — its inbox full for good); asked AGAIN with nothing heard, or the answer
+/// refused, handed again. CONTROL (`SAME_AGAIN`): once for each bound.
+#[test]
+fn the_same_keys_are_handed_to_an_asker_once_whatever_the_bound() {
+    let go = || {
+        let c = person(0x77);
+        let mut w = bee_world(&[json!({ "act": "added", "did": c.id(), "at": 10 })], &c);
+        c.publish_member_with(&mut w.net, &[], true);
+        w.net.st.insert(id(BAG, &identity::inbox_address(&c.did)), craftworks_bag_contract::encode(&identity::inbox_address(&c.did), &[]));
+        w.run();
+        let list = crate::work::list_address(&SPACE);
+        let epochs = identity::epochs_below(&w.h, &w.member, SPACE, u64::MAX);
+        let handed = |io: &[Io]| io.iter().filter(|x| matches!(x, Io::Put { params, state, .. } if params.as_slice() == identity::inbox_address(&c.did).as_slice() || (params.as_slice() == list.as_slice() && !crate::work::read(&list, state, &crate::work::Keys::Space(&SPACE, &[])).answers.is_empty()))).count();
+        let mut ask = |w: &mut World, item: crate::work::Item| {
+            let Io::Put { state, .. } = crate::work::post(&list, &crate::work::Entry::Item(item), crate::work::Seal::Open(&SPACE)) else { unreachable!() };
+            let l = crate::work::read(&list, &state, &crate::work::Keys::Space(&SPACE, &epochs));
+            crate::history_round::work_listed(&mut w.h, &w.member, &SPACE, &l, true);
+            handed(&crate::history_round::answer_pending(&mut w.h, NOW))
+        };
+        let by_bound: Vec<usize> = [5, 9, 7].into_iter().map(|b| ask(&mut w, crate::history_round::ask_item(&c.id(), b, Some(&[0xC7; 32])))).collect();
+        let again = ask(&mut w, crate::history_round::ask_again_item(&c.id(), 9, Some(&[0xC7; 32]), 1));
+        let bag = contract_keys::code_hash(BAG);
+        crate::history_round::answer_refused(&mut w.h, &bag, &upkeep::id_of(&bag, &identity::inbox_address(&c.did)));
+        let refused = ask(&mut w, crate::history_round::ask_item(&c.id(), 11, Some(&[0xC7; 32])));
+        (by_bound, again, refused)
+    };
+    assert_eq!(go(), (vec![1, 0, 0], 1, 1), "once; again when asked again; again when refused");
+    crate::history_round::SAME_AGAIN.with(|f| f.set(true));
+    let control = go();
+    crate::history_round::SAME_AGAIN.with(|f| f.set(false));
+    assert_eq!(control, (vec![1, 1, 1], 1, 1), "control: for each bound");
+}
+
 /// A HISTORY ASK AND AN ADMIT ON THE SPACE's WORK LIST (FOUNDATION §3 "Work lists"): a member's node that reads the list
 /// takes C's ask as an inbox's (pending), answers it on the list, sealed to C, and posts its DONE with it; the admit, C on the list kept
 /// here, closed by a done. Another member's node reading that done drops the ask. NEGATIVE CONTROL: the same list
