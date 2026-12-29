@@ -6,14 +6,15 @@
 //   const look = await ctx.require("media-look");
 //   const m = look.full(item, { outside, list, turnTo })   // item: from items.get; list: the references around it, or what
 //                                             // reads them (an audio's next one, an image's next and previous); turnTo(ref, list): opens one of those)
+//   await m.ready                             // (its shape is known: nothing under it moves later)
 //   host.append(m.el)                         // then, once in the page:
 //   m.start()                                 // a video plays; an audio shows its cover with ▶
 const CSS = `@layer components {
 
     .cw-media { display: grid; gap: var(--cw-space-3); }
-    .cw-media > :empty, .cw-media > .made:not(:has(:not(:empty))) { display: none; }
+    .cw-media > :empty { display: none; }
     .cw-media video:not(.cw-pc > video) { width: 100%; max-height: 70vh; background: #000; border-radius: var(--cw-radius); }
-    .cw-media .level { font-size: var(--cw-text-xs); color: var(--cw-muted); }
+    .cw-media .level, .cw-made { font-size: var(--cw-text-xs); color: var(--cw-muted); }
     .cw-media .stage { position: relative; }
     .cw-media .stage .start { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: pointer; }
     .cw-media .stage .start > span { display: grid; place-items: center; width: 68px; height: 68px; border-radius: 50%; background: rgba(0, 0, 0, .55); color: #fff; font-size: 1.8rem; transition: background .15s; }
@@ -21,15 +22,18 @@ const CSS = `@layer components {
     /* (What it is called is the page's title, beside it.) */
     .cw-media .cw-mv .tags { display: none; }
     .cw-media .stage .start:focus-visible > span { outline: 3px solid var(--cw-accent); outline-offset: 2px; }
-    /* A PICTURE: on the page's own quiet ground, its buttons over a corner of it. */
+    /* A PICTURE: on the page's own quiet ground, its buttons over a corner of it. ITS FRAME IS ONE SIZE, while it loads and
+       from one picture to the next (on a phone, the picture's own shape: --shape); the picture whole inside it, its preview
+       at the very place and size of itself, never larger than it is (--w, --h). */
     .cw-media.pic { position: relative; }
-    .cw-media.pic .frame { display: grid; place-items: center; background: var(--cw-chrome); border-radius: var(--cw-radius); overflow: auto; max-height: 80vh; cursor: zoom-in; touch-action: pan-x pan-y pinch-zoom; }
-    .cw-media.pic .frame img { max-width: 100%; max-height: 80vh; object-fit: contain; }
-    .cw-media.pic.actual .frame { cursor: grab; place-items: start; justify-content: safe center; align-content: safe center; }
+    .cw-media.pic .frame { position: relative; width: 100%; box-sizing: border-box; aspect-ratio: 16 / 10; max-height: 80vh; background: var(--cw-chrome); border-radius: var(--cw-radius); overflow: auto; cursor: zoom-in; touch-action: pan-x pan-y pinch-zoom; }
+    @media (max-width: 799px) { .cw-media.pic .frame { aspect-ratio: var(--shape, 4 / 3); } }
+    .cw-media.pic .frame img { position: absolute; inset: 0; margin: auto; width: min(100%, var(--w, 100%)); height: min(100%, var(--h, 100%)); max-width: none; max-height: none; object-fit: contain; }
+    .cw-media.pic.actual .frame { display: grid; cursor: grab; place-items: start; justify-content: safe center; align-content: safe center; }
     .cw-media.pic.actual .frame.held { cursor: grabbing; }
-    .cw-media.pic.actual .frame img { max-width: none; max-height: none; }
+    .cw-media.pic.actual .frame img { position: static; margin: 0; width: auto; height: auto; }
     .cw-media.pic:fullscreen { display: grid; grid-template-rows: minmax(0, 1fr); background: #000; }
-    .cw-media.pic:fullscreen .frame, .cw-media.pic:fullscreen .frame img { max-height: 100vh; border-radius: 0; background: none; outline: 0; }
+    .cw-media.pic:fullscreen .frame { aspect-ratio: auto; height: 100%; max-height: none; border-radius: 0; background: none; outline: 0; }
     .cw-media.pic > .tools { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; }
     .cw-media.pic > .tools button { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: rgba(20, 20, 22, .6); color: #fff; font-size: 1.1rem; }
     .cw-media.pic > .tools button:hover { background: rgba(20, 20, 22, .85); }
@@ -43,7 +47,7 @@ const CSS = `@layer components {
 }`;
 
 export async function start(ctx) {
-  const [player, kinds, studio, files, mediaView, cards, space, chrome] = await Promise.all(["video-player", "kinds", "video-studio", "files", "media-view", "cards", "space", "player-chrome"].map(n => ctx.require(n)));
+  const [player, kinds, studio, files, mediaView, cards, space, chrome, images] = await Promise.all(["video-player", "kinds", "video-studio", "files", "media-view", "cards", "space", "player-chrome", "image-studio"].map(n => ctx.require(n)));
   document.head.append(Object.assign(document.createElement("style"), { textContent: CSS }));
   const theme = await ctx.require("theme");
   const { h } = theme;
@@ -51,6 +55,22 @@ export async function start(ctx) {
 
   // ITS USE counted (`usage.trackItem`: the data its file brings, for the item) — a picture's and a book's, as a video's in `begin`.
   const trackFile = (v, f) => f && ctx.background("media-look: ctx.require", ctx.require("usage").then(u => u.trackItem(v.ref, [f], { kind: v.kind, title: v.title ?? f.name ?? null })));
+
+  // A PICTURE's SIZE in its frame: from its reference; one from before it was kept there has its preview's shape, and its
+  // own size once read.
+  const sized = (frame, f) => ["width", "height"].forEach(k => (f?.[k] ? frame.style.setProperty(`--${k[0]}`, `${f[k]}px`) : frame.style.removeProperty(`--${k[0]}`)));
+  const shaped = async (frame, f) => {
+    sized(frame, f);
+    const s = await images.shapeOf(f);
+    if (s) frame.style.setProperty("--shape", `${s.width} / ${s.height}`);
+  };
+  // WHERE IN THE PICTURE a press is, 0 to 1 each way: it stands whole in the middle of its box.
+  function pointIn(img, at) {
+    const box = img.getBoundingClientRect();
+    const s = Math.min(box.width / img.naturalWidth, box.height / img.naturalHeight);
+    const part = (p, middle, whole) => Math.max(0, Math.min(1, 0.5 + (p - middle) / whole)) || 0;
+    return [part(at.clientX, box.left + box.width / 2, s * img.naturalWidth), part(at.clientY, box.top + box.height / 2, s * img.naturalHeight)];
+  }
 
   // AN IMAGE whole: its preview at once, the picture itself when read; a click shows it at its own size, there where it was
   // clicked, and it is moved by holding it; full screen, with its buttons or f.
@@ -90,6 +110,7 @@ export async function start(ctx) {
       v = next;
       f = fileIn(v);
       img.alt = frame.ariaLabel = v.title || "The picture";
+      sized(frame, f);
       img.src = f?.preview ?? "";
       items.view(ref);
       offer();
@@ -98,8 +119,7 @@ export async function start(ctx) {
     })());
     el.addEventListener("fullscreenchange", () => document.fullscreenElement !== el && follow && v.ref !== first && ctx.background("media-look: its page", turnTo(v.ref, around)));
     const size = (at = null) => {
-      const box = img.getBoundingClientRect();
-      const [x, y] = at ? [(at.clientX - box.left) / box.width, (at.clientY - box.top) / box.height] : [0.5, 0.5];
+      const [x, y] = at ? pointIn(img, at) : [0.5, 0.5];
       const on = el.classList.toggle("actual");
       zoom.replaceChildren(theme.icon(on ? "minus" : "plus"));
       zoom.title = zoom.ariaLabel = on ? "Fit to the page" : "Its full size";
@@ -148,7 +168,11 @@ export async function start(ctx) {
       try {
         const blob = await files.get(f, { onProgress: e => mine === f && (note.textContent = `Loading ${Math.round((100 * e.done) / Math.max(1, e.size))}%`) });
         if (mine !== f) return;
-        img.src = URL.createObjectURL(blob);
+        // (Drawn in the preview's place once it can be, never an empty moment between the two.)
+        const own = await images.ready(URL.createObjectURL(blob));
+        if (mine !== f) return;
+        if (!(f.width && f.height)) sized(frame, { width: own.naturalWidth, height: own.naturalHeight });
+        img.src = own.src;
         note.textContent = "";
       } catch (e) {
         if (mine !== f) return;
@@ -168,20 +192,23 @@ export async function start(ctx) {
       if (list && turnTo) ctx.background("media-look: the ones around", lookAround());
       return start();
     };
-    return { el, start: begin, media: null };
+    return { el, ready: shaped(frame, f), start: begin, media: null, file: f };
   }
 
   // A BOOK whole: its reader (`book-view`), open at once.
   function reader(v) {
     const f = v.files?.find(x => kinds.mediaOf(x)?.domain === "book") ?? v.files?.[0] ?? null;
     const el = h("div", { className: "cw-media" });
+    // (Its reader and its page's shape are here before its page is: it keeps its place from the first moment.)
+    let tall = null;
+    const ready = ctx.optional("media-look: the reader", ctx.require("book-view").then(async bv => (tall = await bv.shapeOf(f))), () => null);
     const start = async () => {
       if (!f) return;
       trackFile(v, f);
       const bv = await ctx.require("book-view");
-      el.replaceChildren(bv.create({ file: f, item: v.ref, cover: false, kind: v.kind }).el);
+      el.replaceChildren(bv.create({ file: f, item: v.ref, cover: false, kind: v.kind, tall }).el);
     };
-    return { el, start, media: null };
+    return { el, ready, start, media: null, file: f };
   }
 
   function full(v, { outside = null, list = null, turnTo = null } = {}) {
@@ -212,13 +239,13 @@ export async function start(ctx) {
       c?.strip(strip);
     };
     // STILL BEING MADE (the uploader's devices, in the background): what is done, and what now.
-    const making = h("span", { className: "level" });
-    const el = h("div", { className: "cw-media" }, audio ? view.el : stage, h("div", { className: "made" }, making), view.note, audio ? null : view.said);
+    const making = h("span", { className: "cw-made", role: "status" });
+    const el = h("div", { className: "cw-media" }, audio ? view.el : stage, view.note);
     let quiet = 0; // checks in a row with nothing being made (the work may not have started yet)
     const showMaking = async () => {
       if (!el.isConnected || v.by !== (await space.me.strict())) return;
       const pr = await studio.progress(v.ref);
-      making.textContent = pr ? ` · processing ${pr.done} of ${pr.of}: ${pr.stage}${pr.p ? ` ${Math.round(pr.p * 100)}%` : ""}` : "";
+      making.textContent = pr ? `Processing ${pr.done} of ${pr.of}: ${pr.stage}${pr.p ? ` ${Math.round(pr.p * 100)}%` : ""}` : "";
       quiet = pr ? 0 : quiet + 1;
       if (quiet < 6) setTimeout(showMaking, 3000);
     };
@@ -260,8 +287,9 @@ export async function start(ctx) {
         })());
       ctx.background("media-look: scrubStrip", scrubStrip());
     };
-    // (`said`: an audio's lyrics or transcript, for the page to place beside its cover.)
-    return { el, start: begin, media: video, said: audio ? view.said : null, file: f };
+    // (`making`, and `said`: its lyrics or transcript, for the page to place: beside an audio's cover, under a video's title —
+    // they come later, and move neither the player nor what it is called.)
+    return { el, start: begin, media: video, said: view.said, making, file: f };
   }
 
   return { full, fileOf };

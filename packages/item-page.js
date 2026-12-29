@@ -24,6 +24,7 @@ export async function start(ctx) {
       .cw-page.audio > .cw-media { grid-column: 1; grid-row: 1 / span 30; }
       .cw-page.audio .line { justify-content: flex-start; }
     }
+    .cw-page > .cw-made:empty { display: none; }
     .cw-page h1 { font-size: var(--cw-text-2xl); margin: 0; overflow-wrap: anywhere; }
     .cw-page .line { display: flex; gap: var(--cw-space-3); align-items: center; flex-wrap: wrap; justify-content: space-between; }
     .cw-page .line .who { display: flex; align-items: center; gap: 10px; }
@@ -192,6 +193,7 @@ export async function start(ctx) {
     // ITS LOOK, WHOLE.
     if (parts.look === "player" || parts.look === "picture" || parts.look === "reader") {
       const m = (await ctx.require("media-look")).full(it, { outside, list, turnTo: back ? turnTo : null });
+      await m.ready; // (its shape is known: nothing under it moves as it loads)
       const k = kinds.of(it.kind);
       // WHO MADE IT, WHAT IT IS OF (`media-catalog`): each a way to everything else of theirs, in this place.
       const M = back && ["audio", "video", "book"].includes(kinds.domain(it.kind)) ? await ctx.require("media-catalog") : null;
@@ -223,6 +225,7 @@ export async function start(ctx) {
           fields.length ? h("div", { className: "fields" }, ...fields) : null,
           others,
           cards.marks(it),
+          m.making ?? null,
           m.said ?? null,
           parts.about && it.body ? h("div", { className: "about" }, written(it, m.file)) : null,
         ].filter(Boolean),

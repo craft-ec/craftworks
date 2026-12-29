@@ -7,6 +7,7 @@
 //   const bv = await ctx.require("book-view");
 //   const v = bv.create({ file, item, cover })   // file: the book's reference; cover: true → its cover until opened
 //   host.append(v.el)
+//                                                // (tall: `await bv.shapeOf(file)`, known before: its place kept from the first moment)
 //   v.open()                                     // open the reader now (a cover: its click does)
 const CSS = `@layer components {
 
@@ -31,11 +32,13 @@ const CSS = `@layer components {
     .cw-bv .bar input.rtl { direction: rtl; --from: 100%; }
     .cw-bv .bar input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--cw-accent); border: 0; }
     .cw-bv .bar input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--cw-accent); border: 0; }
-    .cw-bv .pages { display: flex; justify-content: center; align-items: start; gap: 4px; background: var(--cw-chrome); border-radius: var(--cw-radius); padding: var(--cw-space-3); min-height: 240px; overflow: auto; touch-action: pan-y pinch-zoom; }
+    /* (As tall while the book loads as with a page in it.) */
+    .cw-bv .bar { min-height: 40px; }
+    .cw-bv .pages { box-sizing: border-box; display: flex; justify-content: center; align-items: safe center; gap: 4px; background: var(--cw-chrome); border-radius: var(--cw-radius); padding: var(--cw-space-3); min-height: 240px; overflow: auto; touch-action: pan-y pinch-zoom; }
     .cw-bv .pages.rtl { flex-direction: row-reverse; }
     .cw-bv .pages > * { max-width: 100%; height: auto; box-shadow: var(--cw-shadow-lg); background: #fff; }
     .cw-bv .pages.two > * { max-width: calc(50% - 2px); }
-    .cw-bv .pages img { max-height: 85vh; object-fit: contain; }
+    .cw-bv .pages img { max-height: 100%; object-fit: contain; }
     .cw-bv .flow { width: 100%; height: 75vh; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: #fff; }
     .cw-bv .note { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-bv:fullscreen { background: var(--cw-bg); padding: 12px; overflow: auto; align-content: start; }
@@ -44,7 +47,7 @@ const CSS = `@layer components {
 }`;
 
 export async function start(ctx) {
-  const [files, studio, edge, space] = await Promise.all(["files", "book-studio", "edge", "space"].map(n => ctx.require(n)));
+  const [files, studio, edge, space, images] = await Promise.all(["files", "book-studio", "edge", "space", "image-studio"].map(n => ctx.require(n)));
   document.head.append(Object.assign(document.createElement("style"), { textContent: CSS }));
   const { h, icon } = await ctx.require("theme");
   // WHERE THE READER WAS, per book: in this page at once, and among this person's own choices (`edge.prefs`: every device),
@@ -69,7 +72,46 @@ export async function start(ctx) {
     })()), 1500));
   }
 
-  function create({ file, item = null, cover = true, kind = null } = {}) {
+  // A page's shape, as its cover's (none: a sheet of paper's).
+  async function shapeOf(file) {
+    const s = await images.shapeOf(file);
+    return s ? s.height / s.width : 1.414;
+  }
+  // WHERE ITS PAGES GO, as tall from the first moment as with a page in it (`tall`: a page's height for its width), its cover
+  // there until one is drawn. hold(parts): its height kept for so many pages side by side; the room each of them has.
+  function seat(file, tall) {
+    const cover = file?.preview ? h("img", { src: file.preview, alt: "" }) : null;
+    const pages = h("div", { className: "pages", tabIndex: 0 }, cover);
+    let parts = 1;
+    const hold = (n = parts) => {
+      parts = n;
+      const width = Math.max(320, (pages.clientWidth || 800) - 24) / parts;
+      const height = Math.min(Math.max(320, (document.fullscreenElement ? innerHeight - 130 : innerHeight * 0.8) - 24), width * tall);
+      pages.style.height = `${Math.round(height + 24)}px`;
+      if (cover) cover.style.height = `${height}px`;
+      return [width, height];
+    };
+    // (Again where its width is another: once it is in the page, as the window changes.)
+    new ResizeObserver(() => hold()).observe(pages);
+    hold();
+    return { pages, hold };
+  }
+  // A PRESS on a side of the page turns it that way (`side(right)`); a finger's swipe too.
+  function pressed(pages, side) {
+    let from = null;
+    pages.onpointerdown = e => (from = e.button ? null : { x: e.clientX, y: e.clientY });
+    pages.onpointerup = e => {
+      if (!from) return;
+      const [dx, dy] = [e.clientX - from.x, e.clientY - from.y];
+      from = null;
+      if (Math.abs(dx) > 45 && Math.abs(dx) > 2 * Math.abs(dy)) return e.pointerType !== "mouse" && side(dx < 0);
+      if (Math.hypot(dx, dy) > 8) return;
+      const box = pages.getBoundingClientRect();
+      const x = (e.clientX - box.left) / box.width;
+      if (x < 0.33 || x > 0.67) side(x > 0.5);
+    };
+  }
+  function create({ file, item = null, cover = true, kind = null, tall: known = null } = {}) {
     const el = h("div", { className: "cw-bv" });
     const comic = kind === "comic" || studio.formatOf(file) === "cbz";
     const note = h("span", { className: "note" });
@@ -78,7 +120,10 @@ export async function start(ctx) {
     async function open() {
       if (opened) return;
       opened = true;
-      el.replaceChildren(note);
+      // ITS PLACE KEPT while it is read: the bars and the page as they will be, its cover where its first page comes.
+      const tall = known ?? (await shapeOf(file));
+      const { pages, hold } = seat(file, tall);
+      el.replaceChildren(h("div", { className: "bar" }, note), studio.formatOf(file) === "epub" ? h("div", { className: "flow" }) : pages, h("div", { className: "bar", hidden: file?.pages === 1 }), h("span", { className: "note" }));
       note.textContent = "Loading the book…";
       let book;
       try {
@@ -87,6 +132,7 @@ export async function start(ctx) {
         book = await studio.open(blob, studio.formatOf(file) ?? undefined);
       } catch (e) {
         note.textContent = ctx.say(e);
+        el.replaceChildren(note);
         opened = false;
         return;
       }
@@ -98,7 +144,6 @@ export async function start(ctx) {
       const flow = !book.pages;
       const where = h("span", { className: "where" });
       const part = h("span", { className: "part" });
-      const pages = h("div", { className: "pages", tabIndex: 0 });
       const frame = flow ? h("iframe", { className: "flow", sandbox: "", title: "The book" }) : null;
       const btn = (label, onclick, title = "") => h("button", { type: "button", onclick, title, ariaLabel: title }, label);
       const prev = btn(icon("back"), () => turn(place.rtl && !flow ? 1 : -1), "Back");
@@ -126,19 +171,7 @@ export async function start(ctx) {
         else return;
         e.preventDefault();
       };
-      // A PRESS on a side of the page turns it that way; a finger's swipe too.
-      let from = null;
-      pages.onpointerdown = e => (from = e.button ? null : { x: e.clientX, y: e.clientY });
-      pages.onpointerup = e => {
-        if (!from) return;
-        const [dx, dy] = [e.clientX - from.x, e.clientY - from.y];
-        from = null;
-        if (Math.abs(dx) > 45 && Math.abs(dx) > 2 * Math.abs(dy)) return e.pointerType !== "mouse" && side(dx < 0);
-        if (Math.hypot(dx, dy) > 8) return;
-        const box = pages.getBoundingClientRect();
-        const x = (e.clientX - box.left) / box.width;
-        if (x < 0.33 || x > 0.67) side(x > 0.5);
-      };
+      pressed(pages, side);
       const say = (at = place.at) => {
         const last = !flow && place.two ? Math.min(count, at + 2) : at + 1; // the last page in view
         where.textContent = flow ? `Chapter ${at + 1} of ${count}` : last > at + 1 ? `Pages ${at + 1} and ${last} of ${count}` : `Page ${at + 1} of ${count}`;
@@ -169,8 +202,7 @@ export async function start(ctx) {
           pages.classList.toggle("two", place.two);
           pages.classList.toggle("rtl", place.rtl);
           // A page fits the reader: its share of the width, and the screen's height.
-          const width = Math.max(320, (pages.clientWidth || 800) - 24) / (place.two ? 2 : 1);
-          const height = Math.max(320, (document.fullscreenElement ? innerHeight - 130 : innerHeight * 0.8) - 24);
+          const [width, height] = hold(place.two ? 2 : 1);
           const shownPages = await Promise.all([place.at, ...(place.two && place.at + 1 < count ? [place.at + 1] : [])].map(i => book.page(i, width, height)));
           if (mine === drawing) pages.replaceChildren(...shownPages);
         } catch (e) {
@@ -179,6 +211,7 @@ export async function start(ctx) {
       }
       if (!count) {
         note.textContent = "This book has no pages that can be read here.";
+        el.replaceChildren(note);
         return;
       }
       place.at = Math.min(place.at, count - 1);
@@ -199,5 +232,5 @@ export async function start(ctx) {
     return { el, open };
   }
 
-  return { create };
+  return { create, shapeOf };
 }
