@@ -8,6 +8,7 @@
 //   widgets.all          // { <id>: { name, note, app | pic, guest, size, phone, least, leastPhone } }: `size` on a computer and
 //                        // `phone` on one, [columns, rows] of the board; `least`: the smallest it still reads well at
 //   const t = widgets.tile(id, { guest, has })   // { el, head, body }; has(route): the app is installed here
+const COVER_GAP = 12; // px, between two covers
 const CSS = `@layer components {
   .cw-widget { position: relative; margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; border-radius: var(--cw-radius); background: var(--cw-chrome); box-shadow: inset 0 0 0 1px var(--cw-line); overflow: clip; }
   .cw-widget > header { display: flex; align-items: center; gap: var(--cw-space-2); min-height: 48px; box-sizing: border-box; padding: 4px var(--cw-space-2) 4px var(--cw-space-4); }
@@ -27,7 +28,7 @@ const CSS = `@layer components {
   .cw-widget .cw-row.read > .n > b { font-weight: 400; }
   .cw-widget .bar { display: block; height: 3px; margin-top: 4px; border-radius: 2px; background: var(--cw-line); }
   .cw-widget .bar > i { display: block; height: 100%; border-radius: inherit; background: var(--cw-accent); }
-  .cw-widget .covers { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--least), 1fr)); gap: var(--cw-space-3); padding: 0 var(--cw-space-2); }
+  .cw-widget .covers { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--least), 1fr)); justify-content: space-between; gap: ${COVER_GAP}px; padding: 0 var(--cw-space-2); }
   .cw-widget .cover { min-width: 0; display: grid; align-content: start; gap: 2px; color: inherit; text-decoration: none; }
   .cw-widget .cover > .pic { aspect-ratio: var(--shape); border-radius: var(--cw-radius-sm); overflow: hidden; background: var(--cw-accent-soft); }
   .cw-widget .cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -109,19 +110,42 @@ export async function start(ctx) {
 const pictureOf = it => it.files?.find(f => f.preview)?.preview ?? null;
 
 // ONLY WHAT FITS WHOLE in the room there is, whatever size it is given: the rest hidden, from the keyboard too.
-function fit(box) {
+const fit = box => inRoom(box, room => {
+  const kids = [...box.children];
+  kids.forEach(k => (k.hidden = false));
+  const end = room.getBoundingClientRect().bottom + 1;
+  const over = kids.map(k => k.getBoundingClientRect().bottom > end);
+  kids.forEach((k, i) => (k.hidden = i > 0 && over[i]));
+});
+// `lay(room)`: now, and whenever the room changes.
+function inRoom(box, lay) {
   const watch = new ResizeObserver(() => {
     const room = box.parentElement;
     if (!box.isConnected || !room) return watch.disconnect();
-    const kids = [...box.children];
-    kids.forEach(k => (k.hidden = false));
-    const end = room.getBoundingClientRect().bottom + 1;
-    const over = kids.map(k => k.getBoundingClientRect().bottom > end);
-    kids.forEach((k, i) => (k.hidden = i > 0 && over[i]));
+    lay(room);
   });
   // (Watched once it is in place: what gives the room is around it.)
   requestAnimationFrame(() => box.parentElement && watch.observe(box.parentElement));
   return box;
+}
+// COVERS FILL THE HEIGHT (onlyabrak, 12-29: "height 4 only show 1 line for video and audio instead of two"; made as wide as
+// their columns, two rows missed the room by a few pixels): as many rows as fit at the least width, each cover then as large
+// as that many rows allow. Fewer rows, of larger covers, where there are too few to begin the last one.
+export function coverGrid({ width, height, words, ratio, least, many }) {
+  const across = w => Math.max(1, Math.floor((width + COVER_GAP) / (w + COVER_GAP)));
+  const shared = n => Math.floor((width - (n - 1) * COVER_GAP) / n);
+  const grid = rows => {
+    const most = Math.min(width, Math.max(least, Math.floor(((height + COVER_GAP) / rows - COVER_GAP - words) * ratio)));
+    // One column more, the width shared out, if none is then under the least; else those that fit, spread.
+    let columns = across(most);
+    if (shared(columns) > most && shared(columns + 1) >= least) columns++;
+    const all = Math.ceil(many / rows);
+    if (all > columns && all <= across(least)) columns = all; // (every one shown, where they can be)
+    return { rows, columns, w: Math.min(most, shared(columns)) };
+  };
+  let g = grid(Math.max(1, Math.floor((height + COVER_GAP) / (least / ratio + words + COVER_GAP))));
+  while (g.rows > 1 && many <= g.columns * (g.rows - 1)) g = grid(g.rows - 1);
+  return g;
 }
 const covers = ({ h, theme, kinds, directory, hrefOf }, list, { shape, least, words = true }) => {
   const box = h("div", { className: "covers" }, ...list.map(it => {
@@ -132,7 +156,16 @@ const covers = ({ h, theme, kinds, directory, hrefOf }, list, { shape, least, wo
       words ? h("small", {}, it.meta?.artist ?? it.meta?.show ?? it.meta?.author ?? directory.nameEl(it.by)) : null);
   }));
   box.style.cssText = `--shape: ${shape}; --least: ${least}px`;
-  return fit(box);
+  return inRoom(box, room => {
+    const [first] = box.children;
+    if (!first) return;
+    const pad = parseFloat(getComputedStyle(box).paddingLeft) * 2;
+    const words = first.getBoundingClientRect().height - first.firstChild.getBoundingClientRect().height; // (as the reader's own letters make them)
+    const [across, down] = shape.split("/").map(Number);
+    const { w, columns, rows } = coverGrid({ width: room.clientWidth - pad, height: room.clientHeight, words, ratio: across / (down || 1), least, many: box.children.length });
+    box.style.gridTemplateColumns = `repeat(${columns}, ${w}px)`;
+    [...box.children].forEach((k, i) => (k.hidden = i >= columns * rows));
+  });
 };
 
 // WHAT WAITS FOR THIS PERSON: what is new, what they left half way, their spaces.
@@ -252,9 +285,9 @@ const media = (k, app, name, note, look, size) => ({
 // WHAT WAS ADDED in the media apps.
 const added = k => ({
   video: media(k, "video", "New videos", "Films, episodes and shorts you can open.", { shape: "16 / 9", least: 150 }, { size: [8, 4], phone: [4, 4], least: [3, 3], leastPhone: 4 }),
-  audio: media(k, "audio", "New music and podcasts", "What was added to listen to.", { shape: "1", least: 104 }, { size: [8, 4], phone: [4, 4], least: [2, 3], leastPhone: 2 }),
+  audio: media(k, "audio", "New music and podcasts", "What was added to listen to.", { shape: "1", least: 92 }, { size: [8, 4], phone: [4, 4], least: [2, 3], leastPhone: 2 }),
   image: media(k, "image", "New pictures", "Photos and artwork.", { shape: "1", least: 84, words: false }, { size: [4, 4], phone: [4, 3], least: [2, 2], leastPhone: 2 }),
-  book: media(k, "book", "New books", "Books and comics to read.", { shape: "3 / 4", least: 116 }, { size: [4, 4], phone: [4, 4], least: [2, 3], leastPhone: 2 }),
+  book: media(k, "book", "New books", "Books and comics to read.", { shape: "3 / 4", least: 100 }, { size: [4, 4], phone: [4, 4], least: [2, 3], leastPhone: 2 }),
 });
 // WAYS TO BEGIN.
 const starting = k => {
