@@ -90,7 +90,7 @@ async function sending({ rows = {}, answers = ["put"], loggedIn = true, holds = 
     },
     fault: { Fault: fault.Fault, attempt: async (_s, _w, f, { policy }) => { for (let n = 1; ; n++) try { return await f(); } catch (e) { if (n >= policy.transient.tries) throw e; } } },
     storage: { table: async () => t }, space: { account: async () => (loggedIn ? {} : null) },
-    tasks: { add: x => (st.tasks.push(x.what), { update: y => st.tasks.push(y.what), drop: () => st.tasks.push(null) }) },
+    tasks: { add: x => (st.tasks.push(x.what), { update: y => st.tasks.push(y.what), drop: () => st.tasks.push(null), fail: (why, o) => st.tasks.push({ why, ...o }) }) },
     drafts: { holds: f => (st.holds = f) }, lifecycle: { job: (n, j) => (st.jobs[n] = j) },
   };
   st.s = await sendingMod.start({ ...ctx, require: async n => parts[n] });
@@ -135,9 +135,30 @@ test("an answer that came late is no other node's word: sent again", async () =>
   assert.deepEqual(st.sent, [A]);
 });
 test("what an earlier page left is sent again and its row taken away; one just noted, or not held here, stays", async () => {
-  const at = ms => JSON.stringify({ at: Date.now() - ms });
+  const at = ms => JSON.stringify({ since: Date.now() - ms, next: Date.now() - ms + 120000, n: 0 });
   const st = await sending({ rows: { [A]: at(300000), [B]: at(1000), cc: at(300000), dd: at(8 * 864e5) }, holds: id => id === A });
   await st.jobs.sending.run();
   assert.deepEqual(st.sent, [A]);
   assert.deepEqual([...st.rows.keys()].sort(), [B, "cc"].sort());
+});
+test("a later round is noted before it is sent, its pauses grow, and after the last it stops and says so", async () => {
+  const day = 864e5;
+  const row = (due, n) => JSON.stringify({ since: Date.now() - 4 * day, next: Date.now() - due, n });
+  let st = await sending({ rows: { [A]: row(-60e3, 1), [B]: row(1000, 1) }, answers: ["refused"] });
+  await st.jobs.sending.run();
+  assert.deepEqual(st.sent, [B], "only what is due");
+  assert.equal(JSON.parse(st.rows.get(B)).n, 2);
+  assert.ok(JSON.parse(st.rows.get(B)).next > Date.now() + 59 * 60e3, "an hour, after ten minutes");
+  await st.jobs.sending.run();
+  assert.deepEqual(st.sent, [B], "just sent: not again");
+  st = await sending({ rows: { [A]: row(1000, 5) }, answers: ["refused", "put"] });
+  await st.jobs.sending.run();
+  assert.equal(st.sent.length, 1);
+  assert.equal(st.rows.size, 0);
+  const said = st.tasks.at(-1);
+  assert.match(said.why, /own node/);
+  await said.retry();
+  await wait(1100);
+  assert.equal(st.sent.length, 2);
+  assert.equal(st.s.count(), 0);
 });

@@ -1,8 +1,9 @@
 // SENDING, a service: WHAT IS SAVED ON THIS NODE AND NO OTHER HAS SAID IT HAS YET (12-29). A save is gone on with once this
 // node holds it (`node.ask` `own`): where another node is silent, the answer comes up to 75 s later. Until then it is held here
 // alone, and lost to others should this node go off. So it is counted here, said ("Sending what you saved…", the header's
-// list), the browser asks before the page is closed, and it is SENT AGAIN until another node has taken it: by this page, and
-// by the next one, of any device of the account (the table `unsent`: a row each, taken away once it is there).
+// list), the browser asks before the page is closed, and it is SENT AGAIN until another node has taken it: TRIES times by
+// this page, its pauses growing, then once after each of PAUSES by whichever page of the account is open (the table `unsent`: a
+// row each, taken away once it is there). After the last, four days on, it stays on this node, and that is said, with "Try again".
 //
 //   const sending = await ctx.require("sending");
 //   sending.count()          // how many are on their way
@@ -13,6 +14,7 @@
 export const SAID_MS = 25000;
 const TRIES = 5;
 const KEPT_DAYS = 7;
+const PAUSES = [2 * 60e3, 10 * 60e3, 36e5, 6 * 36e5, 24 * 36e5, 72 * 36e5]; // before each later round, the last the last
 export async function start(ctx) {
   const node = await ctx.require("node");
   const { core, ask, bytes, WAIT } = node;
@@ -42,7 +44,7 @@ export async function start(ctx) {
     for (const [, x] of on) x.noted = true;
     await t.settled;
     const has = new Set(t.rows().filter(r => r.value).map(r => r.key));
-    const rows = [...on.map(([id]) => [id, JSON.stringify({ at: Date.now() })]), ...gone.filter(id => has.has(id)).map(id => [id, null])];
+    const rows = [...on.map(([id]) => [id, JSON.stringify({ since: Date.now(), next: Date.now() + PAUSES[0], n: 0 })]), ...gone.filter(id => has.has(id)).map(id => [id, null])];
     try {
       if (rows.length) await t.putRows(rows, false);
     } catch (e) {
@@ -77,8 +79,8 @@ export async function start(ctx) {
     if (!ok && !owed.get(id).noted) await ctx.optional("sending: noted", noted(), () => null);
     owed.delete(id);
     if (ok) there.push(id);
-    // (Not taken in all these tries: its row stays, for the next page.)
-    else ctx.log("sending", { what: `${id.slice(0, 8)}: no other node has taken it yet: the next page sends it again` });
+    // (Not taken in all these tries: its row stays, for a later round.)
+    else ctx.log("sending", { what: `${id.slice(0, 8)}: no other node has taken it yet: sent again later` });
     if (ok) note();
     tell();
     return ok;
@@ -93,8 +95,9 @@ export async function start(ctx) {
   drafts.holds(() => owed.size > 0);
   addEventListener("beforeunload", e => owed.size && (e.preventDefault(), (e.returnValue = "What you saved is still being sent to other nodes.")));
 
-  // WHAT AN EARLIER PAGE LEFT: sent again, four at a time, each row away once it is there. (One noted in the last two minutes
-  // may be another open page's: later. Held by no node any more after KEPT_DAYS: let go.)
+  // WHAT AN EARLIER PAGE LEFT, or this one gave up: once more after each of PAUSES, then no more, and said. Each round is NOTED
+  // before it is sent (`n`, `next`), so that of many pages open one sends it. (Not held by this node: another device's to send;
+  // let go after KEPT_DAYS.)
   let busy = false;
   async function left() {
     const t = await table();
@@ -102,22 +105,25 @@ export async function start(ctx) {
     busy = true;
     try {
       await t.settled;
-      const at = r => { try { return JSON.parse(r.value).at; } catch { return 0; } };
-      const due = t.rows().filter(r => r.value && !owed.has(r.key) && Date.now() - at(r) > 120000);
-      if (due.length) ctx.log("sending", { what: `${due.length} write(s) an earlier page left: sent again` });
-      const old = [];
-      const one = async () => {
-        for (let r; (r = due.shift()); ) {
-          const said = await ctx.optional("sending: what was left", again(r.key), () => false);
-          if (said || (said === null && Date.now() - at(r) > KEPT_DAYS * 864e5)) old.push(r.key);
-        }
-      };
-      await Promise.all([one(), one(), one(), one()]);
-      if (old.length) await t.putRows(old.map(k => [k, null]), false);
-      if (old.length) ctx.log("sending", { what: `${old.length} of them taken by another node` });
+      const said = r => { try { return JSON.parse(r.value); } catch { return {}; } };
+      const due = t.rows().filter(r => r.value && !owed.has(r.key)).map(r => ({ id: r.key, n: 0, since: 0, next: 0, ...said(r) })).filter(x => x.next <= Date.now());
+      if (!due.length) return;
+      ctx.log("sending", { what: `${due.length} write(s) an earlier page left: sent again` });
+      await t.putRows(due.map(x => [x.id, JSON.stringify({ since: x.since, next: Date.now() + (PAUSES[x.n + 1] ?? PAUSES.at(-1)), n: x.n + 1 })]), false);
+      const got = await Promise.all(due.map(async x => [x, await ctx.optional("sending: what was left", again(x.id), () => false)]));
+      const over = got.filter(([x, ok]) => ok === false && x.n + 1 >= PAUSES.length).map(([x]) => x.id);
+      const gone = got.filter(([x, ok]) => ok || (ok === null && x.since + KEPT_DAYS * 864e5 < Date.now())).map(([x]) => x.id);
+      if (gone.length + over.length) await t.putRows([...gone, ...over].map(id => [id, null]), false);
+      if (gone.length) ctx.log("sending", { what: `${gone.length} of them taken by another node` });
+      if (over.length) sayOver(over);
     } finally {
       busy = false;
     }
+  }
+  // THE LAST TRY OVER: said once, and theirs to try again.
+  function sayOver(ids) {
+    const retry = async () => { for (const id of ids) ctx.background("sending: tried again", until(id, Promise.resolve(false))); };
+    tasks.add({ id: "sending-over", what: "Sending what you saved to other nodes" }).fail("It is saved on your own node, and no other node has answered for days. Others may not see it while your node is off.", { what: `Not sent to other nodes: ${ids.length} ${ids.length === 1 ? "part" : "parts"} of what you saved`, retry });
   }
   (await ctx.require("lifecycle")).job("sending", { every: 60000, delay: 15000, needs: async () => !!(await space.account()) || "nobody is logged in", run: () => left() });
   return { count: () => owed.size, onChange: f => (fns.add(f), () => fns.delete(f)) };
