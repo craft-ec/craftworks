@@ -91,28 +91,15 @@ export async function mount(ctx, el) {
   // the open space its channels.
   const where = await ctx.require("where");
   let talks = [];
-  // RIVER's ROOMS, each as a space is: what is new in all of it, and, while it is open, its chat and beneath that whom this
-  // person has private messages with there.
-  let rivers = [];
-  const RIVER = "River rooms"; // their section of the panel
-  const riverHref = r => `#/chat/river/${r.owner.slice(0, 16)}`;
-  const readRivers = async river => ((rivers = await river.rooms()), menu());
-  const riverRoom = r => {
-    const at = `#/chat/${ctx.sub}`, href = riverHref(r), directs = r.directs ?? [];
-    const line = (label, pic, to, count) => ({ label, ...pic, href: to, count, on: !ctx.space && at === to });
-    return {
-      label: r.name ?? "A River room", face: r.owner, href, section: RIVER, count: directs.reduce((n, d) => n + d.unread, r.unread ?? 0), on: !ctx.space && `${at}/`.startsWith(`${href}/`),
-      menu: [line("Chat", { icon: "comment" }, href, r.unread), ...directs.map(d => line(d.name, { face: d.id }, `${href}/${d.id}`, d.unread))],
-    };
-  };
+  let rivers = []; // River's rooms (`riverLines`)
+  const readRivers = async river => ((rivers = await river.rooms()), el.isConnected && menu());
   const menu = () =>
     where.menu([
       { label: "Messages", icon: "comment", href: "#/chat", role: "home", on: !ctx.space && !ctx.sub },
       { label: "Find spaces", href: "#/discover/chat", role: "find" },
       ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}`, on: !ctx.space && ctx.sub === c.id, count: c.unread })),
       { label: "New conversation", run: start, role: "add" },
-      ...rivers.map(riverRoom),
-      { label: rivers.length ? "Manage or add rooms" : "Join or make a room", href: "#/chat/river", on: !ctx.space && /^river(\/find)?$/.test(ctx.sub), ...(rivers.length ? { icon: "settings" } : { role: "add" }), section: RIVER },
+      ...riverLines(ctx, rivers),
       ...(server && ctx.space ? list().map(c => ({ label: c.name, icon: c.item?.meta?.group ? "lock" : "hash", href: `#/s/${server.id}/chat/${c.id.split("/").pop()}`, on: channel?.id === c.id, count: activity.unread(c.id), role: "here" })) : []),
       ...(server && ctx.space && may("channels") ? [{ label: "Add a channel", run: addChannel, role: "here", icon: "plus" }] : []),
     ], "/chat");
@@ -326,6 +313,11 @@ export async function mount(ctx, el) {
   // New since read: the channel list says so.
   activity.onChange(() => el.isConnected && (!ctx.space && personalDraw ? personalDraw() : (drawChannels(), ctx.background("chat: conversations", readTalks()))));
   if (ctx.space) ctx.background("chat: conversations", readTalks());
+  // (In the panel wherever Chat is, a space open too.)
+  ctx.background("chat: River rooms", ctx.require("river").then(river => {
+    river.onChange(() => el.isConnected && ctx.route === "/chat" && ctx.background("chat: River rooms", readRivers(river)));
+    return readRivers(river);
+  }));
   // YOUR CHAT (your personal space): your CONVERSATIONS — direct and group, each its own sealed space with its own
   // members — as the channels of your space; one opened in the same room as any channel (`#/chat/<conversation>`).
   // Conversations begun with you while you were away: joined when it opens.
@@ -401,16 +393,9 @@ export async function mount(ctx, el) {
       shown = await roomUI.show(roomEl, sp, title, { back });
     };
     personalDraw = draw;
-    ctx.background("chat: River rooms", watchRivers());
     await openAt();
   }
   let riverOpen = null; // which of River's pages is shown (`river`, `river/<room>`, `river/<room>/<member>`)
-  let watching = null;
-  const watchRivers = () =>
-    (watching ??= ctx.require("river").then(river => {
-      river.onChange(() => el.isConnected && ctx.route === "/chat" && ctx.background("chat: River rooms", readRivers(river)));
-      return readRivers(river);
-    }));
   let shownConv = null, personalDraw = null, personalView = null;
   // A NEW conversation: one person (direct) or several (a group), each listed and told.
   let who = null; // (the one people picker: `person.pick`)
@@ -451,7 +436,7 @@ export async function mount(ctx, el) {
       if (ctx.space === "discover") return;
       return personal();
     }
-    shownConv = null;
+    shownConv = riverOpen = null;
     const f = ctx.space ? await space.find(ctx.space) : null;
     const s = f?.kind === "server" ? f : null;
     if (!s) return;
@@ -467,8 +452,30 @@ export async function mount(ctx, el) {
   await at();
 }
 
+// RIVER's ROOMS, each as a space is: what is new in all of it, and, while it is open, its chat and beneath that whom this
+// person has private messages with there.
+const riverLines = (ctx, rivers) => {
+  const section = "River rooms", at = `#/chat/${ctx.sub}`;
+  const room = r => {
+    const href = `#/chat/river/${r.owner.slice(0, 16)}`, directs = r.directs ?? [];
+    const line = (label, pic, to, count) => ({ label, ...pic, href: to, count, on: !ctx.space && at === to });
+    return {
+      label: r.name ?? "A River room", face: r.owner, href, section, count: directs.reduce((n, d) => n + d.unread, r.unread ?? 0), on: !ctx.space && `${at}/`.startsWith(`${href}/`),
+      menu: [line("Chat", { icon: "comment" }, href, r.unread), ...directs.map(d => line(d.name, { face: d.id }, `${href}/${d.id}`, d.unread))],
+    };
+  };
+  return [...rivers.map(room), { label: rivers.length ? "Manage or add rooms" : "Join or make a room", href: "#/chat/river", on: !ctx.space && /^river(\/find)?$/.test(ctx.sub), ...(rivers.length ? { icon: "settings" } : { role: "add" }), section }];
+};
+
 // CHAT's FIND SPACES: the page every app has (`find-spaces`), with Chat's own menu.
 async function openSpaces(ctx, el, { conversation }) {
-  (await ctx.require("where")).menu([{ label: "Messages", icon: "comment", href: "#/chat", role: "home" }, { label: "Find spaces", href: "#/discover/chat", role: "find", on: true }, ...(await conversation.list()).map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}` }))], "/chat");
+  const [where, talks] = [await ctx.require("where"), await conversation.list()];
+  const menu = rivers => where.menu([{ label: "Messages", icon: "comment", href: "#/chat", role: "home" }, { label: "Find spaces", href: "#/discover/chat", role: "find", on: true }, ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}` })), ...(rivers ? riverLines(ctx, rivers) : [])], "/chat");
+  menu(null);
+  if (await (await ctx.require("space")).me()) ctx.background("chat: River rooms", ctx.require("river").then(async river => {
+    const read = async () => river.rooms().then(rooms => el.isConnected && menu(rooms));
+    river.onChange(() => el.isConnected && ctx.route === "/chat" && ctx.background("chat: River rooms", read()));
+    await read();
+  }));
   (await ctx.require("find-spaces")).page(el, "chat");
 }
