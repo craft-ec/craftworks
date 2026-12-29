@@ -5,6 +5,20 @@
 // (`item-page`, how it looks above it), and used by copying: what is made from one is one's own, and changes by itself.
 const picture = data => new Blob([Uint8Array.from(atob(data.split(",")[1]), c => c.charCodeAt(0))], { type: "image/webp" });
 
+// (A template's file from this device: the whole website in it, as one's own.)
+function fromFile(ctx, h, start, begin) {
+  const input = h("input", { type: "file", accept: ".json,application/json", hidden: true, ariaLabel: "A template’s file" });
+  const make = start("From a file", "A website kept as a template’s file on this device.", ["#e9e4d4", "#ffffff", "#e9e4d4"], async () => {
+    const { what, site, blobs } = await (await ctx.require("site-template")).fromFile(input.files[0]);
+    if (what !== "site") throw Object.assign(new Error("This file holds a layout or a section, not a whole website."), { kind: "refused-expected" });
+    await begin(site, blobs);
+  });
+  const run = make.onclick;
+  make.onclick = () => ((input.value = ""), input.click());
+  input.onchange = () => input.files.length && run();
+  return [make, input];
+}
+
 export async function mount(ctx, el) {
   const [theme, where, sites, kit, text] = await Promise.all(["theme", "where", "sites", "site-kit", "site-text"].map(n => ctx.require(n)));
   const { h, icon, head, state } = theme;
@@ -23,7 +37,7 @@ export async function mount(ctx, el) {
   const root = h("div", { className: "bl" });
   el.append(root);
   const said = h("p", { className: "said", role: "alert" });
-  const fail = async e => (said.textContent = (await ctx.say(e)) ?? "");
+  const fail = async e => (said.isConnected || root.firstElementChild?.append(said), (said.textContent = (await ctx.say(e)) ?? "")); // (on the screen shown, if another draw took it)
   let at = null;
   const sub = () => (ctx.sub ?? "").replace(/^\//, "");
   const menu = () => at.tabs([{ label: "Your templates", icon: "grid", href: "#/builder/templates", on: at.sub === "templates" }], { yoursOn: !at.sub, create: { label: "New website", href: "#/builder/new", on: at.sub === "new" } });
@@ -52,7 +66,7 @@ export async function mount(ctx, el) {
     const list = await samples();
     return h("div", { style: "display:contents" }, theme.back("#/builder", "Your websites"), head("New website"), theme.field("Its name", name), h("div", { className: "starts" },
       start("Empty", "One page with a top bar and a bottom bar. Build the rest yourself.", ["#ffffff", "#e9e4d4", "#1b1c1f"], () => begin(kit.emptySite(name.value.trim() || "My website"))),
-      ...list.map(s => start(s.name, s.about, s.site.colors.slice(1, 5).map(c => c.v), () => copyOf({ ...s, site: name.value.trim() ? named(s.site) : s.site })))), said,
+      ...list.map(s => start(s.name, s.about, s.site.colors.slice(1, 5).map(c => c.v), () => copyOf({ ...s, site: name.value.trim() ? named(s.site) : s.site }))), ...fromFile(ctx, h, start, (site, blobs) => begin(named(site), blobs))), said,
       ...(await templates.toBegin(() => name.value.trim())));
   }
 

@@ -1,7 +1,7 @@
 // TEMPLATES IN BUILDER (`site-template`, `builder-templates`, `builder-browse`, `template-view`): a site, a layout and a section
 // saved as templates; the section and the layout put into a site; the lists; a private one said to be so, and its file
 // without the item that was inserted; a visitor on the other node (17692) sees the shared ones drawn, never the private one;
-// a website made from one; one that was tampered with refused, nothing asked from outside.
+// a website made from one, and from its file; one that was tampered with refused, nothing asked from outside.
 //   node k162-templates.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, traced, traceDir, pageReady, until, register } = await import(new URL("./trace.mjs", import.meta.url));
@@ -119,6 +119,32 @@ a = await within(".cw-tpic.large");
 await a.locator("button", { hasText: "Make a website from it" }).click();
 a = await within(".bd .right h2");
 check("a website made from it", (await a.locator(".canvas").evaluate(e => e.shadowRoot.textContent)).includes("Tove"));
+// ── THE SAME FROM ITS FILE on this device, under a name of its own; another file is refused. ──
+await go("/");
+const its = await page().evaluate(async () => {
+  const [items, files] = [await app.require("items"), await app.require("files")];
+  const it = (await items.feed({ yours: true }, { kinds: ["template"], sort: "new", window: "all" })).find(x => x.meta?.what === "site");
+  return (await files.get(it.files[0])).text();
+});
+await go("/builder/new");
+a = await within("#site-name");
+const choose = body => a.locator(".starts input[type=file]").setInputFiles({ name: "template.json", mimeType: "application/json", buffer: Buffer.from(body) });
+const refuses = async (what, body, words) => {
+  await a.locator(".said").evaluateAll(l => l.forEach(x => (x.textContent = "")));
+  await choose(body);
+  check(`${what} is refused`, await until("the words", async () => words.test(await a.locator(".said").innerText({ timeout: 1000 })), 20000).catch(() => false));
+};
+const changed = f => { const t = JSON.parse(its); f(t); return JSON.stringify(t); };
+await refuses("a file that is no template", "{}", /not a template that can be used/);
+await refuses("a broken file", its.slice(0, 5000), /not a template that can be used/);
+await refuses("one that loads something", changed(t => (t.site.css = "body{background:url(http://evil.example/x.png)}")), /not a template that can be used/);
+await refuses("one with a script", changed(t => t.site.pages[0].kids.push({ type: "script", text: "alert(1)" })), /not a template that can be used/);
+await refuses("a layout's file", changed(t => (t.what = "layout")), /not a whole website/);
+await refuses("too large a file", " ".repeat(6.1e6), /too large/);
+await a.locator("#site-name").fill(`From a file ${fresh}`);
+await choose(its);
+a = await within(".bd .right h2");
+check("a website from a file", await until("its text", async () => (await a.locator(".canvas").evaluate(e => e.shadowRoot.textContent)).includes("Tove"), 20000).catch(() => false));
 await go("/");
 const bad = await page().evaluate(async title => {
   const [items, files] = [await app.require("items"), await app.require("files")];

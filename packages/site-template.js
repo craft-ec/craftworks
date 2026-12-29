@@ -11,6 +11,7 @@
 //   T.holds(site, what, thing)            // what would go in: { pictures, players, fonts, items: [references] }
 //   await T.pack(site, what, thing, picture)   // its file. what: "site" | "layout" | "section"; picture(id) → a Blob
 //   await T.open(item)                    // { what, site, blobs: { id: Blob } } — made whole and checked
+//   await T.fromFile(file)                // the same, from such a file on this device
 //   await T.keep(title, …)                // the item made, or one of yours replaced (`over`)
 //   await T.lists({ yours: true }, what)  // templates of a source of `items.feed`; what: null, all
 //   T.intoSite(site, opened, id => new id)  // what it needs in another site: its colours there, its pictures' new names → node | layout
@@ -142,6 +143,12 @@ export async function start(ctx) {
     return ctx.cache(held, ref.root ?? ref.inline, async () => read(await (await (await ctx.require("files")).get(ref)).text()));
   }
 
+  // (One on this device: made outside Builder, or by an agent. Taken in as strictly as a stranger's.)
+  async function fromFile(file) {
+    if (!(file.size <= MOST)) throw no("This file is too large to be a template.");
+    return read(await file.text());
+  }
+
   // ── AMONG ITEMS ──
   const whatOf = it => (WHATS.includes(it?.meta?.what) ? it.meta.what : "site");
   async function keep({ title, body, tags, file, what, who, over = null, colors = [] }) {
@@ -188,5 +195,5 @@ export async function start(ctx) {
     };
     return what === "layout" ? { ...got, id: `layout-${B.count.next++}`, kids: got.kids.map(again) } : again(got);
   }
-  return { TYPE, holds, pack, open, keep, placed, lists, whatOf, intoSite };
+  return { TYPE, holds, pack, open, fromFile, keep, placed, lists, whatOf, intoSite };
 }
