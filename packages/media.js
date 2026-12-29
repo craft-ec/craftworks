@@ -141,9 +141,18 @@ export async function mount(ctx, el) {
         return w.saved ? at.read() : bar.reorder(await (w.via ? at.read({ kinds: ks, sort: bar.sort(), ...bar.options() }) : w.discover && LISTS ? items.feed({ open: true }, { kinds: ks, sort: bar.sort(), ...bar.options() }) : items.list(w, bar.sort(), ks, bar.options())));
       },
       draw: shown => ((around = shown.map(v => v.ref)), h("div", {}, h("div", { className: C.picture ? "wall" : C.audio ? "cw-rows" : C.shelf ? "shelf" : "grid" }, ...cardsOf(C.shelf ? M.titles(shown).map(x => (x.title ? { ...x.item, title: x.title.name, title_: { path: x.title.path, n: x.versions.length } } : x.item)) : shown, card)), w.saved ? null : bar.older("Older", shown.length))),
-      looks: { empty: () => h("div", {}, theme.state(none(), { icon: C.app, act: startHere(w) }), w.saved ? null : bar.older("Older", 0)), loading: () => theme.loading(`Reading the ${C.ones}…`) },
+      looks: { empty: () => h("div", {}, theme.state(w.saved || !at.shared ? none() : `No ${C.ones} were shared with you, or by you.`, { icon: C.app, act: startHere(w) }), w.saved ? null : bar.older("Older", 0)), loading: () => theme.loading(`Reading the ${C.ones}…`) },
     });
-    return host;
+    return w.saved ? h("div", {}, sharedBefore(), host) : host;
+  }
+  // SHARED WITH CHOSEN PEOPLE (yours, or with you): said on Saved where there is any, and only there (`where`: media has no
+  // Shared page in the panel).
+  function sharedBefore() {
+    const line = h("p", { hidden: true, style: "margin:0 0 var(--cw-space-3)" });
+    ctx.background("media: shared before", items.feed({ shared: true }, { kinds: VIDEO, sort: "new", window: "all" }).then(l => {
+      if (l.length) line.append(h("a", { href: `#/${C.app}/shared`, textContent: `Shared with chosen people (${l.length})` })), (line.hidden = false);
+    }));
+    return line;
   }
 
   // ITS PAGE: the one item page (`item-page`) — its player, likes, comments — framed here.

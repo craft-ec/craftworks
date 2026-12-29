@@ -241,7 +241,11 @@ export async function start() {
     slides: { look: "card", votes: true, comments: true, about: false },
     vote: { look: "card", votes: false, comments: true, about: false },
   };
+  // MEDIA is sent to a person in a message (`send-panel`), never shared as a document is (onlyabrak, 12-29): by its kind or its domain.
+  const SENT = new Set(["video", "audio", "image", "book"]);
+  const sentTo = k => SENT.has(byKind.get(k)?.domain ?? k);
   return {
+    sentTo,
     LEVELS_OPEN,
     FADES,
     LEAVES,

@@ -80,6 +80,7 @@ export async function start(ctx) {
     const saved = saves && who === "mine" && /^saved(\/|$)/.test(sub);
     // SHARED: items shared with chosen people (`share`: each in its own group) — by this person or with them.
     const shared = saves && who === "mine" && /^shared(\/|$)/.test(sub);
+    const media = (await ctx.require("kinds")).sentTo(kinds[0]);
     // WHO YOU FOLLOW, YOUR FRIENDS: their items of this app (the one feed's sources).
     const following = !!me && who === "mine" && /^following(\/|$)/.test(sub);
     const friends = !!me && who === "mine" && /^friends(\/|$)/.test(sub);
@@ -125,8 +126,10 @@ export async function start(ctx) {
             { label: yours, href: `#/${app}`, on: who === "mine" && !saved && !shared && !following && !friends && yoursOn, role: "you" },
             { label: "Following", href: `#/${app}/following`, on: following, role: "you" },
             { label: "Friends", href: `#/${app}/friends`, on: friends, role: "you" },
-            ...(saves ? [{ label: "Saved", href: `#/${app}/saved`, on: saved, role: "you" }] : []),
-            ...(saves ? [{ label: "Shared", href: `#/${app}/shared`, on: shared, role: "you" }] : []),
+            ...(saves ? [{ label: "Saved", href: `#/${app}/saved`, on: saved || (shared && media), role: "you" }] : []),
+            // (MEDIA is sent in a message, 12-29: no page of its own in the panel. What was shared before is still at that
+            // address, which its Saved page names.)
+            ...(saves && !media ? [{ label: "Shared", href: `#/${app}/shared`, on: shared, role: "you" }] : []),
             // (An extra of the OPEN SPACE's — `here` — beneath it; else yours.)
             ...extra.map(e => ({ role: e.here ? "here" : "you", ...e })),
             ...(create && who !== "person" && !sp?.outside ? [{ ...create, label: `＋ ${create.label}`, end: true, role: "create" }] : []),

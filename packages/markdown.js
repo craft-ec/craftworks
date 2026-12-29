@@ -400,6 +400,7 @@ export async function start(ctx) {
 
   const plain = body =>
     String(body ?? "")
+      .replace(/!\[([^\]]*)\]\(item:[^)]*\)/g, " $1 ") // (an item in it: its title)
       .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
       .replace(/```[\s\S]*?```/g, " ")
       .replace(/`([^`]+)`/g, "$1")
