@@ -23,6 +23,22 @@ function inFlight() {
   const sent = async p => ((n += 1), Promise.resolve(p).finally(() => (n -= 1)));
   return Object.assign(sent, { any: () => n > 0 });
 }
+// OF AN ITEM's VOTES, those of people one follows (`near`, `items`): beside the number, never in place of it.
+function nearVotes(h, icon, { near: { ups = 0, downs = 0 } = {} }) {
+  if (!(ups + downs)) return [];
+  const told = `${[ups && `${ups} up`, downs && `${downs} down`].filter(Boolean).join(", ")} from people you follow`;
+  return [h("span", { className: "near", title: told, ariaLabel: told, role: "img" }, icon("people"), String(ups - downs))];
+}// …and again, after the number's last button, as the item is read again.
+const nearAgain = (last, h, icon, it) => (last.parentNode.querySelector(".near")?.remove(), last.after(...nearVotes(h, icon, it)));
+
+// THE ROW OF AN ITEM'S PAGE (`el`), as its comments are drawn, `n` of them: that count, and what else is counted in it
+// (`parts`: its votes, its reactions) from the item read again.
+const again = (ctx, items, it, { el, outside, parts }) => n => {
+  it.comments = n;
+  const b = el.querySelector("button.count");
+  if (b) (b.querySelector("span").textContent = String(n)), (b.querySelector(".w").textContent = ` Comment${n === 1 ? "" : "s"}`);
+  ctx.background("actions: counted again", items.get(it.ref, { outside }).then(fresh => fresh && parts.forEach(x => x?.counted(fresh))));
+};
 
 export async function start(ctx) {
   const [items, edge, space, signals, labelUI, history] = await Promise.all(["items", "edge", "space", "signals", "label-menu", "history"].map(n => ctx.require(n)));
@@ -44,6 +60,9 @@ export async function start(ctx) {
     .cw-votes button[aria-pressed="true"].down { color: var(--cw-danger); }
     .cw-votes button:disabled { opacity: .4; cursor: default; }
     .cw-votes .n { font-weight: 700; font-size: var(--cw-text-sm); padding: 0; min-width: 1ch; text-align: center; color: var(--cw-fg); }
+    .cw-votes .near { display: inline-flex; align-items: center; gap: 3px; font-size: var(--cw-text-xs); font-weight: 650; color: var(--cw-accent); white-space: nowrap; }
+    .cw-votes.row .near { padding: 0 10px 0 2px; }
+    .cw-votes .near .cw-i { margin: 0; width: 1.2em; height: 1.2em; }
     .cw-save[aria-pressed="true"] { color: var(--cw-accent); }
     .cw-save[aria-pressed="true"] .cw-i { fill: currentColor; }
     .cw-acts { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
@@ -53,8 +72,12 @@ export async function start(ctx) {
     .cw-acts button.on { color: var(--cw-accent); }
     .cw-acts button.on .cw-i { fill: currentColor; }
     .cw-acts button .cw-i { width: 1.15em; height: 1.15em; margin-right: 5px; }
-    @media (max-width: 480px) { .cw-acts button .w { display: none; } .cw-acts button { padding: 4px 6px; } }
+    @media (max-width: 480px) { .cw-acts button .w { display: none; } .cw-acts button { padding: 4px 6px; }
+      /* THE ⋯ ON THE FIRST LINE, at its end, however much stands before it. The views: by the date already. */
+      .cw-acts:not(.tight) { position: relative; padding-right: 40px; } .cw-acts:not(.tight) > .views { display: none; }
+        .cw-acts:not(.tight) > .cw-more { position: absolute; top: 0; right: 0; } .cw-votes.row { margin-right: 0; } .cw-votes.row .near { padding: 0 8px 0 0; } }
     @media (pointer: coarse) { .cw-acts button, .cw-votes button, .cw-reacts button { min-height: 44px; min-width: 40px; } }
+    @media (pointer: coarse) and (max-width: 480px) { .cw-acts button, .cw-acts .cw-votes button, .cw-acts .cw-reacts button { min-width: 32px; padding-inline: 4px; } }
     .cw-acts.short button .w { display: none; }
     .cw-acts.tight { flex-wrap: nowrap; }
     .cw-acts.tight > button { background: var(--cw-accent-soft); color: var(--cw-accent); padding: 7px 14px; white-space: nowrap; }
@@ -103,7 +126,7 @@ export async function start(ctx) {
     const show = (score, mine) => ((it.score = score), (it.mine = mine), (n.textContent = String(score)), (up.ariaPressed = String(mine === 1)), (down.ariaPressed = String(mine === -1)));
     up.onclick = cast(1);
     down.onclick = cast(-1);
-    return Object.assign(h("div", { className: `cw-votes${row ? " row" : ""}` }, up, n, down), { counted: fresh => sent.any() || show(fresh.score ?? 0, fresh.mine ?? 0) });
+    return Object.assign(h("div", { className: `cw-votes${row ? " row" : ""}` }, up, n, down, ...nearVotes(h, icon, it)), { counted: fresh => sent.any() || (show(fresh.score ?? 0, fresh.mine ?? 0), nearAgain(down, h, icon, Object.assign(it, { near: fresh.near }))) });
   }
 
   // REACTIONS (the react signal: `signals`): each emoji with how many gave it — this person's own marked, a click
@@ -181,7 +204,7 @@ export async function start(ctx) {
       const at = e.currentTarget;
       (others ? draw() : Promise.resolve()).then(() => fit(menu, at), fail);
     };
-    const wrap = h("span", { className: "cw-reacts" }, h("button", { type: "button", className: "dots", title: "More", ariaLabel: "More", onclick: show }, icon("more")), menu);
+    const wrap = h("span", { className: "cw-reacts cw-more" }, h("button", { type: "button", className: "dots", title: "More", ariaLabel: "More", onclick: show }, icon("more")), menu);
     const post = { by: it.by, id: it.id ?? String(it.ref).split("/").pop() };
     const sid = it.board?.id ?? null;
     const draw = async () => {
@@ -330,20 +353,14 @@ export async function start(ctx) {
           comments && open ? h("button", { type: "button", className: "count", title: "Comments", onclick: e => (e.stopPropagation(), e.preventDefault(), open(e)) }, icon("comment"), h("span", { textContent: String(it.comments ?? 0) }), h("span", { className: "w", textContent: ` Comment${it.comments === 1 ? "" : "s"}` })) : null,
           tight ? withPeople : linkBtn(),
           // VIEWS: how many people opened it (counted, never pressed).
-          !iconic && countOf(it, "view") ? h("span", { className: "n", title: "People who opened it", textContent: `${short(countOf(it, "view"))} view${countOf(it, "view") === 1 ? "" : "s"}` }) : null,
+          !iconic && countOf(it, "view") ? h("span", { className: "n views", title: "People who opened it", textContent: `${short(countOf(it, "view"))} view${countOf(it, "view") === 1 ? "" : "s"}` }) : null,
           tight ? null : save,
           menu,
           said,
         ].filter(Boolean),
       );
     });
-    el.again = n => {
-      it.comments = n;
-      const b = el.querySelector("button.count");
-      if (b) (b.querySelector("span").textContent = String(n)), (b.querySelector(".w").textContent = ` Comment${n === 1 ? "" : "s"}`);
-      ctx.background("actions: counted again", items.get(it.ref, { outside }).then(fresh => fresh && (voteEl?.counted(fresh), reactEl?.counted(fresh))));
-    };
-    return el;
+    return Object.assign(el, { again: again(ctx, items, it, { el, outside, parts: [voteEl, reactEl] }) });
   }
 
   return { votes, reacts, bar, save, saved, isSaved, setSaved };
