@@ -1,7 +1,7 @@
 // A SAVE THIS NODE HOLDS IS GONE ON WITH, and what no other node has said it has is SENT AGAIN (`packages/node.js` `goneOn`,
 // `packages/sending.js`): 12-29, one silent node made a save wait 75 s that was on one's own node in milliseconds.
 //   node --test tools/sending.test.mjs
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 const load = p => import(new URL(`../packages/${p}.js`, import.meta.url).href);
 const [faultMod, nodeMod, sendingMod] = await Promise.all(["fault", "node", "sending"].map(load));
@@ -14,15 +14,16 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 const [A, B] = ["aa".repeat(32), "bb".repeat(32)];
 const held = new Set();
 let gets = 0;
-let sock;
+let sock, first;
+const socks = []; // (the side ones, closed at the end)
 globalThis.WebSocket = class {
-  constructor() { sock = this; setTimeout(() => this.onopen?.(), 0); }
+  constructor() { sock = this; first ? socks.push(this) : (first = this); setTimeout(() => this.onopen?.(), 0); }
   say(o) { this.onmessage?.({ data: new TextEncoder().encode(JSON.stringify(o)).buffer }); }
   send(f) {
     if (f.get) return void ((gets += 1), held.has(f.get) && setTimeout(() => this.say({ kind: "got", id: f.get }), 1));
     if (!f.lost) held.add(f.id);
   }
-  close() {}
+  close() { this.onclose?.(); }
 };
 const hexOf = b => Buffer.from(b).toString("hex");
 const glue = {
@@ -76,6 +77,19 @@ test("not on this node either: waited for as ever, and a refusal is the save's",
 });
 test("without `own` nothing is gone on with", async () => {
   await assert.rejects(put(A), e => e.kind === "transient");
+});
+
+test("without the bound its place is given back once it is gone on with", async () => {
+  const C = i => i.toString(16).padStart(64, "0");
+  const old = Array.from({ length: 12 }, (_, i) => put(C(i + 100), { own: C(i + 100) }));
+  const next = put(C(5), { own: C(5) });
+  await wait(5);
+  first.say({ kind: "put", key: C(5) }); // (on the main connection, answered before four older ones: no bound)
+  await next;
+  const many = Array.from({ length: 40 }, (_, i) => put(C(i + 10), { own: C(i + 10) }));
+  const t0 = performance.now();
+  await Promise.all([...old, ...many]);
+  assert.ok(performance.now() - t0 < 400, `${performance.now() - t0} ms`);
 });
 
 // SENDING, over a node of its own: `answers`: what each time of sending again gives.
@@ -162,3 +176,4 @@ test("a later round is noted before it is sent, its pauses grow, and after the l
   assert.equal(st.sent.length, 2);
   assert.equal(st.s.count(), 0);
 });
+after(() => socks.forEach(s => s.close()));

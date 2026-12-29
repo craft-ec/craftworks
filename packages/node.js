@@ -298,22 +298,31 @@ export async function start(ctx) {
     let sent = null;
     const out = new Promise(r => (sent = r));
     const send = side => (sent(), asked(frames, match, what, ms, signal, side));
-    const goOn = answer => (own ? goneOn(own, what, out, answer) : answer);
+    let free = null; // (gone on with, on a node without the bound: its place is given back, the node keeps no place for it)
+    const freed = new Promise(r => (free = r));
+    const goOn = answer => (own ? goneOn(own, what, out, answer, () => bounded || free()) : answer);
     if (frames.reduce((n, f) => n + (f.byteLength ?? 0), 0) <= LARGE) return goOn(send());
     large += 1;
-    const placed = () => onLeastBusy(send);
-    return goOn(last ? lastSlot(() => largeSlot(placed)) : largeSlot(placed, { urgent: !bulk }));
+    const answer = new Promise(give => {
+      const placed = () => {
+        const a = onLeastBusy(send);
+        give(a);
+        return Promise.race([Promise.allSettled([a]), freed]);
+      };
+      ctx.background("node: a large write", last ? lastSlot(() => largeSlot(placed)) : largeSlot(placed, { urgent: !bulk }));
+    });
+    return goOn(answer);
   };
 
   // GONE ON WITH BEFORE ITS ANSWER (`own`: the contract a PUT makes, hex; 12-29): the node holds a write in milliseconds and
   // answers when the last of a chain of nodes has, up to 75 s later where one is silent. So a write not answered WAIT.own after
   // it was SENT is looked for on this node, and found there it is answered `{ kind: "put", onItsWay: true }`: it holds here, and
   // that no other node has said so yet is TOLD (`onItsWay`: `sending` asks again until one has). Its place among the large
-  // writes stays taken until the real answer: the node has it in hand as long. (Asked too soon the question goes out to the
+  // writes stays taken until the real answer on a node that has it in hand as long (1.0.0), and is given back on one without that bound. (Asked too soon the question goes out to the
   // network and waits there itself: so WAIT.own first, and never waited on longer than OWN_ASK_MS.)
   const OWN_ASK_MS = 4000;
   const onWay = [];
-  const goneOn = (own, what, out, answer) => {
+  const goneOn = (own, what, out, answer, free) => {
     const over = Promise.allSettled([answer]);
     const here = out.then(async () => {
       while ((await within(over, WAIT.own, "late")) === "late") {
@@ -322,6 +331,7 @@ export async function start(ctx) {
         letGo(own);
         if ((await within(over, 0, "late")) !== "late") break;
         ctx.log("write on its way", { what: `${what}: on this node, no other has said so yet: gone on with` });
+        free();
         for (const f of onWay) f({ id: own, what, answer });
         return { kind: "put", onItsWay: true };
       }
