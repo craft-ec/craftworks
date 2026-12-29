@@ -12,6 +12,14 @@ const ITEM_CONTEXT: &str = "craftworks 2026-09-28 bag item";
 /// The work given at most: 2^18 tries. (A bag's least work rises by one as it is written twice over: this is past 60,000
 /// entries.) What a try costs grows with the entry (`Tries`): for one of 10 KB, seconds — the node finds it in parts.
 pub const WORK_MOST: u32 = 18;
+/// …a SHORT entry (an invite, a notice: under `SHORT` bytes), whose tries cost little: past every long one's. (12-29: an
+/// inbox filled by long history answers, each two past the least held, comes to rest with all of them at `WORK_MOST` —
+/// nothing more got in but by luck, an invite neither.)
+pub const WORK_SHORT: u32 = 20;
+const SHORT: usize = 2048;
+fn most(payload: &[u8]) -> u32 {
+    if payload.len() < SHORT { WORK_SHORT } else { WORK_MOST }
+}
 /// How far past the least held.
 const OVER: u32 = 2;
 
@@ -25,13 +33,13 @@ pub fn over_by(address: &[u8], held: &[u8], state: &[u8], find: &mut dyn FnMut(&
     let fresh = |i: &Vec<u8>| !held.iter().any(|h| payload(h) == payload(i));
     let n = held.len() + more.iter().filter(|i| fresh(i)).count();
     let bytes = MAGIC.len() + 2 + held.iter().chain(more.iter().filter(|i| fresh(i))).map(|i| 4 + i.len()).sum::<usize>();
-    let want = if n > ITEMS_MAX || bytes > STATE_MAX { (held.iter().map(|i| work(address, i)).min().unwrap_or(0) + OVER).min(WORK_MOST) } else { 0 };
+    let want = if n > ITEMS_MAX || bytes > STATE_MAX { held.iter().map(|i| work(address, i)).min().unwrap_or(0) + OVER } else { 0 };
     let items: Vec<Vec<u8>> = more
         .iter()
         .map(|i| match held.iter().find(|h| payload(h) == payload(i)) {
             Some(h) => Some(h.clone()),
-            None if want == 0 || work(address, i) >= want => Some(i.clone()),
-            None => find(payload(i), want),
+            None if want == 0 || work(address, i) >= want.min(most(payload(i))) => Some(i.clone()),
+            None => find(payload(i), want.min(most(payload(i)))),
         })
         .collect::<Option<_>>()?;
     Some(encode(address, &items))
@@ -113,6 +121,30 @@ mod tests {
     use super::*;
     use craftworks_bag_contract::merge;
     const A: [u8; 32] = [7; 32];
+
+    /// AN INBOX FULL OF LONG ANSWERS at the most work they are given (12-29): a short entry — an invite — is kept at its
+    /// first try, whichever it is; one more long answer is kept by luck alone. CONTROL: the short one at the long ones' most.
+    #[test]
+    fn a_short_entry_is_kept_in_a_bag_full_of_long_ones() {
+        let mut held: Vec<Vec<u8>> = (0..16u8).map(|n| ground(&A, &[n; 16_000], WORK_MOST)).collect();
+        held = merge(&A, &[], &held);
+        let state = encode(&A, &held);
+        let room = STATE_MAX - state.len();
+        held.push(ground(&A, &vec![99; room - 12], WORK_MOST));
+        let state = encode(&A, &merge(&A, &[], &held));
+        assert!(state.len() + 300 > STATE_MAX, "full by its bytes");
+        let kept = |one: &[u8]| {
+            let items = read(&A, one).unwrap();
+            merge(&A, &read(&A, &state).unwrap(), &items).contains(&items[0])
+        };
+        let mut lost = 0;
+        for i in 0..4u8 {
+            let one = encode(&A, &[grind(&A, &[i ^ 0x55; 300])]);
+            assert!(kept(&over(&A, &state, &one)), "the invite is kept");
+            lost += usize::from(!kept(&encode(&A, &[ground(&A, &[i ^ 0x55; 300], MIN_WORK)])));
+        }
+        assert!(lost > 0, "control: with the least work it is not");
+    }
 
     /// A full bag of entries of the usual work: one more, written as before, is lost or not by chance, and pushes one out
     /// of the first; written over the least held, each of 40 is kept, and so are those written before them.
