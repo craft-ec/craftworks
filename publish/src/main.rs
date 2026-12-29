@@ -610,7 +610,7 @@ async fn main() -> Result<()> {
 
     // 2. Packages, immutable.
     let built = app.join("packages/build");
-    let packages: [(&str, &str, PathBuf); 180] = [
+    let packages: [(&str, &str, PathBuf); 181] = [
         // The look: design tokens and base styles, applied by the loader before anything mounts.
         ("theme", "service", app.join("packages/theme.js")),
         ("header", "module", app.join("packages/header.js")),
@@ -806,6 +806,7 @@ async fn main() -> Result<()> {
         ("video-player", "service", app.join("packages/video-player.js")),
         ("player-chrome", "service", app.join("packages/player-chrome.js")),
         ("video-studio", "service", app.join("packages/video-studio.js")),
+        ("video-copy", "service", app.join("packages/video-copy.js")),
         // One page for every media app (Videos, Audio): its route chooses the domain.
         ("media", "module", app.join("packages/media.js")),
         // What it is browsed by (artists, albums, shows, genres, years …), those pages, and an item's details corrected.

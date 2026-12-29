@@ -16,13 +16,27 @@
 // device at a time per video — a LEASE in the account's table `encodes` (with its progress, shown on the video), taken
 // over when it goes quiet. Keeping the original also lets a newer codec (AV2) be added later without a new upload.
 //
+// COPIED, NOT ENCODED, where its format already streams (`video-copy`: H.264, HEVC or AV1 at a rate worth streaming): its
+// packets repackaged ARE the full-quality rendition, the same bytes on every device — so the same film is stored once,
+// and uploading it again puts back what an older entry lost. No other full-quality version is made; only smaller H.264
+// ones, where they save something. The original is not stored beside it: the copy is what the smaller ones are made from.
+//
 //   const studio = await ctx.require("video-studio");
 //   const ref = await studio.make(file, { space, public, keepOriginal, onProgress })   // the manifest's reference
 //   (captions are `caption-store`'s: attached to the item once posted)
 //   studio.progress(ref) -> { stage, p, done, of } | null          // a video still being made (the uploader's devices)
 //   studio.MANIFEST   // its type: "application/vnd.craftworks.video+json"
+// THE BASE of a film copied (`video-copy`): a manifest of the copy alone, with nothing in it of this upload (its name,
+// when it was made, its scrub strip) — so it too is the same for every upload of the film. The item names it beside its
+// own manifest, which `video-player` falls back from: that one lost as well, uploading the film again still brings the
+// older entry back.
+const baseOf = ({ v, duration, width, height, vid, renditions: [{ ref, ...copied }], pub }) => ({ v, name: "film", duration, width, height, vid, at: 0, renditions: [{ ...copied, ref: { ...ref, name: "film" } }], pending: [], pub });
+// The smaller heights worth making beside a copy: under its own, at no more than half its rate (else it serves them
+// itself). Beside HEVC or AV1, which not every browser plays: every one there is.
+const beside = (own, heights, rateOf) => (own.codec === "avc" ? heights.filter(hh => hh < own.height && rateOf("avc", hh) <= own.bitrate / 2) : heights);
+
 export async function start(ctx) {
-  const [files, storage, space, items, kinds, node] = await Promise.all(["files", "storage", "space", "items", "kinds", "node"].map(n => ctx.require(n)));
+  const [files, storage, space, items, kinds, node, copy] = await Promise.all(["files", "storage", "space", "items", "kinds", "node", "video-copy"].map(n => ctx.require(n)));
   const MANIFEST = "application/vnd.craftworks.video+json";
 
   let loading = null;
@@ -48,6 +62,9 @@ export async function start(ctx) {
   const AV1 = { 2160: 9_000_000, 1440: 5_000_000, 1080: 3_000_000, 720: 1_700_000, 480: 850_000, 360: 500_000, 240: 250_000 };
   // HEVC: close to AV1's size, and encoded in HARDWARE on Macs, iPhones and most GPUs (AV1's encoder is rarer).
   const HEVC = { 2160: 10_000_000, 1440: 5_500_000, 1080: 3_300_000, 720: 1_900_000, 480: 950_000, 360: 550_000, 240: 280_000 };
+  const RATES = { avc: AVC, hevc: HEVC, av1: AV1 };
+  // What a rendition of that height is encoded at (one between two of the ladder's: in proportion).
+  const rateOf = (codec, hh) => RATES[codec][hh] ?? Math.round((RATES[codec][360] * hh) / 360);
   const LABEL = { avc: "H.264", hevc: "HEVC", av1: "AV1" };
   // AV1 encoded in SOFTWARE (no AV1 encoder in the hardware — every Mac, most PCs) stops at 1080p to keep it in
   // reason; with a hardware AV1 encoder (NVIDIA RTX 40, Intel Arc, AMD RX 7000) it goes to the top.
@@ -72,7 +89,8 @@ export async function start(ctx) {
       tracks: "primary",
       // H.264 and HEVC on the hardware encoder; AV1 as this browser has it (hardware where there is one).
       video: codec === "aac" ? { discard: true } : { codec, height, bitrate, keyFrameInterval: 2, forceTranscode: true, hardwareAcceleration: codec === "av1" ? "no-preference" : "prefer-hardware" },
-      audio: audio ? { codec: audio.codec, bitrate: audio.bitrate, forceTranscode: true } : { discard: true },
+      // (Opus at 48 kHz, its own rate: written at a song's 44.1 kHz, Chrome refuses the whole rendition — 12-29.)
+      audio: audio ? { codec: audio.codec, bitrate: audio.bitrate, ...(audio.codec === "opus" ? { sampleRate: 48000 } : {}), forceTranscode: true } : { discard: true },
       showWarnings: false,
     });
     if (!conv.isValid) throw new Error(`${codec} ${height}p: ${conv.discardedTracks.map(d => d.reason).join(", ") || "not possible here"}`);
@@ -165,29 +183,35 @@ export async function start(ctx) {
     const top = upTo(EFFICIENT_HEIGHTS)[0];
     const efficient = (await hw("av1", top)) ? "av1" : (await hw("hevc", top)) ? "hevc" : null;
     const audioFor = codec => (audioTrack ? (codec === "av1" ? { codec: "opus", bitrate: 96_000 } : { codec: aac ? "aac" : "opus", bitrate: 128_000 }) : null);
-    const RATES = { avc: AVC, hevc: HEVC, av1: AV1 };
-    const rung = (codec, hh) => ({ codec, height: hh, bitrate: RATES[codec][hh] ?? Math.round((RATES[codec][360] * hh) / 360), audio: audioFor(codec) });
-    const plan = efficient ? [...upTo(NET_HEIGHTS).map(hh => rung("avc", hh)), ...upTo(EFFICIENT_HEIGHTS).map(hh => rung(efficient, hh))] : upTo(AVC_ONLY_HEIGHTS).map(hh => rung("avc", hh));
-    if (!(await can("avc", plan[0].height))) throw new Error("this browser cannot encode H.264 video");
-
+    const rung = (codec, hh) => ({ codec, height: hh, bitrate: rateOf(codec, hh), audio: audioFor(codec) });
     say("poster");
     const posterUrl = await poster(M, track, duration);
+    // THE SOURCE's OWN PACKETS where they stream as they are; what is made beside them is H.264, smaller.
+    const own = await copy.make(M, file, { rate: rateOf, onProgress: p => say("preparing the video", p) });
+    const plan = own ? beside(own, upTo(NET_HEIGHTS), rateOf).map(hh => rung("avc", hh)) : efficient ? [...upTo(NET_HEIGHTS).map(hh => rung("avc", hh)), ...upTo(EFFICIENT_HEIGHTS).map(hh => rung(efficient, hh))] : upTo(AVC_ONLY_HEIGHTS).map(hh => rung("avc", hh));
+    // (H.264 plays everywhere: copied, it is posted at once, whatever is made later. Anything else needs one made now.)
+    const now = own?.codec !== "avc";
+    if (now && !(await can("avc", plan[0].height))) throw new Error("this browser cannot encode H.264 video");
     say("scrub strip");
     const sp = await ctx.optional("video-studio: strip", strip(M, track, duration), () => null);
     // THE ORIGINAL, kept: what the background makes the rest from (and a newer codec later).
     // (Never inline, however small: renditions are made from it and its key is the video's id — fx 10-16, a short clip
     // kept inline had no key, and was never encoded.)
-    const source = await files.put(file, { space, public: pub, app: "video", inline: false, onProgress: e => say("keeping the original", e.done / Math.max(1, e.size)) });
+    const original = own && !keepOriginal ? null : await files.put(file, { space, public: pub, app: "video", inline: false, onProgress: e => say("keeping the original", e.done / Math.max(1, e.size)) });
+    const renditions = own ? [await storeCopy(own, { space, pub, name: file.name, say })] : [];
+    const source = original ?? renditions[0].ref;
     originals.set(source.id ?? source.root, file);
     // THE VIDEO's ID, fixed now (a re-key later does not change it): from the original's key — public: its content
     // alone (the same video anywhere has one id); otherwise salted by its space (only its readers can name it).
-    const vid = await videoId(source.key);
+    const vid = await videoId(original?.key ?? (await files.keyOf(file, { space, public: pub })));
     // ONE rendition now: H.264 at up to 720p (the hardware encoder: seconds) — the rest pending.
     const first = plan.filter(r => r.codec === "avc").sort((a, b) => Math.abs(a.height - 720) - Math.abs(b.height - 720))[0];
-    const renditions = [];
-    const made = await makeRendition(M, file, first, { space, pub, name: file.name, say: (st, p) => say(st, p), width: widthOf(first.height) });
-    if (!made) throw new Error("no H.264 rendition could be made here");
-    renditions.push(made);
+    if (now) {
+      const made = await makeRendition(M, file, first, { space, pub, name: file.name, say: (st, p) => say(st, p), width: widthOf(first.height) });
+      if (!made) throw new Error("no H.264 rendition could be made here");
+      renditions.push(made);
+    }
+    const pending = plan.filter(r => !now || r !== first).map(({ codec, height, bitrate, audio }) => ({ codec, height, bitrate, audio }));
     const stripRef = sp ? await files.put(new File([sp.blob], `${file.name}.strip.jpg`, { type: "image/jpeg" }), { space, public: pub, app: "video" }) : null;
     // (Captions are data of their own — `caption-store` — attached to the item once it is posted.)
     say("manifest");
@@ -197,21 +221,22 @@ export async function start(ctx) {
       duration,
       width: track.displayWidth,
       height: track.displayHeight,
-      source,
+      ...(pending.length || keepOriginal ? { source } : {}),
       vid,
       at: Date.now(), // when the video was made: nothing about it (a subtitle) is older
       renditions,
-      pending: plan.filter(r => r !== first).map(({ codec, height, bitrate, audio }) => ({ codec, height, bitrate, audio })),
+      pending,
       ...(sp ? { strip: { ref: stripRef, n: sp.n, cols: sp.cols, w: sp.w, h: sp.h, every: sp.every } } : {}),
       pub: !!pub,
       // The ORIGINAL is kept for good only when asked (a newer codec later); else released once the ladder is made.
       keepOriginal: !!keepOriginal,
     };
     const ref = await putManifest(manifest, space, pub);
+    const base = own ? await putManifest(baseOf(manifest), space, pub) : null;
     say("done", 1);
     // The rest: in the background, once the item is posted (a moment for its row to be there).
     setTimeout(kick, 3000);
-    return { ...ref, ...(posterUrl ? { preview: posterUrl } : {}), duration, width: track.displayWidth, height: track.displayHeight };
+    return { ...ref, ...(base ? { base } : {}), ...(posterUrl ? { preview: posterUrl } : {}), duration, width: track.displayWidth, height: track.displayHeight };
   }
 
   const videoId = async key => node.hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array([...new TextEncoder().encode("craftworks video id"), ...node.bytes(key)]))));
@@ -286,9 +311,13 @@ export async function start(ctx) {
     const ref = await files.put(new File([out.bytes], `${name}.${r.codec}.${r.height}p.mp4`, { type: "video/mp4" }), { space, public: pub, app: "video", made: true, onProgress: e => say(`storing ${label}`, e.done / Math.max(1, e.size)) });
     return { codec: r.codec, mime: out.mime, width, height: r.height, bitrate: r.bitrate, size: out.bytes.byteLength, ref, index: out.index };
   }
+  // A video's OWN PACKETS stored (`video-copy`): its manifest entry.
+  async function storeCopy({ bytes, codec, mime, width, height, bitrate, index }, { space, pub, name, say }) {
+    const ref = await files.put(new File([bytes], `${name}.${codec}.${height}p.mp4`, { type: "video/mp4" }), { space, public: pub, app: "video", inline: false, made: true, onProgress: e => say("storing the video", e.done / Math.max(1, e.size)) });
+    return { codec, mime, width, height, bitrate, size: bytes.size, copied: true, ref, index };
+  }
   // Never inline: it grows with the video (its fragment index), and the item's row must stay small.
   const putManifest = (m, space, pub) => files.put(new File([JSON.stringify(m)], `${m.name}.video.json`, { type: MANIFEST }), { space, public: pub, app: "video", inline: false });
-
   // CAN THIS DEVICE make it: H.264 as the browser has it (hardware or not), AV1 in hardware at any height, in
   // software up to 1080p. What it cannot is left PENDING for another of this person's devices that can.
   async function canHere(M, r, width) {
@@ -418,7 +447,7 @@ export async function start(ctx) {
   }
   // The item's manifest replaced by a new one (its poster and size kept on the reference).
   const replaceManifest = (item, old, ref) =>
-    items.setFiles(item.ref, item.files.map(x => (x === old ? { ...ref, ...(old.preview ? { preview: old.preview } : {}), duration: old.duration, width: old.width, height: old.height } : x)));
+    items.setFiles(item.ref, item.files.map(x => (x === old ? { ...ref, ...(old.base ? { base: old.base } : {}), ...(old.preview ? { preview: old.preview } : {}), duration: old.duration, width: old.width, height: old.height } : x)));
 
   // THE QUEUE (the header's ⏳): this person's videos with renditions still to make — what is being made now, by which
   // device, and whether it went quiet (its page gone: an open page takes it over within a minute).

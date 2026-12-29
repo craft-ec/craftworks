@@ -491,6 +491,15 @@ one file each, its fragments indexed by byte range and time; a MANIFEST names th
 network's keeping: ONE EFFICIENT family at full quality up to the source's height (4K included), the one the device
 encodes in HARDWARE, measured (AV1 + Opus where it can; else HEVC + AAC — Macs, iPhones, most GPUs), and H.264 + AAC
 only at 720p and 360p as the safety net; a device with no efficient hardware encoder makes an H.264 ladder alone.
+COPIED, NOT ENCODED, where the source already suits streaming (12-29, `video-copy`): 8-bit H.264, HEVC or AV1 with
+AAC (or Opus beside AV1), a key frame at least every 12 s, at most twice the ladder's rate for its size. Its packets are
+repackaged as they are and that IS the full-quality rendition: the same bytes on every device (encoding never is), so
+the same film is stored once, under one address, and uploading it again puts back what an older entry lost. No other
+full-quality version is made: beside H.264 only 720p and 360p ones that take half its rate or less, beside HEVC and AV1
+both. The original is not stored too; the smaller ones are made from the copy. The item names a second, bare manifest
+(`base`: nothing in it of this upload), which the player falls back to when its own is gone. For this an upload also
+asks once more for the fragments refused at first (`files` `store`): the same file, the same root. Not covered: what has
+to be encoded, and entries from before this whose pieces are gone.
 FAST, THEN IN THE BACKGROUND: the upload keeps the original, makes one H.264 rendition and posts (seconds); the rest
 is PENDING in the manifest — due work, no job list — made by any open page of the uploader's devices, one at a time
 (a lease in the account's table `encodes`, with its progress shown on the video; a rendition a device cannot encode

@@ -135,7 +135,7 @@ export async function start(ctx) {
 
   // WHAT A TRACK IS FOR: the id of a media file in an item. (A video made here has it in its manifest; an item's own
   // video kept as it was uploaded, on the item; any other file: its own id, which a new key never changes.)
-  const manifestOf = async f => (f?.type === MANIFEST ? JSON.parse(await (await files.get(f)).text()) : null);
+  const manifestOf = async f => (f?.type === MANIFEST ? (await ctx.require("video-player")).manifest(f) : null);
   const mainOf = item => item?.files?.find(f => f.type === MANIFEST || /^(video|audio)\//.test(f.type ?? "")) ?? null;
   const idOf = f => f?.id ?? f?.root ?? null;
   async function about(item, file) {
