@@ -54,9 +54,8 @@ follows, so they are the easiest Rust here to read and to test.
 | `tools/` | Checks, tests of the JavaScript, browser tests (`release-probes/`), a private test network (`cloud/`) |
 | `vendor/` | Other people's code, copied in. Not ours to tidy |
 
-The token code (`contracts-src/token`, `beacon`, `standing`, `allowance`, `pool`, `swap`; `wallet/`, `standing/`,
-`beacon-step/`; `tools/token-*`; `docs/TOKEN.md`, `docs/REWARDS.md`) is switched off in releases and is being taken out.
-Skip it.
+The token code is gone from here (`docs/TOKEN.md` and `docs/REWARDS.md` are what it was planned to do): a separate system
+comes later.
 
 ## How a package works
 

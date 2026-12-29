@@ -23,6 +23,8 @@ node "$(cd "$(dirname "$0")" && pwd)/tools/app-check.mjs"
 node "$(cd "$(dirname "$0")" && pwd)/tools/view-check.mjs"
 # A PACKAGE IN SEVERAL FILES: what one part takes from the shared object, another puts there (tools/parts-check.mjs).
 node "$(cd "$(dirname "$0")" && pwd)/tools/parts-check.mjs"
+# ONE SUBJECT A FILE, ONE JOB A FUNCTION: no new file over 1,000 lines, no new function over 100 (tools/size-check.mjs).
+node "$(cd "$(dirname "$0")" && pwd)/tools/size-check.mjs"
 # WHOSE DEVICE WROTE THIS HAS ONE ANSWER: storage.writersOf over craftworks_account::writers (tools/writer-check.mjs).
 node "$(cd "$(dirname "$0")" && pwd)/tools/writer-check.mjs"
 # THE PAGE's COST GATE (the page's analogue of the delegate's, below): an open page idle for minutes against a slow node

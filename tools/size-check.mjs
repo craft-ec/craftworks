@@ -8,8 +8,9 @@
 // 1,000. What was over them when the check began is in tools/size-list.json, each with its length then: that list only
 // shrinks. A listed one may be up to 5% longer than its number, so a fix fits in it; a feature goes somewhere else.
 //
-// Lines are counted from `fn`/`function` to its closing brace, comments included. A package's `start` or a component is a
-// function like any other: its inner functions are counted on their own as well. A test may be long; its FILE may not.
+// Lines are counted from `fn`/`function` to its closing brace, comments included; a function inside another is counted on
+// its own as well. NOT counted: a package's exported `start` (and what a part's `start` returns), which is the whole of
+// its file: the file's limit is what holds it. A test may be long; its FILE may not.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -69,9 +70,14 @@ export function rustFunctions(src) {
 /** Every function of a JavaScript file as `[name, lines]`; one with no name takes its variable's or key's, else "(…)". */
 export function jsFunctions(src) {
   const out = [], ast = parse(src, { ecmaVersion: "latest", sourceType: "module", allowHashBang: true, allowAwaitOutsideFunction: true });
+  const whole = new Set();
+  for (const { type, declaration: d } of ast.body) if (type === "ExportNamedDeclaration" && d) {
+    const f = d.type === "FunctionDeclaration" && d.id.name === "start" ? d : d.type === "VariableDeclaration" && d.declarations[0].id.name === "start" ? d.declarations[0].init : null;
+    if (f) whole.add(f).add(f.body);
+  }
   const walk = (n, name) => {
     if (!n || typeof n.type !== "string") return;
-    if (/Function/.test(n.type)) out.push([n.id?.name ?? name ?? "(…)", lines(src, n.start, n.end)]);
+    if (!whole.has(n) && /Function/.test(n.type)) out.push([n.id?.name ?? name ?? "(…)", lines(src, n.start, n.end)]);
     const key = n.type === "VariableDeclarator" ? n.id.name : /Property|MethodDefinition/.test(n.type) ? n.key?.name ?? n.key?.value : n.type === "AssignmentExpression" ? n.left.property?.name ?? n.left.name : undefined;
     for (const [k, v] of Object.entries(n)) for (const c of Array.isArray(v) ? v : [v]) if (c && typeof c === "object") walk(c, k === "value" || k === "init" || k === "right" ? key : undefined);
   };
