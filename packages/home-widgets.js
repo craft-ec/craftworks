@@ -10,7 +10,7 @@
 //   const t = widgets.tile(id, { guest, has })   // { el, head, body }; has(route): the app is installed here
 const COVER_GAP = 12; // px, between two covers
 const CSS = `@layer components {
-  .cw-widget { position: relative; margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; border-radius: var(--cw-radius); background: var(--cw-chrome); box-shadow: inset 0 0 0 1px var(--cw-line); overflow: clip; }
+  .cw-widget { position: relative; margin: 0; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; border-radius: var(--cw-radius); background: var(--cw-chrome); box-shadow: inset 0 0 0 1px var(--cw-line); overflow: clip; }
   .cw-widget > header { display: flex; align-items: center; gap: var(--cw-space-2); min-height: 48px; box-sizing: border-box; padding: 4px var(--cw-space-2) 4px var(--cw-space-4); }
   .cw-widget > header .cw-app-i { font-size: 22px; }
   .cw-widget > header h2 { flex: 1; min-width: 0; margin: 0; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -32,7 +32,7 @@ const CSS = `@layer components {
   .cw-widget .cover { min-width: 0; display: grid; align-content: start; gap: 2px; color: inherit; text-decoration: none; }
   .cw-widget .cover > .pic { aspect-ratio: var(--shape); border-radius: var(--cw-radius-sm); overflow: hidden; background: var(--cw-accent-soft); }
   .cw-widget .cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .cw-widget .cover > :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35; }
+  .cw-widget .cover > :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35; height: 1.35em; }
   .cw-widget .cover > b { font-size: var(--cw-text-sm); font-weight: 600; margin-top: 4px; }
   .cw-widget .cover > small { color: var(--cw-muted); }
   .cw-widget .cover:hover > .pic { outline: 2px solid var(--cw-line); }
@@ -149,13 +149,17 @@ export function coverGrid({ width, height, words, ratio, least, many }) {
   while (g.rows > 1 && many <= g.columns * (g.rows - 1)) g = grid(g.rows - 1);
   return g;
 }
-const covers = ({ h, theme, kinds, directory, hrefOf }, list, { shape, least, words = true }) => {
+// WHOSE a thing is: who made it, where that is said, else who uploaded it. The same line under every cover, photos too
+// (onlyabrak, 12-29: "widget photo should show uploader details similar to other widget too").
+const whose = ({ directory }, it) => it.meta?.artist ?? it.meta?.show ?? it.meta?.author ?? directory.nameEl(it.by);
+const covers = (k, list, { shape, least }) => {
+  const { h, theme, kinds, hrefOf } = k;
   const box = h("div", { className: "covers" }, ...list.map(it => {
     const pic = pictureOf(it);
     return h("a", { className: "cover", href: hrefOf(it), title: it.title ?? "" },
-      h("span", { className: "pic" }, pic ? h("img", { src: pic, alt: words ? "" : (it.title ?? "") }) : theme.blank(kinds.domain(it.kind))),
-      words ? h("b", { textContent: it.title || "Untitled" }) : null,
-      words ? h("small", {}, it.meta?.artist ?? it.meta?.show ?? it.meta?.author ?? directory.nameEl(it.by)) : null);
+      h("span", { className: "pic" }, pic ? h("img", { src: pic, alt: "" }) : theme.blank(kinds.domain(it.kind))),
+      h("b", { textContent: it.title || "Untitled" }),
+      h("small", {}, whose(k, it)));
   }));
   box.style.cssText = `--shape: ${shape}; --least: ${least}px`;
   return inRoom(box, room => {
@@ -195,7 +199,7 @@ const toDo = k => {
       },
       draw: list => rows(list.map(({ it, at, of }) => {
         const pic = pictureOf(it);
-        const r = theme.row({ href: hrefOf(it), pic: pic ? h("img", { src: pic, alt: "" }) : icon(kinds.domain(it.kind)), name: it.title || "Untitled", sub: of > at ? `${Math.max(1, Math.round((of - at) / 60))} min left` : null });
+        const r = theme.row({ href: hrefOf(it), pic: pic ? h("img", { src: pic, alt: "" }) : icon(kinds.domain(it.kind)), name: it.title || "Untitled", sub: [whose(k, it), of > at ? ` · ${Math.max(1, Math.round((of - at) / 60))} min left` : ""] });
         const run = h("i");
         run.style.width = `${of ? Math.min(100, (at / of) * 100) : 0}%`;
         r.querySelector(".n").append(h("div", { className: "bar" }, run));
@@ -288,7 +292,7 @@ const media = (k, app, name, note, look, size) => ({
 const added = k => ({
   video: media(k, "video", "New videos", "Films, episodes and shorts you can open.", { shape: "16 / 9", least: 150 }, { size: [8, 4], phone: [4, 4], least: [3, 3], leastPhone: 4 }),
   audio: media(k, "audio", "New music and podcasts", "What was added to listen to.", { shape: "1", least: 92 }, { size: [8, 4], phone: [4, 4], least: [2, 3], leastPhone: 2 }),
-  image: media(k, "image", "New pictures", "Photos and artwork.", { shape: "1", least: 84, words: false }, { size: [4, 4], phone: [4, 3], least: [2, 2], leastPhone: 2 }),
+  image: media(k, "image", "New pictures", "Photos and artwork.", { shape: "1", least: 92 }, { size: [4, 4], phone: [4, 4], least: [2, 3], leastPhone: 2 }),
   book: media(k, "book", "New books", "Books and comics to read.", { shape: "3 / 4", least: 100 }, { size: [4, 4], phone: [4, 4], least: [2, 3], leastPhone: 2 }),
 });
 // WAYS TO BEGIN.
