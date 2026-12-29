@@ -87,26 +87,32 @@ export async function mount(ctx, el) {
       field.focus();
     });
 
-  // THE SIDE PANEL's lines (`where.menu`): Messages, Find spaces (the open ones), YOU — your conversations, wherever you are —, and beneath
+  // THE SIDE PANEL's lines (`where.menu`): Messages, Find spaces (the open ones), YOU — your conversations, wherever you are —, RIVER ROOMS, and beneath
   // the open space its channels.
   const where = await ctx.require("where");
   let talks = [];
-  // (RIVER's rooms: each a line of its own, with what is new in it, and under it whom this person has direct messages with.)
+  // RIVER's ROOMS, each as a space is: what is new in all of it, and, while it is open, its chat and beneath that whom this
+  // person has private messages with there.
   let rivers = [];
+  const RIVER = "River rooms"; // their section of the panel
   const riverHref = r => `#/chat/river/${r.owner.slice(0, 16)}`;
   const readRivers = async river => ((rivers = await river.rooms()), menu());
-  const riverLine = (label, face, href, count) => ({ label, face, href, count, on: !ctx.space && `#/chat/${ctx.sub}` === href });
+  const riverRoom = r => {
+    const at = `#/chat/${ctx.sub}`, href = riverHref(r), directs = r.directs ?? [];
+    const line = (label, pic, to, count) => ({ label, ...pic, href: to, count, on: !ctx.space && at === to });
+    return {
+      label: r.name ?? "A River room", face: r.owner, href, section: RIVER, count: directs.reduce((n, d) => n + d.unread, r.unread ?? 0), on: !ctx.space && `${at}/`.startsWith(`${href}/`),
+      menu: [line("Chat", { icon: "comment" }, href, r.unread), ...directs.map(d => line(d.name, { face: d.id }, `${href}/${d.id}`, d.unread))],
+    };
+  };
   const menu = () =>
     where.menu([
       { label: "Messages", icon: "comment", href: "#/chat", role: "home", on: !ctx.space && !ctx.sub },
       { label: "Find spaces", href: "#/discover/chat", role: "find" },
-      { label: "River rooms", icon: "people", href: "#/chat/river", on: !ctx.space && ctx.sub === "river" },
-      ...rivers.flatMap(r => [
-        riverLine(r.name ?? "A River room", r.owner, riverHref(r), r.unread),
-        ...(r.directs ?? []).map(d => riverLine(`${d.name}, ${r.name ?? "River"}`, d.id, `${riverHref(r)}/${d.id}`, d.unread)),
-      ]),
       ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}`, on: !ctx.space && ctx.sub === c.id, count: c.unread })),
       { label: "New conversation", run: start, role: "add" },
+      ...rivers.map(riverRoom),
+      { label: "Join or make a room", href: "#/chat/river", on: !ctx.space && ctx.sub === "river", role: "add", section: RIVER },
       ...(server && ctx.space ? list().map(c => ({ label: c.name, icon: c.item?.meta?.group ? "lock" : "hash", href: `#/s/${server.id}/chat/${c.id.split("/").pop()}`, on: channel?.id === c.id, count: activity.unread(c.id), role: "here" })) : []),
       ...(server && ctx.space && may("channels") ? [{ label: "Add a channel", run: addChannel, role: "here", icon: "plus" }] : []),
     ], "/chat");

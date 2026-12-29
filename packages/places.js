@@ -44,14 +44,15 @@ export async function start(ctx) {
   // THE SAME IN EVERY APP (onlyabrak 12-24: "rework on the sidebar navigation so that it is consistent across"):
   //   EVERYONE (the public items; "Home" is the desktop alone); YOU — what is yours in this app; SPACES — each of yours that has the app, the open one with its own lines
   //   beneath it (channels, Delegation …, its Settings last), then Find spaces and Join or make one; at the foot, your Settings (a guest: Log in).
-  // An app gives only its lines (`ctx.actions`, through `where`): { label, href | run, on, icon, count, role, menu }.
+  // An app gives only its lines (`ctx.actions`, through `where`): { label, href | run, on, icon, count, role, section, menu }.
   //   role: "home" | "find" (public spaces to join) | "you" (default) | "here" (the open space's) | "add" (makes a line of the panel:
   //     a conversation, a channel) | "foot" | "create" (making an item is the page's own button: not drawn here)
+  //   section: the heading of a section of their own, after You, for the lines that name it (Chat's River rooms)
   //   menu: lines beneath it, shown while it or one of them is open     who: a person's id, for their face and name
   const ICONS = { home: "globe", find: "search", Following: "follow", Friends: "people", Saved: "bookmark", Shared: "shared", Archive: "archive", Sent: "send", Inbox: "inbox", Manage: "list", Settings: "settings", Delegation: "reply", Graph: "shared" };
   function side(host) {
     host.classList.add("cw-side");
-    const entry = a => ({ label: a.label, href: a.href ?? null, on: !!a.on, role: a.role ?? (a.end ? "create" : "you"), icon: a.icon ?? null, who: a.who ?? null, face: a.face ?? null, count: a.count ?? 0, menu: a.menu ? a.menu.map(entry) : null });
+    const entry = a => ({ label: a.label, href: a.href ?? null, on: !!a.on, role: a.role ?? (a.end ? "create" : "you"), icon: a.icon ?? null, who: a.who ?? null, face: a.face ?? null, count: a.count ?? 0, section: a.section ?? null, menu: a.menu ? a.menu.map(entry) : null });
     let runs = new Map(); // label → the line's own run (one that is not a link)
     const v = ctx.view(host, {
       read: async () => {
@@ -76,10 +77,10 @@ export async function start(ctx) {
         const foot = of("foot").length ? of("foot") : [me ? entry({ label: "Settings", href: "#/settings" }) : entry({ label: "Log in", icon: "person", run: true })];
         if (!me) runs.set("Log in", () => ctx.require("login").then(l => l.enter("login")));
         const shared = ctx.route === "/settings" || ctx.route === "/spaces" || (appOf(ctx.route)?.views ?? []).includes("shared");
-        return { shared, main: of("home"), find: of("find"), you: of("you", "add"), spaces: inIt, within, here, foot, guest: !me };
+        return { shared, main: of("home"), find: of("find"), you: of("you", "add").filter(a => !a.section), own: [...Map.groupBy(app.filter(a => a.section), a => a.section)], spaces: inIt, within, here, foot, guest: !me };
       },
       empty: d => Array.isArray(d) && !d.length,
-      draw: async ({ shared, main, find, you, spaces, within, here, foot, guest }) => {
+      draw: async ({ shared, main, find, you, own: sectioned, spaces, within, here, foot, guest }) => {
         const directory = you.some(x => x.who) ? await ctx.require("directory") : null;
         const own = theme.has(ctx.route.slice(1)) ? ctx.route.slice(1) : "file";
         const pic = x => (x.who ? directory.faceEl(x.who, 20) : x.face ? face(x.label, x.face, { size: 20, square: true }) : icon(x.role === "add" ? "plus" : (x.icon ?? ICONS[x.role] ?? ICONS[x.label] ?? own)));
@@ -96,6 +97,7 @@ export async function start(ctx) {
         const sections = [];
         if (main.length) sections.push(h("section", { ariaLabel: "Main" }, lines(main)));
         if (you.length) sections.push(h("section", { ariaLabel: "You" }, h("h4", { textContent: "You" }), lines(you)));
+        for (const [name, xs] of sectioned) sections.push(h("section", { ariaLabel: name }, h("h4", { textContent: name }), lines(xs)));
         if (here) {
           const join = await ctx.optional("places: join", (async () => {
             const items = await ctx.require("items");

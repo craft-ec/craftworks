@@ -87,7 +87,7 @@ fn sealed(s: &ChatRoomStateV1, secrets: &HashMap<u32, [u8; 32]>, content: RoomMe
     Ok(RoomMessageBody::private(*content_type, *content_version, ciphertext, nonce, v))
 }
 
-/// THE ROOM READ (`ref`: how a mention names them, `@[name](rv:ref)`): `{ private, about, here, keyed, people: [{ id, ref, name, owner, vk }], messages: [{ id, by, name, at, kind, body, re, quote,
+/// THE ROOM READ (`ref`: how a mention names them, `@[name](rv:ref)`): `{ private, about, here, keyed, people: [{ id, ref, name, owner, deputy, vk }] (the owner, deputies, everybody else), messages: [{ id, by, name, at, kind, body, re, quote,
 /// edited, me, reactions: { emoji: [id] } }] }`, the oldest first. `kind`: "message", "joined", or "other" (what a newer
 /// River writes and this one does not know), or "sealed" (under a key this member does not hold). `here`: the room lists this
 /// member now; `keyed`: they can write (they hold its newest key, where it has one). `kem`: a direct message can reach them.
@@ -144,13 +144,15 @@ pub fn read(token: &str, state: &[u8]) -> Result<Value, String> {
             })
         })
         .collect();
-    let one = |id: MemberId, vk: &VerifyingKey| json!({ "id": member_id_to_hex(id), "ref": member_id_to_short(id), "name": named(&names, id), "owner": id == owner, "mayRemove": crate::run::may_remove(&s, me, owner, id), "kem": s.member_info.kem_public_key_of(id).is_some(), "vk": hex::encode(vk.as_bytes()) });
+    let deputies = crate::run::deputies(&s, me, owner);
+    let one = |id: MemberId, vk: &VerifyingKey| json!({ "id": member_id_to_hex(id), "ref": member_id_to_short(id), "name": named(&names, id), "owner": id == owner, "deputy": id != owner && deputies.contains(&id), "named": s.member_info.deputies_of(me).contains(&id), "mayRemove": crate::run::may_remove(&s, me, owner, id), "kem": s.member_info.kem_public_key_of(id).is_some(), "vk": hex::encode(vk.as_bytes()) });
     let mut people = vec![one(owner, &e.room_owner)];
     // (An invite's own key is nobody: River's clients leave it out too.)
     people.extend(s.members.members.iter().map(|m| (m.member.id(), &m.member.member_vk)).filter(|(id, _)| *id == me || is_somebody(&s, *id)).map(|(id, vk)| one(id, vk)));
+    people.sort_by_key(|p| (p["owner"] != true, p["deputy"] != true));
     let here = me == owner || s.members.members.iter().any(|m| m.member.id() == me);
     let keyed = !private || secrets.contains_key(&s.secrets.current_version);
-    Ok(json!({ "me": member_id_to_hex(me), "private": private, "here": here, "keyed": keyed, "about": crate::run::about(&e, &s), "people": people, "messages": messages }))
+    Ok(json!({ "me": member_id_to_hex(me), "private": private, "here": here, "keyed": keyed, "mayName": crate::run::may_name(&s, me, owner), "about": crate::run::about(&e, &s), "people": people, "messages": messages }))
 }
 
 /// THE TIME of what is written now: never before the newest message here (its writer's clock may run ahead), but one far
@@ -182,7 +184,7 @@ pub(super) fn record(e: &IdentityExport, s: &ChatRoomStateV1, nick: &str, missin
         let (v, k) = secrets.iter().max_by_key(|(v, _)| **v)?;
         seal_bytes(PLACEHOLDER_NICKNAME.as_bytes(), k, *v)
     };
-    let info = MemberInfo { member_id: id, version: held.map_or(0, |i| i.member_info.version), preferred_nickname, deputies: vec![], kem_public_key: published_kem_public_key(sk) };
+    let info = MemberInfo { member_id: id, version: held.map_or(0, |i| i.member_info.version), preferred_nickname, deputies: held.map_or(vec![], |i| i.member_info.deputies.clone()), kem_public_key: published_kem_public_key(sk) };
     Some(AuthorizedMemberInfo::new_with_member_key(info, sk))
 }
 /// WHO WRITES, where the room has let them go (a member with no message among its newest is dropped, and comes back with
@@ -228,6 +230,7 @@ pub fn write(token: &str, state: &[u8], nick: &str, now_ms: u64, what: &str) -> 
     if let Some((id, d)) = match w["do"].as_str() {
         Some("out") => Some(crate::run::out(&e, &s, nick, now_ms, w["id"].as_str().unwrap_or_default())?),
         Some("set") => Some(crate::run::set(&e, &s, &w)?),
+        Some("name" | "deputy") => Some(crate::run::own(&e, &s, nick, &w)?),
         _ => None,
     } {
         return Ok((id, bytes(&d)?));
@@ -311,7 +314,9 @@ pub fn took(before: &[u8], after: &[u8], id: &str) -> Result<(), String> {
         Ok(list.into_iter().filter_map(|r| at(&r, "member_info").and_then(|i| at(i, "member_id").map(|k| (format!("{k:?}"), i.clone())))).collect())
     };
     let (was, is) = (records(before)?, records(after)?);
-    let lost = was.iter().any(|(k, v)| is.get(k).is_some_and(|n| fields(v).iter().any(|f| !fields(n).contains(f))));
+    // (The last deputy taken off: their record names none, and has no such field.)
+    let none = id.starts_with("own:") && id.ends_with(":0");
+    let lost = was.iter().any(|(k, v)| is.get(k).is_some_and(|n| fields(v).iter().any(|f| !fields(n).contains(f) && !(f == "deputies" && none))));
     if lost {
         return Err("River has changed, and Craftworks needs an update before you can write here.".into());
     }

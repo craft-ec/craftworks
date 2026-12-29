@@ -253,6 +253,21 @@ fn a_room_is_made_and_run() {
         assert_eq!((may(&own, &cy), may(&ann, &bob), may(&ann, &cy), may(&cy, &own), may(&own, &own)), (true, true, false, false, false));
         assert!(write(&cy, &s, "Cy", NOW + 4, &json!({ "do": "out", "id": id(&ann) }).to_string()).is_err());
 
+        // A deputy, named by the owner and by nobody else over everybody; and a name changed, the rest of the record kept.
+        let people = |t: &str, s: &[u8]| read(t, s).unwrap()["people"].as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap().to_string(), p["deputy"] == true, p["mayRemove"] == true)).collect::<Vec<_>>();
+        let row = |n: &str, d: bool, r: bool| (n.to_string(), d, r);
+        assert!(write(&cy, &s, "Cy", NOW + 4, &json!({ "do": "deputy", "id": id(&ann), "on": true }).to_string()).is_err());
+        let (_, named) = done(&o, &own, &s, "Olga", NOW + 4, json!({ "do": "deputy", "id": id(&cy), "on": true }));
+        let (_, named) = done(&o, &own, &named, "Olga", NOW + 4, json!({ "do": "name", "name": "Olga R" }));
+        let (_, named) = done(&o, &cy, &named, "Cy", NOW + 4, json!({ "do": "name", "name": "Cyril" }));
+        assert_eq!((people(&bob, &named)[..2].to_vec(), has(&named, "Cyril")), (vec![row("Olga R", false, false), row("Cyril", true, false)], !private));
+        assert_eq!(people(&cy, &named).iter().filter(|p| p.2).count(), 2);
+        let (_, back) = done(&o, &own, &named, "Olga R", NOW + 4, json!({ "do": "deputy", "id": id(&cy), "on": false }));
+        assert!(people(&cy, &back).iter().all(|p| !p.1 && !p.2));
+        // (One Ann names is a deputy to whom she let in, not to others.)
+        let (_, anns) = done(&o, &ann, &s, "Ann", NOW + 4, json!({ "do": "deputy", "id": id(&cy), "on": true }));
+        assert_eq!([&own, &ann, &bob].map(|t| people(t, &anns).iter().any(|p| p.1)), [false, true, true]);
+
         // Ann out, and Bob, whom she let in.
         let (said, s) = done(&o, &own, &s, "Olga", NOW + 5, json!({ "do": "out", "id": id(&ann) }));
         assert!(said.ends_with(if private { ":1" } else { ":0" }));
