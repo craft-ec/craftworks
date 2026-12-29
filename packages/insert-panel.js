@@ -2,6 +2,7 @@
 // "From Drive"), in every app — this person's uploads as pictures (Drive's list: `drive-store`), what they wrote or saved,
 // a file from this device, or something new. The PAGE draws it, over an app's frame too: the app is given the one thing
 // chosen, never the lists (12-29, onlyabrak: "Insert in editor feels dated").
+// Uploads show newest first, by type, or in their Drive's FOLDERS, opened and gone back from here; the search looks in all.
 // A FILE CHOSEN IS NOT SENT AGAIN: its reference is given. Its reader is whoever reads what it is put in, so a private one
 // about to go into something public is asked about first.
 //
@@ -42,6 +43,12 @@ const CSS = `@layer components {
     .cw-insert .up small { margin-top: -5px; color: var(--cw-muted); font-size: var(--cw-text-xs); }
     .cw-insert .up.new .pic { place-items: center; align-content: center; gap: 6px; border: 1.5px dashed var(--cw-accent); box-sizing: border-box; color: var(--cw-accent); font-size: 1.5rem; }
     .cw-insert .up.new input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+    .cw-insert .chip .cw-i { width: 15px; height: 15px; margin-right: 6px; vertical-align: -2px; }
+    .cw-insert .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; font-size: var(--cw-text-sm); }
+    .cw-insert .crumbs button { min-height: 32px; padding: 0 6px; border: 0; border-radius: var(--cw-radius-sm); background: none; color: var(--cw-muted); font: inherit; font-weight: 550; cursor: pointer; }
+    .cw-insert .crumbs button:hover { background: var(--cw-hover); }
+    .cw-insert .crumbs button:last-child { color: var(--cw-fg); font-weight: 650; }
+    .cw-insert .crumbs i { color: var(--cw-muted); font-style: normal; }
     .cw-insert .rows button { display: grid; width: 100%; border: 0; border-bottom: 1px solid var(--cw-line); background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
     .cw-insert .more { justify-self: center; margin: var(--cw-space-4) auto 0; display: block; }
     .cw-insert footer { display: flex; align-items: center; justify-content: space-between; gap: var(--cw-space-2) var(--cw-space-4); padding: 10px var(--cw-space-4); border-top: 1px solid var(--cw-line); color: var(--cw-muted); font-size: var(--cw-text-sm); }
@@ -84,7 +91,28 @@ function pieces({ theme, kinds, items }) {
     b.onclick = () => choose(b, it);
     return b;
   }
-  return { domainOf, nameOf, button, tile, deviceTile, rowOf };
+  // A FOLDER, opened by a press: how many files are in it, at any depth.
+  function folderTile({ path, n }, go) {
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    return h("button", { type: "button", className: "up dir", title: name, onclick: () => go(path) }, h("span", { className: "pic" }, theme.blank("folder")), h("b", { textContent: name }), h("small", { textContent: n === 1 ? "1 file" : `${n} files` }));
+  }
+  // WHERE IN THE FOLDERS: back, and each one above, pressed to go there.
+  function crumbs(dir, go) {
+    const parts = dir.split("/").filter(Boolean);
+    const up = `/${parts.slice(0, -1).join("/")}`;
+    return h("nav", { className: "crumbs", ariaLabel: "Folder" }, h("button", { type: "button", title: "Back", ariaLabel: "Back", onclick: () => go(parts.length ? up : null) }, icon("back")), button("", "Folders", () => go("/")), ...parts.flatMap((p, i) => [h("i", { textContent: "/" }), button("", p, () => go(`/${parts.slice(0, i + 1).join("/")}`))]));
+  }
+  return { domainOf, nameOf, button, tile, deviceTile, rowOf, folderTile, crumbs };
+}
+// THE FOLDERS right under one (as Drive shows them: `drive-store`'s rows say theirs), each with how many files it holds.
+export function foldersIn(list, dir) {
+  const from = dir === "/" ? "/" : `${dir}/`;
+  const n = new Map();
+  for (const { folder = "/" } of list) {
+    const name = folder.startsWith(from) ? folder.slice(from.length).split("/")[0] : "";
+    if (name) n.set(from + name, (n.get(from + name) ?? 0) + 1);
+  }
+  return [...n].map(([path, n]) => ({ path, n })).sort((a, b) => a.path.localeCompare(b.path));
 }
 // FILES DROPPED on it: as chosen from this device.
 function dropping(d, finish) {
@@ -107,14 +135,28 @@ function reads(ctx, { kinds, items, drive }) {
     },
   };
 }
+const PAGE = 47; // (with the first tile, whole lines on most widths)
+const has = (q, ...words) => words.some(w => String(w ?? "").toLowerCase().includes(q));
+// WHO CAN OPEN what is put in, said at its foot.
+const whoOpens = (space, isPublic, place) => isPublic ? "This is public: anyone can open what you put in it." : place ? `${space.shown(place)}'s members who can read this can open what you put in it.` : "Only those who can read this can open what you put in it.";
+// THE TYPES there are, to narrow by; and whose Drive.
+const narrowing = ({ theme, kinds, space }, { domainOf, button, crumbs }) => (st, list, drives) => {
+  const { h, icon } = theme;
+  const DOMAINS = [["", "All"], ...kinds.media().map(m => [m.domain, m.plural]), ["file", "Files"]];
+  const there = new Set(list.map(r => domainOf(r.ref)));
+  const chips = DOMAINS.filter(([d]) => !d || there.has(d)).map(([d, label]) => Object.assign(button("chip", label, () => ((st.type = d), (st.n = PAGE), st.draw())), { ariaPressed: String(st.type === d) }));
+  const pick = drives.length ? h("select", { ariaLabel: "Whose uploads", onchange: e => ((st.drive = drives.find(s => s.id === e.target.value) ?? null), (st.type = ""), (st.dir &&= "/"), st.read()) }, h("option", { value: "", textContent: "Your uploads" }), ...drives.map(s => h("option", { value: s.id, selected: s.id === st.drive?.id, textContent: `${space.shown(s)} Drive` }))) : null;
+  if (st.dir && !st.q) return [crumbs(st.dir, st.go), pick].filter(Boolean);
+  const dirs = list.length ? h("button", { type: "button", className: "chip dirs", onclick: () => ((st.type = ""), st.go("/")) }, icon("folder"), "Folders") : null;
+  return [...(there.size > 1 ? chips : []), dirs, pick].filter(Boolean);
+};
 export async function start(ctx) {
   const [theme, kinds, items, drive, space, card] = await Promise.all(["theme", "kinds", "items", "drive-store", "space", "text-card"].map(n => ctx.require(n)));
   const { h, icon } = theme;
   document.head.append(h("style", { textContent: CSS }));
-  const PAGE = 47; // (with the first tile, whole lines on most widths)
-  const { domainOf, nameOf, button, tile, deviceTile, rowOf } = pieces({ theme, kinds, items });
-  const DOMAINS = [["", "All"], ...kinds.media().map(m => [m.domain, m.plural]), ["file", "Files"]];
-  const has = (q, ...words) => words.some(w => String(w ?? "").toLowerCase().includes(q));
+  const parts = pieces({ theme, kinds, items });
+  const { domainOf, nameOf, button, tile, deviceTile, rowOf, folderTile } = parts;
+  const narrow = narrowing({ theme, kinds, space }, parts);
 
   // DISPLAYED in the text, or ATTACHED there as a card (`text-card`): chosen here, changed later on the thing itself.
   const way = st => card.pick(h("span"), st.attached, v => (st.attached = v));
@@ -129,24 +171,23 @@ export async function start(ctx) {
       const its = st.named ? list : list.filter(it => !q || has(q, it.title, it.body));
       return its.length ? h("div", { className: "rows" }, ...its.slice(0, st.n).map(it => rowOf(it, choose.item)), moreOf(st, its.length)) : theme.state(st.named ? "That is not there, or not yours to read." : q ? "Nothing found." : st.part === "saved" ? "Nothing saved yet." : "Nothing written yet.");
     }
+    if (st.dir && !q) return folderView(st, list, choose);
     const its = list.filter(r => (!st.type || domainOf(r.ref) === st.type) && (!q || has(q, r.ref.name)));
     const grid = h("div", { className: "grid" }, ...(q ? [] : [deviceTile(choose.done)]), ...its.slice(0, st.n).map(r => tile(r, choose.file)));
     if (its.length) return h("div", {}, grid, moreOf(st, its.length));
     return h("div", {}, grid, theme.state(q ? `No upload is named “${st.q}”.` : "What you upload anywhere in Craftworks is listed here, to use again."));
   }
-  const moreOf = (st, all) => (all > st.n ? button("cw-btn more", "Show more", () => ((st.n += PAGE + 1), st.draw())) : null);
-
-  // THE TYPES there are, to narrow by; and whose Drive.
-  function narrow(st, list, drives) {
-    const there = new Set(list.map(r => domainOf(r.ref)));
-    const chips = DOMAINS.filter(([d]) => !d || there.has(d)).map(([d, label]) => Object.assign(button("chip", label, () => ((st.type = d), (st.n = PAGE), st.draw())), { ariaPressed: String(st.type === d) }));
-    const pick = drives.length ? h("select", { ariaLabel: "Whose uploads", onchange: e => ((st.drive = drives.find(s => s.id === e.target.value) ?? null), (st.type = ""), st.read()) }, h("option", { value: "", textContent: "Your uploads" }), ...drives.map(s => h("option", { value: s.id, selected: s.id === st.drive?.id, textContent: `${space.shown(s)} Drive` }))) : null;
-    return [...(there.size > 1 ? chips : []), pick].filter(Boolean);
+  // IN THE FOLDERS: those in the one open, then its own files. (A word typed looks in all of them.)
+  function folderView(st, list, choose) {
+    const [subs, here] = [foldersIn(list, st.dir), list.filter(r => (r.folder ?? "/") === st.dir)];
+    if (!subs.length && !here.length) return theme.state("Nothing in this folder.", { icon: "folder" });
+    return h("div", {}, h("div", { className: "grid" }, ...subs.map(f => folderTile(f, st.go)), ...here.slice(0, st.n).map(r => tile(r, choose.file))), moreOf(st, here.length));
   }
+  const moreOf = (st, all) => (all > st.n ? button("cw-btn more", "Show more", () => ((st.n += PAGE + 1), st.draw())) : null);
 
   async function open({ files = true, attach = false, isPublic = false, place = null, make = [] } = {}) {
     return new Promise(done => {
-      const st = { attached: false, part: files ? "uploads" : "wrote", type: "", q: "", n: PAGE, drive: null, named: null };
+      const st = { attached: false, part: files ? "uploads" : "wrote", type: "", q: "", n: PAGE, drive: null, dir: null, named: null };
       let out = null;
       const d = h("dialog", { className: "cw-insert", ariaLabel: attach ? "Attach" : "Insert" });
       const finish = v => ((out = v), d.close());
@@ -154,7 +195,7 @@ export async function start(ctx) {
       const sure = async (at, text) => !isPublic || !!(await theme.ask(at, { text, ok: "Insert anyway" }));
       const choose = {
         done: v => finish({ ...v, attached: st.attached }),
-        file: async (at, r) => (r.pub || (await sure(at, r.sent ? `“${r.ref.name}” was sent only to some. Put here, anyone can open it.` : `“${r.ref.name}” is private now. Put here, anyone can open it.`))) && finish({ ref: r.ref, attached: st.attached, asked: isPublic || !!r.pub }),
+        file: async (at, r) => (r.pub || r.open || (await sure(at, r.sent ? `“${r.ref.name}” was sent only to some. Put here, anyone can open it.` : `“${r.ref.name}” is private now. Put here, anyone can open it.`))) && finish({ ref: r.ref, attached: st.attached, asked: isPublic || !!(r.pub || r.open) }),
         item: async (at, it) => (!isPublic || (await openToAll(it)) || (await sure(at, `“${nameOf(it)}” is private. Its name will show here, but only those who can read it now can open it.`))) && finish({ item: it.ref, page: items.pageOf(it.ref, it.kind), attached: st.attached, title: it.title || (kinds.of(it.kind)?.label ?? "") }),
       };
       const find = h("input", { type: "search", ariaLabel: "Search", autocomplete: "off", placeholder: attach ? "Search your uploads" : "Search, or paste a link to anything here" });
@@ -173,6 +214,8 @@ export async function start(ctx) {
       // (Another part, another Drive: a view of its own — what one had read says nothing of the next.)
       let view = null;
       st.draw = () => host.firstChild?.replaceChildren(inside());
+      // (Into a folder, back out of it; null: all of them, newest first.)
+      st.go = dir => ((st.dir = dir), (st.n = PAGE), (st.q = find.value = ""), st.draw(), (host.scrollTop = 0));
       st.read = () => {
         view?.stop();
         (st.n = PAGE), (last = []), drawBar([]);
@@ -189,11 +232,10 @@ export async function start(ctx) {
         Object.assign(st, { q: find.value.trim(), named: ref, n: PAGE });
         return ref !== was ? st.read() : st.draw();
       };
-      const who = isPublic ? "This is public: anyone can open what you put in it." : place ? `${space.shown(place)}'s members who can read this can open what you put in it.` : "Only those who can read this can open what you put in it.";
       d.append(
         h("div", { className: "top" }, h("header", {}, h("h3", { textContent: attach ? "Attach a file" : "Insert" }), h("button", { type: "button", className: "cw-btn icon", ariaLabel: "Close", onclick: () => d.close() }, icon("close"))), h("label", { className: "find" }, icon("search"), find), tabs, bar),
         host,
-        h("footer", {}, h("p", {}, icon(isPublic ? "globe" : "lock"), h("span", { textContent: who })), attach ? null : way(st)),
+        h("footer", {}, h("p", {}, icon(isPublic ? "globe" : "lock"), h("span", { textContent: whoOpens(space, isPublic, place) })), attach ? null : way(st)),
       );
       if (files) dropping(d, choose.done);
       d.onclick = e => void (e.target === d && d.close()); // (never `false` back: that stops what the press was for)

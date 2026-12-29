@@ -29,14 +29,18 @@ const rowsOf = (its, { kinds, items, typeFolder, isOpen, isMedia }) =>
 const SENT = { chat: "Sent in Chat", mail: "Sent by mail" };
 const sentRows = (list, typeFolder) => list.map(x => ({ id: `sent:${x.id}`, ref: x.ref, at: x.at, folder: typeFolder(x.ref), from: { app: x.app }, pub: !!x.ref.pub, sent: x.id, where: SENT[x.app] ?? "In a comment or draft", readOnly: true }));
 // EACH UPLOAD ONCE, whatever holds it: Drive's own entry, else the item that is it (a photo, a video: `isIt`), else what
-// it is in.
+// it is in. (Drive's own entry private, the file in something public: `open` — anyone can open it already.)
 async function onceEach(own, views, others, keyOf, isIt) {
-  const seen = new Set(await Promise.all(own.map(r => keyOf(r.ref))));
+  const keys = await Promise.all(own.map(r => keyOf(r.ref)));
+  const seen = new Set(keys);
+  const open = new Set();
   const out = [];
   for (const r of [...views.filter(isIt), ...views.filter(r => !isIt(r)), ...others]) {
     const key = await keyOf(r.ref);
+    if (r.pub) open.add(key);
     if (!seen.has(key)) seen.add(key), out.push(r);
   }
+  own.forEach((r, i) => (r.open = r.pub || open.has(keys[i])));
   return out;
 }
 export async function start(ctx) {
