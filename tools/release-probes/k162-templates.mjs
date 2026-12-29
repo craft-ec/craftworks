@@ -70,7 +70,7 @@ const photo = await p.evaluate(async () => {
   return c.toDataURL("image/jpeg", 0.9).split(",")[1];
 });
 await a.locator("#pf").setInputFiles({ name: "photo.jpg", mimeType: "image/jpeg", buffer: Buffer.from(photo, "base64") });
-await until("the picture in the draft", async () => /^Saved/.test(await a.locator(".kept").textContent()) && (await a.locator(".canvas").locator("img").first().getAttribute("src"))?.startsWith("blob:"), 60000);
+await until("the picture in the draft", async () => /^Saved/.test(await a.locator(".kept").textContent()) && (await a.locator(".canvas").locator("img").first().getAttribute("src"))?.startsWith("blob:"), 240000);
 await tab("site");
 await a.locator("[data-do=savesite]").click();
 await save(NAMES.site);
@@ -119,7 +119,7 @@ const mine = await save(`Mine ${fresh}`, "private");
 const kept = await page().evaluate(async r => { const it = await (await app.require("items")).get(r); return { only: it.private, text: await (await (await app.require("files")).get(it.files[0])).text() }; }, mine.split("/p/")[1]);
 check("the private one is private", kept.only === true);
 check("it does not say which item was inserted", !kept.text.includes(note.split("/").pop()) && kept.text.includes("shed"));
-await until("the draft saved", async () => /^Saved/.test(await a.locator(".kept").textContent()), 60000);
+await until("the draft saved", async () => /^Saved/.test(await a.locator(".kept").textContent()), 240000);
 
 // ── A VISITOR, on the other node ──
 const v = await (await b.newContext({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: process.env.SHOTS ? 2 : 1 })).newPage();
@@ -216,7 +216,7 @@ await choose(its);
 a = await within(".bd .right h2");
 check("a website from a file", await until("its text", async () => (await a.locator(".canvas").evaluate(e => e.shadowRoot.textContent)).includes("Tove"), 20000).catch(() => false));
 // (Its pictures are kept behind the editor: said until they are, and then there on a page opened afresh.)
-check("its pictures are kept", await until("all kept", async () => (await a.locator(".kept").innerText()) === "Saved", 90000).catch(() => false), await a.locator(".kept").innerText());
+check("its pictures are kept", await until("all kept", async () => (await a.locator(".kept").innerText()) === "Saved", 240000).catch(() => false), await a.locator(".kept").innerText());
 const madeAt = await page().evaluate(() => location.hash.slice(1));
 await go("/");
 await go(madeAt);

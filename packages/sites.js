@@ -136,21 +136,39 @@ export async function start(ctx) {
   // IN DRIVE once, what the person added from this device (onlyabrak, 12-29: "every upload"): the file the site has, under the
   // name it had there. What came from Craftworks, with a template, or is made at Publish is not one of their uploads.
   // (Taken off Drive's list, it stays where the site reads it.)
-  const inDrive = list => ctx.background("sites: listed in Drive", (async () => {
+  // (The page stays open for it, and "Saved" waits, as nothing lists them later; publishing does not wait. 12-29)
+  const uploads = []; // [{ id: its website (null: none), ref, name, blob }], those saved and not listed yet
+  let noting = false;
+  async function noted(list) {
     const [uploaded, images] = await Promise.all(["uploaded", "image-studio"].map(n => ctx.require(n)));
     const refs = await Promise.all(list.map(async ({ ref, name, blob }) => {
       const preview = /^image\//.test(blob.type) ? await ctx.optional("sites: its small picture", images.thumbnail(blob), () => null) : null;
       return { ...ref, name, ...(preview ? { preview } : {}) };
     }));
     await uploaded.note(refs, { app: "builder" });
-  })());
-  const uploads = []; // (those saved, listed together once the rest are)
+  }
+  // (Those of one website together, once its last picture is saved.)
+  async function inDrive() {
+    if (noting) return;
+    noting = true;
+    while (uploads.length && !running) {
+      const some = [...uploads];
+      await ctx.optional("sites: listed in Drive", twice(() => noted(some)), () => null);
+      uploads.splice(0, some.length);
+    }
+    noting = false;
+    wake();
+  }
   // KEPT BEHIND THE EDITOR: a picture is there to use at once, held by this page, and goes to the account while the person
   // works on (a save can take a minute on a busy node, and a website brings many). `saved` says how that stands, and the
   // page stays open, or the browser asks, until they are there.
   const owed = new Map(); // "<id>/<picture>" → { id, picture, blob, wrong: why it was not saved | null }
   const owing = id => [...owed.values()].filter(o => o.id === id);
   const waiting = new Set(); // (told when one of them is saved, or not)
+  function wake() {
+    for (const go of waiting) go();
+    waiting.clear();
+  }
   const AT_ONCE = 8;
   let running = 0;
   let before = 0; // (a draft being saved or a site published: that goes first, and no other picture is begun)
@@ -195,29 +213,28 @@ export async function start(ctx) {
       // (Its website deleted meanwhile: no row is left behind.)
       await row(`${o.id}/m/${o.picture}`, JSON.stringify(ref), () => owed.get(key) === o);
       if (owed.get(key) === o) owed.delete(key);
-      if (o.added) uploads.push({ ref, name: o.added, blob: o.blob });
+      if (o.added) uploads.push({ id: o.id, ref, name: o.added, blob: o.blob });
     } catch (e) {
       o.wrong = (await ctx.say(e)) ?? "It was stopped.";
     }
     o.going = false;
     running--;
-    if (!running && uploads.length) inDrive(uploads.splice(0));
-    for (const go of waiting) go();
-    waiting.clear();
+    wake();
     more();
+    ctx.background("sites: listed in Drive", inDrive());
   }
   // Until this website's pictures are in the account: `onLeft(n)` as they go; what is said if some could not be.
   async function saved(id, onLeft = () => {}, { again = false } = {}) {
     if (again) owing(id).forEach(o => (o.wrong = null)), more();
     for (;;) {
       const mine = owing(id);
-      const left = mine.filter(o => !o.wrong).length;
+      const left = mine.filter(o => !o.wrong).length + uploads.filter(u => u.id === id).length;
       if (!left) return { wrong: mine.length, said: mine[0]?.wrong ?? null };
       onLeft(left);
       await new Promise(go => waiting.add(go));
     }
   }
-  const busy = () => owed.size > 0;
+  const busy = () => owed.size > 0 || uploads.length > 0;
   (await ctx.require("drafts")).holds(busy);
   addEventListener("beforeunload", e => busy() && (e.preventDefault(), (e.returnValue = "Pictures of your website are still being saved, and are lost if you leave.")));
   function picture(id, name) {
@@ -404,7 +421,7 @@ export async function start(ctx) {
     const added = what instanceof Blob;
     const blob = added ? what : await files.get(what);
     const ref = await putOpen(new File([blob], what.name ?? "file", { type: what.type }), onProgress);
-    if (added) inDrive([{ ref: { ...ref, pub: true }, name: ref.name, blob }]);
+    if (added) uploads.push({ id: null, ref: { ...ref, pub: true }, name: ref.name, blob }), ctx.background("sites: listed in Drive", inDrive());
     return plain(ref);
   }
   return { list, make, load, keepDraft, keepPicture, saved, picture, weigh, publish, isShown, urlOf, remove, linkOf, openly };

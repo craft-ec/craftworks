@@ -36,6 +36,8 @@ const within = css => until(css, async () => { for (const f of p.frames()) if (a
 await go("/builder/new");
 let a = await within("#site-name");
 await p.getByText("Not now", { exact: true }).click({ timeout: 1500 }).catch(() => null);
+const inDrive = () => page().evaluate(async () => (await (await app.require("drive-store")).list(null)).map(r => [r.ref.name, r.where ?? null, r.sent ?? null]));
+const drive0 = new Set((await inDrive()).map(r => r[2])); // (an account of a run before may hold some)
 await a.locator("#site-name").fill(NAME);
 await a.locator(".starts button").nth(1).click();
 a = await within(".bd .right h2");
@@ -141,8 +143,7 @@ if (at) {
   check("the large picture is read by link, whole", front.linked === 1500, front.linked);
   check("nothing is asked from outside", seen?.outside.length === 0, seen?.outside);
   // ── IN DRIVE: what was added from this device, once; not the sample's pictures, nor the copy made at Publish ──
-  const inDrive = () => page().evaluate(async () => (await (await app.require("drive-store")).list(null)).map(r => [r.ref.name, r.where ?? null, r.sent ?? null]));
-  const rows = await until("it in Drive", async () => { const l = await inDrive(); return l.some(r => r[0] === "noise.webp") ? l : null; }, 30000).catch(inDrive);
+  const rows = await until("it in Drive", async () => { const l = (await inDrive()).filter(r => !drive0.has(r[2])); return l.some(r => r[0] === "noise.webp") ? l : null; }, 30000).catch(async () => (await inDrive()).filter(r => !drive0.has(r[2])));
   check("the picture is in Drive once, and nothing else of the site", rows.length === 1 && rows[0][1] === "In a website", rows);
   await page().evaluate(async () => (await app.require("sites")).openly(new File([new Uint8Array(40000).fill(7)], "song.mp3", { type: "audio/mpeg" })).then(() => null));
   const song = await until("the song", async () => (await inDrive()).filter(r => r[0] === "song.mp3").length, 30000).catch(() => 0);
