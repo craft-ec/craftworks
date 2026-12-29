@@ -214,13 +214,13 @@ export async function start(ctx) {
   }
 
   // THE FIRST EVENT of an account's key log: what proves to the login build that the seeds given with it are the
-  // account's (`provision`). From the log just made or opened here (`accountOf`), else read, a few seconds at most:
-  // without it the seeds go as they are.
+  // account's (`provision`). From the log just made or opened here (`accountOf`), else read, a few seconds at most.
+  // (By its BYTES: read by its text it failed each time, "expected 32 bytes", v500 — a move by PIN had no proof.)
   const firstEvents = new Map(); // did → bytes
   async function firstEvent(didBytes) {
     const did = glue.did_of(didBytes);
     if (firstEvents.has(did)) return firstEvents.get(did);
-    const got = await ctx.optional("identity: the key log's first event", (async () => (await readKeyLog(did, { ms: 5000 }), core.first_event((await codes())[0], didBytes)))(), () => null);
+    const got = await ctx.optional("identity: the key log's first event", (async () => (await readKeyLog(didBytes, { ms: 5000 }), core.first_event((await codes())[0], didBytes)))(), () => null);
     if (got?.length) firstEvents.set(did, got);
     return got ?? new Uint8Array(0);
   }
@@ -612,8 +612,15 @@ export async function start(ctx) {
     // A new member on this node: its key minted here and the account's data key, handed to the delegate once, never
     // kept by the page.
     provision: async (seed, did, pin, data) => {
-      const first = data?.length ? await firstEvent(did) : new Uint8Array(0);
-      return changing(null, call(() => core.frames_provision(seed, did, pin, data, first), "adding this node", undefined, { once: true }));
+      const send = first => changing(null, call(() => core.frames_provision(seed, did, pin, data, first), "adding this node", undefined, { once: true }));
+      const kept = data?.length ? firstEvents.get(glue.did_of(did)) : null;
+      const r = await send(kept ?? new Uint8Array(0));
+      // (REFUSED AS NOT THE ACCOUNT's: something else is kept here under its name. Its key log's first event proves the
+      // seeds, read only now: no login waits for it, or fails by it, that needs none.)
+      if (r?.refused !== "NotTheAccount" || !data?.length || kept) return r;
+      const first = await firstEvent(did);
+      const proven = first.length ? await send(first) : null;
+      return proven?.unlocked ? proven : r;
     },
     // (`did`: the account picked — the PIN is that account's, or a wrong one.)
     unlock: (pin, did) => changing(null, call(() => core.frames_unlock(pin, node.didBytes(did)), "unlocking with the PIN", undefined, { once: true })),
