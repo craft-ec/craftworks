@@ -9,7 +9,7 @@
 //   await panel.open({ files, attach, isPublic, place, make })
 //     // files: may hold files (not only items);  attach: files alone, to go below the text;  isPublic: what is written is
 //     // for anyone;  place: its space ({ id, name }) or null;  make: [domain] that can be written new
-//     // → { files: [File] } | { ref } | { item, title } | { make: domain } | null (closed)
+//     // → { files: [File] } | { ref, asked } | { item, title } | { make: domain } | null (closed)
 const CSS = `@layer components {
     dialog.cw-insert { width: min(720px, calc(100vw - 32px)); height: min(640px, calc(100dvh - 48px)); max-height: none; max-width: none; box-sizing: border-box; padding: 0; border: 1px solid var(--cw-line);
       border-radius: var(--cw-radius); background: var(--cw-surface); color: var(--cw-fg); box-shadow: var(--cw-shadow-lg); overflow: hidden; }
@@ -147,7 +147,7 @@ export async function start(ctx) {
       const sure = async (at, text) => !isPublic || !!(await theme.ask(at, { text, ok: "Insert anyway" }));
       const choose = {
         done: finish,
-        file: async (at, r) => (r.pub || (await sure(at, r.sent ? `“${r.ref.name}” was sent only to some. Put here, anyone can open it.` : `“${r.ref.name}” is private now. Put here, anyone can open it.`))) && finish({ ref: r.ref }),
+        file: async (at, r) => (r.pub || (await sure(at, r.sent ? `“${r.ref.name}” was sent only to some. Put here, anyone can open it.` : `“${r.ref.name}” is private now. Put here, anyone can open it.`))) && finish({ ref: r.ref, asked: isPublic || !!r.pub }),
         item: async (at, it) => (!isPublic || (await openToAll(it)) || (await sure(at, `“${nameOf(it)}” is private. Its name will show here, but only those who can read it now can open it.`))) && finish({ item: it.ref, title: it.title || (kinds.of(it.kind)?.label ?? "") }),
       };
       const find = h("input", { type: "search", ariaLabel: "Search", autocomplete: "off", placeholder: attach ? "Search your uploads" : "Search, or paste a link to anything here" });

@@ -171,7 +171,7 @@ export async function start(ctx) {
       e.preventDefault();
       said.hidden = true;
       if (ed.busy()) return ((said.textContent = "Still sending the files: a moment…"), (said.hidden = false));
-      post().catch(err => ((said.textContent = ctx.say(err)), (said.hidden = false)));
+      ctx.background("publisher: sure", ed.sure(go).then(yes => yes && post().catch(err => ((said.textContent = ctx.say(err)), (said.hidden = false)))));
     };
     return f;
   }

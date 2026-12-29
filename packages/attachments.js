@@ -12,6 +12,12 @@
 //                                                //   addFiles([File]), take(ref), preset([ref]), onReady(fn(ref, File|null)) }
 //                                                // public: a boolean, or a function asked when each file is picked
 //   host.append(att.show(item.files))            // nothing for none
+// WHAT IS ASKED before private files are for anyone (`picker`'s `sure`, Share's "Who sees it").
+const goesPublic = names => {
+  const [one, two] = names.map(n => `“${n}”`);
+  const all = names.length === 1 ? one : names.length === 2 ? `${one} and ${two}` : `${one}, ${two} and ${names.length - 2} more`;
+  return `${all} ${names.length === 1 ? "is" : "are"} private now. Anyone will be able to open ${names.length === 1 ? "it" : "them"}.`;
+};
 export async function start(ctx) {
   const [files, drive, kinds] = await Promise.all(["files", "drive-store", "kinds"].map(n => ctx.require(n)));
   const style = document.createElement("style");
@@ -42,8 +48,8 @@ export async function start(ctx) {
     .cw-att-full p { color: #fff; margin: 8px 0 0; font-size: var(--cw-text-sm); }
 }`;
   document.head.append(style);
-  const { h, icon } = await ctx.require("theme");
-  const sizeOf = (await ctx.require("theme")).size;
+  const theme = await ctx.require("theme");
+  const { h, icon, size: sizeOf } = theme;
   const isImage = r => kinds.mediaOf(r)?.domain === "image";
 
   // `media`: a video or an audio goes through the media pipeline (`video-studio`: streamed, its poster or album cover,
@@ -113,19 +119,29 @@ export async function start(ctx) {
       const at = placeNow();
       const got = await (await ctx.require("insert-panel")).open({ attach: true, isPublic: publicNow(), place: at && { id: at.id, name: at.name } });
       if (got?.files) got.files.forEach(f => add(f));
-      if (got?.ref) take(got.ref);
+      if (got?.ref) take(got.ref, got.asked);
+    }
+    // BEFORE IT IS MADE (or saved): asked once about each file that went in while this was not for anyone, and now is —
+    // one uploaded here or one of Drive's alike. (Asked already where it was chosen for something public: `asked`.)
+    async function sure(anchor) {
+      const left = publicNow() ? items.filter(i => i.ref && !i.asked) : [];
+      if (!left.length) return true;
+      if (!(await theme.ask(anchor, { text: goesPublic(left.map(i => i.ref.name)), ok: "Make public" }))) return false;
+      left.forEach(i => (i.asked = true));
+      return true;
     }
     // A file from ANOTHER space's Drive is adopted where an upload would go (`uploadAt`: the item's place, or yours for
     // a narrower audience — `submit` puts it where the item goes): who reads it is who reads the item.
-    function take(ref) {
+    function take(ref, asked = false) {
       uploadAt()
         .then(at => files.adopt(ref, at.space, { app: from?.app ?? null, pub: at.public }))
-        .then(ready, e => ctx.failed("attachments", e, `${ref.name}: ${e.message ?? e}`));
+        .then(r => ready(r, { asked }), e => ctx.failed("attachments", e, `${ref.name}: ${e.message ?? e}`));
     }
-    function ready(ref, { quiet = false } = {}) {
+    function ready(ref, { quiet = false, asked = false } = {}) {
       // (On it already: put in the text again, attached once.)
-      if (items.some(i => i.ref && (i.ref.root ?? i.ref.inline) === (ref.root ?? ref.inline))) return void (quiet || told(ref, null));
-      const it = { file: null, ref, busy: false, error: null };
+      const had = items.find(i => i.ref && (i.ref.root ?? i.ref.inline) === (ref.root ?? ref.inline));
+      if (had) return (had.asked ||= asked), void (quiet || told(ref, null));
+      const it = { file: null, ref, busy: false, error: null, asked };
       it.chip = h("span", { className: "cw-att-chip" }, h("span", { className: "n", textContent: ref.name, title: ref.name }), h("span", { className: "p", textContent: sizeOf(ref.size) }), h("button", { type: "button", title: "Remove", textContent: "✕", onclick: () => (items.splice(items.indexOf(it), 1), it.chip.remove(), tell()) }));
       chips.append(it.chip);
       items.push(it);
@@ -133,7 +149,7 @@ export async function start(ctx) {
       if (!quiet) told(ref, null);
     }
     function add(file) {
-      const it = { file, ref: null, busy: true, error: null };
+      const it = { file, ref: null, busy: true, error: null, asked: publicNow() };
       const pct = h("span", { className: "p", textContent: "0%" });
       it.chip = h("span", { className: "cw-att-chip" }, h("span", { className: "n", textContent: file.name, title: file.name }), pct, h("button", { type: "button", title: "Remove", textContent: "✕", onclick: () => (items.splice(items.indexOf(it), 1), it.chip.remove(), tell()) }));
       chips.append(it.chip);
@@ -156,6 +172,8 @@ export async function start(ctx) {
             return;
           }
           it.ref = { ...done.ref, name: file.name };
+          // (Its own item may be for fewer than what it is put in.)
+          if (it.asked && done.item) it.asked = !!(await ctx.optional("attachments: placeOf", (await ctx.require("items")).placeOf(done.item), () => null))?.public;
           pct.textContent = sizeOf(file.size);
           told(it.ref, file);
           return;
@@ -194,7 +212,9 @@ export async function start(ctx) {
       take,
       // Where what is attached goes: the space, and whether it is public now (a new item made from the editor goes there).
       where: () => ({ space, public: publicNow() }),
-      preset: refs => (refs ?? []).forEach(r => ready(r, { quiet: true })),
+      // (`asked`: they are open to anyone already, or were asked about when the draft was saved.)
+      preset: (refs, asked = publicNow()) => (refs ?? []).forEach(r => ready(r, { quiet: true, asked })),
+      sure,
       onReady: f => readied.push(f),
     };
   }
@@ -256,5 +276,5 @@ export async function start(ctx) {
     );
   }
 
-  return { picker, fileButton, fitMenu, show, open: (ref, note = document.createElement("span"), item = null) => openFull(ref, note, item), sizeOf, isImage };
+  return { picker, goesPublic, fileButton, fitMenu, show, open: (ref, note = document.createElement("span"), item = null) => openFull(ref, note, item), sizeOf, isImage };
 }

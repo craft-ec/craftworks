@@ -283,6 +283,8 @@ export async function start(ctx) {
       if (!it || at.level || (at.group && ((await people(ref)) ?? []).length > 1)) return whoBox.replaceChildren();
       const pick = await (await ctx.require("audience")).picker({ space: at.home, kind: it.kind, initial: at.audience });
       const save = h("button", { type: "button", className: "cw-btn", textContent: "Change", onclick: async () => {
+        const names = (it.files ?? []).map(f => f.name);
+        if (pick.value() === "public" && !at.public && names.length && !(await (await ctx.require("theme")).ask(save, { text: (await ctx.require("attachments")).goesPublic(names), ok: "Make public" }))) return;
         save.disabled = true;
         said.textContent = "Changing who sees it…";
         await setAudience(ref, pick.value()).then(at2 => (at2 !== ref && follow(ref, at2), (ref = at2), (said.textContent = "Who sees it: changed"), drawWho(), draw()), fail);

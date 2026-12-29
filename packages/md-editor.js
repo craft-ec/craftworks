@@ -210,7 +210,7 @@ export async function start(ctx) {
         const place = w.space && w.space.kind !== "account" ? { id: w.space.id, name: w.space.name } : null;
         const got = await (await ctx.require("insert-panel")).open({ files: !!pick, isPublic: !!w.public, place, make: kinds.written() });
         if (got?.files) pick.addFiles(got.files);
-        else if (got?.ref) pick.take(got.ref);
+        else if (got?.ref) pick.take(got.ref, got.asked);
         else if (got?.item) putItem(got.item, got.title);
         else if (got?.make) await makeNew(got.make);
       } catch (e) {
@@ -510,6 +510,7 @@ export async function start(ctx) {
       set: md => (mode === "rich" ? toRich(md) : ((ta.value = md), grow())),
       files: () => pick?.files() ?? [],
       busy: () => !!pick?.busy(),
+      sure: async anchor => (pick ? pick.sure(anchor) : true), // (before it is made: its private files, where anyone will read it)
       focus: () => (mode === "rich" ? rich.focus() : ta.focus()),
       clear: () => {
         ta.value = "";

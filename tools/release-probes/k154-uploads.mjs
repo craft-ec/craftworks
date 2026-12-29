@@ -136,7 +136,49 @@ check("a link finds its one item", !!(await until("found", async () => (await A.
 await A.press("dialog.cw-insert .rows button");
 check("…and it goes in the text", !!(await until("in the text", async () => (await (await A.see("form.cw-pub .rich")).innerText()).includes("Two good days out") || (await (await A.see("form.cw-pub .rich")).innerHTML()).includes("item:"), 15000).catch(() => null)));
 
-// SIX: off Drive, and off it stays.
+// SEVEN: put in while the post is private, then the post set to Everyone: asked at Publish — a file of Drive's and one from
+// this device alike; and once more where a private item made is opened up (Share).
+await A.go("#/board");
+await A.go("#/board/submit");
+await (await A.see("form.cw-pub input[name=title]")).fill("Kept, then shown");
+const aud = async v => (await A.see("form.cw-pub select:has(option[value=public])")).selectOption(v);
+await aud("private");
+await insert();
+await A.press(tileOf("desert-road"));
+const texts = async () => (await A.see("form.cw-pub .rich")).evaluate(e => e.querySelectorAll("img").length);
+await until("in the text", async () => (await texts()) === 1, 20000);
+check("nothing asked while it is private", !(await A.f.locator(".cw-ask").count()));
+await A.press("form.cw-pub button.go");
+await until("saved privately", () => A.ev(async start => (await (await app.require("items")).feed({ yours: true }, { kinds: ["post"], sort: "new", window: "all" })).some(x => x.title === "Kept, then shown" && x.at > start), start), 30000);
+await A.go("#/board");
+await A.go("#/board/submit");
+await (await A.see("form.cw-pub input[name=title]")).fill("Switched to everyone");
+await aud("private");
+await insert();
+await A.press(tileOf("desert-road"));
+await until("in the text", async () => (await texts()) === 1, 20000);
+await aud("public");
+await A.press("form.cw-pub button.go");
+const ask2 = await (await A.see(".cw-ask", 8000).catch(() => null))?.innerText();
+check("asked at Publish once it is for everyone", /private now/.test(ask2 ?? "") && ask2.includes(name("desert-road")), ask2);
+await A.shot("publish-question");
+await A.press(".cw-ask button:has-text('Cancel')");
+const has = t => A.ev(async ([t, start]) => (await (await app.require("items")).feed({ yours: true }, { kinds: ["post"], sort: "new", window: "all" })).find(x => x.title === t && x.at > start)?.ref ?? null, [t, start]);
+await A.p.waitForTimeout(1500);
+check("a no publishes nothing", !(await has("Switched to everyone")));
+await A.press("form.cw-pub button.go");
+await A.press(".cw-ask button:has-text('Make public')");
+check("a yes does", !!(await until("published", () => has("Switched to everyone"), 30000).catch(() => null)));
+const kept = await has("Kept, then shown");
+await A.ev(async ref => void (await app.require("share")).open(ref), kept);
+await (await A.see("dialog[open] select:has(option[value=public])")).selectOption("public");
+await A.press("dialog[open] button:text-is('Change')");
+check("asked where a private post is opened up", /Anyone will be able to open/.test((await (await A.see(".cw-ask", 8000).catch(() => null))?.innerText()) ?? ""));
+await A.press(".cw-ask button:has-text('Cancel')");
+check("…and a no changes nothing", !(await A.ev(async ref => { const i = await app.require("items"); return (await i.placeOf(await i.get(ref))).public; }, kept)));
+await A.press("dialog[open] button:has-text('Done')");
+
+// EIGHT: off Drive, and off it stays.
 await A.go("#/drive/f/Images");
 await A.see(`text=${name("harbour-at-dusk")}`);
 await A.shot("drive");

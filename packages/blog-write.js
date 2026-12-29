@@ -67,10 +67,11 @@ export async function start(ctx) {
     const draftAudience = () => { const a = who?.value?.() ?? (sp ? "members" : "private"); return a === "public" ? (sp ? "members" : "private") : a; };
     const put = placed ? { space: placed.place, public: () => placed.public } : { space: sp, audience: draftAudience, open: () => who?.value?.() === "public" }; // (`open`: once published)
     const pick = attachments.picker({ ...put, from: { app: "blog" }, media: true, publish: true });
-    if (it) pick.preset(it.files ?? []);
+    if (it) pick.preset(it.files ?? [], placed ? placed.public : b.audience === "public");
     // (A picture chosen AS THE COVER is the article's own file: no item of its own, and never put in the text.)
     const coverPick = attachments.picker({ ...put, from: { app: "blog" }, media: true });
     const files = () => [...pick.files(), ...coverPick.files()];
+    const sure = async at => (await pick.sure(at)) && coverPick.sure(at); // (a draft's too: it may be published from Manage)
     const sending = () => pick.busy() || coverPick.busy();
 
     // THE EDITOR. Unchanged, its text goes back as it was (never rewritten by being opened).
@@ -185,7 +186,7 @@ export async function start(ctx) {
           throw e;
         }
       }, words);
-      button.onclick = () => ctx.background("blog: act", act());
+      button.onclick = () => ctx.background("blog: act", sure(button).then(yes => yes && act()));
     };
     if (editRef)
       run(publish, async () => {
