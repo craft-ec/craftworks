@@ -15,6 +15,7 @@
 //   await river.add(token)   // River's "Export identity" text: the room, kept from now on
 //   await river.token(owner) // the same text again
 //   await river.remove(owner)
+//   await river.known(start)          // one of them, by the start of its owner's key; null once it is sure there is none
 //   river.onChange(fn)
 //   await river.places()               // each room, and each member's direct messages, with what is said there: the bell's
 //   river.markRead(place, at)         // read up to `at`, on every device
@@ -509,6 +510,31 @@ export async function start(ctx) {
     const links = list.length ? await mine() : {};
     return list.map(({ token, code, v, was, read: _, reads, ...r }) => ({ linked: !!links[r.owner], ...r, state: "looking", ...seen.get(r.owner), copied: !!code && seen.get(r.owner)?.copied === code, name: seen.get(r.owner)?.name ?? r.name, nick: seen.get(r.owner)?.nick ?? r.nick }));
   }
+  // ONE ROOM of this person's, by its owner's key or the start of it. Not there (null) only once their list is whole: right
+  // after a page opens, another device's part of it may still be on its way (a wait for its change, never a read on a clock);
+  // `wait` ms at most, then it is said to be arriving.
+  async function known(start, { wait = 60000 } = {}) {
+    const find = async () => (await rooms()).find(r => r.owner.startsWith(start));
+    let timer, off;
+    const late = new Promise(y => (timer = setTimeout(y, wait, "late")));
+    try {
+      for (;;) {
+        const change = new Promise(y => (off = onChange(() => y("changed"))));
+        const r = await find();
+        if (r) return r;
+        const t = await table();
+        // (Somebody not logged in has no list.)
+        const whole = t.guest ? "whole" : ctx.optional("river: the list of rooms", t.decided(), () => ({ s: "unknown" })).then(st => (storage.decided(st) ? "whole" : change));
+        const now = await Promise.race([whole, change, late]);
+        if (now === "whole") return (await find()) ?? null;
+        if (now === "late") throw new Fault("not-yet", "river: the rooms not all read", { message: "Your River rooms are still arriving from the network." });
+        off();
+      }
+    } finally {
+      clearTimeout(timer);
+      off?.();
+    }
+  }
   async function add(text) {
     const g = await river();
     let it;
@@ -932,5 +958,5 @@ export async function start(ctx) {
   addEventListener("craftworks:data", () => fns.size && changed());
   (await ctx.require("lifecycle")).job("river", { every: EVERY, delay: 20000, needs: async () => !!(await space.account()) || "nobody is logged in", run: () => tick() });
   const onChange = f => (fns.add(f), () => fns.delete(f));
-  return { rooms, places, markRead, notify, modeOf, add, isInvite, kindOf, find, peek, visit, addressOf, join, link, talk, direct, create, invite, guests, sendInvite, inviteIn, token, remove, look: again, licence: async () => (await river()).licence(), onChange };
+  return { rooms, known, places, markRead, notify, modeOf, add, isInvite, kindOf, find, peek, visit, addressOf, join, link, talk, direct, create, invite, guests, sendInvite, inviteIn, token, remove, look: again, licence: async () => (await river()).licence(), onChange };
 }
