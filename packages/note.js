@@ -216,8 +216,8 @@ export async function mount(ctx, el) {
   // THE ONE EDITOR (`md-editor`): a note is written as everything is — formatting, media inline, any item inserted,
   // files attached (kept where the note is: its space's, or yours; public when the note is).
   const [mdEditor, attachments] = await Promise.all(["md-editor", "attachments"].map(n => ctx.require(n)));
-  const editorOf = (placeholder, files = []) => {
-    const pick = attachments.picker({ space: sp, from: { app: "note" }, audience: () => who.value(), media: true });
+  const editorOf = (placeholder, files = [], open = null) => {
+    const pick = attachments.picker({ space: sp, from: { app: "note" }, audience: () => who.value(), media: true, ...(open ? { open } : {}) });
     pick.preset?.(files);
     return mdEditor.create({ pick, placeholder, label: "Note", bare: true });
   };
@@ -236,6 +236,7 @@ export async function mount(ctx, el) {
   };
   const shut = async () => {
     if (cEd.busy()) return said("Still sending the files: a moment…");
+    if (!(await cEd.sure(cRow))) return;
     const title = cTitle.value.trim();
     const body = cEd.value().trim();
     const files = cEd.files();
@@ -261,7 +262,7 @@ export async function mount(ctx, el) {
   composer.querySelector(".palette").onclick = e => palette(e.currentTarget, c => ((composing.color = c), tint(composer, c)));
   addEventListener("click", e => {
     if (!composer.isConnected) return;
-    if (!composer.contains(e.target) && !cTitle.hidden && !e.target.closest(".swatches")) shut();
+    if (!composer.contains(e.target) && !cTitle.hidden && !e.target.closest(".swatches, .cw-ask")) shut();
   });
 
   // THE EDITOR: a note opened from its card; saved when it closes, if anything changed.
@@ -272,7 +273,8 @@ export async function mount(ctx, el) {
   const edit = n => {
     editing = { ...n };
     eTitle.value = n.title;
-    eEd = editorOf("Note", n.item?.files ?? []);
+    // (Who reads it is the note's own, not what the line above it is set to.)
+    eEd = editorOf("Note", n.item?.files ?? [], () => !!n.item && (n.item.board ? !!n.item.pub : !n.item.private));
     eEd.set(n.body);
     eHost.replaceChildren(eEd.el);
     tint(editor, n.color);
