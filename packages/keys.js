@@ -65,7 +65,7 @@ export async function start(ctx) {
   auth.onJoined(({ entropy, did, node, fresh }) =>
     (busy = busy.then(async () => {
       // Only the home site keeps this device's member: anywhere else, nothing to do.
-      const home = await auth.identity.deviceMember(crypto.getRandomValues(new Uint8Array(32))).catch(e => ({ refused: e?.message ?? String(e) }));
+      const home = await auth.identity.deviceMember(joinSeed ?? crypto.getRandomValues(new Uint8Array(32))).catch(e => ({ refused: e?.message ?? String(e) }));
       if (!home?.deviceMember) return;
       life.transition("account", ME, "login", { fresh: !!fresh });
       try {
@@ -75,7 +75,28 @@ export async function start(ctx) {
         throw e;
       }
     })));
+  async function credentialOf({ entropy, did, node, seed }) {
+    await keyLog(did);
+    const member = (await ctx.require("members")).deviceMember(seed);
+    return { member, cred: core.device_credential(idlogCode, did, entropy, typeof node === "string" ? bytes(node) : node, bytes(String(member))) };
+  }
+  // WHAT ONLY THE WORDS GIVE GOES WITH THE LOGIN ITSELF (12-29: a page closed within seconds of a words login had written
+  // no credential yet, and the words were gone with it: logged in, on no account, for good): asked right behind it
+  // (`identity.provision`'s `also`), no answer waited for — this device's member seed; its CREDENTIAL, by which the next
+  // page lists it (`listAgain`); and the words' encryption seed, with which its own rounds open the account's escrows.
+  // (`joinSeed`: the one seed this login gives for its member, `onJoined`'s ask below too: a node takes asks sent together
+  // in any order, and keeps the first seed it is given — another one there made the credential name a member nobody holds.)
+  let joinSeed = null;
+  auth.onJoining(async ({ entropy, did, node, fresh }) => {
+    const seed = (joinSeed = crypto.getRandomValues(new Uint8Array(32))), enc = fresh ? null : glue.CraftworksCore.account_words_enc(entropy);
+    const { cred } = await credentialOf({ entropy, did, node, seed });
+    const id = auth.identity;
+    return () => ctx.background("keys: kept with the login", Promise.all([id.deviceMember(seed), id.deviceCredKeep(cred), enc && id.accountEscrowsOpen(enc, [])]));
+  });
   async function enroll({ entropy, did, node, fresh, seed }) {
+    // (KEPT AGAIN FIRST, before anything is read: what went with the login itself — `onJoining` — may have been refused.)
+    const { cred, member } = await credentialOf({ entropy, did, node, seed });
+    await auth.identity.deviceCredKeep(cred);
     // THE CHANNEL's TREE LOST (blocks found nowhere; 12-27, live): this device is ENROLLED ALL THE SAME, without the keys
     // kept there. Its credential is what another device of the account places it by, once the channel is back (`copies`);
     // ended here instead, it had none, and nothing could ever finish it. The person is told (`login`, `account-keys`).
@@ -135,11 +156,8 @@ export async function start(ctx) {
         ctx.log("account keys", { what: `${old.epochs.length} epoch(s) from before the account's tree opened with the words, ${n ?? "none kept: its identity did not answer"}${n == null ? "" : " new here"}; the walk ended: ${old.stop}` });
       }
     }
-    // THIS DEVICE's CREDENTIAL, signed with the words.
+    // THIS DEVICE LISTED, by its credential.
     if (!fresh) life.transition("account", ME, "join", { channel: chState });
-    await keyLog(did);
-    const member = (await ctx.require("members")).deviceMember(seed);
-    const cred = core.device_credential(idlogCode, did, entropy, typeof node === "string" ? bytes(node) : node, bytes(String(member)));
     // (Its devices contract, and the card's mark that lists it — `directory.devicesPut`, the one door.)
     await (await ctx.require("directory")).devicesPut(did, [cred], { mine: cred });
     readyShared = null;
@@ -249,6 +267,27 @@ export async function start(ctx) {
     const r = core.account_devices_now(devicesCode, idlogCode, didB, d.creds, d.marked);
     return r ? JSON.parse(r) : null;
   }
+  // THE CREDENTIAL KEPT HERE, of this device's MEMBER: another's (a login cut between its two asks: the seed refused, the
+  // credential kept) would list a member nobody holds, never placed.
+  async function ownCred(seed) {
+    const cred = await auth.identity.deviceCred();
+    return cred && cred.toLowerCase().includes((await ctx.require("members")).deviceMember(bytes(seed))) ? cred : null;
+  }
+  // ITS OWN CREDENTIAL HELD, ITS CARD NOT LISTING IT (11-06): a login whose page was closed before it was written
+  // (`enroll` keeps it first), the card unmarked, or its devices contract without this device — a mark that never landed,
+  // or an account from before every make marked it. The device KNOWS it is credentialed: its identity keeps its own
+  // credential (`deviceCred`), so it lists itself again through the one door (`directory.devicesPut`: the contract, then
+  // the card's mark) — never a read of an unmarked devices contract "in case". Once a page. → whether it did.
+  async function listAgain(s, node, seed) {
+    if (healed.has(node)) return false;
+    healed.add(node);
+    // (Not answered: asked again on the next read.)
+    const own = await ctx.optional("keys: this device's credential", ownCred(seed), () => (healed.delete(node), null));
+    if (!own) return false;
+    await (await ctx.require("directory")).devicesPut(s.didBytes, [bytes(own)]);
+    ctx.log("account keys", { what: "this device's own credential not on its account's card: listed again (its devices contract and the card's mark)" });
+    return true;
+  }
   // READY, SHARED: one check, every read waiting on it, until the devices list changes (`craftworks:keys`, a login).
   let readyShared = null;
   let toldAs = "";
@@ -269,24 +308,14 @@ export async function start(ctx) {
         followed = s.did;
         ctx.background("keys: devices followed", ctx.require("directory").then(d => d.onDevices(s.did, () => ((readyShared = null), ctx.background("keys: devices changed", ready())))));
       }
-      const d = await devicesNow(s.didBytes);
-      if (!d) return null; // the devices list not read here yet: asked again on the next read
       const node = String(s.member).toLowerCase();
+      // (NONE READ: not read here yet, asked again on the next read — or never made, by a registration cut short.)
+      const d = (await devicesNow(s.didBytes)) ?? ((await listAgain(s, node, home.deviceMember.seed)) ? await devicesNow(s.didBytes) : null);
+      if (!d) return null;
       let me = d.devices.findIndex(x => x.node === node);
-      // ITS OWN CREDENTIAL HELD, ITS CARD NOT LISTING IT (11-06): the card unmarked, or its devices contract without
-      // this device — a mark that never landed (a page closed between the contract's put and the mark), or an account
-      // from before every make marked it. The device KNOWS it is credentialed: its identity keeps its own credential
-      // (`deviceCred`), so it lists itself again through the one door (`directory.devicesPut`: the contract, then the
-      // card's mark) — never a read of an unmarked devices contract "in case". Once a page.
-      if (me < 0 && !healed.has(node)) {
-        healed.add(node);
-        const own = await ctx.optional("keys: this device's credential", auth.identity.deviceCred(), () => null);
-        if (own) {
-          await (await ctx.require("directory")).devicesPut(s.didBytes, [bytes(own)]);
-          ctx.log("account keys", { what: "this device's own credential not on its account's card: listed again (its devices contract and the card's mark)" });
-          const again = await devicesNow(s.didBytes);
-          if (again) (d.devices = again.devices), (d.seq = again.seq), (me = d.devices.findIndex(x => x.node === node));
-        }
+      if (me < 0 && (await listAgain(s, node, home.deviceMember.seed))) {
+        const again = await devicesNow(s.didBytes);
+        if (again) (d.devices = again.devices), (d.seq = again.seq), (me = d.devices.findIndex(x => x.node === node));
       }
       // A DEVICE FROM BEFORE THE TREE: its credential is in its saved MLS state (made at its join), maybe never put in
       // the devices contract (fx/fy 10-27, a v446 device: no credential there, so never current, never placed) — carried
@@ -318,7 +347,7 @@ export async function start(ctx) {
           return forget();
         }
         // Not credentialed here (yet): the session KEYLESS — said, never left looking logged in.
-        if (!COMING.some(lifeIs) && life.state("session", ME).s !== "OPEN_KEYLESS") life.transition("session", ME, "keyless", { why: "this device holds no credential of the account" });
+        if (!COMING.some(lifeIs) && life.state("session", ME).s !== "OPEN_KEYLESS") life.transition("session", ME, "keyless", { why: NOT_LISTED });
         return null;
       }
       if (!COMING.some(lifeIs) && !lifeIs("MEMBER")) life.transition("account", ME, "loaded", { epoch: d.seq });
@@ -358,12 +387,14 @@ export async function start(ctx) {
     if (why ? s === "READY" : s !== "READY") life.transition("account-keys", ME, why ? how : "ready", why ? { why: String(why).slice(0, 160) } : {});
   };
   const LOST = /channel is not there/;
+  const NOT_LISTED = "this device holds no credential of the account";
+  const keyless = () => life.state("session", ME).s === "OPEN_KEYLESS";
   async function writable() {
     if (!(await auth.check())) return "nobody is logged in";
     await ctx.optional("keys: ready", ready(), () => null);
     const a = life.state("account", ME).s;
     const s = life.state("session", ME).s;
-    if (s === "OPEN_KEYLESS") awaiting("this device holds no credential of the account", "unlisted");
+    if (s === "OPEN_KEYLESS") awaiting(NOT_LISTED, "unlisted");
     if (a !== "MEMBER" || s === "OPEN_KEYLESS") return `the account's keys are not held on this device (account ${a}, session ${s})`;
     // PLACED by the account's tree (K8.6): a device credentialed but not yet placed reads, and writes nothing — as its
     // NODE says (G2c 3d: `Decided.placed`; asked — the account's round run in the request — only while it has not said
@@ -479,6 +510,18 @@ export async function start(ctx) {
     return st && !st.removed ? st.epoch + 1 : 0;
   }
 
+  // A REGISTRATION CUT SHORT, its device's credential never kept: the account has no card (answered, not silence).
+  async function neverMade() {
+    const me = await space.account.strict();
+    if (!me?.shared || (await ownCred(await deviceSeed()))) return false;
+    return (await (await storage.publicTail("card", me.shared)).decided?.())?.s === "absent";
+  }
+  async function notListed() {
+    awaiting(NOT_LISTED, "unlisted");
+    const out = await (await ctx.require("theme")).ask(null, { text: "This device was not fully added to your account, so your spaces can't open here. This can happen when the page is closed right after logging in. Log out, then log in again with your recovery words.", ok: "Log out" });
+    // (Listed while it was read — another page of this node, or a slow answer: nothing to log out for.)
+    if (out && !(await ready())) await auth.logout();
+  }
   // Once the account's keys are ready here: its CARD is current — its inbox and its devices' credentials.
   const cardReady = () =>
     ctx
@@ -492,7 +535,12 @@ export async function start(ctx) {
       .catch(e => ctx.failed("account keys", e, `the card: ${e.message}`));
   const start = () =>
     ready()
-      .then(st => st && !st.removed && setTimeout(cardReady))
+      .then(async st => {
+        if (st) return void (!st.removed && setTimeout(cardReady));
+        // ON NO ACCOUNT, and nothing kept here to list it by (a login cut short before 12-29): SAID, once a second look
+        // 15 s later finds it so too — only the words mend it.
+        if (await auth.check()) setTimeout(() => ctx.background("keys: this device not listed", ready().then(async x => !x && (keyless() || (await neverMade())) && notListed())), 15000);
+      })
       .catch(e => ctx.log("account keys", { what: e?.message ?? String(e) }));
   start();
   addEventListener("craftworks:auth", e => {
