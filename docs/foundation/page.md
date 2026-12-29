@@ -88,6 +88,13 @@ days from whichever page of the account is open (the table `unsent`, each round 
 said that it is on one's own node alone, with "Try again". Not for files: what is
 published for others waits for what `files.put` asks. Gates `tools/sending.test.mjs`, `tools/release-probes/k167-silent-node.mjs`.
 
+**What waits behind an upload** (12-29). With one silent neighbour a large write can hold its place for a minute, and
+freenet 1.0.0 runs four at a time. A photo's 26 pieces stood behind the page's own filing, 70 and more blocks of its
+tables. So what nobody waits for goes last (`blocks.put` `last`, `bulk`): the journals, `uploads`, `unsent`, the copies of a
+tree's earlier versions, a keep's puts, and a quiet flush, unless a save waits behind it: then it moves up (`hurry`). An upload on
+such a node can still take minutes, since its own pieces wait for the silent neighbour. Measured by
+`tools/release-probes/k168-upload-speed.mjs`.
+
 ### A table's waiting rows, full by bytes (12-25)
 
 A table's writes wait in its tail and go into its tree at 32 rows (`data::FLUSH_AT`), or once it is quiet for one to two
