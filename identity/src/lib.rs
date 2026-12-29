@@ -770,6 +770,11 @@ pub fn upkeep_carry<H: Host>(h: &H) -> Vec<CarryPut> {
 pub fn upkeep_carry_state(id: &[u8; 32]) -> Vec<u8> {
     [UPKEEP_CARRY, b"/", &id[..]].concat()
 }
+/// A listed write's state: the one kept, or — a file's piece, of which none is (`door::page_carry`) — the node's own.
+pub fn upkeep_carry_bytes<H: Host>(h: &H, c: &CarryPut) -> Option<Vec<u8>> {
+    let kept = h.get_secret(&upkeep_carry_state(&c.id)).filter(|s| !s.is_empty());
+    kept.or_else(|| if c.kind == CARRY_PIECE { h.node_holds(&c.id).flatten() } else { None })
+}
 /// What the page said it carried since the delegate last took it — and taken.
 pub fn upkeep_take_carried<H: Host>(h: &mut H) -> Vec<[u8; 32]> {
     let done: Vec<[u8; 32]> = h.get_secret(UPKEEP_CARRIED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
@@ -2089,7 +2094,7 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             let mut puts = Vec::new();
             let mut size = 0;
             for mut c in carry.into_iter().filter(|c| !kept.contains(&c.id)) {
-                let Some(state) = h.get_secret(&upkeep_carry_state(&c.id)).filter(|s| !s.is_empty()) else { continue };
+                let Some(state) = upkeep_carry_bytes(h, &c) else { continue };
                 c.state = state;
                 if !puts.is_empty() && size + c.state.len() > CARRY_ANSWER_MAX {
                     break;

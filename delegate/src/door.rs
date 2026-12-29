@@ -1746,6 +1746,7 @@ pub fn woke<H: Host>(h: &mut H) -> Woke {
     // issues them with every other ask, within the budget. Issued here they were marked asked, and the pump's issue then
     // took them for "asked: its answer is on its way" — never sent (11-26, v460: fz's account round and fx's inbox read
     // lost `LOST` wake-ups each, k87-three and k68-erase).
+    carry_gone(h);
     let io = wanted.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(made_lost(h)).collect();
     made_uncarried(h);
     let due = list::<H, [u8; 32]>(h, GONE)
@@ -1977,7 +1978,12 @@ pub fn page_carry<H: Host>(h: &mut H, puts: &[([u8; 32], &Io)]) {
         let Io::Put { code, params, state } = x else { continue };
         let Some(kind) = carry_kind(*code) else { continue };
         if !all.iter().any(|c| c.id == *id) {
-            h.set_secret(&identity::upkeep_carry_state(id), state);
+            // (A FILE's PIECE IS NOT KEPT A SECOND TIME: this node stores its PUT, and is asked for it as the page takes it,
+            // `identity::upkeep_carry_bytes`. 29 Dec, a private node: 57 pieces of a re-keyed film waited here for its page,
+            // 15 MB of the 64 MiB a delegate has, each kept by freenet beside its emptied key afterwards.)
+            if kind != identity::CARRY_PIECE || h.node_holds(id).is_none() {
+                h.set_secret(&identity::upkeep_carry_state(id), state);
+            }
             all.push(identity::CarryPut { id: *id, kind, params: params.clone(), state: Vec::new() });
         }
     }
@@ -1990,6 +1996,31 @@ pub fn page_carry<H: Host>(h: &mut H, puts: &[([u8; 32], &Io)]) {
     }
     h.set_secret(identity::UPKEEP_CARRY, &bincode::serialize(&all).expect("carried writes encode"));
 }
+/// A WAKE-UP: a listed piece this node holds no more (its PUT refused, or let go since) is nobody's to carry — seen so at
+/// two wake-ups in a row (its PUT may be on its way), off the list, and what waited on it waits no longer. The first few
+/// listed: a page takes them in that order.
+fn carry_gone<H: Host>(h: &mut H) {
+    let mut all = identity::upkeep_carry(h);
+    let was: Vec<[u8; 32]> = list(h, CARRY_GONE);
+    let gone: Vec<[u8; 32]> = all
+        .iter()
+        .filter(|c| c.kind == identity::CARRY_PIECE && !unpublished::holds_up(h, &|id| *id == c.id))
+        .take(CARRY_LOOKED_AT)
+        .filter(|c| h.node_holds(&c.id).is_some() && identity::upkeep_carry_bytes(h, c).is_none())
+        .map(|c| c.id)
+        .collect();
+    let n = all.len();
+    all.retain(|c| !(gone.contains(&c.id) && was.contains(&c.id)));
+    if all.len() != n {
+        h.set_secret(identity::UPKEEP_CARRY, &if all.is_empty() { Vec::new() } else { bincode::serialize(&all).expect("carried writes encode") });
+        identity::upkeep_trace(h, &[format!("door: {} piece(s) made here are gone from this node — no page carries them", n - all.len())]);
+    }
+    if gone != was {
+        put_list(h, CARRY_GONE, &gone);
+    }
+}
+const CARRY_GONE: &[u8] = b"door/carry-gone";
+const CARRY_LOOKED_AT: usize = 8;
 /// What is listed for the pages to carry now (ids).
 pub fn page_carrying<H: Host>(h: &H) -> Vec<[u8; 32]> {
     identity::upkeep_carry(h).into_iter().map(|c| c.id).collect()
@@ -2062,6 +2093,41 @@ mod tests {
 
     fn wake(h: &mut Map, n: u64) {
         h.set_secret(identity::UPKEEP_WAKEUPS, &n.to_le_bytes());
+    }
+    /// A PIECE LISTED FOR A PAGE IS KEPT ONCE, by its node: the page is given the node's bytes; one its node lets go is off
+    /// the list at the second wake-up, and the burn that waited on it goes out. (A block is kept here, as before.)
+    #[test]
+    fn a_piece_a_page_carries_is_read_from_its_node_and_one_gone_holds_nothing_up() {
+        use crate::testhost::NODE;
+        let put = |code, b: u8| Io::Put { code, params: vec![b], state: vec![b; 9000] };
+        let (piece, block) = (put(crate::upkeep::Code::Piece, 2), put(crate::upkeep::Code::Block, 3));
+        NODE.with(|n| *n.borrow_mut() = Some(Default::default()));
+        let mut h = Map::default();
+        wake(&mut h, 1);
+        page_here(&mut h);
+        page_carry(&mut h, &[([2; 32], &piece), ([3; 32], &block)]);
+        let kept = |h: &Map, id| h.get_secret(&identity::upkeep_carry_state(&id)).map_or(0, |b| b.len());
+        assert_eq!((kept(&h, [2; 32]), kept(&h, [3; 32])), (0, 9000));
+        assert!(after_page_carried(&mut h, vec![put(crate::upkeep::Code::Piece, 9)], &[[2; 32]]).is_empty(), "a burn waits");
+        NODE.with(|n| n.borrow_mut().as_mut().unwrap().insert([2; 32], vec![2; 9000]));
+        let bytes = |h: &Map| identity::upkeep_carry(h).iter().map(|c| identity::upkeep_carry_bytes(h, c).map_or(0, |b| b.len())).collect::<Vec<_>>();
+        assert_eq!(bytes(&h), [9000, 9000]);
+        for w in 2..5 {
+            wake(&mut h, w);
+            page_here(&mut h);
+            assert!(woke(&mut h).io.is_empty());
+        }
+        assert_eq!(page_carrying(&h).len(), 2, "held by its node: it stays");
+        NODE.with(|n| n.borrow_mut().as_mut().unwrap().clear());
+        wake(&mut h, 5);
+        page_here(&mut h);
+        assert!(woke(&mut h).io.is_empty());
+        assert_eq!(page_carrying(&h).len(), 2, "gone once: its PUT may be on its way");
+        wake(&mut h, 6);
+        page_here(&mut h);
+        let out = woke(&mut h).io;
+        assert_eq!((page_carrying(&h), out.len()), (vec![[3; 32]], 1), "gone twice: the burn goes");
+        NODE.with(|n| *n.borrow_mut() = None);
     }
     /// A WAKE-UP's UNPROMPTED RUNS SEND AT MOST `duty::CAP` OPERATIONS IN ALL (P5b, owner: no budget model): its own run
     /// and its answers' runs ask 4 reads each (freenet's 4 a run) — `CAP + 2` in all: the cap's go, 2 wait WANTED; the

@@ -142,11 +142,14 @@ impl Journal {
 /// 4 MiB each: the same rule, its round's state in the journal naming it. (A piece of another part is refused by its
 /// hash, another part's bytes by what they begin with.)
 ///
+/// …AND THE WRITES A PAGE CARRIES (`identity::upkeep_carry_state`), read only as their list, in the journal, names them.
+///
 /// LET GO, such a value is REMOVED from the store, after the commit: freenet keeps the last value a key had beside an
 /// empty one, counts it against the 64 MiB a delegate has, and lets it go only with its key.
 pub fn bulk(key: &[u8]) -> bool {
-    key.starts_with(b"door/h/") || crate::file_io::bulk(key)
+    key.starts_with(b"door/h/") || key.starts_with(CARRY) || crate::file_io::bulk(key)
 }
+const CARRY: &[u8] = b"identity_upkeep/carry/";
 fn copy(key: &[u8], value: &[u8]) -> bool {
     bulk(key) && !value.is_empty()
 }
