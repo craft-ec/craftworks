@@ -62,6 +62,7 @@ export async function start(ctx) {
           try {
             ws = await open();
             bounded = true; // (another freenet version, maybe)
+            tries = 0;
             watch(ws);
             ctx.log("connected", { what: `${url} (again)` });
             // What was asked on the lost socket, asked AGAIN on this one (its answer would never come on the old one —
@@ -87,7 +88,14 @@ export async function start(ctx) {
   // A NODE WITHOUT THAT BOUND (0.2.160) IS KNOWN BY ITS ANSWERS, no page being told a version: one of the main connection's
   // large writes answered while RUNS sent before it still wait. So one more than it may run is sent there; from the first such
   // answer on all go over the main one, as many as the page ever sends.
+  // (TRIED ON PURPOSE, 12-29: the page's own filing gone behind an upload, thirteen were hardly ever on their way at once, and with a
+  // silent node 0.2.160 was found out after 5.5 minutes. So a write nobody waits for goes to the main one as its fifth, once
+  // one of the four there has waited STUCK; after 15 s the next, each time twice as long: a node with the bound holds that one back.)
   let bounded = true;
+  const STUCK = 5000;
+  let tries = 0;
+  let tried = 0;
+  const toTry = now => bounded && main.busy === RUNS && now - main.sent[0].at >= STUCK && (!tries || now - tried >= 7500 * 2 ** tries) && ((tried = now), (tries += 1));
   const main = { busy: 0, sent: [] };
   const sides = [];
   const leave = side => {
@@ -105,16 +113,16 @@ export async function start(ctx) {
     sides.push(side);
     return side;
   }
-  const leastBusy = () => {
-    if (!bounded || main.busy < RUNS) return main;
+  const leastBusy = spare => {
+    if (!bounded || main.busy < RUNS || (spare && toTry(performance.now()))) return main;
     const best = sides.reduce((a, b) => (!a || b.busy < a.busy ? b : a), null);
     if (best && best.busy < RUNS) return best;
     return sides.length < SIDES ? openSide() : main;
   };
-  // A large write sent where there is room: `f(side)`, null the main connection.
-  async function onLeastBusy(f) {
-    const at = leastBusy();
-    const it = {};
+  // A large write sent where there is room: `f(side)`, null the main connection. `spare`: nobody waits for it.
+  async function onLeastBusy(f, spare = false) {
+    const at = leastBusy(spare);
+    const it = { at: performance.now() };
     at.busy += 1;
     at.sent.push(it);
     clearTimeout(at.idle);
@@ -305,7 +313,7 @@ export async function start(ctx) {
     large += 1;
     const answer = new Promise(give => {
       const placed = () => {
-        const a = onLeastBusy(send);
+        const a = onLeastBusy(send, last || bulk);
         give(a);
         return Promise.race([Promise.allSettled([a]), freed]);
       };

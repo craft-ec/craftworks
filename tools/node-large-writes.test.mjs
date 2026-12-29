@@ -186,4 +186,40 @@ test("a node without the bound (0.2.160): known by an answer before four older o
   assert.equal(socks.length, before);
   await Promise.all([...old, ...more]);
 });
+test("a fifth is tried on the main one once one of its four is stuck: by a write nobody waits for, and at once found without the bound", async () => {
+  const from = socks.length;
+  const real = performance.now.bind(performance);
+  let on = 0;
+  performance.now = () => real() + on;
+  const other = await nodeMod.start(ctx); // (a page of its own: nothing known of the node)
+  const send = (id, opts) => other.ask([{ id, byteLength: 90000 }], x => x.kind === "put" && x.key === id, id, 1000, null, opts).then(x => x.kind, e => e.kind);
+  const main = socks[from];
+  RUN = 4;
+  const four = Array.from({ length: 4 }, (_, i) => (silent.add(`s${i}`), send(`s${i}`)));
+  await new Promise(r => setTimeout(r, 20));
+  await send("early", { bulk: true });
+  assert.deepEqual([main.running, main.queue.length], [4, 0], "nothing stuck yet: over a side one");
+  on = 6000;
+  await send("urgent");
+  assert.equal(main.queue.length, 0, "never one a person waits for");
+  const held = send("held", { bulk: true });
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(main.queue, ["held"], "with the bound it waits there, one alone");
+  await send("next", { bulk: true });
+  assert.equal(main.queue.length, 1);
+  await Promise.all([...four, held]);
+  // The same on a node without it.
+  RUN = 1000;
+  main.running = 0;
+  main.queue = [];
+  const again = Array.from({ length: 4 }, (_, i) => (silent.add(`t${i}`), send(`t${i}`)));
+  await new Promise(r => setTimeout(r, 20));
+  on = 30000;
+  assert.equal(await send("found", { last: true }), "put");
+  const all = Array.from({ length: 12 }, (_, i) => (silent.add(`u${i}`), send(`u${i}`)));
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(main.running, 16, "all over the main one from then on");
+  await Promise.all([...again, ...all]);
+  performance.now = real;
+});
 after(() => socks.slice(1).forEach(s => s.close()));
