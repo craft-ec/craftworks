@@ -1,6 +1,6 @@
 // SAVES WHILE ANOTHER NODE STANDS STILL (12-29): a silent node further on costs a write 15 s and then 60 s before freenet
 // answers "kept". One of the four nodes (fz) loses every large packet, and only those: it stays connected and never answers a
-// write (a stopped one is dropped after 25 to 30 s; STOP=1 tries that). Needs root and iptables in the nodes' own network. A (fx) makes 12 tables, one every 2 s (each a large write), while the
+// write (ALL=1: all three do, so that every save is on its way as the page is loaded again; a stopped one is dropped after 25 to 30 s; STOP=1 tries that). Needs root and iptables in the nodes' own network. A (fx) makes 12 tables, one every 2 s (each a large write), while the
 // lifecycle journal's kind of table takes two full batches (a visit's own writes one day's table, a batch at a time). No save may read as failed, and the journal's go last. A second page
 // on the same node, a connection of its own as another app has, saves four tables meanwhile. Then the page is loaded again with some
 // still on their way: fz answers again, and the next page sends them until none is owed (the table `unsent` empty).
@@ -16,7 +16,7 @@ const check = (what, ok, got) => (say(ok ? "PASS" : "FAIL", what, ok ? "" : JSON
 const fz = Number(readFileSync(`${process.env.PRIVATE_NODES}/fz/pid`, "utf8"));
 const lossy = how => process.env.STOP
   ? process.kill(fz, how === "-A" ? "SIGSTOP" : "SIGCONT")
-  : execFileSync("iptables", [how, "INPUT", "-p", "udp", "--dport", "37693", "-m", "length", "--length", "700:65535", "-j", "DROP"]);
+  : execFileSync("iptables", [how, "INPUT", "-p", "udp", "-m", "multiport", "--dports", process.env.ALL ? "37692,37693,37694" : "37693", "-m", "length", "--length", "700:65535", "-j", "DROP"]);
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
 const p = await (await b.newContext()).newPage();
 await traced(p, "17691", traceDir(import.meta.url));
@@ -79,9 +79,10 @@ say(`the other page's: ${other.map(x => `${x.ms}${x.error ? ` (${x.error})` : ""
 check("the other page's saves went through", other.length === 4 && other.every(x => !x.error), other);
 if (got.onWay !== null) {
   say(`on their way as the page was loaded again: ${got.onWay}`);
+  if (process.env.ALL) check("(something was on its way)", got.onWay > 0, got.onWay);
   const owed = () => ev(async () => { const t = await (await app.require("storage")).table("unsent"); await t.settled; return { rows: t.rows().filter(r => r.value).length, now: (await app.require("sending")).count() }; }).catch(() => null);
   let o = null, most = 0;
-  for (const end = Date.now() + 360000; Date.now() < end; await p.waitForTimeout(5000)) if ((o = await owed()) && ((most = Math.max(most, o.rows)), !o.rows && !o.now)) break;
+  for (const end = Date.now() + 600000; Date.now() < end; await p.waitForTimeout(5000)) if ((o = await owed()) && ((most = Math.max(most, o.rows)), !o.rows && !o.now)) break;
   say(`owed at most ${most}, at the end ${JSON.stringify(o)}`);
   check("all of it sent in the end, by the page after", o && !o.rows && !o.now, o);
 }
