@@ -14,6 +14,7 @@
 //                                                 // there again; false: no copy here; null: not yet, or no answer
 //   await copies.copy(id)                          // the state of the copy here, bytes; null: none
 //   await copies.held(id)                          // the ids of a table's pieces copied here (its head's too); null: no copy
+//   await copies.has(id)                           // whether this one contract, no table's block, is copied here
 //   copies.short(name)                             // the ids left out of a list as last handed: this node had them not
 //   copies.room                                    // how many contracts it takes (`copies/src/lib.rs`: IDS_MAX; and 40 MB)
 //   copies.build                                   // which build of it this is
@@ -164,6 +165,11 @@ export async function start(ctx) {
       after = a.next;
     }
   }
+  const hasOf = async id => {
+    const a = await to(build, core.frames_copies_back(build, bytes(id)), "whether a contract is copied");
+    if (!a) throw new Error("the copies delegate did not answer");
+    return a.had;
+  };
   async function gone(under) {
     if (!(await isHere())) return true; // (nothing is held here)
     const { self } = await (await ctx.require("space")).account.strict();
@@ -174,6 +180,7 @@ export async function start(ctx) {
     room: 4096,
     short: name => short.get(name) ?? new Set(),
     held: id => inTurn(() => heldOf(id)),
+    has: id => inTurn(() => hasOf(id)),
     back,
     letGo: under => inTurn(() => gone(under)),
     copy,

@@ -246,11 +246,13 @@ export async function mount(ctx, el) {
         return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
       };
       const health = k => (!k ? "—" : k.error ? `failed: ${k.error}` : !k.groups ? "no tree yet" : `${k.whole}/${k.groups} whole${k.degraded ? `, ${k.degraded} degraded` : ""}${k.damaged ? `, ${k.damaged} DAMAGED` : ""} · ${k.blocks - k.missing}/${k.blocks} blocks${k.room === false ? " · no room for its copy" : ""}`);
+      // (One not there, or not answered: no figures of it. "undefined" was written, 12-29.)
+      const short = x => (/^[0-9a-f]{40,}$/.test(x) ? `${x.slice(0, 8)}…` : x);
       const row = (t, label) => {
         const tr = document.createElement("tr");
-        const where = (t.unopened ? `${t.unopened} feed(s) not readable here — log in with your recovery words; ` : "") + (t.flushed ? (t.pending ? `tree + ${t.pending} in the tail` : "tree") : `tail (${t.pending} row${t.pending === 1 ? "" : "s"})`);
+        const where = (t.unopened ? `${t.unopened} feed(s) not readable here — log in with your recovery words; ` : "") + (t.rows === undefined ? "not there, or no answer yet" : t.flushed ? (t.pending ? `tree + ${t.pending} in the tail` : "tree") : `tail (${t.pending} row${t.pending === 1 ? "" : "s"})`);
         const k = last.get(t.name);
-        for (const v of [label, String(t.rows), t.sealed ? (t.writes === "table" ? "table key" : t.writes ?? "yes") : "no key here", where, k ? ago(k.at) : "not yet", health(k)]) tr.append(Object.assign(document.createElement("td"), { textContent: v }));
+        for (const v of [short(label), t.rows === undefined ? "—" : String(t.rows), t.sealed ? (t.writes === "table" ? "table key" : t.writes ?? "yes") : "no key here", where, k ? ago(k.at) : "not yet", health(k)]) tr.append(Object.assign(document.createElement("td"), { textContent: v }));
         // Its network ADDRESS, whole (what another node asks for): selectable, to compare across nodes.
         tr.append(Object.assign(document.createElement("td"), { textContent: t.address ?? "—", style: "font-family:monospace;font-size: var(--cw-text-xs);word-break:break-all;user-select:all" }));
         return tr;
@@ -286,25 +288,36 @@ export async function mount(ctx, el) {
       // HOW FAR IT IS, or what the last one came to: read again on coming back to this page, and after a reload (`keep.goOn`).
       const button = sto.querySelector(".keep-now"), said = sto.querySelector(".kept-said");
       const n = x => x.toLocaleString("en-US");
-      const names = l => [...new Set(l)].map(x => x.replace(/^x[0-9a-f]{12}-/, "")).join(", ");
+      const names = l => [...new Set(l)].map(x => short(x.replace(/^x[0-9a-f]{12}-/, ""))).join(", ");
       // What this device COPIED apart, and what it did not: named, and why.
-      const copiesSaid = c => (!c ? " How much of it is copied could not be read." : ` ${n(c.copies)} of ${n(c.of)} pieces copied on this device.${c.room.length ? ` No room for a copy of: ${names(c.room)}.` : ""}${c.not.length ? ` Not copied whole${c.full ? ` (this device's room for copies, ${n(c.known)} pieces for all its accounts, is full)` : " yet"}: ${names(c.not)}.` : ""}`);
+      const copiesSaid = c => (!c ? " How much of it is copied could not be read." : ` ${n(c.copies)} of ${n(c.of)} pieces copied on this device.${c.room.length ? ` No room for a copy of: ${names(c.room)}.` : ""}${c.not.length ? ` Not copied whole${c.full ? ` (this device's room for copies, ${n(c.known)} pieces for all its accounts, is full)` : " yet"}: ${names(c.not)}.` : ""}${c.pieces?.length ? ` Not copied: ${names(c.pieces)}.` : ""}${c.other ? ` ${n(c.other)} more not copied ${c.other === 1 ? "is" : "are"} of no table as it is now, so of an earlier version.` : ""}${c.other === null ? " Which ones are not copied could not all be read." : ""}`);
+      // (`again`: those that failed, once more. To go, not "of": how many are known moves while tables are handed over.)
+      const doing = r => {
+        const at = r.name && `${names([r.name])}${r.blocks?.of > 32 ? ` (${n(r.blocks.done)} of ${n(r.blocks.of)} pieces)` : ""}`;
+        if (r.known !== undefined) return r.name ? `Copying, once more: ${at}…` : `Copying: ${n(r.copies)} pieces copied${r.known > r.copies ? `, ${n(r.known - r.copies)} to go` : ""}…`;
+        if (r.of === undefined || (r.again && !r.name)) return "Opening every table…";
+        return r.name ? `${r.again ? "Trying again, " : "Keeping "}${n(r.done + 1)} of ${n(r.of)}: ${at}…` : "Copying…";
+      };
+      const quiet = r => (s => (s >= 20 ? ` Still working, but nothing new for ${s < 90 ? `${s} s` : `${Math.round(s / 60)} min`}: this node is slow to answer.` : ""))(Math.round((Date.now() - (r.moved ?? Date.now())) / 10000) * 10);
       const sayRun = r => {
         button.disabled = !r.end;
         if (r.end && r.error) said.textContent = `Stopped after ${n(r.done ?? 0)} of ${n(r.of ?? 0)}: ${ctx.say(new Error(r.error))} Press it again to go on.`;
         else if (r.end) said.textContent = `Finished ${ago(r.end)}: ${n(r.of - r.bad.length)} of ${n(r.of)} kept${r.bad.length ? `; not kept: ${names(r.bad)}` : ""}.${copiesSaid(r.result)}`;
-        else said.textContent = `${r.from ? "It stopped when the page was closed; going on. " : ""}${r.known ? `Copying: ${n(r.copies)} of ${n(r.known)} pieces…` : r.of && !r.name ? "Copying…" : r.of ? `Keeping ${n(r.done + 1)} of ${n(r.of)}: ${names([r.name])}…` : "Opening every table…"} You can go to other pages; keep Craftworks open.`;
+        else said.textContent = `${r.from ? "It stopped when the page was closed; going on. " : ""}${doing(r)} You can go to other pages; keep Craftworks open.${quiet(r)}`;
       };
       let ended = null;
       let shown = false;
+      let now = null; // (said again every 10 s while it runs: how long nothing moved)
+      ctx.every(said, 10000, () => now && !now.end && sayRun(now));
       const stop = keep.onRun(r => {
+        now = r;
         if (!(shown ||= said.isConnected)) return;
         if (!said.isConnected) return stop();
         sayRun(r);
         if (r.end && ended !== r.end) (ended = r.end), (all = true), draw();
       });
       button.onclick = () => ctx.background("account: keep everything", keep.now());
-      ctx.background("account: how far keeping is", keep.goOn().then(r => r && sayRun(r)));
+      ctx.background("account: how far keeping is", keep.goOn().then(r => r && sayRun((now ??= r))));
     },
 
     async apps() {

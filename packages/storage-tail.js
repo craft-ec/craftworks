@@ -816,7 +816,8 @@ export const start = async ctx => our => {
     // not), then the tail's signed state put again, that alone in the write queue. A FLUSH MAY MOVE THE TREE meanwhile: every
     // block of the new one was just put by it, and one of the old one's that can no longer be made is nothing lost.
     // (`history: false`: the current tree alone.)
-    async function keep({ history = true } = {}) {
+    // (`on({ done, of })`: how many of its blocks were asked, and at each step before: whoever waits sees that it moves.)
+    async function keep({ history = true, on = () => {} } = {}) {
       await t.answer();
       if (t.absent) return null;
       const t0 = performance.now();
@@ -826,6 +827,7 @@ export const start = async ctx => our => {
         let a = null;
         for (let round = 0; round < 64; round++) {
           a = core.tail_asset(id);
+          on({});
           if (a.need) await settle({ kind: "tail-need", id: idHex, blocks: a.need }, app);
           else if (a.keys) await settle({ kind: "tail-keys", id: idHex, epochs: a.keys }, app);
           else break;
@@ -843,6 +845,7 @@ export const start = async ctx => our => {
         for (;;) {
           const a = core.tail_history_asset(id, since, [...lost]);
           if (a.groups) return a;
+          on({});
           if (!going(a.keys ? { kind: "tail-keys", epochs: a.keys } : { kind: "tail-need", blocks: a.need })) throw new Error("it did not finish loading");
           if (a.keys) await epochKeys(idHex, a.keys, app);
           else await Promise.all(a.need.map(b => ctx.optional("storage: an old block", blocks.fetch(idHex, [b], app), () => lost.add(b))));
@@ -857,7 +860,9 @@ export const start = async ctx => our => {
       const out = { name: app, at: Date.now(), groups: current.length + older.length, history: older.length, lost: old.lost, unkeyed: old.unkeyed, expired: old.expired, blocks: 0, whole: 0, degraded: 0, damaged: 0, missing: 0, put: 0, unmade: 0 };
       // (What the node keeps of it with no page open, `keep.js`: every block, and the tail itself.)
       out.ids = [idHex, ...[...current, ...older].flatMap(g => g.slots.map(([, c]) => c))];
+      const of = [...current, ...older].reduce((n, g) => n + g.slots.length, 0);
       for (const g of [...current, ...older]) {
+        on({ done: out.blocks, of });
         const there = await Promise.all(g.slots.map(([, c]) => blocks.probe(c, `keeping ${app}`)));
         const present = there.filter(Boolean).length;
         const parity = g.slots.length - g.k;
@@ -876,6 +881,7 @@ export const start = async ctx => our => {
         await blocks.put(puts, `keeping ${app}`, { bulk: true });
         out.put += puts.length;
       }
+      on({ done: of, of });
       const said = await (queue = ctx.background("storage: queue", queue).then(() => ask(core.tail_keep_state(id), x => (x.kind === "put" && x.key === name) || x.kind === "refused", `keeping ${app}`, WAIT.save)));
       if (said.kind === "refused") throw new Error(`${app}: its state was refused: ${said.said}`);
       out.ms = Math.round(performance.now() - t0);

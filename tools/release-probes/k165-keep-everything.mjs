@@ -114,6 +114,30 @@ try {
   for (const k of ["doc", "talk"]) check(`${k}: still copied whole`, whole(made[k], await copied(u, made[k].id)));
   check("its row says so", /no room for its copy/.test(await u.f.locator("tr", { hasText: "doc-k165-long" }).first().innerText()));
   if (process.env.SHOTS) await u.p.screenshot({ path: `${process.env.SHOTS}/no-room.png` });
+  // ONE THAT FAILS IS TRIED AGAIN; one nothing moves of for a while: the page says that it still works; one piece without a
+  // copy is named (12-29, live: another table left out each run, and "1,613 of 1,614 pieces" with nothing said of the one).
+  await u.ev(async ({ doc, talk }) => {
+    const [storage, copies, index, { hex }] = await Promise.all(["storage", "copies", "index", "node"].map(m => app.require(m)));
+    copies.room = 4096;
+    const own = await storage.own();
+    const [d, t] = [doc, talk].map(id => own.find(x => hex(x.id) === id));
+    const [dk, tk] = [d.keep, t.keep];
+    d.keep = async () => ((d.keep = dk), Promise.reject(new Error("no answer from the node in 60 s")));
+    t.keep = async how => ((t.keep = tk), await new Promise(r => setTimeout(r, 45000)), tk(how));
+    const [look, has, inbox] = [copies.look, copies.has, await index.inboxId()];
+    copies.look = async () => (c => c && { ...c, known: c.known + 1 })(await look());
+    copies.has = async id => id !== inbox && has(id);
+    window.__k165 = () => Object.assign(copies, { look, has });
+  }, { doc: made.doc.id, talk: made.talk.id });
+  const texts = new Set();
+  const watch = setInterval(() => said.innerText().then(t => texts.add(t), () => {}), 500);
+  const third = await press();
+  clearInterval(watch);
+  await u.ev(() => window.__k165());
+  const some = re => [...texts].some(t => re.test(t));
+  check("a table that failed is tried again, and kept", some(/Trying again, /) && !/not kept/.test(third), third);
+  check("while nothing moves, it says that it still works", some(/Still working, but nothing new for \d0 s/), [...texts].slice(-12));
+  check("the one piece without a copy is named", /Not copied: what your account is found by\./.test(third), third);
   // A SAVE WHILE ITS TABLE IS KEPT is not held up, and nothing of it is lost: every piece's looking-up made to take 8 s.
   const during = await u.ev(async () => {
     const [storage, blocks] = await Promise.all(["storage", "blocks"].map(m => app.require(m)));
