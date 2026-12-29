@@ -1,7 +1,9 @@
 // SAVES WHILE ANOTHER NODE STANDS STILL (12-29): a silent node further on costs a write 15 s and then 60 s before freenet
 // answers "kept". One of the four nodes (fz) loses every large packet, and only those: it stays connected and never answers a
 // write (a stopped one is dropped after 25 to 30 s; STOP=1 tries that). Needs root and iptables in the nodes' own network. A (fx) makes 12 tables, one every 2 s (each a large write), while the
-// lifecycle journal's kind of table takes six full batches. No save may read as failed, and the journal's go last.
+// lifecycle journal's kind of table takes six full batches. No save may read as failed, and the journal's go last. A second page
+// on the same node, a connection of its own as another app has, saves four tables meanwhile. Then the page is loaded again with some
+// still on their way: fz answers again, and the next page sends them until none is owed (the table `unsent` empty).
 //   PRIVATE_NODES=<the node set> node k167-silent-node.mjs <fresh>
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -24,10 +26,28 @@ const ev = (fn, arg) => p.frames().find(x => x !== p.mainFrame() && x.url() !== 
 const A = { p, f: p.frameLocator("#app"), ev };
 await register(A, `${fresh}-a1`, { say });
 await p.waitForTimeout(20000); // (the sign-up's own writes done)
-let got;
+p.on("dialog", d => d.accept().catch(() => {}));
+const q = await p.context().newPage();
+await traced(q, "17691-other", traceDir(import.meta.url));
+await q.goto(`http://127.0.0.1:17691/v1/contract/web/${SITE}/?fresh=${fresh}#/home`);
+await pageReady(q);
+await q.waitForTimeout(8000);
+const evq = (fn, arg) => q.frames().find(x => x !== q.mainFrame() && x.url() !== "about:srcdoc").evaluate(fn, arg);
+let got, other;
 lossy("-A");
 try {
   say("fz silent");
+  other = evq(async () => {
+    const storage = await app.require("storage");
+    const out = [];
+    for (let i = 0; i < 4; i++) {
+      await new Promise(r => setTimeout(r, 5000));
+      const t = performance.now();
+      const error = await storage.table(`other-${i}`).then(t => t.put("a", "b")).then(() => null, e => String(e?.message ?? e).slice(0, 120));
+      out.push({ ms: Math.round(performance.now() - t), error });
+    }
+    return out;
+  }).catch(e => [{ ms: 0, error: String(e.message).slice(0, 200) }]);
   got = await ev(async () => {
     const storage = await app.require("storage");
     const timed = async f => {
@@ -42,8 +62,10 @@ try {
     })));
     const mine = [];
     for (let i = 0; i < 12; i++) mine.push(timed(async () => (await storage.table(`mine-${i}`)).put("a", "b"))), await wait(2000);
-    return { mine: await Promise.all(mine), journal: await journal, waits: (await app.require("node")).waits(20) };
+    return { mine: await Promise.all(mine), journal: await journal, waits: (await app.require("node")).waits(20), onWay: (await app.require("sending").catch(() => null))?.count() ?? null };
   });
+  other = await other;
+  if (got.onWay !== null) await p.reload(), await pageReady(p);
 } finally {
   lossy("-D");
 }
@@ -53,5 +75,15 @@ say(`the journal's: ${got.journal.map(x => `${x.ms}${x.error ? ` (${x.error})` :
 say("waits", JSON.stringify(got.waits).slice(0, 1500));
 check("no save of the person's reads as failed", got.mine.every(x => !x.error), got.mine.filter(x => x.error));
 check("none of the journal's reads as failed", got.journal.every(x => !x.error), got.journal.filter(x => x.error));
+say(`the other page's: ${other.map(x => `${x.ms}${x.error ? ` (${x.error})` : ""}`).join(", ")}`);
+check("the other page's saves went through", other.length === 4 && other.every(x => !x.error), other);
+if (got.onWay !== null) {
+  say(`on their way as the page was loaded again: ${got.onWay}`);
+  const owed = () => ev(async () => { const t = await (await app.require("storage")).table("unsent"); await t.settled; return { rows: t.rows().filter(r => r.value).length, now: (await app.require("sending")).count() }; }).catch(() => null);
+  let o = null, most = 0;
+  for (const end = Date.now() + 360000; Date.now() < end; await p.waitForTimeout(5000)) if ((o = await owed()) && ((most = Math.max(most, o.rows)), !o.rows && !o.now)) break;
+  say(`owed at most ${most}, at the end ${JSON.stringify(o)}`);
+  check("all of it sent in the end, by the page after", o && !o.rows && !o.now, o);
+}
 console.log(fails.length ? `RESULT FAIL: ${fails.join("; ")}` : "RESULT PASS");
 await b.close();
