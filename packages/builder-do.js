@@ -92,9 +92,10 @@ export const start = async ctx => {
     // (LISTED for everyone: ticked for a new one; one published before is listed only by its maker's own tick.)
     async function publish() {
       const on = our.info.live ? !!our.info.listed && (await ctx.optional("builder: is it listed", sites.isShown(our.id), () => true)) : true;
-      const pages = B.everyPage(our.site).length;
+      const pages = our.site.pages.length;
+      const lists = B.everyPage(our.site).length - pages; // (made at Publish, one for each category and tag)
       const text = our.info.live ? "The published site is replaced by the draft as it is now. Its address stays the same." : "Your site gets an address of its own on Freenet. Anyone can open it, and you can publish again whenever you change it.";
-      dialog(`<h2>Publish ${esc(our.site.name)}</h2><p>${text}</p><p class="note">${pages} ${pages === 1 ? "page" : "pages"}. Each has “Built with Craftworks” at its foot.</p><div class="weight" role="status"><p class="note">Working out its size…</p></div><label class="tick"><input type="checkbox" id="listed"${on ? " checked" : ""}> List it on Builder’s Everyone page</label><p class="note">People see it there with your name, and can vote and comment. If not, only those you give the address know of it.</p><div class="acts"><button class="go" data-do="publishnow">Publish</button><button data-do="close">Not now</button></div>`);
+      dialog(`<h2>Publish ${esc(our.site.name)}</h2><p>${text}</p><p class="note">${pages} ${pages === 1 ? "page" : "pages"}${lists ? ` and ${lists} ${lists === 1 ? "list" : "lists"} of pages, one for each category and tag` : ""}. Each has “Built with Craftworks” at its foot.</p><div class="weight" role="status"><p class="note">Working out its size…</p></div><label class="tick"><input type="checkbox" id="listed"${on ? " checked" : ""}> List it on Builder’s Everyone page</label><p class="note">People see it there with your name, and can vote and comment. If not, only those you give the address know of it.</p><div class="acts"><button class="go" data-do="publishnow">Publish</button><button data-do="close">Not now</button></div>`);
       const at = dlg.querySelector(".weight");
       ctx.background("builder: its size", ctx.optional("builder: its size", weight(), () => "").then(html => (at.innerHTML = html)));
     }
