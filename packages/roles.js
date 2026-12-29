@@ -240,7 +240,7 @@ export async function start(ctx) {
     // stood; the public acts read from exactly those (a writer the map does not know authors nothing). Again whenever
     // the departed record changes (it may arrive after the acts).
     async function authors() {
-      const w = await storage.writersOf(sp, { roster: [...known], departedRows: pubDeparted.rows() });
+      const w = await storage.writersOf(sp, { roster: [...known], departedRows: [...pubDeparted.rows(), ...pubDeparted.each()] });
       told([...w.byNode].map(([n, x]) => learnWriter(n, x.did, true)).some(Boolean));
       const caps = new Map([...w.byNode].filter(([, x]) => x.caps).map(([n, x]) => [n, x.caps[pubName]]).filter(([, c]) => typeof c === "number"));
       await pubActs.add([...w.byNode.keys()].filter(n => actWriters.includes(n)), caps);

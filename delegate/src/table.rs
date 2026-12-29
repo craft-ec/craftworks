@@ -143,6 +143,12 @@ pub struct Reading {
     /// Each card's INBOX key (`inbox`, hex), by DID: where the node's history answers are sealed (FOUNDATION (f)).
     #[serde(default)]
     pub inbox_keys: Vec<(String, [u8; 32])>,
+    /// OTHER ACCOUNTS whose devices were asked on top of this read (`devices_of`), and those read, `(did, its devices now)`:
+    /// never writers here.
+    #[serde(default)]
+    others_asked: Vec<[u8; 32]>,
+    #[serde(default)]
+    pub others: Vec<(String, Vec<[u8; 32]>)>,
     /// Each card READ's running contributions (`contrib`, JSON — `None`: read, it names none), by DID: whether a member
     /// of a LEVEL GROUP still reaches its level (`acts::lapsed`, G2c 4a — conversation.js `lapse` before). A card not
     /// read is absent: no decision on it.
@@ -397,6 +403,8 @@ impl Reading {
             data_keys: Vec::new(),
             beekem_values: Vec::new(),
             inbox_keys: Vec::new(),
+            others_asked: Vec::new(),
+            others: Vec::new(),
             card_contrib: Vec::new(),
             card_says: Vec::new(),
             bag_dids: Vec::new(),
@@ -508,12 +516,22 @@ impl Reading {
         io
     }
 
+    /// …and THE DEVICES of `dids` with their cards (`others`): whose a signature is. Read once, never followed — anyone can
+    /// have themselves asked for.
+    pub fn devices_of(&mut self, c: &Codes, dids: &[[u8; 32]]) -> Vec<Io> {
+        self.others_asked.extend(dids);
+        let io = self.cards_of(c, dids);
+        io.into_iter().map(|x| if let Io::Get { id, .. } = x { Io::Get { id, subscribe: false } } else { x }).collect()
+    }
+
     /// A member's key log, card or devices contract answered: their devices, once known; the bag once every member's are.
     /// Order (as `directory.devices`): the KEY LOG, then the CARD, then the DEVICES contract only where the card says
     /// the account has one (`devices`), or where nothing on the card counts — an absent contract is never searched for
     /// on every round.
     fn resolved(&mut self, c: &Codes, at: usize, state: Option<Vec<u8>>) -> Vec<Io> {
         let (did, log, _, card_creds) = self.resolving[at].clone();
+        let other = self.others_asked.contains(&did);
+        let follow = self.follow && !other;
         let Some(log_state) = log else {
             // Their KEY LOG: its head names their data key — their card's address.
             let Some(st) = state.filter(|st| craftworks_idlog_contract::read(&did, st).is_some()) else {
@@ -529,7 +547,7 @@ impl Reading {
             let log = craftworks_idlog_contract::read(&did, &st).expect("checked");
             let card = data::Open::new(c.tail, &log.head().data, "card").id_bytes();
             self.resolving[at] = (did, Some(st), card, None);
-            return vec![Io::Get { id: card, subscribe: self.follow }];
+            return vec![Io::Get { id: card, subscribe: follow }];
         };
         let log = craftworks_idlog_contract::read(&did, &log_state).expect("checked when got");
         let dev = crate::upkeep::id_of(&c.devices_hash, &craftworks_devices_contract::params(&did, &c.idlog_hash));
@@ -637,7 +655,7 @@ impl Reading {
                     // not read" for 15 min, nothing saying whether the card was missing, its blocks, or sealed.)
                     None => self.card_says.push(format!("{}: its card did not read ({})", name.get(12..20).unwrap_or(&name), if state_was_none { "not there" } else if !absorbed { "its state did not take" } else if tree.is_some() { "its tree's blocks missing" } else { "unopened" }) + &format!(" — {said_open}")),
                 }
-                if self.cards_only {
+                if self.cards_only && !other {
                     self.resolving.remove(at);
                     return self.members_done(c);
                 }
@@ -652,7 +670,7 @@ impl Reading {
                         craftworks_account::devices_step(&did, Some(&log), Some((creds.as_slice(), marked)), Some(None))
                     } else {
                         self.resolving[at] = (did, Some(log_state), dev, Some((creds, card_read, marked, listing)));
-                        return vec![Io::Get { id: dev, subscribe: self.follow }];
+                        return vec![Io::Get { id: dev, subscribe: follow }];
                     }
                 } else {
                     step
@@ -683,6 +701,14 @@ impl Reading {
             }
         };
         let craftworks_account::DevicesStep::Done { devices: found, unread } = found else { return Vec::new() };
+        if other {
+            // (Not read whole: not said — asked again another time.)
+            if unread.is_none() {
+                self.others.push((name, found));
+            }
+            self.resolving.remove(at);
+            return self.members_done(c);
+        }
         self.devices_unread.extend(unread.map(|u| format!("{name}: {u}")));
         if self.retire_of.as_deref() == Some(name.as_str()) {
             self.dropped.retain(|d| !found.contains(d));
@@ -990,13 +1016,20 @@ impl Reading {
             by_did.entry(d.clone()).or_default().push(*n);
         }
         let members: Vec<(String, Vec<[u8; 32]>)> = by_did.into_iter().collect();
+        // (The table's current rows, then each writer's own: `account::departed_row`.)
         let rows: Vec<craftworks_account::Departed> = merged
             .into_iter()
+            .chain(feeds.into_iter().flat_map(|f| merge(&[f], &BTreeMap::new())))
             .filter_map(|(k, row)| Some(craftworks_account::Departed { node: String::from_utf8(k).ok()?, value: String::from_utf8(row.value).ok()?, by: Some(row.id.0) }))
             .collect();
         let mut io = Vec::new();
+        // (THIS ACCOUNT's OWN DROPPED DEVICE recorded by nobody but itself: not recorded yet — `retiring`, below.)
+        let recorded: std::collections::BTreeSet<[u8; 32]> = rows.iter().filter_map(|d| Some((unhex32(&d.node)?, d.by?))).filter(|(n, by)| n != by).map(|(n, _)| n).collect();
         for w in craftworks_account::writers(&members, &rows, &self.ever) {
             let Some(caps) = w.caps else { continue };
+            if self.dropped.contains(&w.node) && !recorded.contains(&w.node) {
+                continue;
+            }
             // (Its caps kept: every feed of this writer read to there — `rows`.)
             self.departed_caps.insert(w.node, caps.clone().into_iter().collect());
             if !self.writers.contains(&w.node) {
@@ -1191,6 +1224,29 @@ impl Reading {
         let (feeds, caps) = self.feeds_capped(name);
         feeds.into_iter().flat_map(|f| merge(&[f], &caps)).collect()
     }
+    /// WHERE THE DEVICES NAMED BY A TABLE's ROWS STOOD (`device`: the device a row's key names), each by the row that says it
+    /// (`account::departed_row`): the row's value. ANOTHER ACCOUNT's word alone: these are written on by this node as its own.
+    pub fn stood(&self, name: &str, device: &dyn Fn(&str) -> Option<[u8; 32]>) -> BTreeMap<[u8; 32], Vec<u8>> {
+        let rows: Vec<craftworks_account::Departed> = self
+            .rows(name)
+            .into_iter()
+            .chain(self.rows_each(name))
+            .filter(|(k, row)| {
+                let whose = |n: &[u8; 32]| self.writer_dids.iter().find(|(x, _)| x == n).map(|(_, d)| d.as_str());
+                let said = serde_json::from_slice::<serde_json::Value>(&row.value).ok();
+                let did = said.as_ref().and_then(|v| v["did"].as_str());
+                std::str::from_utf8(k).ok().and_then(device) != Some(row.id.0) && whose(&row.id.0).is_none_or(|w| Some(w) != did)
+            })
+            .filter_map(|(k, row)| Some(craftworks_account::Departed { node: hex(&device(std::str::from_utf8(&k).ok()?)?), value: String::from_utf8(row.value).ok()?, by: Some(row.id.0) }))
+            .collect();
+        let mut by_did: BTreeMap<String, Vec<[u8; 32]>> = BTreeMap::new();
+        for (n, d) in &self.writer_dids {
+            by_did.entry(d.clone()).or_default().push(*n);
+        }
+        let members: Vec<(String, Vec<[u8; 32]>)> = by_did.into_iter().collect();
+        let nodes: std::collections::BTreeSet<[u8; 32]> = rows.iter().filter_map(|d| unhex32(&d.node)).collect();
+        nodes.into_iter().filter_map(|n| craftworks_account::departed_row(&n, &members, &rows, &self.ever).map(|(i, ..)| (n, rows[i].value.clone().into_bytes()))).collect()
+    }
     fn feeds_capped(&self, name: &str) -> (Vec<Feed>, BTreeMap<[u8; 32], u64>) {
         let t = self.tname(name);
         let mut caps = BTreeMap::new();
@@ -1324,6 +1380,21 @@ impl Reading {
             o.public = j.public;
             (o.id_bytes() == *id).then(|| o.params.clone())
         })
+    }
+
+    /// THE SPACE's FEEDS OF `tables` as read here: each one's owner, contract id, params and seq (`keys_round::feeds_again`,
+    /// `list_again`).
+    pub fn feeds_of(&self, tail_code: &[u8], tables: &[&str]) -> Vec<([u8; 32], [u8; 32], Vec<u8>, u64)> {
+        let names: Vec<String> = tables.iter().map(|t| table_name(&self.space, t)).collect();
+        self.jobs
+            .iter()
+            .filter(|j| names.contains(&j.table))
+            .filter_map(|j| {
+                let mut o = craftworks_data::Open::new(tail_code, &j.owner, &j.label);
+                o.public = j.public;
+                o.absorb(j.state.as_ref()?).then(|| (j.owner, o.id_bytes(), o.params.clone(), o.seq()))
+            })
+            .collect()
     }
 
     /// `owner`'s TAILS READ (its own feeds, a node's — `picture`): each one's contract id, params, and the seq of the state

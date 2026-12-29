@@ -1,5 +1,6 @@
 //! SEEDS that once did not come to rest, and faults of long runs.
 
+use super::delivery::{ENOUGH, PUBLISH, PUTS, WAITING};
 use super::*;
 
 /// (Debugging a focused test: `SIM_DEBUG=1` — each node's trace and the operations at the end.)
@@ -32,6 +33,36 @@ fn long_feed_seeds_where_a_round_stalled_on_its_flush_come_to_rest() {
         let (_, _, _, v) = run_scenario_seeds(&people, &s, seed..seed + 1);
         assert!(v.is_empty(), "long-feed seed {seed}: {v:?}");
     }
+}
+
+/// FREENET REFUSES TO PUBLISH A NODE's WRITES, too many waiting (`door::unpublished`): each is put again a few at a time,
+/// everybody comes to rest, and what is refused is no more than what a few tries each come to. CONTROL (`TOLD`): told to
+/// the rounds, every refusal sends the whole write again (29 Dec 2026: 29 refusals, 142 writes each, in one call).
+#[test]
+fn writes_freenet_has_no_room_to_publish_are_put_again_a_few_at_a_time() {
+    let people = People::new();
+    let s = scenarios(&people).into_iter().find(|s| s.name == "long-feed").expect("the scenario");
+    let run = |seed: u64, told: bool| {
+        PUTS.with(|p| p.set((0, 0)));
+        WAITING.with(|w| w.borrow_mut().clear());
+        crate::testhost::STORED.with(|s| s.borrow_mut().clear());
+        PUBLISH.with(|p| p.set(Some((6, 3))));
+        crate::door::unpublished::TOLD.with(|f| f.set(told));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_scenario_seeds(&people, &s, seed..seed + 1).3)).unwrap_or_else(|_| vec!["the run ended".into()]);
+        crate::door::unpublished::TOLD.with(|f| f.set(false));
+        PUBLISH.with(|p| p.set(None));
+        crate::testhost::STORED.with(|s| s.borrow_mut().clear());
+        (r, PUTS.with(|p| p.get()))
+    };
+    // (1 to 5: at rest with no limit too. Over 1 to 40 the same eight are not, with it and without: a push lost, I-v.)
+    for seed in 1..=5 {
+        let (v, (taken, refused)) = run(seed, false);
+        eprintln!("seed {seed}: {taken} taken, {refused} refused; {v:?}");
+        assert!(v.is_empty(), "seed {seed}: {v:?}");
+        assert!(refused > 0 && refused < ENOUGH / 4, "seed {seed}: {taken} taken, {refused} refused");
+    }
+    let (_, (taken, refused)) = run(1, true);
+    assert!(refused >= ENOUGH, "THE CONTROL: without end ({taken} taken, {refused} refused)");
 }
 
 thread_local! {

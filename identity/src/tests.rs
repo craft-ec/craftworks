@@ -662,6 +662,37 @@ fn the_members_table_is_read_with_any_grant_and_written_by_the_home_only() {
     assert_eq!(sign(&mut m, OTHER, &feed, 2, [2; 32]), Answer::Refused(Why::NotGranted { table: MEMBERS.into() }));
 }
 
+/// WHAT THE ACCOUNT RUNS ON IS THE HOME SITE's (`home_only`): another site's ask naming one is refused with no prompt, alone
+/// or among others, and one recorded all the same gives neither key nor signature. CONTROL: an ordinary table is asked for
+/// and given; the home site has them all, unasked.
+#[test]
+fn no_grant_names_what_the_account_runs_on() {
+    let mut m = provisioned(APP);
+    assert_eq!(serve(&mut m, Request::MlsSave { space: None, state: b"s".to_vec(), epoch: 2, secret: [2; 32] }, APP), Answer::MlsSaved);
+    assert_eq!(unlock(&mut m, ALICE_PIN, OTHER), alice());
+    for t in [KEYSTORE, CHANNEL, MEMBERS, CATALOG, CARD] {
+        let no = Answer::Refused(Why::NotGranted { table: t.into() });
+        for list in [vec![t.to_string()], vec!["notes".into(), t.to_string()]] {
+            let Out::Answer(b) = serve_bytes(&mut m, &encode_request(9, &Request::Grant { tables: list }), Some(OTHER)) else { panic!("{t}: a prompt") };
+            assert_eq!(decode_answer(&b).unwrap().1, no, "{t}");
+        }
+        // (One recorded before this rule.)
+        assert_eq!(record_grant(&mut m, &public(ALICE), OTHER, t), Answer::Granted { tables: vec![t.into()] });
+        if !with_any_grant(t) {
+            assert_eq!(serve(&mut m, Request::TableKey { table: t.into(), gen: 0 }, OTHER), no, "{t}: its key");
+            assert_eq!(serve(&mut m, Request::TableKeyAt { table: t.into(), epoch: None, space: None }, OTHER), no, "{t}: its key now");
+        }
+        if t != CATALOG {
+            assert_eq!(sign(&mut m, OTHER, &table(ALICE_DATA, t), 1, [1; 32]), no, "{t}: a write");
+        }
+        assert_eq!(ask(&mut m, APP, t, ALLOW), Answer::Granted { tables: vec![t.into()] }, "{t}: the home site");
+        assert!(matches!(serve(&mut m, Request::TableKey { table: t.into(), gen: 0 }, APP), Answer::TableKey { .. }));
+    }
+    assert_eq!(ask(&mut m, OTHER, "notes", ALLOW), Answer::Granted { tables: vec!["notes".into()] });
+    assert!(matches!(serve(&mut m, Request::TableKey { table: "notes".into(), gen: 0 }, OTHER), Answer::TableKey { .. }));
+    assert!(matches!(sign(&mut m, OTHER, &table(ALICE_DATA, "notes"), 1, [1; 32]), Answer::Signed { .. }));
+}
+
 #[test]
 fn an_epochs_log_is_signed_only_with_that_epochs_secret_by_the_home_site() {
     let mut m = provisioned(APP);
@@ -676,7 +707,6 @@ fn an_epochs_log_is_signed_only_with_that_epochs_secret_by_the_home_site() {
     assert_eq!(sign(&mut m, APP, &log([3; 32]), 1, [1; 32]), Answer::Refused(Why::NotThisKey));
     // Another site, even for a held epoch: refused.
     assert_eq!(unlock(&mut m, ALICE_PIN, OTHER), alice());
-    assert_eq!(ask(&mut m, OTHER, "mls", ALLOW), Answer::Granted { tables: vec!["mls".into()] });
     assert_eq!(sign(&mut m, OTHER, &log([2; 32]), 2, [2; 32]), Answer::Refused(Why::NotThisKey));
 }
 
@@ -1636,4 +1666,27 @@ fn the_key_logs_first_event_proves_an_account_s_seeds() {
     let e = first(names);
     assert!(matches!(ask(&mut m, 5, "555555", [&names[..], &names, &log(&e)].concat(), APP), Answer::Unlocked { .. }));
     assert_eq!(member(&m, &public([5; 32])).map(|a| (a.data, a.names)), Some((Some(names), None)));
+}
+
+/// A NOTICE is signed as a vouch is (the member's key, its home site), and is that person's word to that person: another
+/// sender, recipient, kind, time or credential is not what was signed.
+#[test]
+fn a_notice_is_its_senders_word_to_one_person() {
+    let mut m = provisioned(APP);
+    let node = public(ALICE);
+    let msg = notice_message(&ALICE_DID, &BOB_DID, "friend", 7, "");
+    let Answer::Signed { sig } = serve(&mut m, Request::VouchSign { message: msg.clone() }, APP) else { panic!("signed") };
+    assert!(notice_ok(&node, &sig, &msg));
+    assert!(!notice_ok(&public(BOB), &sig, &msg), "another device");
+    for other in [
+        notice_message(&BOB_DID, &BOB_DID, "friend", 7, ""),
+        notice_message(&ALICE_DID, &ALICE_DID, "friend", 7, ""),
+        notice_message(&ALICE_DID, &BOB_DID, "unfriend", 7, ""),
+        notice_message(&ALICE_DID, &BOB_DID, "friend", 8, ""),
+        notice_message(&ALICE_DID, &BOB_DID, "frien", 7, "d"),
+    ] {
+        assert!(!notice_ok(&node, &sig, &other));
+    }
+    assert_eq!(unlock(&mut m, ALICE_PIN, OTHER), alice());
+    assert_eq!(serve(&mut m, Request::VouchSign { message: msg }, OTHER), Answer::Refused(Why::NotHome));
 }

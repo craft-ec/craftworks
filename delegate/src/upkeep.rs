@@ -244,8 +244,31 @@ pub(crate) fn stand<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) {
     }
     h.set_secret(STANDS, &bincode::serialize(&s).expect("ids encode"));
 }
+/// A SPACE LOOKING FOR LOST STEPS (`keys_round::feeds_again`, `list_again`): its round again at the wake-up `due`, its next
+/// turn's — nothing else may come to begin it (29 Dec 2026, private nodes: a space quiet after its one round, the turn
+/// kept for a later one never taken).
+const LOOKS: &[u8] = b"identity_upkeep/looks";
+pub(crate) fn look_again<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], due: Option<u64>) {
+    let was: Vec<(([u8; 32], [u8; 32]), u64)> = h.get_secret(LOOKS).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let mut s = was.clone();
+    s.retain(|(x, _)| *x != (*member, *space));
+    s.extend(due.map(|d| ((*member, *space), d)));
+    if s != was {
+        h.set_secret(LOOKS, &bincode::serialize(&s).expect("ids encode"));
+    }
+}
+fn looks_due<H: Host>(h: &mut H) {
+    let s: Vec<(([u8; 32], [u8; 32]), u64)> = h.get_secret(LOOKS).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let now = identity::upkeep_wakeups(h);
+    let (due, rest): (Vec<_>, Vec<_>) = s.into_iter().partition(|(_, d)| now >= *d);
+    if !due.is_empty() {
+        h.set_secret(LOOKS, &bincode::serialize(&rest).expect("ids encode"));
+        mark(h, due.into_iter().map(|(x, _)| x).collect());
+    }
+}
 /// The standing spaces whose turn came (`stand`): marked for this wake-up's pass.
 fn stands_due<H: Host>(h: &mut H) {
+    looks_due(h);
     let s = stands(h);
     if s.is_empty() {
         return;
@@ -352,9 +375,56 @@ fn start_with<H: Host>(h: &mut H, member: [u8; 32], space: [u8; 32]) -> Vec<Io> 
 }
 
 fn round<H: Host>(h: &H) -> Option<Round> {
-    LIVE.with(|l| crate::live::get(l, h, ROUND))
+    let mut r = LIVE.with(|l| crate::live::get(l, h, ROUND))?;
+    if let (Step::Keys { waiting, .. }, Some(o)) = (&mut r.step, out(h)) {
+        waiting.retain(|id| o.ids.contains(id));
+        (r.moved, r.moved_ms) = (r.moved.max(o.moved), r.moved_ms.max(o.moved_ms));
+    }
+    Some(r)
+}
+/// THE ROUND's WRITES STILL OUT, beside it (`Step::Keys`' `waiting`, the round's own as of when it was last kept): an
+/// answer that is not the last takes its contract off here, the round — every feed it read — neither read nor written.
+/// (29 Dec 2026: a key change of a space 140 generations deep is 142 writes, freenet answers each in a run of its own,
+/// and each run decoded and wrote 2.7 MB: that node answered nobody for 40 to 150 s.)
+const OUT: &[u8] = b"identity_upkeep/round-out";
+#[derive(Default, Serialize, Deserialize)]
+struct Out {
+    ids: Vec<[u8; 32]>,
+    moved: u64,
+    moved_ms: u64,
+}
+fn out<H: Host>(h: &H) -> Option<Out> {
+    h.get_secret(OUT).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok())
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (c1137d0d): every answer steps the whole round.
+    pub(crate) static NO_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// One of the round's writes answered, others still out: taken off, and nothing else to do.
+fn landed<H: Host>(h: &mut H, reply: &Reply, now_ms: u64) -> bool {
+    #[cfg(test)]
+    if NO_OUT.with(|f| f.get()) {
+        return false;
+    }
+    let (Reply::Put { id, ok: true } | Reply::Updated { id, ok: true }) = reply else { return false };
+    let Some(mut o) = out(h).filter(|o| o.ids.len() > 1) else { return false };
+    let Some(at) = o.ids.iter().position(|x| x == id) else { return false };
+    o.ids.remove(at);
+    (o.moved, o.moved_ms) = (identity::upkeep_wakeups(h), now_ms);
+    h.set_secret(OUT, &bincode::serialize(&o).expect("ids encode"));
+    true
 }
 pub(crate) fn keep<H: Host>(h: &mut H, r: Option<&Round>) {
+    match r {
+        Some(Round { step: Step::Keys { waiting, .. }, moved, moved_ms, .. }) if !waiting.is_empty() => {
+            h.set_secret(OUT, &bincode::serialize(&Out { ids: waiting.clone(), moved: *moved, moved_ms: *moved_ms }).expect("ids encode"));
+        }
+        _ if h.get_secret(OUT).is_some_and(|b| !b.is_empty()) => {
+            h.set_secret(OUT, &[]);
+        }
+        _ => {}
+    }
     LIVE.with(|l| crate::live::keep(l, h, ROUND, r));
 }
 /// (The round held while one pump steps it: `live`.)
@@ -859,6 +929,14 @@ pub fn pass_now<H: Host>(h: &mut H) -> Vec<Io> {
     // k68 on a96c5da, fx: C's ask opened 15 s after its join, the space's round there still running — nothing ran
     // until w9's wake-up made it give way.)
     let Some((member, space)) = resumes(h, &r, &dirty) else { return Vec::new() };
+    // (THE SAME SPACE's ROUND BEGUN AGAIN AND AGAIN, a time apart that grows: in a space of a long history, four nodes
+    // answering each other's asks move its work list every few seconds, and each move began the round's reading afresh — it
+    // never ended while they went on. 28 and 29 Dec 2026, private nodes: a newcomer's keys after 35 restarts (127 s;
+    // with 2: 42 s), first saves 3 to 6 minutes after four moves. The mark stays: the round there reads to its end and
+    // the marked run then, or this one is set aside by the first call past the time.)
+    if r.space == space && !gave_way(h).contains(&space) && !may_restart(h, &member, &space, crate::door::now_ms()) {
+        return Vec::new();
+    }
     identity::upkeep_trace(h, &[format!("resumed [{}]: an input it waits on came — the round there set aside, run now", hex(&space[..6]))]);
     mark(h, std::iter::once((r.member, r.space)).chain(r.rest.iter().map(|s| (r.member, *s))).collect());
     // (…and THE PASS SET ASIDE CARRIED WHOLE: every member it had not served yet, its spaces this pass covered, marked
@@ -869,6 +947,50 @@ pub fn pass_now<H: Host>(h: &mut H) -> Vec<Io> {
     mark(h, unserved(h, &r.member));
     keep(h, None);
     pass_from(h, Some((member, space)))
+}
+/// The last space whose running round was set aside for its own mark: `(member, space, when, how many in a row)`.
+const RESTARTED: &[u8] = b"identity_upkeep/restarted";
+type Restarted = ([u8; 32], [u8; 32], u64, u32);
+/// In a row: none of these ms went by without one.
+const RESTART_ROW_MS: u64 = 60_000;
+/// A restart `now`, `last` the one before: `(allowed, how many in a row with it)`. The first two at once — an arrival
+/// continues a running round in its run —, then 2, 4, 8, 16 s after the one before.
+fn restart_after(last: Option<(u64, u32)>, now: u64) -> (bool, u32) {
+    match last {
+        Some((at, n)) if now >= at && now - at < RESTART_ROW_MS => (n < 2 || now - at >= 1_000 << (n - 1).min(4), n + 1),
+        _ => (true, 1),
+    }
+}
+fn may_restart<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], now: u64) -> bool {
+    // (No clock: as it was.)
+    if now == 0 {
+        return true;
+    }
+    let last: Option<Restarted> = h.get_secret(RESTARTED).and_then(|b| bincode::deserialize(&b).ok());
+    let (yes, n) = restart_after(last.filter(|l| l.0 == *member && l.1 == *space).map(|l| (l.2, l.3)), now);
+    if yes {
+        h.set_secret(RESTARTED, &bincode::serialize(&(*member, *space, now, n)).expect("numbers encode"));
+    }
+    yes
+}
+#[cfg(test)]
+mod restart_tests {
+    /// A list that moves every second: the round is begun again further and further apart, and at once after a quiet minute.
+    #[test]
+    fn a_round_is_begun_again_ever_further_apart() {
+        let (mut last, mut at) = (None, Vec::new());
+        for now in (1_000..=61_000).step_by(1_000) {
+            let (yes, n) = super::restart_after(last, now);
+            if yes {
+                last = Some((now, n));
+                at.push(now / 1_000);
+            }
+        }
+        assert_eq!(at, [1, 2, 4, 8, 16, 32, 48], "never more than 16 s held");
+        assert!(super::restart_after(Some((48_000, 7)), 109_000).0, "quiet for a minute: at once");
+        assert_eq!(super::restart_after(Some((48_000, 7)), 109_000).1, 1);
+        assert!(super::restart_after(Some((48_000, 7)), 5_000).0, "a clock gone back: at once");
+    }
 }
 /// The (member, space)s the pass now running has not served yet — besides `running`'s own round: each member not in
 /// `PASS_DONE`, its spaces the pass covers (`PASS_ONLY`, or all in a whole pass).
@@ -985,7 +1107,7 @@ pub(crate) fn marked_now<H: Host>(h: &H) -> Marked {
 }
 /// A round RUNNING (not `stuck`): left to go on.
 fn running<H: Host>(h: &H) -> bool {
-    round(h).is_some_and(|r| !stuck(h, r.moved, r.moved_ms, &|id| r.reading.wants(id)))
+    round(h).is_some_and(|r| !stuck(h, r.moved, r.moved_ms, &|id| r.reading.wants(id) || matches!(&r.step, Step::Keys { waiting, .. } if waiting.contains(id))))
 }
 /// A ROUND STUCK — every round of the node's (this one, the re-key's, the reads'), one rule (R3): its reads ASKED and
 /// unanswered — not moved for `STUCK` wake-ups since it last moved or its latest read went out, or for `STUCK_MS` of
@@ -994,7 +1116,7 @@ fn running<H: Host>(h: &H) -> bool {
 /// wake-up count when it last moved; `moved_ms`: the node's time then; `waits`: the reads it waits on.
 pub fn stuck<H: Host>(h: &H, moved: u64, moved_ms: u64, waits: &dyn Fn(&[u8; 32]) -> bool) -> bool {
     let (behind, asked) = crate::door::waited(h, waits);
-    if behind {
+    if behind || crate::door::unpublished::holds_up(h, waits) {
         return false;
     }
     let now = identity::upkeep_now_ms(h);
@@ -1050,6 +1172,9 @@ pub fn replied<H: Host>(h: &mut H, reply: Reply, now_ms: u64) -> Vec<Io> {
 }
 
 fn follow_replied<H: Host>(h: &mut H, reply: Reply, now_ms: u64) -> Vec<Io> {
+    if landed(h, &reply, now_ms) {
+        return Vec::new();
+    }
     let Some(mut r) = round(h) else { return Vec::new() };
     let Some(c) = Held::of(h) else { return Vec::new() };
     let Some(m) = mandate(h, &r) else {
@@ -1233,6 +1358,48 @@ mod running_mark_tests {
         assert_eq!(old, Vec::new(), "negative control: 8476bff's rule marks nothing — the change after the read is lost");
         notified_by(&mut h, &bag);
         assert_eq!(dirty_for_tests(&h), vec![(member, space)], "the change after the running round's read marks its space");
+    }
+
+    /// A KEY CHANGE's WRITES ANSWERED ONE BY ONE: an answer that is not the last takes its contract off beside the round
+    /// (`OUT`) — the round's own bytes, every feed it read, are not written; the round reads as if it had been. A
+    /// contract it does not wait on changes nothing; a round kept anew says its own. CONTROL (`NO_OUT`): each writes it.
+    #[test]
+    fn an_answer_that_is_not_the_last_does_not_write_the_round() {
+        let mut h = crate::testhost::Map::default();
+        for (k, v) in [(identity::UPKEEP_TAIL, TAIL), (identity::UPKEEP_BAG, crate::testnet::BAG), (identity::UPKEEP_SEALED, SEALED), (identity::UPKEEP_PIECE, crate::testnet::PIECE)] {
+            h.set_secret(k, v);
+        }
+        let c = Held::of(&h).expect("codes held");
+        let (member, space, ids) = ([0xA1u8; 32], [0x5Au8; 32], [[1u8; 32], [2; 32], [3; 32]]);
+        let (reading, _) = members_read(&h, &member, &c.codes(), space, std::collections::BTreeMap::new(), &[], &["acts"]);
+        let step = |waiting: &[[u8; 32]]| Step::Keys { table: "pub-keyops".into(), rows: Vec::new(), waiting: waiting.to_vec(), blocks: false };
+        let mut r = Round { member, me: String::new(), space, rest: Vec::new(), reading, step: step(&ids), moved_ms: 5, moved: 0, by_list: false, files_unread: Vec::new(), listing: Vec::new(), inputs: Vec::new(), then: Vec::new() };
+        let waits = |h: &crate::testhost::Map| match round(h).expect("a round").step {
+            Step::Keys { waiting, .. } => waiting,
+            _ => panic!("its writes out"),
+        };
+        keep(&mut h, Some(&r));
+        let stored = h.get_secret(ROUND);
+        let put = |id, ok| Reply::Put { id, ok };
+        assert!(!landed(&mut h, &put([9; 32], true), 70), "a write it does not wait on");
+        assert!(!landed(&mut h, &put(ids[1], false), 70), "a refusal is the round's");
+        assert!(landed(&mut h, &put(ids[1], true), 70));
+        assert!(!landed(&mut h, &put(ids[1], true), 80), "answered twice: once");
+        assert_eq!((waits(&h), round(&h).unwrap().moved_ms), (vec![ids[0], ids[2]], 70));
+        assert!(landed(&mut h, &Reply::Updated { id: ids[0], ok: true }, 90));
+        assert!(!landed(&mut h, &put(ids[2], true), 95), "the last is the round's");
+        assert_eq!((waits(&h), h.get_secret(ROUND)), (vec![ids[2]], stored.clone()), "the round's own bytes as they were");
+        r.step = step(&ids[..2]);
+        keep(&mut h, Some(&r));
+        assert_eq!(waits(&h), ids[..2], "kept anew: its own");
+        r.step = Step::Acts;
+        keep(&mut h, Some(&r));
+        assert!(out(&h).is_none() && !landed(&mut h, &put(ids[0], true), 99));
+        keep(&mut h, None);
+        NO_OUT.with(|f| f.set(true));
+        let control = landed(&mut h, &put(ids[0], true), 99);
+        NO_OUT.with(|f| f.set(false));
+        assert!(!control);
     }
 
     /// A PAGE's FIRST-SALT ASK DURING ITS OWN SPACE's RUNNING ROUND (sim first-salt seed 131): that round's read began

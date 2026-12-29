@@ -319,6 +319,10 @@ fn g2c3cd3_a_space_is_not_this_person_s_only_on_the_node_s_whole_picture() {
             w.net.seed_tail(&a.o);
             w.run();
         }
+        // (Lost steps of its list looked for first, `keys_round::list_again`: a few wake-ups, then the word.)
+        for _ in 0..8 {
+            w.run();
+        }
         w.said()
     };
     let said = |owners: &[serde_json::Value], mine: &[serde_json::Value], short: bool| said_then(owners, mine, short, &[]);
@@ -389,6 +393,10 @@ fn recovery_a_known_space_is_judged_listed_only_on_the_node_s_whole_picture() {
             w.net.st.remove(&id(IDLOG, &other.did));
         }
         w.run();
+        // (Lost steps of its list looked for first, `keys_round::list_again`: a few wake-ups, then the word.)
+        for _ in 0..8 {
+            w.run();
+        }
         w.said()
     };
     let me = person(0x61).id();

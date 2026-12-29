@@ -6,6 +6,9 @@
 //!   3. A new salt WRITTEN (`write`), then each due row whose turn it is now RE-KEYED (`recode`), its row written (and
 //!      any page's progress for it cleared) in one step, its OLD pieces BURNED when no row still names that key.
 //!
+//!   4. In a SPACE SHARED with others, an upload of this account's own (`u/<id>` in its own files, with a burn secret only
+//!      it holds) re-keyed since: its old copy BURNED once the new one was read whole and checked (`next_wipe`).
+//!
 //! Its state lives in a secret between calls (as an admission round's); answers reach it by which contract it waits
 //! on, so an admission round and a re-key round run side by side. Once every `EVERY` wake-ups at most (each round reads
 //! every space: GETs on the network).
@@ -319,6 +322,16 @@ pub(crate) fn taken_for_tests<H: Host>(h: &H, space: &[u8; 32]) -> Vec<(String, 
     taken(h, space).into_iter().map(|(id, key, _)| (id, key)).collect()
 }
 
+/// (Tests: this account's uploads, as its own files' round notes them.)
+#[cfg(test)]
+pub(crate) fn note_uploads_for_tests<H: Host>(h: &mut H, member: &[u8; 32], files: &std::collections::BTreeMap<Vec<u8>, craftworks_feed::Row>) {
+    note_uploads(h, member, files)
+}
+#[cfg(test)]
+pub(crate) fn uploads_for_tests<H: Host>(h: &H, member: &[u8; 32]) -> Vec<String> {
+    uploads(h, member).into_iter().map(|u| u.id).collect()
+}
+
 /// A row to take: its id, key and root.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Take {
@@ -338,6 +351,9 @@ enum Step {
     /// A file another node re-keyed, read back (`Take`): at most `TAKE_AT_ONCE` of its GETs out (`out`), the rest
     /// `queued`.
     Taking { read: FileRead, take: Take, #[serde(default)] out: usize, #[serde(default)] queued: Vec<[u8; 32]> },
+    /// AN UPLOAD OF THIS ACCOUNT's OWN, re-keyed since: the new copy read whole and checked, then the old one's index read
+    /// and its pieces burned (`next_wipe`).
+    Wiping { read: FileRead, wipe: Wipe, out: usize, queued: Vec<[u8; 32]> },
     /// THE ACCOUNT's CIRCLES (`circles_step`): the credential tables it writes read first (`waiting`; `got` as answered),
     /// then written on what they hold — `d`, what was decided.
     Creds { waiting: Vec<[u8; 32]>, got: Vec<([u8; 32], Option<Vec<u8>>)>, d: crate::circles::Decided },
@@ -400,6 +416,9 @@ struct Round {
     /// THE ACCOUNT's CIRCLES decided this round already (`circles_step`): its files next.
     #[serde(default)]
     circled: bool,
+    /// This account's uploads whose old copy was looked at this round (`next_wipe`).
+    #[serde(default)]
+    wiped: Vec<String>,
 }
 
 fn load<H: Host>(h: &H) -> Option<Round> {
@@ -618,7 +637,7 @@ fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, space: [u8;
     // Its WRITERS: each member's devices (a page writes a space under its member key, one per device).
     let dids: Vec<[u8; 32]> = roster.iter().filter_map(|d| craftworks_account::did_bytes(d)).collect();
     let (reading, io) = crate::upkeep::members_read(h, &member, &c.codes(), space, epochs, &dids, &["files", "acts", "pub-acts"]);
-    let r = Round { member, me, rest, space, name: m.name.clone(), owner: m.owner.clone(), roster, reading, step: Step::Reading, queue: Vec::new(), moved: identity::upkeep_wakeups(h), moved_ms: identity::upkeep_now_ms(h), salt: None, inputs: Vec::new(), take: Vec::new(), held: Vec::new(), over: Vec::new(), circled: false };
+    let r = Round { member, me, rest, space, name: m.name.clone(), owner: m.owner.clone(), roster, reading, step: Step::Reading, queue: Vec::new(), moved: identity::upkeep_wakeups(h), moved_ms: identity::upkeep_now_ms(h), salt: None, inputs: Vec::new(), take: Vec::new(), held: Vec::new(), over: Vec::new(), circled: false, wiped: Vec::new() };
     keep(h, Some(&r));
     io
 }
@@ -640,7 +659,7 @@ fn begin_own<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, did: [u
     }
     reading.absent = crate::upkeep::absent_of(h, &did);
     reading.writing = identity::account_writing_epoch(h, &member);
-    let r = Round { member, me, rest, space: did, name: "your own files".into(), owner: craftworks_account::did(&did), roster: Vec::new(), reading, step: Step::Reading, queue: Vec::new(), moved: identity::upkeep_wakeups(h), moved_ms: identity::upkeep_now_ms(h), salt: None, inputs: Vec::new(), take: Vec::new(), held: Vec::new(), over: Vec::new(), circled: false };
+    let r = Round { member, me, rest, space: did, name: "your own files".into(), owner: craftworks_account::did(&did), roster: Vec::new(), reading, step: Step::Reading, queue: Vec::new(), moved: identity::upkeep_wakeups(h), moved_ms: identity::upkeep_now_ms(h), salt: None, inputs: Vec::new(), take: Vec::new(), held: Vec::new(), over: Vec::new(), circled: false, wiped: Vec::new() };
     keep(h, Some(&r));
     io
 }
@@ -781,7 +800,7 @@ pub fn wants<H: Host>(h: &H, id: &[u8; 32]) -> bool {
             Step::Reading => r.reading.wants(id),
             Step::Writing { waiting, .. } => waiting.contains(id),
             Step::Recoding { rec, .. } => rec.wants(id),
-            Step::Taking { read, .. } => read.wants(id),
+            Step::Taking { read, .. } | Step::Wiping { read, .. } => read.wants(id),
             Step::Creds { waiting, .. } => waiting.contains(id),
         })
 }
@@ -800,9 +819,9 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
         (Step::Reading, Reply::Got { id, .. }) => r.reading.wants(id),
         (Step::Writing { waiting, .. }, Reply::Put { id, .. } | Reply::Updated { id, .. }) => waiting.contains(id),
         (Step::Recoding { rec, .. }, Reply::Got { id, .. } | Reply::Put { id, .. } | Reply::Updated { id, .. }) => rec.wants(id),
-        (Step::Taking { read, .. }, Reply::Got { id, .. }) => read.wants(id),
+        (Step::Taking { read, .. } | Step::Wiping { read, .. }, Reply::Got { id, .. }) => read.wants(id),
         (Step::Creds { waiting, .. }, Reply::Got { id, .. }) => waiting.contains(id),
-        (Step::Reading, Reply::Put { .. } | Reply::Updated { .. }) | (Step::Writing { .. }, Reply::Got { .. }) | (Step::Taking { .. } | Step::Creds { .. }, Reply::Put { .. } | Reply::Updated { .. }) => false,
+        (Step::Reading, Reply::Put { .. } | Reply::Updated { .. }) | (Step::Writing { .. }, Reply::Got { .. }) | (Step::Taking { .. } | Step::Wiping { .. } | Step::Creds { .. }, Reply::Put { .. } | Reply::Updated { .. }) => false,
     };
     if !own {
         return Vec::new();
@@ -859,25 +878,8 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
                         let still = rekey::key_rows(&r.reading.rows("files")).iter().any(|k| k.v.get("key").and_then(|v| v.as_str()) == Some(&table::hex(&old_key)));
                         if !still {
                             if let Some(x) = unhex32(&secret) {
-                                let burns: Vec<Io> = old.iter().map(|a| burn_io(a, &x)).collect();
-                                // (A burn waits until the new pieces can be read — followed here, or carried by a page:
-                                // `door::after_page_carried`. Until then the old are the file's only readable copy.)
-                                let n = burns.len();
-                                note_issued(h, &c, &burns);
                                 let deps = new_carried(h);
-                                let held = crate::door::after_page_carried(h, burns, &deps).is_empty();
-                                let out = if held {
-                                    Vec::new()
-                                } else {
-                                    // (As many as the cap leaves room for; the rest's inputs kept, burned by later
-                                    // wake-ups — `burns_left`.)
-                                    let mut left: BurnsLeft = h.get_secret(BURNS_LEFT).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-                                    left.extend(old.iter().map(|a| (*a, x)));
-                                    h.set_secret(BURNS_LEFT, &bincode::serialize(&left).expect("encodes"));
-                                    burns_left(h)
-                                };
-                                io.extend(out);
-                                crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_BURNED, &if held { format!("{}: {n} old piece(s) burned once the new can be read (followed here, or carried by a page)", r.name) } else { format!("{}: {n} old piece(s) burned", r.name) });
+                                io.extend(burn_old(h, c, &r, &old, x, &deps));
                             }
                         }
                     }
@@ -956,6 +958,7 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
                 }
             }
         }
+        (Step::Wiping { read, wipe, out, queued }, Reply::Got { id, state }) => wiping(h, c, r, (read, wipe, out, queued), id, state),
         // (Not its own: answered above, R2. Named so the table stays whole.)
         (Step::Creds { mut waiting, mut got, d }, Reply::Got { id, state }) => {
             waiting.retain(|w| *w != id);
@@ -967,7 +970,7 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
             }
             circles_write(h, c, r, d, got, now_ms)
         }
-        (Step::Reading, Reply::Put { .. } | Reply::Updated { .. }) | (Step::Writing { .. }, Reply::Got { .. } | Reply::Put { .. } | Reply::Updated { .. }) | (Step::Taking { .. } | Step::Creds { .. }, Reply::Put { .. } | Reply::Updated { .. }) => Vec::new(),
+        (Step::Reading, Reply::Put { .. } | Reply::Updated { .. }) | (Step::Writing { .. }, Reply::Got { .. } | Reply::Put { .. } | Reply::Updated { .. }) | (Step::Taking { .. } | Step::Wiping { .. } | Step::Creds { .. }, Reply::Put { .. } | Reply::Updated { .. }) => Vec::new(),
     }
 }
 
@@ -1110,6 +1113,7 @@ fn plan_own<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> 
         mark(h, vec![(r.member, r.space)]);
         return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
     }
+    note_uploads(h, &r.member, &files);
     let (mut g, saved) = crate::account_round::saved_tree(h, &r.member, &did, &seed);
     // KEEP OWN (file-keys.js `keepOwn`, the page's before G2c 4a unit c): each upload this person made to a space (`u/<id>`,
     // the page's record at upload — `files.put`) whose space the mandate no longer names (removed, or left) ADOPTED into
@@ -1258,7 +1262,9 @@ fn plan_rows<H: Host>(h: &mut H, c: &Held, mut r: Round, st: Option<rekey::Salt>
     if rekey_items() && crate::work::is_space(h, &r.member, &r.space) {
         let (_, done) = crate::work::seen(h, &r.space);
         let before = queue.len();
-        queue.retain(|t| !done.contains(&rekey_item(t, r.salt).id()));
+        let ids: Vec<[u8; 32]> = queue.iter().map(|t| rekey_item(t, r.salt).id()).filter(|id| done.contains(id)).collect();
+        let skip = closed_lately(h, &r.member, &r.space, &ids);
+        queue.retain(|t| !skip.contains(&rekey_item(t, r.salt).id()));
         let closed = before - queue.len();
         queue.sort_by_key(|t| crate::work::rank(&r.member, &rekey_item(t, r.salt).id()));
         let items: Vec<crate::work::Entry> = queue.iter().map(|t| crate::work::Entry::Item(rekey_item(t, r.salt))).collect();
@@ -1300,6 +1306,38 @@ fn plan_rows<H: Host>(h: &mut H, c: &Held, mut r: Round, st: Option<rekey::Salt>
     let mut io: Vec<Io> = post.into_iter().collect();
     io.extend(next_due(h, c, r, now_ms));
     io
+}
+
+/// How long a done on the work list stands for a row STILL DUE here: the row it speaks of is on its way.
+pub(crate) const CLOSED_FOR_MS: u64 = 10 * 60_000;
+/// The due items a done closed, `(space, item, first skipped here, ms)`.
+const CLOSED: &[u8] = b"identity_upkeep/rekey/closed";
+/// THE DUE ITEMS (`ids`: each with a done) SKIPPED NOW: for `CLOSED_FOR_MS` from when each was first skipped here, the
+/// space read again as that ends. Then the row decides, not the done: one still due (its write lost to another, or never
+/// made) is re-keyed here — the same pieces whoever makes them. Items no longer due are forgotten.
+fn closed_lately<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], ids: &[[u8; 32]]) -> Vec<[u8; 32]> {
+    let was: Vec<([u8; 32], [u8; 32], u64)> = h.get_secret(CLOSED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let now = identity::upkeep_now_ms(h);
+    let mut all = was.clone();
+    all.retain(|(s, id, _)| s != space || ids.contains(id));
+    for id in ids {
+        if !all.iter().any(|(s, x, _)| s == space && x == id) {
+            all.push((*space, *id, now));
+        }
+    }
+    if all != was {
+        h.set_secret(CLOSED, &bincode::serialize(&all).expect("ids encode"));
+    }
+    let lately: Vec<([u8; 32], u64)> = all.iter().filter(|(s, _, at)| s == space && now < at.saturating_add(CLOSED_FOR_MS)).map(|(_, id, at)| (*id, at.saturating_add(CLOSED_FOR_MS))).collect();
+    if let Some(at) = lately.iter().map(|x| x.1).min() {
+        let mut re: Vec<([u8; 32], [u8; 32], u64)> = h.get_secret(RECHECK).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+        if !re.contains(&(*member, *space, at)) {
+            re.retain(|(m, s, _)| (m, s) != (member, space));
+            re.push((*member, *space, at));
+            h.set_secret(RECHECK, &bincode::serialize(&re).expect("ids encode"));
+        }
+    }
+    lately.into_iter().map(|x| x.0).collect()
 }
 
 /// EVERY MEMBER's NODE RE-KEYS EVERY DUE ROW AT ONCE (owner 12-20: no single-node dependence — FOUNDATION "NOTHING A
@@ -1385,6 +1423,12 @@ fn shared<H: Host>(h: &mut H, r: &Round, due: &[rekey::Due], now_ms: u64) -> Vec
     }
     mine
 }
+/// (Tests: a space to be read again now, marked or its time come.)
+#[cfg(test)]
+pub(crate) fn only_due_for_tests<H: Host>(h: &H, now: u64) -> bool {
+    let re: Vec<([u8; 32], [u8; 32], u64)> = h.get_secret(RECHECK).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    !marked(h, DIRTY).is_empty() || re.iter().any(|x| now >= x.2)
+}
 /// The spaces whose next takeover is due now (`share`): read again.
 fn rechecks_due<H: Host>(h: &mut H) {
     let re: Vec<([u8; 32], [u8; 32], u64)> = h.get_secret(RECHECK).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
@@ -1403,7 +1447,7 @@ fn rechecks_due<H: Host>(h: &mut H) {
 /// The next row another node re-keyed, read back (or the next space).
 fn next_take<H: Host>(h: &mut H, c: &Held, mut r: Round) -> Vec<Io> {
     if r.take.is_empty() {
-        return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
+        return next_wipe(h, c, r);
     }
     let take = r.take.remove(0);
     let (read, io) = FileRead::start(TAKE_SLOT, &c.piece, take.key, take.root);
@@ -1413,6 +1457,223 @@ fn next_take<H: Host>(h: &mut H, c: &Held, mut r: Round) -> Vec<Io> {
     r.step = Step::Taking { read, take, out, queued };
     keep(h, Some(&r));
     io
+}
+/// (Tests: `piece`, a re-key's new one, listed for a page to carry: no place left to follow it.)
+#[cfg(test)]
+pub(crate) fn uncarried_for_tests<H: Host>(h: &mut H, address: [u8; 32], state: Vec<u8>) {
+    let c = Held::of(h).expect("the contracts held");
+    let put = Io::Put { code: crate::upkeep::Code::Piece, params: address.to_vec(), state };
+    let id = id_of_io(&c, &put);
+    crate::door::page_carry(h, &[(id, &put)]);
+    h.set_secret(NEW_CARRIED, &bincode::serialize(&vec![id]).expect("ids encode"));
+}
+/// OLD PIECES BURNED once the new can be read.
+fn burn_old<H: Host>(h: &mut H, c: &Held, r: &Round, old: &[[u8; 32]], x: [u8; 32], deps: &[[u8; 32]]) -> Vec<Io> {
+    let burns: Vec<Io> = old.iter().map(|a| burn_io(a, &x)).collect();
+    // (A burn waits until the new pieces can be read — followed here, or carried by a page:
+    // `door::after_page_carried`. Until then the old are the file's only readable copy.)
+    let n = burns.len();
+    note_issued(h, c, &burns);
+    let held = crate::door::after_page_carried(h, burns, deps).is_empty();
+    let out = if held {
+        Vec::new()
+    } else {
+        // (As many as the cap leaves room for; the rest's inputs kept, burned by later wake-ups — `burns_left`.)
+        let mut left: BurnsLeft = h.get_secret(BURNS_LEFT).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+        left.extend(old.iter().map(|a| (*a, x)));
+        h.set_secret(BURNS_LEFT, &bincode::serialize(&left).expect("encodes"));
+        burns_left(h)
+    };
+    crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_BURNED, &if held { format!("{}: {n} old piece(s) burned once the new can be read (followed here, or carried by a page)", r.name) } else { format!("{}: {n} old piece(s) burned", r.name) });
+    out
+}
+
+/// THIS ACCOUNT's UPLOADS TO SPACES that name a burn secret of its own (`u/<id>`'s `x`, the page's at upload: kept in the
+/// account's own files alone), as its own files' round last read them whole: what a space's round burns from (`next_wipe`).
+const UPLOADS: &[u8] = b"identity_upkeep/rekey/uploads/";
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Upload {
+    space: [u8; 32],
+    id: String,
+    key: [u8; 32],
+    root: [u8; 32],
+    /// Its content's hash: what a new copy must hold before the old one goes.
+    h: [u8; 32],
+    x: [u8; 32],
+}
+fn uploads<H: Host>(h: &H, member: &[u8; 32]) -> Vec<Upload> {
+    h.get_secret(&[UPLOADS, &member[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn note_uploads<H: Host>(h: &mut H, member: &[u8; 32], files: &std::collections::BTreeMap<Vec<u8>, craftworks_feed::Row>) {
+    let now: Vec<Upload> = files
+        .iter()
+        .filter_map(|(k, row)| {
+            let id = std::str::from_utf8(k).ok()?.strip_prefix("u/")?.to_string();
+            let v: serde_json::Value = serde_json::from_slice(&row.value).ok()?;
+            let f = |n: &str| v[n].as_str().and_then(unhex32);
+            Some(Upload { space: f("in")?, id, key: f("key")?, root: f("root")?, h: f("h")?, x: f("x")? })
+        })
+        .collect();
+    let was = uploads(h, member);
+    if was == now {
+        return;
+    }
+    h.set_secret(&[UPLOADS, &member[..]].concat(), &bincode::serialize(&now).expect("uploads encode"));
+    // (A space re-keyed before this node knew the upload: looked at again.)
+    let mut spaces: Vec<([u8; 32], [u8; 32])> = now.iter().filter(|u| !was.contains(u)).map(|u| (*member, u.space)).collect();
+    spaces.sort();
+    spaces.dedup();
+    mark(h, spaces);
+}
+
+/// Old copies looked at, `(hash of the upload's key and the new copy's root, how often)`: `WIPED` once burned, left at
+/// `WIPE_TRIES`.
+const WIPES: &[u8] = b"identity_upkeep/rekey/wipes/";
+const WIPED: u8 = u8::MAX;
+const WIPE_TRIES: u8 = 5;
+fn wipes<H: Host>(h: &H, member: &[u8; 32]) -> std::collections::BTreeMap<[u8; 32], u8> {
+    h.get_secret(&[WIPES, &member[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn set_wipe<H: Host>(h: &mut H, member: &[u8; 32], at: [u8; 32], n: u8) {
+    let mut w = wipes(h, member);
+    w.insert(at, n);
+    h.set_secret(&[WIPES, &member[..]].concat(), &bincode::serialize(&w).expect("tries encode"));
+}
+
+/// THE UPLOAD's OLD COPY BURNED, whatever its row names since (a second removal: nothing left there to look at).
+fn wiped_key(up: &Upload) -> [u8; 32] {
+    *blake3::hash(&[&up.key[..], &up.root[..], b"burned"].concat()).as_bytes()
+}
+
+/// An upload's old copy on its way out.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Wipe {
+    up: Upload,
+    at: [u8; 32],
+    /// The new copy still being checked: each part's hash so far. None: checked, the old one's index being read.
+    parts: Option<Vec<[u8; 32]>>,
+    /// The new copy's own pieces (contracts), once checked: what the burn waits on.
+    new: Vec<[u8; 32]>,
+}
+
+/// THE NEXT UPLOAD OF THIS ACCOUNT whose row names another key now, its new copy held here (re-keyed here, or taken):
+/// the old copy burned by its uploader's node alone, and only once the new one was READ WHOLE, holds the same content,
+/// and names no burn secret (nobody can burn it after). Else the old one stays, and fades. None left: the next space.
+fn next_wipe<H: Host>(h: &mut H, c: &Held, mut r: Round) -> Vec<Io> {
+    let ups: Vec<Upload> = if r.reading.is_account() { Vec::new() } else { uploads(h, &r.member).into_iter().filter(|u| u.space == r.space && !r.wiped.contains(&u.id)).collect() };
+    if !ups.is_empty() {
+        let (rows, here, tried) = (rekey::key_rows(&r.reading.rows("files")), taken(h, &r.space), wipes(h, &r.member));
+        let field = |k: &rekey::KeyRow, n: &str| k.v.get(n).and_then(|v| v.as_str()).and_then(unhex32);
+        for up in ups {
+            r.wiped.push(up.id.clone());
+            if tried.contains_key(&wiped_key(&up)) {
+                continue;
+            }
+            let Some((key, root)) = rows.iter().find(|k| k.id == up.id && !k.public()).and_then(|k| Some((field(k, "key")?, field(k, "root")?))) else { continue };
+            // (Another row still on the old key: its pieces are that file's too.)
+            if rows.iter().any(|k| field(k, "key") == Some(up.key)) || !here.iter().any(|x| x.0 == up.id && x.1 == key) {
+                continue;
+            }
+            let at: [u8; 32] = *blake3::hash(&[up.key, key, root].concat()).as_bytes();
+            let n = tried.get(&at).copied().unwrap_or(0);
+            if n >= WIPE_TRIES {
+                continue;
+            }
+            set_wipe(h, &r.member, at, n + 1);
+            let (read, io) = FileRead::start(TAKE_SLOT, &c.piece, key, root);
+            let (mut out, mut queued) = (0, Vec::new());
+            let io = let_out(h, &mut out, &mut queued, io);
+            r.step = Step::Wiping { read: read.every(), wipe: Wipe { up, at, parts: Some(Vec::new()), new: Vec::new() }, out, queued };
+            keep(h, Some(&r));
+            return io;
+        }
+    }
+    look_again_for_wipes(h, &r);
+    next_space(h, c, r.member, r.me.clone(), r.rest.clone())
+}
+/// AN OLD COPY STILL OWED ITS BURN at the end of its space's round — the new copy not read back yet, or its check cut
+/// short: the space read again later though nothing in it changes (`RECHECK`), `WIPE_AGAIN_MS` from now, twice as long
+/// each time, `WIPE_LOOKS` times. (Before: only a change in the space brought it back, so in a quiet space it stayed.)
+const WIPE_LOOKS: u8 = 9;
+pub(crate) const WIPE_AGAIN_MS: u64 = 5 * 60_000;
+fn look_again_for_wipes<H: Host>(h: &mut H, r: &Round) {
+    let ups: Vec<Upload> = if r.reading.is_account() { Vec::new() } else { uploads(h, &r.member).into_iter().filter(|u| u.space == r.space).collect() };
+    let mut re: Vec<([u8; 32], [u8; 32], u64)> = h.get_secret(RECHECK).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    if ups.is_empty() || re.iter().any(|(m, s, _)| (*m, *s) == (r.member, r.space)) {
+        return;
+    }
+    let (rows, tried) = (rekey::key_rows(&r.reading.rows("files")), wipes(h, &r.member));
+    let field = |k: &rekey::KeyRow, n: &str| k.v.get(n).and_then(|v| v.as_str()).and_then(unhex32);
+    let mut soonest: Option<u8> = None;
+    for up in ups.into_iter().filter(|u| !tried.contains_key(&wiped_key(u))) {
+        let Some((key, root)) = rows.iter().find(|k| k.id == up.id && !k.public()).and_then(|k| Some((field(k, "key")?, field(k, "root")?))) else { continue };
+        let at: [u8; 32] = *blake3::hash(&[up.key, key, root].concat()).as_bytes();
+        let looks: [u8; 32] = *blake3::hash(&[&at[..], b"looks"].concat()).as_bytes();
+        let n = tried.get(&looks).copied().unwrap_or(0);
+        if rows.iter().any(|k| field(k, "key") == Some(up.key)) || tried.get(&at).copied().unwrap_or(0) >= WIPE_TRIES || n >= WIPE_LOOKS {
+            continue;
+        }
+        set_wipe(h, &r.member, looks, n + 1);
+        soonest = Some(soonest.map_or(n, |x| x.min(n)));
+    }
+    if let Some(n) = soonest {
+        re.push((r.member, r.space, identity::upkeep_now_ms(h).saturating_add(WIPE_AGAIN_MS << n)));
+        h.set_secret(RECHECK, &bincode::serialize(&re).expect("ids encode"));
+    }
+}
+/// A piece of it in (`next_wipe`): the new copy checked, then the old one's index, then its pieces burned.
+fn wiping<H: Host>(h: &mut H, c: &Held, mut r: Round, (mut read, mut wipe, out, mut queued): (FileRead, Wipe, usize, Vec<[u8; 32]>), id: [u8; 32], state: Option<Vec<u8>>) -> Vec<Io> {
+    let mut out = out.saturating_sub(1);
+    let checking = wipe.parts.is_some();
+    let res = if checking && state.as_ref().and_then(|s| crate::file_io::burn_of(s)).is_some_and(|b| b != [0; 32]) {
+        Err("its new copy names a burn secret".to_string())
+    } else {
+        read.got(h, &c.piece, id, state).and_then(|got| match got {
+            Read::Io(io) => Ok(io),
+            Read::Part(g, plain) => {
+                let part = read.part_hash(g, &plain);
+                wipe.parts.get_or_insert_default().push(part);
+                read.next(h, &c.piece)
+            }
+        })
+    };
+    let res = res.map(|io| let_out(h, &mut out, &mut queued, io));
+    let short = wipe.up.id[..wipe.up.id.len().min(8)].to_string();
+    let res = res.and_then(|mut io| {
+        if !(read.done() && queued.is_empty() && out == 0) {
+            return Ok(Some(io));
+        }
+        let Some(parts) = wipe.parts.take() else { return Ok(None) };
+        if read.content_hash(&parts) != Some(wipe.up.h) {
+            return Err("its new copy holds other content".to_string());
+        }
+        wipe.new = read.pieces().iter().map(|a| crate::upkeep::id_of(&c.piece, a)).collect();
+        let (old, first) = FileRead::start(TAKE_SLOT, &c.piece, wipe.up.key, wipe.up.root);
+        read = old.index_only();
+        io.extend(let_out(h, &mut out, &mut queued, first));
+        Ok(Some(io))
+    });
+    match res {
+        Ok(Some(io)) => {
+            r.step = Step::Wiping { read, wipe, out, queued };
+            keep(h, Some(&r));
+            io
+        }
+        Ok(None) => {
+            set_wipe(h, &r.member, wipe.at, WIPED);
+            set_wipe(h, &r.member, wiped_key(&wipe.up), WIPED);
+            // (Waits on ITS OWN new copy's pieces alone. Before, on every re-key's not yet followed: another file's, no
+            // place left to follow them and no page open, held it for good — check 5, 12-29: 26 pieces, 20 min and on.)
+            let deps: Vec<[u8; 32]> = new_carried(h).into_iter().filter(|id| wipe.new.contains(id)).collect();
+            let mut io = burn_old(h, c, &r, &read.pieces(), wipe.up.x, &deps);
+            io.extend(next_wipe(h, c, r));
+            io
+        }
+        Err(why) => {
+            crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_LEFT, &format!("{}: {short}…: its old copy left to fade — {why}", r.name));
+            next_wipe(h, c, r)
+        }
+    }
 }
 /// A file's pieces are CONTENT-ADDRESSED (the door: never subscribed, never a page's first read).
 fn mark_pieces<H: Host>(h: &mut H, io: Vec<Io>) -> Vec<Io> {
@@ -1438,7 +1699,7 @@ fn left_for_places<H: Host>(h: &mut H, r: &Round, rec: &Recode, due: &Task) -> b
 fn next_due<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> {
     while !r.queue.is_empty() {
         let due = r.queue.remove(0);
-        let target = Target { salt: if due.public { None } else { r.salt } };
+        let target = Target { salt: if due.public { None } else { r.salt }, shared: !r.reading.is_account() };
         if !due.public && r.salt.is_none() {
             // (A file attached where nothing was ever uploaded: the space's FIRST SALT asked, as an upload's page asks it —
             // `keys_round::first_salt`; written, this space is read again.)
@@ -1548,6 +1809,7 @@ fn write_step<H: Host>(h: &mut H, c: &Held, mut r: Round, rows: Vec<(Vec<u8>, Op
 
 /// THE ACCOUNT's CIRCLES (G2c 4a — circles.js `sync`, the page's before; `circles`): decided from its `people` READ
 /// WHOLE, its inbox's notices and its card's follow rule — the same on every device's node, written at once:
+///  0. whose each signed notice is: its sender's devices read with 1. (`circles::judge`);
 ///  1. the holders' inbox keys not known here read first (their cards — `Reading::cards_of`, once a round);
 ///  2. each circle's VIEW kept (`circles::view`, at `member ‖ the account`) — changed, its circles' rounds MARKED (they
 ///     keep their lists to it: `acts::kept`, `Group::Circle`);
@@ -1564,18 +1826,29 @@ fn circles_step<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<
         r.circled = true;
         return plan_own(h, c, r, now_ms);
     };
-    let (people, notices, rule) = (r.reading.rows("people"), crate::circles::notices(h, &r.member), crate::circles::rule(h, &r.member));
+    let (people, rule) = (r.reading.rows("people"), crate::circles::rule(h, &r.member));
+    // 0. WHOSE EACH SIGNED NOTICE IS (`circles::judge`): the devices of the senders read last, then of those still to know.
+    crate::circles::judge(h, &r.member, &r.reading.others);
+    let notices = crate::circles::notices(h, &r.member);
+    let senders: Vec<[u8; 32]> = if r.reading.cards_asked() { Vec::new() } else { crate::circles::senders_wanted(&notices, rule.as_deref()) };
     let d = crate::circles::decide(&crate::circles::Inputs { me: &r.me, names: &names, people: &people, notices: &notices, rule: rule.as_deref() });
     crate::circles::keep_inbox_keys(h, &r.member, &r.reading.inbox_keys);
     let known = crate::circles::inbox_keys(h, &r.member);
     // 1. THE HOLDERS' INBOX KEYS: their cards read, once a round (a card naming none: told nothing — the page's
     // `index.send` refused the same).
     let missing: Vec<[u8; 32]> = crate::circles::inbox_wanted(&d, &known).iter().filter_map(|x| craftworks_account::did_bytes(x)).collect();
-    if !missing.is_empty() && !r.reading.cards_asked() {
-        let io = r.reading.cards_of(&c.codes(), &missing);
+    if !(missing.is_empty() && senders.is_empty()) && !r.reading.cards_asked() {
+        crate::circles::asked(h, &r.member, &senders);
+        let missing: Vec<[u8; 32]> = missing.into_iter().filter(|d| !senders.contains(d)).collect();
+        let mut io = r.reading.cards_of(&c.codes(), &missing);
+        io.extend(r.reading.devices_of(&c.codes(), &senders));
         r.step = Step::Reading;
         keep(h, Some(&r));
         return io;
+    }
+    // (Senders still not known — not read, or more than one round asks: again at the next wake-up, a few times each.)
+    if crate::circles::senders_wanted(&notices, rule.as_deref()).iter().any(|d| crate::circles::soon(&notices, d)) {
+        mark(h, vec![(r.member, r.space)]);
     }
     // 2. EACH CIRCLE's VIEW: changed, its circles marked.
     let view = crate::circles::view(&d, &known);

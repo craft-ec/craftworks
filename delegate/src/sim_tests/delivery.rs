@@ -2,7 +2,37 @@
 
 use super::*;
 
+thread_local! {
+    /// FREENET 1.0.0's LIMIT ON A DELEGATE's PUTs WAITING TO BE PUBLISHED (`delegate_put.rs`), when on: how many wait at
+    /// most, how many a wake-up publishes; each node's waiting now; and what every PUT came to, `(taken, refused)`.
+    pub(crate) static PUBLISH: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
+    pub(crate) static WAITING: std::cell::RefCell<BTreeMap<usize, usize>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    pub(crate) static PUTS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+pub(crate) const ENOUGH: usize = 1_500;
+/// Whether `n`'s PUT is stored there alone, freenet having too many of its waiting.
+fn unpublished(n: usize, io: &Io) -> bool {
+    let (Some((most, _)), Io::Put { .. }) = (PUBLISH.with(|p| p.get()), io) else { return false };
+    let full = WAITING.with(|w| {
+        let mut w = w.borrow_mut();
+        let x = w.entry(n).or_default();
+        // (Past `ENOUGH` it is a run without end: shown, and let go.)
+        let full = *x >= most && PUTS.with(|p| p.get().1) < ENOUGH;
+        *x += usize::from(!full);
+        full
+    });
+    PUTS.with(|p| p.set((p.get().0 + usize::from(!full), p.get().1 + usize::from(full))));
+    full
+}
+
 pub(crate) fn wake(w: &mut World, n: usize) {
+    if let Some((_, some)) = PUBLISH.with(|p| p.get()) {
+        WAITING.with(|w| {
+            let mut w = w.borrow_mut();
+            let x = w.entry(n).or_default();
+            *x = x.saturating_sub(some);
+        });
+    }
     w.clock += 20;
     let node = &mut w.nodes[n];
     let wk = identity::upkeep_wakeups(&node.h) + 1;
@@ -76,6 +106,13 @@ fn a_stale_answer_reaches_the_delegate_merged_into_its_nodes_copy() {
 }
 pub(crate) fn deliver(w: &mut World, n: usize, io: Io, stale: bool, rng: &mut Rng) {
     use crate::upkeep::Reply;
+    if unpublished(n, &io) {
+        let mut own = Net::default();
+        let Reply::Put { id, .. } = own.answer(&io) else { unreachable!() };
+        crate::testhost::STORED.with(|s| s.borrow_mut().insert(id, own.st[&id].clone()));
+        let node = &mut w.nodes[n];
+        return emit(&mut node.outbox, crate::node::put_unpublished(&mut node.h, id).1);
+    }
     let reply = match &io {
         Io::Get { id, .. } if stale => {
             let hist = w.net.history.get(id).cloned().unwrap_or_default();

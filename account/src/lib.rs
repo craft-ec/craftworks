@@ -580,6 +580,7 @@ pub struct Departed {
 /// WHOSE A DEPARTED DEVICE WAS: of an account whose devices are known here, the row holds if that account wrote it
 /// (one of its current devices), or its devices contract has had the device (`ever`, from `devices_ever`, where it was
 /// read) — any member writes these rows, and none makes a device another's.
+/// SEVERAL ROWS OF ONE DEVICE (`departed`: the table's current one first, then each writer's own): `departed_row` says which.
 pub fn writers(members: &[(String, Vec<[u8; 32]>)], departed: &[Departed], ever: &[(String, Vec<[u8; 32]>)]) -> Vec<Writer> {
     let mut out: std::collections::BTreeMap<[u8; 32], Writer> = std::collections::BTreeMap::new();
     for (did, nodes) in members {
@@ -587,26 +588,59 @@ pub fn writers(members: &[(String, Vec<[u8; 32]>)], departed: &[Departed], ever:
             out.entry(*n).or_insert(Writer { node: *n, did: did.clone(), caps: None });
         }
     }
-    for Departed { node, value, by } in departed {
-        let Some(node) = unhex32(node) else { continue };
-        if out.contains_key(&node) {
-            continue;
+    let nodes: std::collections::BTreeSet<[u8; 32]> = departed.iter().filter_map(|d| unhex32(&d.node)).filter(|n| !out.contains_key(n)).collect();
+    for node in nodes {
+        if let Some((_, did, caps)) = departed_row(&node, members, departed, ever) {
+            out.insert(node, Writer { node, did, caps: Some(caps) });
         }
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(value) else { continue };
-        let Some(did) = v["did"].as_str().filter(|d| d.starts_with("did:craftec:")) else { continue };
-        let now = members.iter().find(|(d, _)| d == did).map(|(_, nodes)| &nodes[..]).unwrap_or_default();
-        // (None read, or as many as the contract holds — one more never got in: it says nothing of this one.)
-        let had = ever.iter().find(|(d, _)| d == did).map(|(_, nodes)| &nodes[..]).filter(|n| (1..craftworks_devices_contract::MAX).contains(&n.len()));
-        if !now.is_empty() && !by.is_some_and(|b| now.contains(&b)) && had.is_some_and(|had| !had.contains(&node)) {
-            continue;
-        }
-        let caps: std::collections::BTreeMap<String, u64> = v["heads"].as_object().map(|o| o.iter().filter_map(|(t, s)| Some((t.clone(), s.as_u64()?))).collect()).unwrap_or_default();
-        if caps.is_empty() {
-            continue;
-        }
-        out.insert(node, Writer { node, did: did.to_string(), caps: Some(caps) });
     }
     out.into_values().collect()
+}
+
+/// A departed row read: whose the device was, and its feeds' heads.
+type Stood = (String, std::collections::BTreeMap<String, u64>);
+fn stood(node: &[u8; 32], row: &Departed, members: &[(String, Vec<[u8; 32]>)], ever: &[(String, Vec<[u8; 32]>)]) -> Option<Stood> {
+    let v = serde_json::from_str::<serde_json::Value>(&row.value).ok()?;
+    let did = v["did"].as_str().filter(|d| d.starts_with("did:craftec:"))?;
+    let now = members.iter().find(|(d, _)| d == did).map(|(_, nodes)| &nodes[..]).unwrap_or_default();
+    // (None read, or as many as the contract holds — one more never got in: it says nothing of this one.)
+    let had = ever.iter().find(|(d, _)| d == did).map(|(_, nodes)| &nodes[..]).filter(|n| (1..craftworks_devices_contract::MAX).contains(&n.len()));
+    if !now.is_empty() && !row.by.is_some_and(|b| now.contains(&b)) && had.is_some_and(|had| !had.contains(node)) {
+        return None;
+    }
+    let caps: std::collections::BTreeMap<String, u64> = v["heads"].as_object().map(|o| o.iter().filter_map(|(t, s)| Some((t.clone(), s.as_u64()?))).collect()).unwrap_or_default();
+    (!caps.is_empty()).then(|| (did.to_string(), caps))
+}
+/// WHICH OF ONE DEVICE's ROWS SAYS WHERE IT STOOD (page and node, `rows`: the table's current row first, then each
+/// writer's own): one written by another account; else by another device of its own; its own word of itself last. Of
+/// several alike, the table's current row; where that is none of them, what the most writers say (then the one naming the
+/// most feeds). `(its place in rows, whose it was, its heads)`.
+pub fn departed_row(node: &[u8; 32], members: &[(String, Vec<[u8; 32]>)], rows: &[Departed], ever: &[(String, Vec<[u8; 32]>)]) -> Option<(usize, String, std::collections::BTreeMap<String, u64>)> {
+    let current = |n: &[u8; 32]| members.iter().any(|(_, ns)| ns.contains(n));
+    // (Its account's devices: now, ever, and those recorded departed beside it.)
+    let its = |did: &str, n: &[u8; 32]| {
+        members.iter().chain(ever).any(|(d, ns)| d == did && ns.contains(n))
+            || !current(n) && rows.iter().any(|r| unhex32(&r.node).as_ref() == Some(n) && serde_json::from_str::<serde_json::Value>(&r.value).is_ok_and(|v| v["did"].as_str() == Some(did)))
+    };
+    let mut all: Vec<(usize, u8, Stood)> = Vec::new();
+    for (i, r) in rows.iter().enumerate().filter(|(_, r)| unhex32(&r.node).as_ref() == Some(node)) {
+        let Some(s) = stood(node, r, members, ever) else { continue };
+        let tier = match r.by {
+            Some(b) if b == *node => 0,
+            Some(b) if its(&s.0, &b) => 1,
+            _ => 2,
+        };
+        all.push((i, tier, s));
+    }
+    let best = all.iter().map(|x| x.1).max()?;
+    let first = all[0].0;
+    all.retain(|x| x.1 == best);
+    if all[0].0 != first {
+        let said = |v: &str| rows.iter().filter(|r| r.value == v).filter_map(|r| r.by).collect::<std::collections::BTreeSet<_>>().len();
+        all.sort_by_key(|(i, _, (_, caps))| std::cmp::Reverse((said(&rows[*i].value), caps.len(), rows[*i].value.clone())));
+    }
+    let (i, _, (did, caps)) = all.swap_remove(0);
+    Some((i, did, caps))
 }
 
 /// AN ACCOUNT's BEEKEM MEMBER from its card (page and node): the card's `beekem` value (`{ cred, leaf }`, hex) — its
@@ -861,6 +895,29 @@ mod tests {
     }
 
     use super::*;
+
+    /// OF SEVERAL ROWS OF ONE DEVICE (`departed_row`): another account's before its own account's, its own word last; the
+    /// table's current row where it is one of the best, else what most writers say.
+    #[test]
+    fn where_a_device_stood_is_anothers_word_before_its_own() {
+        let (a, c, d, x, x2) = ([1u8; 32], [2u8; 32], [5u8; 32], [3u8; 32], [4u8; 32]);
+        let hx = |n: &[u8; 32]| n.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let members: Vec<(String, Vec<[u8; 32]>)> = [("A", a), ("C", c), ("D", d)].iter().map(|(n, k)| (format!("did:craftec:{n}"), vec![*k])).collect();
+        let row = |of: &[u8; 32], by: [u8; 32], n: u64| Departed { node: hx(of), value: format!(r#"{{"did":"did:craftec:X","heads":{{"t":{n}}}}}"#), by: Some(by) };
+        let at = |rows: &[Departed], ever: &[(String, Vec<[u8; 32]>)]| writers(&members, rows, ever).iter().find(|w| w.node == x).and_then(|w| w.caps.as_ref().map(|c| c["t"]));
+        let ever = vec![("did:craftec:X".to_string(), vec![x, x2])];
+        // The device's own row is the table's current one: another's counts.
+        assert_eq!(at(&[row(&x, x, 999), row(&x, x, 999), row(&x, a, 7)], &[]), Some(7));
+        // …and its account's other device's: known by its devices, or by its own departed row.
+        assert_eq!(at(&[row(&x, x2, 999), row(&x, a, 7)], &ever), Some(7));
+        assert_eq!(at(&[row(&x, x2, 999), row(&x2, a, 1), row(&x, a, 7)], &[]), Some(7));
+        // Nobody else's: its account's (a dropped device), else its own.
+        assert_eq!(at(&[row(&x, x, 999), row(&x, x2, 8)], &ever), Some(8));
+        assert_eq!(at(&[row(&x, x, 9)], &[]), Some(9));
+        // The table's current row among others' stands; none of them current: what most say.
+        assert_eq!(at(&[row(&x, a, 5), row(&x, c, 7), row(&x, d, 7)], &[]), Some(5));
+        assert_eq!(at(&[row(&x, x, 999), row(&x, a, 5), row(&x, c, 7), row(&x, d, 7)], &[]), Some(7));
+    }
 
     #[test]
     fn a_departed_writer_stays_its_authors_up_to_its_heads_and_a_current_device_is_never_capped() {

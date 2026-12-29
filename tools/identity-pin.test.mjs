@@ -15,7 +15,7 @@ const KEY = "1d".repeat(16);
 const PRIOR = "earlier:code";
 
 // `said(ask, pin, did)`: the earlier build's answer, or null — it cannot read the ask (id 0).
-async function world(said) {
+async function world(said, { provision = null } = {}) {
   const asks = [];
   const logs = [];
   let n = 0;
@@ -40,13 +40,24 @@ async function world(said) {
         asks.push(["provision", f.args[3]]);
         s = { kind: "identity", delegate: "earlier", answers: [{ id: f.n, answer: said("provision", f.args[3]) }] };
       }
+      if (f.call === "frames_provision") {
+        const first = f.args[4];
+        asks.push(["provision here", first.length]);
+        s = { kind: "identity", answers: [{ id: f.n, answer: provision(first) }] };
+      }
       if (!match(s)) throw new Error("no answer");
       return s;
     },
     read: async () => true,
     onContract: () => () => {},
   };
-  const mods = { node, "identity-archive": new Uint8Array(0) };
+  // (The core takes a DID's 32 bytes alone, as the real one.)
+  const b32 = did => {
+    if (!(did instanceof Uint8Array) || did.length !== 32) throw new Error("expected 32 bytes");
+  };
+  node.glue.CraftworksCore = { idlog_id: (_code, did) => (b32(did), "log") };
+  core.first_event = (_code, did) => (b32(did), new Uint8Array(3));
+  const mods = { node, "identity-archive": new Uint8Array(0), "idlog-wasm": 1, "register-wasm": 1, "devices-wasm": 1 };
   const ctx = {
     log: (k, d) => logs.push(`${k}: ${d?.what ?? ""}`),
     failed: () => {},
@@ -134,4 +145,21 @@ test("a build that asks for the account keeps its PIN: the one a node goes back 
   const w = await world((ask, _pin, did) => (did ? { handed: { did: "A" } } : null));
   await w.id.handoverFrom(PRIOR, "1111", "did:A");
   assert.deepEqual(await w.id.closePinFrom(PRIOR, "1111", "did:A"), { kept: true });
+});
+
+// THE ACCOUNT's PROOF (its key log's first event) for a member moved here by its PIN: v500 read the key log by the DID's
+// TEXT, the core said "expected 32 bytes", and the proof was never sent.
+test("a member moved here by its PIN: refused as not the account's, its key log's first event is read by the DID's bytes and sent; a login that needs none sends none", async () => {
+  const DID = new Uint8Array(32).fill(7);
+  const run = async provision => {
+    const w = await world(() => null, { provision });
+    return { r: await w.id.provision(new Uint8Array(32), DID, "1234", new Uint8Array(32)), asks: w.asks };
+  };
+  const refused = { refused: "NotTheAccount" };
+  const a = await run(first => (first.length ? { unlocked: { did: "x" } } : refused));
+  assert.ok(a.r.unlocked, JSON.stringify(a));
+  assert.deepEqual(a.asks, [["provision here", 0], ["provision here", 3]]);
+  const b = await run(() => ({ unlocked: { did: "x" } }));
+  assert.deepEqual(b.asks, [["provision here", 0]]);
+  assert.deepEqual((await run(first => (first.length ? { refused: "BadDataKey" } : refused))).r, refused);
 });

@@ -29,7 +29,8 @@
 //!   first time it asks (`Grant`), the node itself prompts the person ("Delegate says: allow … ?", naming the asking
 //!   app from its own records, never from anything a site sent). A site cannot fake that answer. Grants are per member
 //!   (so per person on a shared node), per site, per table; the home app (the site the member was made with, the
-//!   person's own choice of app) is granted without a prompt, and lists and revokes them.
+//!   person's own choice of app) is granted without a prompt, and lists and revokes them. What the account itself runs
+//!   on (`home_only`) is the home app's alone.
 //! - **Sign:** the Register's one signed message (`Params::signed_message`, non-terminal). A tail signs the same
 //!   message over its body hash, so one verb covers both. Rules, in order:
 //!   0. an open session names the member;
@@ -60,6 +61,21 @@ use serde::{Deserialize, Serialize};
 /// What every VOUCH's signed message begins with (docs/REPUTATION.md: a vouch is signed by the voucher's device, so
 /// anyone can relay it into the epoch's vouch registry).
 pub const VOUCH_DOMAIN: &[u8] = b"craftworks vouch 2026-10-10\0";
+/// What every signed NOTICE's message begins with (a friend request, its yes, its end, a follow: `notice_message`).
+pub const NOTICE_DOMAIN: &[u8] = b"craftworks notice 2026-12-28\0";
+/// From when a notice counts only signed (ms): THE ONE DATE, the page's (`core`) and the nodes' (`circles`). An unsigned one
+/// is taken only while the clock is before it, and it says it is from before it.
+pub const NOTICE_SIGNED_SINCE_MS: u64 = 1_799_712_000_000; // (2027-01-12 00:00 UTC, seven days past the release at the latest)
+/// What a device signs of a notice it sends: from whom, to whom, its kind, its time and the credential it cites — so it
+/// is that person's word, to that person alone.
+pub fn notice_message(from: &[u8; 32], to: &[u8; 32], kind: &str, at: u64, cred: &str) -> Vec<u8> {
+    [NOTICE_DOMAIN, from, to, &at.to_le_bytes(), &(kind.len() as u32).to_le_bytes(), kind.as_bytes(), cred.as_bytes()].concat()
+}
+/// Whether `sig` is that notice's, by the device `node` (whose account has it is the reader's to know).
+pub fn notice_ok(node: &[u8; 32], sig: &[u8], message: &[u8]) -> bool {
+    let (Ok(vk), Ok(sig)) = (ed25519_dalek::VerifyingKey::from_bytes(node), ed25519_dalek::Signature::from_slice(sig)) else { return false };
+    message.starts_with(NOTICE_DOMAIN) && vk.verify_strict(message, &sig).is_ok()
+}
 
 /// Every identity message starts with this, so a page tells an identity answer from any other delegate's.
 pub const MAGIC: &[u8; 4] = b"ID01";
@@ -150,7 +166,7 @@ pub enum Request {
     /// welcome, or their ask), so they read the space's whole history without walking its logs. The home site only.
     EpochSecrets { space: [u8; 32], below: u64 },
     /// Sign a VOUCH (docs/REPUTATION.md: this node is the account's device) with the session's member key: only a message
-    /// under [`VOUCH_DOMAIN`] (a member's key signs its tables too), and only for the home site (another site never
+    /// under [`VOUCH_DOMAIN`] — or a notice's, [`NOTICE_DOMAIN`] — (a member's key signs its tables too), and only for the home site (another site never
     /// vouches in the person's name).
     VouchSign { message: Vec<u8> },
     /// RETIRED (12-28, owner: the token and proof of storage taken out; in git at 03c8a850): five requests' places kept,
@@ -482,7 +498,7 @@ pub enum Why {
     BadTable,
     /// The params are not one of the account's tables (`t/<table>` under its data key).
     NotATable,
-    /// This site has no grant for that table: ask for one (`Grant`).
+    /// This site has no grant for that table: ask for one (`Grant`) — or none is given for it (`home_only`).
     NotGranted { table: String },
     /// The person said no (or did not answer).
     Denied,
@@ -1390,6 +1406,18 @@ pub fn read_credential(b: &[u8]) -> Option<([u8; 32], [u8; 32], [u8; 32], Vec<u8
 /// The account's CHANNEL: its shared tail (the account's data key) — the pointer to its group's first epoch, and its
 /// commits until they move onto the epoch logs.
 pub const CHANNEL: &str = "mls";
+/// The person's CARD (public: their name, devices, inbox key, the words sealed under a passphrase): read by anyone, written by the home site.
+pub const CARD: &str = "card";
+/// WHAT THE ACCOUNT RUNS ON, not the person's data: its key store, its channel, its members, its catalog, its card. The
+/// home site's alone — no grant names one, so no site can ask the person for it (the catalog and the members
+/// come with any grant, as far as `with_any_grant` and `Sign` say).
+fn home_only(table: &str) -> bool {
+    [KEYSTORE, CHANNEL, MEMBERS, CATALOG, CARD].contains(&table)
+}
+/// Whether `app` holds its member's grant for `table`, one a grant can name (the home site's are recorded unasked).
+fn may_table<H: Host>(h: &H, a: &Member, app: &[u8; 32], table: &str) -> bool {
+    (a.home == *app || !home_only(table)) && granted(h, &a.public(), app, table)
+}
 /// A table whose key comes with ANY grant of the site.
 fn with_any_grant(table: &str) -> bool {
     table == CATALOG || table == MEMBERS
@@ -2471,7 +2499,7 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             if a.home != app {
                 return Refused(Why::NotHome);
             }
-            if !message.starts_with(VOUCH_DOMAIN) {
+            if !message.starts_with(VOUCH_DOMAIN) && !message.starts_with(NOTICE_DOMAIN) {
                 return Refused(Why::NotAVouch);
             }
             Signed { sig: a.key().sign(&message).to_bytes().to_vec() }
@@ -2509,7 +2537,7 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             let may = if space.is_some() {
                 a.home == app
             } else {
-                a.home == app || granted(h, &m, &app, &table) || (with_any_grant(&table) && grants(h, &m).iter().any(|(g, _)| *g == app))
+                a.home == app || may_table(h, &a, &app, &table) || (with_any_grant(&table) && grants(h, &m).iter().any(|(g, _)| *g == app))
             };
             if !may {
                 return Refused(Why::NotGranted { table });
@@ -2538,7 +2566,7 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             }
             let member = a.public();
             let may = a.home == app
-                || granted(h, &member, &app, &table)
+                || may_table(h, &a, &app, &table)
                 || (with_any_grant(&table) && grants(h, &member).iter().any(|(g, _)| *g == app));
             if !may {
                 return Refused(Why::NotGranted { table });
@@ -2613,7 +2641,7 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 // The account's members, and another space's tables: the home site.
                 a.home == app
             } else {
-                granted(h, &member, &app, table)
+                may_table(h, &a, &app, table)
             };
             if !may {
                 return Refused(Why::NotGranted { table: table.into() });
@@ -2889,6 +2917,9 @@ fn grant<H: Host>(h: &mut H, page_id: u32, tables: &[String], app: [u8; 32]) -> 
     let Some(a) = session(h, &app) else { return Ok(Answer::Refused(Why::NoSession)) };
     if tables.is_empty() || tables.len() > MAX_GRANT || !tables.iter().all(|t| table_ok(t)) {
         return Ok(Answer::Refused(Why::BadTable));
+    }
+    if let Some(t) = tables.iter().find(|t| a.home != app && home_only(t)) {
+        return Ok(Answer::Refused(Why::NotGranted { table: t.clone() }));
     }
     let member = a.public();
     let missing: Vec<String> = tables.iter().filter(|t| !granted(h, &member, &app, t)).cloned().collect();

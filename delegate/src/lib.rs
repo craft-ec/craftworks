@@ -30,6 +30,7 @@ pub mod picture;
 pub mod acts;
 pub mod circles;
 pub mod decide;
+pub mod held_up;
 pub mod reads;
 pub mod account_round;
 pub mod codes;
@@ -243,6 +244,18 @@ mod entry {
     /// A read of a contract the node holds, followed (`follow`) from before its answer: no change falls between the two.
     fn read(id: [u8; 32], follow: bool) -> Vec<OutboundDelegateMsg> {
         follow.then(|| subscribe(id)).into_iter().chain([get(id)]).collect()
+    }
+
+    /// A WAKE-UP's STEP after the node's start: what is followed asked for again (`door::refollow`).
+    fn refollow(c: &mut Ctx) -> Vec<OutboundDelegateMsg> {
+        let r = crate::door::refollow(c);
+        let mut out: Vec<_> = r.ask.into_iter().map(subscribe).collect();
+        for (id, state) in r.changed {
+            let (io, sent) = crate::node::notified(c, id, &state);
+            traced(c, format!("CHANGED while not told {} {}B", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), state.len()), &io);
+            out.extend(send(c, sent));
+        }
+        out
     }
 
     /// Upkeep's asks, as the node's messages: what the node lacks is asked of the network by the page while one is open,
@@ -512,6 +525,7 @@ mod entry {
                                 *woke = true;
                                 traced(&mut c, "a wake-up's step, a page asked".into(), &io);
                                 sent.extend(send(&mut c, out));
+                                sent.extend(refollow(&mut c));
                             }
                             // A `Decide` ANSWERED AFTER ITS ROUND (G2c 3b, `node::decided_answer`): what this request
                             // decided, and what it waits for the page to get.
@@ -557,6 +571,7 @@ mod entry {
                         let io = crate::kept::woke(&mut c, now);
                         out.extend(send(&mut c, io));
                     }
+                    out.extend(refollow(&mut c));
                     Ok(out)
                 }
                 // The inbox as the node holds it; anything else, an answer upkeep waits for.
@@ -568,6 +583,11 @@ mod entry {
                 InboundDelegateMsg::PutContractResponse(r) => {
                     let mut c = Ctx(ctx);
                     let (id, ok): ([u8; 32], bool) = (*r.contract_id, r.result.is_ok());
+                    // (STORED HERE, NOT PUBLISHED — freenet's words, `contract.rs` `publish_delegate_put`: put again later.)
+                    if r.result.as_ref().is_err_and(|e| e.contains("not published")) {
+                        let (_, out) = crate::node::put_unpublished(&mut c, id);
+                        return Ok(send(&mut c, out));
+                    }
                     let (io, out) = crate::node::put(&mut c, id, ok);
                     // (An answer that moved nothing — a burned piece's, a write nobody waits on: its run writes nothing,
                     // not even its line — the journal's one write would be the trace's alone, FOUNDATION §3 R7.)
@@ -590,8 +610,11 @@ mod entry {
                 InboundDelegateMsg::SubscribeContractResponse(r) => {
                     let mut c = Ctx(ctx);
                     let id: [u8; 32] = *r.contract_id;
+                    let was = crate::door::followed(&c, &id);
                     let out = crate::node::subscribed(&mut c, id, r.result.is_ok());
-                    traced(&mut c, format!("SUBSCRIBED {} {}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), match &r.result { Ok(()) => "ok".to_string(), Err(e) => format!("REFUSED {e}") }), &[]);
+                    if !(was && r.result.is_ok() && out.is_empty()) {
+                        traced(&mut c, format!("SUBSCRIBED {} {}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), match &r.result { Ok(()) => "ok".to_string(), Err(e) => format!("REFUSED {e}") }), &[]);
+                    }
                     Ok(send(&mut c, out))
                 }
                 InboundDelegateMsg::ContractNotification(n) => {
@@ -605,11 +628,14 @@ mod entry {
                         *woke = true;
                         traced(&mut c, "a wake-up's step, a notification".into(), &io);
                         sent.extend(send(&mut c, out));
+                        sent.extend(refollow(&mut c));
                     }
                     Ok(sent)
                 }
-                // THE NODE STARTED: what it keeps is read again from the beginning (`kept`), at the next wake-up.
+                // THE NODE STARTED: what it keeps is read again from the beginning (`kept`), at the next wake-up, and what it
+                // follows asked for again (`door::refollow`).
                 InboundDelegateMsg::Lifecycle(_) => {
+                    crate::door::started(&mut Ctx(ctx));
                     crate::kept::started(&mut Ctx(ctx));
                     Ok(Vec::new())
                 }

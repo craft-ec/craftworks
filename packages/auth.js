@@ -220,7 +220,7 @@ export async function start(ctx) {
   // of one that freenet cuts off is another run of it, 5 to 10 s in which the node answers nobody (12-28, 1.0.0, v493's
   // build cut off at every run: a words login took 299 s, a registration's PUT was refused beside such a run).
   let joins = 0;
-  async function readAgain(enough = () => false, seen = () => {}) {
+  async function readAgain(enough = () => false, seen = () => {}, tries = 7) {
     if (!silentNow().length || enough()) return;
     await fault
       .attempt("earlier build", "reading the earlier builds not answering yet", async () => {
@@ -232,7 +232,7 @@ export async function start(ctx) {
         const n = silentNow().length;
         if (n && !enough()) throw new fault.Fault("not-yet", `${n} earlier build(s) not answering yet`, { d: { silent: n } });
         return null;
-      }, { policy: { "not-yet": { tries: 7, wait: () => 10000, report: "never" } } })
+      }, { policy: { "not-yet": { tries, wait: () => 10000, report: "never" } } })
       .catch(fault.absentOnly);
   }
   // A BUILD KEPT AS "CANNOT SAY" THAT CAN (B12: unregistered while its list was never read — v467's logins did so, and
@@ -439,7 +439,10 @@ export async function start(ctx) {
     if (heldBack.length) keptOnce = null;
     for (const p of heldBack) reads.delete(p);
     await readAll("the housekeeping: every build");
-    await readAgain();
+    // (ONCE more, not seven times: nobody waits on this, a build silent now is read by the next login, and one that is
+    // stuck runs its whole backlog again at every ask, the login's own work waiting behind it — 28 Dec, private nodes:
+    // the first save beside a stuck build took four minutes.)
+    await readAgain(undefined, undefined, 1);
     // NEVER PASSED OVER QUIETLY: one that still holds this account — silent as the PIN was given — is the next login's.
     for (const prior of ctx.identityPrior.filter(p => holdsStill(p, did))) move(prior, "owed", { why: "it still holds keys of this account: the next login reads them" });
     heldBack = await sweep(did);

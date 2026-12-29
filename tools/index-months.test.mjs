@@ -50,6 +50,7 @@ async function page(module) {
   };
   const CraftworksCore = {
     inbox_address: b => b,
+    notice_signed_since: () => 0,
     bag_id: (_code, address) => hex(address),
     id_name: b => hex(b),
     chained_full: items => items.length >= ROOM || items.reduce((n, i) => n + 12 + i.length, 6) + 4 * (4 + ITEM_MAX) > STATE_MAX,

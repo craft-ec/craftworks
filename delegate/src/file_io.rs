@@ -16,6 +16,10 @@ use crate::upkeep::{Code, Io};
 pub fn live(burn: &[u8; 32], p: &files::Piece) -> Vec<u8> {
     [&[2u8][..], burn, &p.state].concat()
 }
+/// The BURN HASH a live piece's state names (zero: nobody can burn it).
+pub fn burn_of(state: &[u8]) -> Option<[u8; 32]> {
+    (state.first() == Some(&2) && state.len() > 33).then(|| state[1..33].try_into().expect("32"))
+}
 /// A piece read back (burned or missing: none).
 fn piece_of(state: Option<Vec<u8>>) -> Option<Vec<u8>> {
     state.filter(|st| st.first() == Some(&2) && st.len() > 33).map(|st| st[33..].to_vec())
@@ -71,6 +75,9 @@ pub struct FileRead {
     /// EVERY listed fragment asked at once (`every`: read to be kept here), not only as many as rebuild it.
     #[serde(default)]
     every: bool,
+    /// Its INDEX alone read (`index_only`): what its pieces are, none of its parts.
+    #[serde(default)]
+    index_only: bool,
 }
 #[cfg(test)]
 thread_local! {
@@ -82,13 +89,17 @@ impl FileRead {
     /// The read of the file keyed `key` whose root is `root_hash`: its root asked.
     pub fn start(slot: &[u8], piece_hash: &[u8; 32], key: [u8; 32], root_hash: [u8; 32]) -> (FileRead, Vec<Io>) {
         let io = vec![get_io(piece_hash, &files::hashed_address(&key, &root_hash))];
-        let mut r = FileRead { slot: slot.to_vec(), key, root_hash, size: 0, depth: 0, index: Default::default(), listed: Vec::new(), phase: ReadPhase::Root, pending: Vec::new(), every: false };
+        let mut r = FileRead { slot: slot.to_vec(), key, root_hash, size: 0, depth: 0, index: Default::default(), listed: Vec::new(), phase: ReadPhase::Root, pending: Vec::new(), every: false, index_only: false };
         r.track(&io);
         (r, io)
     }
     /// Read so that EVERY piece of it is kept here (a re-keyed file taken for its maker, `rekey_round` `Taking`).
     pub fn every(self) -> FileRead {
         FileRead { every: true, ..self }
+    }
+    /// Read its index alone: done once every leaf is in (`pieces`).
+    pub fn index_only(self) -> FileRead {
+        FileRead { index_only: true, ..self }
     }
     /// Part `g`'s share of the content hash (`files::part_hash`), the size being known.
     pub fn part_hash(&self, g: u64, plain: &[u8]) -> [u8; 32] {
@@ -176,6 +187,13 @@ impl FileRead {
                 let hash = self.index[&(0, n)];
                 let gens = files::open_leaf(&self.key, &self.plan(), n, &hash, &st).map_err(|e| format!("its index: {e:?}"))?;
                 self.listed.extend(gens);
+                if self.index_only {
+                    if self.listed.len() as u64 >= self.plan().gens {
+                        self.phase = ReadPhase::Done;
+                        return Ok(Read::Io(Vec::new()));
+                    }
+                    return self.ask(h, piece_hash, self.listed.len() as u64).map(Read::Io);
+                }
                 let g = n * files::GENS_PER_LEAF as u64;
                 self.ask(h, piece_hash, g).map(Read::Io)
             }

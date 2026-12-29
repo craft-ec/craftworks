@@ -712,7 +712,7 @@ test("no earlier build holds the account: the PIN's answer ends the login — no
   life.keepNow = async () => true;
 });
 test("a build silent as the PIN is given is not waited for; the housekeeping reads it, says it still holds the account, and leaves it on the node", async () => {
-  const n = routed([{ lists: [DID], holds: "X", late: 2 }], { current: [DID], ownPin: true });
+  const n = routed([{ lists: [DID], holds: "X", late: 1 }], { current: [DID], ownPin: true });
   const auth = await authMod.start(n.ctx);
   const r = await auth.unlock("1234", DID);
   assert.deepEqual(n.ev, []);

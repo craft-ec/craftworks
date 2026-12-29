@@ -22,6 +22,10 @@ use crate::upkeep::{Io, Reply};
 use craftworks_identity::{self as identity, Host};
 use serde::{Deserialize, Serialize};
 
+mod refollow;
+pub mod unpublished;
+pub use refollow::{refollow, started};
+
 /// Operations a WAKE-UP (~60 s): two wake-ups inside one of freenet's minutes still spend under its 300.
 pub const BUDGET: u32 = 140;
 /// Content-addressed states held at most (the oldest let go: read again when wanted).
@@ -271,6 +275,10 @@ pub fn followed<H: Host>(h: &H, id: &[u8; 32]) -> bool {
 /// history asks unseen 3 min.) `held` is this rule for a reader outside a pump (`issue` itself uses it).
 fn current(e: &Entry) -> bool {
     e.subscribed || !e.changes()
+}
+/// Whether a round here ever read `id` (held now or not).
+pub fn known<H: Host>(h: &H, id: &[u8; 32]) -> bool {
+    entry(h, id).is_some()
 }
 /// THE CURRENT state of `id` the door holds — what `issue` answers from it (`current`). None: its reader asks a GET.
 pub fn held<H: Host>(h: &H, id: &[u8; 32]) -> Option<Vec<u8>> {
@@ -627,6 +635,14 @@ pub fn queued<H: Host>(h: &H) -> usize {
 /// `duty::room`: a PUT counts there too — its answer is a run freenet charges): every entry's last step (`node::*`).
 /// What goes out now; the rest queued in order for the next runs — a free one (a page's request) takes it at once.
 pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
+    let out = metered_(h, out);
+    let out = unpublished::leaves(h, out);
+    // (Natively each entry is a call of its own, as below.)
+    #[cfg(not(target_family = "wasm"))]
+    unpublished::new_call();
+    out
+}
+fn metered_<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     // (Natively — the tests' scheduler — each entry call is its own instance: one message a run.)
     #[cfg(not(target_family = "wasm"))]
     INSTANCE_OPS.with(|s| s.set(0));
@@ -809,7 +825,7 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
     let copies = crate::versioned::asks(h);
     // (…but a DECISION's copy — an asker's listing its ask names, `versioned::want_element_decides` — is a round's input.)
     low(copies.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }).filter(|id| !crate::versioned::decides(h, id)).collect::<Vec<_>>());
-    let mut io: Vec<Io> = carried.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(release_puts(h)).chain(copies).chain(io).collect();
+    let mut io: Vec<Io> = carried.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(release_puts(h)).chain(unpublished::again(h)).chain(copies).chain(io).collect();
     let mut out = Vec::new();
     let mut bounded = false;
     for _ in 0..pumps() {
@@ -1434,7 +1450,8 @@ pub fn written<H: Host>(h: &mut H, id: &[u8; 32]) {
 /// place among `SUBS_MAX` given back).
 /// What it let out (a write this node made, followed: `made_answered`).
 pub fn subscribed<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) -> Vec<Io> {
-    if let Some(e) = entry(h, id) {
+    // (Asked again after the node's start — `refollow` — and still there: nothing to write.)
+    if let Some(e) = entry(h, id).filter(|e| e.subscribed != ok) {
         put_entry(h, id, Some(Entry { subscribed: ok, ..e }));
     }
     if !ok {

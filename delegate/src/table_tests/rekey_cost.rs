@@ -353,6 +353,8 @@ thread_local! {
     static LIST_SEEN: std::cell::RefCell<Option<crate::work::Seen>> = const { std::cell::RefCell::new(None) };
     /// The entries the run posted on the space's work list: `(kind, id)` — "item"/"done".
     static LIST_POSTS: std::cell::RefCell<Vec<(&'static str, [u8; 32])>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// How many wake-ups, a minute apart, `rekey_pieces` runs.
+    static WAKES: std::cell::Cell<u64> = const { std::cell::Cell::new(10) };
 }
 /// What one member's node did in a removal's FILES RE-KEY of a space of `n` files of 60 KB, its list `others` besides this
 /// member — the others' nodes ABSENT (nothing they do reaches the network): `(rows its share, rows re-keyed here before
@@ -400,7 +402,7 @@ fn rekey_pieces(n: u32, others: &[String]) -> (usize, usize, i64, Option<u64>, V
             }
         }
     };
-    for w in 0..10u64 {
+    for w in 0..WAKES.with(|x| x.get()) {
         identity::upkeep_set_clock(&mut h, 1_800_000_000 + 60 * w);
         let Some(mut t) = b.admits(60_000 * w) else {
             b.skipped.push(w);
@@ -507,4 +509,23 @@ fn a_rekey_done_by_another_member_on_the_work_list_is_skipped() {
     assert_eq!(items, dones, "each item closed by its own done");
     assert_eq!(skipped.len(), 0, "every row another member re-keyed: skipped");
     assert_eq!(control.len(), 4, "control: every row re-keyed again");
+}
+
+/// A DONE STANDS FOR A WHILE, THE ROW DECIDES: a row still due ten minutes after its done was first read here is re-keyed
+/// here, with the same pieces; before that it is skipped.
+#[test]
+fn a_row_still_due_long_after_its_done_is_rekeyed_here() {
+    let others = vec![craftworks_account::did(&[0x51; 32])];
+    crate::duty::NO_CAP.with(|f| f.set(true));
+    let pieces = rekey_pieces(4, &others).4;
+    let dones: std::collections::BTreeSet<[u8; 32]> = LIST_POSTS.with(|l| l.borrow().iter().filter(|x| x.0 == "done").map(|x| x.1).collect());
+    LIST_SEEN.with(|l| *l.borrow_mut() = Some((dones.clone(), dones)));
+    let early = rekey_pieces(4, &others).4;
+    WAKES.with(|x| x.set(crate::rekey_round::CLOSED_FOR_MS / 60_000 + 3));
+    let late = rekey_pieces(4, &others).4;
+    WAKES.with(|x| x.set(10));
+    LIST_SEEN.with(|l| *l.borrow_mut() = None);
+    crate::duty::NO_CAP.with(|f| f.set(false));
+    assert!(early.is_empty(), "skipped while the row may be on its way: {early:?}");
+    assert_eq!(late, pieces, "still due: re-keyed here, the same pieces");
 }

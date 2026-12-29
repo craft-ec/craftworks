@@ -12,6 +12,18 @@ fn other_account(net: &mut Net, n: u8) -> (String, [u8; 32]) {
     put_card_rows(net, &data, &[("inbox", hex(identity::inbox_public(&data)))]);
     (craftworks_account::did(&did), data)
 }
+/// The account `other_account(net, n)` made with ONE DEVICE on its card, the key `d`.
+fn with_device(net: &mut Net, n: u8, data: &[u8; 32], d: &SigningKey) {
+    let entropy = [n; 16];
+    let did = craftworks_account::inception(&entropy).unwrap().id();
+    let cred = identity::credential(&did, &d.verifying_key().to_bytes(), &[1; 32], &craftworks_account::owner_seed(&entropy).unwrap());
+    put_card_rows(net, data, &[("inbox", hex(identity::inbox_public(data))), ("nodes", serde_json::to_string(&vec![hex(&cred)]).unwrap())]);
+}
+/// A follow of account `to` by `from` at `at`, signed by the key `k` (over `says`, the time it signs).
+fn signed_follow(k: &SigningKey, from: &str, to: &[u8; 32], at: u64, says: u64) -> serde_json::Value {
+    let sig = k.sign(&identity::notice_message(&craftworks_account::did_bytes(from).unwrap(), to, "follow", says, "")).to_bytes();
+    serde_json::json!({ "kind": "follow", "from": from, "at": at, "node": hex(k.verifying_key().to_bytes()), "sig": hex(sig) })
+}
 /// Items sealed into THIS account's inbox, opened by the node (`history_round::inbox`, as each wake-up opens it).
 fn into_inbox(w: &mut World, items: &[serde_json::Value]) -> Vec<([u8; 32], [u8; 32])> {
     let bag = contract_keys::code_hash(BAG);
@@ -88,7 +100,10 @@ fn circles_world() -> (World, (String, [u8; 32]), (String, [u8; 32]), Vec<Io>) {
     let f = other_account(&mut w.net, 0x41);
     let g = other_account(&mut w.net, 0x42);
     own_people(&mut w, &[(format!("friend/{}", f.0), r#"{"at":100}"#.into())]);
-    into_inbox(&mut w, &[serde_json::json!({ "kind": "follow", "from": g.0, "at": 200 })]);
+    let d = SigningKey::from_bytes(&[0xD1; 32]);
+    with_device(&mut w.net, 0x42, &g.1, &d);
+    let v = signed_follow(&d, &g.0, &w.did, 200, 200);
+    into_inbox(&mut w, &[v]);
     let io = crate::rekey_round::run_now(&mut w.h);
     let sent = own_round(&mut w, io);
     (w, f, g, sent)
@@ -119,6 +134,38 @@ fn g2c4a_follow_and_credential_notices_are_kept_from_the_inbox() {
     let did = crate::rekey_round::own_account(&w.h, &w.member).unwrap();
     assert!(crate::rekey_round::marked_for_tests(&w.h).contains(&(w.member, did)), "its own round marked");
     assert!(!crate::rekey_round::run_now(&mut w.h).is_empty(), "…and begun now, not on the next wake-up");
+}
+
+/// A SIGNED FOLLOW COUNTS ONCE ITS DEVICE IS ITS SENDER's (`circles::judge`): G's account has device D on its card — D's
+/// follow of this account is counted after G's devices are read, in the same round. Not counted: another's device signing
+/// in G's name, at a later time (and it does not take the place of D's); a signature that is not its device's, or over
+/// other words (nothing kept, nobody asked for). The one not known is asked for again, a few times.
+#[test]
+fn a_signed_follow_counts_once_its_device_is_its_senders() {
+    let (d, x) = (SigningKey::from_bytes(&[0xD1; 32]), SigningKey::from_bytes(&[0xD2; 32]));
+    let follower = |notices: &[(&SigningKey, u64, bool)]| {
+        let mut w = world(true);
+        run(&mut w);
+        own_catalog(&mut w);
+        identity::serve(&mut w.h, Request::UpkeepMandate { me: craftworks_account::did(&w.did), spaces: Vec::new(), spent: Vec::new() }, [9; 32]);
+        let (g, data) = other_account(&mut w.net, 0x42);
+        let gd = craftworks_account::did_bytes(&g).unwrap();
+        with_device(&mut w.net, 0x42, &data, &d);
+        own_people(&mut w, &[("hide/did:craftec:z".into(), r#"{"at":1}"#.into())]);
+        let items: Vec<serde_json::Value> = notices.iter().map(|(k, at, good)| signed_follow(k, &g, &w.did, *at, if *good { *at } else { at + 1 })).collect();
+        into_inbox(&mut w, &items);
+        let io = crate::rekey_round::run_now(&mut w.h);
+        let sent = own_round(&mut w, io);
+        let card = sent.iter().filter(|x| matches!(x, Io::Get { id: i, .. } if *i == id(IDLOG, &gd))).count();
+        let own = crate::rekey_round::own_account(&w.h, &w.member).unwrap();
+        let again = crate::rekey_round::marked_for_tests(&w.h).contains(&(w.member, own));
+        (own_people_rows(&w).get(&format!("follower/{g}")).cloned(), card, again)
+    };
+    assert_eq!(follower(&[(&d, 200, true)]), (Some(r#"{"at":200}"#.into()), 1, false), "G's own device: counted, G's account read once");
+    assert_eq!(follower(&[(&x, 200, true)]), (None, 1, true), "another's device in G's name: not counted, asked again later");
+    assert_eq!(follower(&[(&d, 200, true), (&x, 900, true)]).0.as_deref(), Some(r#"{"at":200}"#), "…nor in the place of G's own");
+    let (row, card, _) = follower(&[(&d, 200, false)]);
+    assert_eq!((row, card), (None, 0), "not what D signed: nothing kept, nobody asked for");
 }
 
 /// A PERSON's CIRCLES KEPT BY THEIR NODE (G2c 4a (2)–(4) — circles.js `sync` every upkeep tick, the page's before): the

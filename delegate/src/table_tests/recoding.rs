@@ -114,7 +114,7 @@ fn a_file_is_re_keyed_under_the_new_salt_read_whole_and_its_old_pieces_burned() 
         "x": table::hex(&secret0), "h": table::hex(&h), "n": 0, "pub": false, "app": "drive" }).to_string();
 
     let mut hs = Secrets::default();
-    let (mut r, mut todo) = Recode::start(&piece_hash(), "f1", &row, &Target { salt: Some((s1, 1)) }).unwrap();
+    let (mut r, mut todo) = Recode::start(&piece_hash(), "f1", &row, &Target { salt: Some((s1, 1)), shared: false }).unwrap();
     assert!(!r.same());
     let mut gets = 0;
     while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
@@ -156,5 +156,5 @@ fn a_file_is_re_keyed_under_the_new_salt_read_whole_and_its_old_pieces_burned() 
 #[test]
 fn a_row_with_no_content_hash_is_left_to_a_page() {
     let row = serde_json::json!({ "key": table::hex(&[1; 32]), "root": table::hex(&[2; 32]), "n": -2 }).to_string();
-    assert!(Recode::start(&piece_hash(), "f", &row, &Target { salt: Some(([3; 32], 1)) }).is_err());
+    assert!(Recode::start(&piece_hash(), "f", &row, &Target { salt: Some(([3; 32], 1)), shared: false }).is_err());
 }

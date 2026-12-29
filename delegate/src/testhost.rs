@@ -5,6 +5,8 @@ use std::collections::HashMap;
 thread_local! {
     /// What THIS NODE holds of the network's contracts (`Host::node_holds`); none: a node that cannot say.
     pub static NODE: std::cell::RefCell<Option<HashMap<[u8; 32], Vec<u8>>>> = const { std::cell::RefCell::new(None) };
+    /// …and a PUT it stored and did not publish (`sim_tests::delivery`), known whatever else it says.
+    pub static STORED: std::cell::RefCell<HashMap<[u8; 32], Vec<u8>>> = std::cell::RefCell::new(HashMap::new());
 }
 #[derive(Default, Clone)]
 pub struct Map(pub HashMap<Vec<u8>, Vec<u8>>);
@@ -17,6 +19,9 @@ impl Host for Map {
         true
     }
     fn node_holds(&self, id: &[u8; 32]) -> Option<Option<Vec<u8>>> {
+        if let Some(st) = STORED.with(|s| s.borrow().get(id).cloned()) {
+            return Some(Some(st));
+        }
         NODE.with(|n| n.borrow().as_ref().map(|n| n.get(id).cloned()))
     }
 }

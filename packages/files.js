@@ -102,8 +102,10 @@ export async function start(ctx) {
       });
     });
   }
-  // BURNING (the `piece` contract): a file's pieces name the sha-256 of a SECRET only its space's salt then gives; a
-  // public file names zero (never burned). A file keyed before burning has none: its pieces only fade.
+  // BURNING (the `piece` contract): a file's pieces name the sha-256 of a SECRET. This person's own files: one their salt
+  // gives (their devices alone hold it). A SPACE's: one the uploader's account alone keeps (`burnOf`) — burned by its own
+  // nodes once a new copy stands (`rekey_round::next_wipe`), and that copy names none. A public file names zero (never
+  // burned). A file keyed before burning has none: its pieces only fade.
   const sha = async b => new Uint8Array(await crypto.subtle.digest("SHA-256", b));
   const secretOf = async (s, key) => sha(new Uint8Array([...new TextEncoder().encode("craftworks burn"), ...s, ...key]));
 
@@ -131,14 +133,39 @@ export async function start(ctx) {
       return written({ ...base, ...fields })[1];
     });
   const inOf = sp => (shared(sp) ? sp.id : null);
-  // `u/<id>` in the account's own `files`: an upload to space `sp` (its key, root, burn hash, content hash, app) — read
-  // by its node alone (`rekey_round::keep_own`); written once. The own files' salt asked of the node with it (its node
+  // `u/<id>` in the account's own `files`: an upload to space `sp` (its key, root, burn hash and secret, content hash, app) — read
+  // by its node alone (`rekey_round::keep_own`, `next_wipe`); written once. The own files' salt asked of the node with it (its node
   // reads the account's own files only once they hold one — and a file kept as theirs is copied under it).
   async function uploaded(sp, f) {
     const own = await table(null);
     if (own.rows().some(r => r.key === `u/${f.id}` && r.value)) return;
     await own.put(`u/${f.id}`, JSON.stringify({ in: sp.id, ...f, at: Date.now() }));
     await ctx.optional("files: the account's own salt", salt(null), () => null);
+  }
+  // THE BURN of an upload to a space: `{ burn, secret }`, the secret random and kept in the account's own tables alone —
+  // with its progress first (an upload resumed names the same), then its record `u/<id>` (`x`). The same content there
+  // already: its pieces name what they named at first — this account's (its record has the secret), or another member's
+  // (no secret here).
+  async function burnOf(sp, keyHex, size, name, type, extra) {
+    const of = v => {
+      try {
+        return JSON.parse(v ?? "null");
+      } catch {
+        return null;
+      }
+    };
+    const prog = await uploadsProgress(keyHex);
+    const mine = (await table(null)).rows().filter(r => r.key.startsWith("u/")).map(r => of(r.value)).find(u => u?.key === keyHex && u.in === sp.id && u.x);
+    const was = of(prog.read());
+    let x = mine?.x ?? was?.x;
+    if (!x) {
+      const there = (await rows(sp)).find(r => r.key === keyHex && HASH.test(r.b ?? ""));
+      if (there) return { burn: bytes(there.b), secret: null };
+      x = hex(crypto.getRandomValues(new Uint8Array(32)));
+      // (Pieces sent before with no secret kept: they name another; those sent now name this one.)
+      await prog.write(JSON.stringify({ key: keyHex, name, size, type, stored: was?.stored ?? [], at: Date.now(), ...extra, x }));
+    }
+    return { burn: await sha(bytes(x)), secret: bytes(x) };
   }
   const spaceOf = async id => (id ? ((await space.mine()).find(s => s.id === id) ?? undefined) : null);
 
@@ -172,6 +199,14 @@ export async function start(ctx) {
   // The row of `ref` in `sp` as judged (`judged`), or null.
   const rowFor = async (sp, ref) => (await judged(ref, sp)).rows[0] ?? null;
 
+  // What a repaired piece is to name (`b`): a file still where its reference has it, what the reference says; a space's new
+  // copy, nothing (nobody burns it).
+  const NONE = "0".repeat(64);
+  const namesOf = (sp, row, ref = null) => {
+    const b = ref?.b !== undefined && row.key === ref.key ? ref.b : shared(sp) && (row.n ?? 0) >= 1 ? NONE : row.b;
+    return b !== undefined ? { b } : {};
+  };
+
   // THE PLACES a reference's file may be read at, the best first, its own last. (`wrong`: places read whole whose bytes
   // were not the file's.)
   const wrong = new Set();
@@ -183,7 +218,7 @@ export async function start(ctx) {
     const { h, rows: found } = await ctx.optional("files: judged", judged(ref, sp), () => ({ h: ref.h ?? null, rows: [] }));
     if (!found.length) return [ref];
     const { b, ...was } = ref;
-    const at = found.slice(0, PLACES).map(row => ({ ...was, ...(h ? { h } : {}), key: row.key, root: row.root, ...(row.b !== undefined ? { b: row.b } : {}) }));
+    const at = found.slice(0, PLACES).map(row => ({ ...was, ...(h ? { h } : {}), key: row.key, root: row.root, ...namesOf(sp, row, ref) }));
     if (shared(sp) && !at.some(p => p.key === ref.key && p.root === ref.root)) at.push(h ? { ...ref, h } : ref);
     const left = at.filter(p => !wrong.has(`${p.key}/${p.root}`));
     return left.length ? left : at;
@@ -254,19 +289,21 @@ export async function start(ctx) {
     const st = pub ? null : await salt(sp);
     const key = glue.file_key(hash, pub ? new Uint8Array(0) : st.s);
     const keyHex = hex(key);
-    const secret = pub ? null : await secretOf(st.s, key);
-    const burn = secret ? await sha(secret) : new Uint8Array(32);
     if (bare && !pub) throw new Error("files: a bare put is public only");
+    const kept = { ...(made ? { made: true } : {}), ...(of ? { of: { name: of.name, size: of.size } } : {}), ...(draft ? { draft, place: pub ? "public" : inOf(sp) ? "space" : "own" } : {}) };
+    const { burn, secret } = pub ? { burn: new Uint8Array(32), secret: null } : shared(sp) ? await burnOf(sp, keyHex, size, name, type, kept) : await secretOf(st.s, key).then(async x => ({ burn: await sha(x), secret: x }));
+    if (secret && shared(sp)) kept.x = hex(secret);
     // (A bare put's progress: this page's own, in memory — nothing written.)
     let mem = null;
     const noRow = { read: () => mem, write: v => (mem = v), done: () => (mem = null) };
-    const root = await store(key, size, name, type, (a, b) => file.slice(a, b).arrayBuffer().then(x => new Uint8Array(x)), onProgress, bare ? noRow : null, burn, { ...(made ? { made: true } : {}), ...(of ? { of: { name: of.name, size: of.size } } : {}), ...(draft ? { draft, place: pub ? "public" : inOf(sp) ? "space" : "own" } : {}) });
+    const root = await store(key, size, name, type, (a, b) => file.slice(a, b).arrayBuffer().then(x => new Uint8Array(x)), onProgress, bare ? noRow : null, burn, kept);
     const id = root;
-    // The row keeps the BURN SECRET (`x`): whoever re-keys the file later burns these pieces with it.
-    if (!bare && !(await ctx.optional("files: rowOf", rowOf(sp, id), () => null))) await setRow(sp, { id, key: keyHex, root, b: hex(burn), ...(secret ? { x: hex(secret) } : {}), h: hex(hash), pub: !!pub, app, n: pub ? -1 : st.n });
+    // The person's own row keeps the BURN SECRET (`x`): whichever of their nodes re-keys the file burns these pieces with
+    // it. A space's row never does: its members all read it.
+    if (!bare && !(await ctx.optional("files: rowOf", rowOf(sp, id), () => null))) await setRow(sp, { id, key: keyHex, root, b: hex(burn), ...(secret && !shared(sp) ? { x: hex(secret) } : {}), h: hex(hash), pub: !!pub, app, n: pub ? -1 : st.n });
     // AN UPLOAD TO A SPACE recorded in this person's OWN files (`u/<id>`: G2c 4a unit c — one owner per fact): the node
     // keeps it as theirs once they leave that space (`rekey_round::keep_own`; file-keys.js `keepOwn` before).
-    if (!bare && shared(sp)) await uploaded(sp, { id, key: keyHex, root, b: hex(burn), h: hex(hash), app });
+    if (!bare && shared(sp)) await uploaded(sp, { id, key: keyHex, root, b: hex(burn), h: hex(hash), app, ...(secret ? { x: hex(secret) } : {}) });
     // (`rules::rekey::file_ref`, the node's too.)
     // (`h`: its content's hash — what a row must be of, and what a whole read is checked against.)
     return { ...JSON.parse(glue.file_ref(id, inOf(sp) ?? undefined, key, root, hex(burn), size, name, type)), h: hex(hash) };
