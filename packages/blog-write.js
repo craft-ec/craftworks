@@ -65,7 +65,7 @@ export async function start(ctx) {
     const placed = editRef && it ? await ctx.optional("blog: placeOf", items.placeOf(it), () => null) : null;
     let who = null;
     const draftAudience = () => { const a = who?.value?.() ?? (sp ? "members" : "private"); return a === "public" ? (sp ? "members" : "private") : a; };
-    const put = placed ? { space: placed.place, public: () => placed.public } : { space: sp, audience: draftAudience };
+    const put = placed ? { space: placed.place, public: () => placed.public } : { space: sp, audience: draftAudience, open: () => who?.value?.() === "public" }; // (`open`: once published)
     const pick = attachments.picker({ ...put, from: { app: "blog" }, media: true, publish: true });
     if (it) pick.preset(it.files ?? []);
     // (A picture chosen AS THE COVER is the article's own file: no item of its own, and never put in the text.)

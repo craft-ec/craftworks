@@ -1,7 +1,20 @@
 // DRIVE, an app (`#/drive`: your files; `#/s/<space>/drive`: a space's): every file uploaded — attached to a message, a
-// post, a mail, or uploaded here — listed, in FOLDERS (`#/drive/f/<path>`). Upload (📤, into the folder open), New
+// post, a comment, a mail, in any space, or uploaded here — listed once, in FOLDERS (`#/drive/f/<path>`). Upload (📤, into the folder open), New
 // folder, open (an image or a video full, anything else downloaded), Move, Remove from Drive. Images show by their
 // thumbnail. The files are `files`' (sealed, coded); the catalogue is `drive-store`'s. A PRIVATE page.
+// SENT in a chat, a mail, a comment (no page of its own): said, and taken off this list (it stays where it was sent).
+const sentOf = (r, { h, theme, forget }) => [
+  h("span", { textContent: r.where }),
+  h("button", {
+    type: "button",
+    className: "dv-off",
+    textContent: "Remove from Drive",
+    onclick: async e => {
+      e.stopPropagation();
+      if (await theme.ask(e.currentTarget, { text: `Take “${r.ref.name}” off this list? It stays where you sent it.`, ok: "Remove" })) await forget();
+    },
+  }),
+];
 export async function mount(ctx, el) {
   const [drive, space, attachments, theme, kinds] = await Promise.all(["drive-store", "space", "attachments", "theme", "kinds"].map(n => ctx.require(n)));
   el.innerHTML = `
@@ -27,6 +40,8 @@ export async function mount(ctx, el) {
       .dv .folders span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .dv .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--cw-space-3); }
       @media (max-width: 640px) { .dv .grid, .dv .folders { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--cw-space-2); } }
+      .dv .dv-off { display: block; border: 0; background: none; padding: 6px 0 0; font: inherit; color: var(--cw-accent); cursor: pointer; }
+      .dv .dv-off:hover { text-decoration: underline; }
       .dv .ups { display: grid; gap: 4px; font-size: var(--cw-text-sm); color: var(--cw-muted); }
       .dv .none { color: var(--cw-muted); text-align: center; padding: var(--cw-space-5); }
       .dv .fades { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
@@ -191,7 +206,7 @@ export async function mount(ctx, el) {
     return x;
   }
   function tile(r) {
-    const note = h("span", { className: "s" });
+    const note = h("span", { className: "s" }, ...(r.sent ? sentOf(r, { h, theme, forget: () => drive.forget(r.sent).then(() => grid?.refresh(), fail) }) : []));
     const href = pageOf(r);
     return cards.card({ kind: "file", files: [r.ref], title: r.ref.name, at: r.at, by: r.by }, { href, actions: [], by: !!r.others, open: href ? () => (location.hash = href) : () => attachments.open(r.ref, note), below: note });
   }
