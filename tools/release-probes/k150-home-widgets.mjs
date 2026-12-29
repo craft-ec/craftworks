@@ -33,7 +33,8 @@ async function open(at, label, opts) {
   await pageReady(p);
   return u;
 }
-const mid = async (l, by = [0, 0]) => (await l.scrollIntoViewIfNeeded(), await l.boundingBox().then(r => [r.x + r.width / 2 + by[0], r.y + r.height / 2 + by[1]]));
+// (The browser is drawn again as what is installed and new is read: one drawn away meanwhile is looked for again.)
+const mid = async (l, by = [0, 0]) => (await l.scrollIntoViewIfNeeded().catch(() => l.scrollIntoViewIfNeeded()), await l.boundingBox().then(r => [r.x + r.width / 2 + by[0], r.y + r.height / 2 + by[1]]));
 // Picked up, carried in steps, let go: `hand` is a mouse or a finger.
 async function carry(u, hand, from, to, { shot = null, escape = false } = {}) {
   await hand.down(...from);
@@ -128,6 +129,19 @@ try {
   await pageReady(u.p);
   await until("Home again", async () => (await u.on()).length === mine.length, 30000).catch(() => null);
   check("after a reload: the same", JSON.stringify(await u.on()) === JSON.stringify(mine), [mine, await u.on()]);
+
+  // A WIDGET's NAME opens what it shows (onlyabrak, 12-29): everyone's things, that app's Everyone; one's own, one's own page.
+  const leads = await u.ev(() => Object.fromEntries([...document.querySelectorAll(".cw-widget h2 a")].map(a => [a.textContent, a.getAttribute("href")])));
+  const own = { "Your spaces": "#/spaces", Notes: "#/note", "Your documents": "#/docs", Mail: "#/mail" };
+  const everyone = { "Latest posts": "#/discover/board", "New videos": "#/discover/video", "New music and podcasts": "#/discover/audio", "New pictures": "#/discover/image" };
+  check("a widget's name leads to Everyone, one of one's own things to those", Object.entries({ ...own, ...everyone }).every(([n, to]) => leads[n] === to), leads);
+  for (const [n, to] of Object.entries(everyone)) {
+    await u.widget(n).locator("h2 a").click();
+    const said = await until(n, async () => (await u.ev(() => location.hash)) === to && (await u.f.locator("body").innerText()).includes("Everyone"), 15000).catch(() => false);
+    check(`…${n}: its app opens at Everyone`, said, await u.ev(() => location.hash));
+    await u.ev(() => (location.hash = "#/"));
+    await u.widget(n).waitFor();
+  }
 
   // A PHONE, its finger: the same things, an order and sizes of its own.
   const v = await open(port, "phone", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
