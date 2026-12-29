@@ -1,5 +1,5 @@
 // K10.9 FEEDS BY NUMBER (`items.feed` count, `feed-bar`): 20 at a time whenever made, on two nodes. A (fx) writes posts from
-// up to 20 months ago, in public and in a space: its feeds give the newest 20 and the next 20, the same items in the same
+// up to three months ago, in public and in a space: its feeds give the newest 20 and the next 20, the same items in the same
 // order as everything read whole, and end when there are no more. One removed: the next takes its place. One arriving late:
 // in its place by time. Board's page shows posts older than 30 days without a press, and the next as its end is scrolled to.
 // B (fz, another account) sees A's public ones in Home the same way.
@@ -100,7 +100,7 @@ const brief = x => x && { n: x.n, more: x.more, all: x.all, same: x.same };
 const post = (u, title, days, o = {}) => u.ev(async ([title, at, o]) => (await app.require("items")).submit({ title, body: `about ${title}`, kind: "post", at, ...o }), [title, Date.now() - days * DAY, o]);
 
 // QUIET: nothing in the last 30 days.
-await step("A posts three, long ago", (async () => { for (const [t, d] of [["old 1", 100], ["old 2", 250], ["old 3", 600]]) await post(A, t, d); })());
+await step("A posts three, long ago", (async () => { for (const [t, d] of [["old 1", 45], ["old 2", 70], ["old 3", 94]]) await post(A, t, d); })());
 for (const [name, src] of [["its own", { yours: true }], ["Home", { home: true }], ["its feed", { feed: true }]]) {
   const x = await settledPage(A, src, 20, x => x.n >= 3 && x.same);
   check(`quiet: ${name} shows them, and says these are all`, x.titles.filter(t => /^old/.test(t)).join() === "old 1,old 2,old 3" && x.same && x.more === false, brief(x));

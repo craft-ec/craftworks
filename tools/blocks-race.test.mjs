@@ -1,0 +1,53 @@
+// A TREE BLOCK's RACE (`packages/blocks.js`): the block itself first; its group only when it is late or not there; and what
+// is no longer needed not asked for. (12-29: ten asked for each one read kept a visitor's Home waiting for minutes.)
+// Run with no node and no page:   node --test tools/blocks-race.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import { start } from "../packages/blocks.js";
+
+const HINT = 40;
+const [TAIL, B, GROUP] = ["aa".repeat(32), "b0".repeat(32), ["c1", "c2", "c3", "c4"].map(x => x.repeat(32))];
+// `answers`: contract → ms until it comes, or "missing" (answered not there, at once), or "silent". Any two of a group rebuild.
+async function page(answers) {
+  const asked = [];
+  const came = new Set();
+  const get = (id, what, { urgent = false, wanted }) => {
+    asked.push({ id, urgent, at: performance.now(), wanted });
+    const a = answers[id] ?? "silent";
+    if (a === "missing") return Promise.resolve({ kind: "get-failed", id });
+    if (a === "silent") return new Promise(() => {});
+    return new Promise(r => setTimeout(() => (came.add(id), r({ kind: "got", id, block: id })), a));
+  };
+  const core = { tail_group: () => GROUP, tail_rebuild: () => came.has(B) || GROUP.filter(g => came.has(g)).length >= 2, tail_keep_put: () => null };
+  const mods = { fault: { Fault: Error }, node: { core, ask: null, get, WAIT: { hint: HINT }, bytes: x => x } };
+  const blocks = await start({ require: async n => mods[n], log() {}, background: (_, p) => p });
+  const t0 = performance.now();
+  return { asked, read: () => blocks.fetch(TAIL, [B], "t"), took: () => performance.now() - t0, end: () => blocks.races()[0].end };
+}
+
+test("a block that comes is asked for alone, and first", async () => {
+  const p = await page({ [B]: 5 });
+  await p.read();
+  await new Promise(r => setTimeout(r, HINT * 2));
+  assert.deepEqual(p.asked.map(a => [a.id, a.urgent]), [[B, true]]);
+  assert.equal(p.end(), "direct");
+});
+test("a late one is rebuilt from its group, asked once it is late, and then no longer wanted", async () => {
+  const p = await page({ [GROUP[0]]: 5, [GROUP[1]]: 5 });
+  await p.read();
+  assert.ok(p.asked[1].at - p.asked[0].at >= HINT - 2);
+  assert.equal(p.asked.length, 5);
+  assert.ok(p.asked.slice(1).every(a => !a.urgent));
+  assert.equal(p.end(), "rebuilt");
+  assert.ok(p.asked.every(a => !a.wanted()));
+});
+test("one answered not there: its group at once", async () => {
+  const p = await page({ [B]: "missing", [GROUP[2]]: 1, [GROUP[3]]: 1 });
+  await p.read();
+  assert.ok(p.took() < HINT);
+  assert.equal(p.end(), "rebuilt");
+});
+test("lost, with too little of its group: said", async () => {
+  const p = await page({ [B]: "missing", [GROUP[0]]: 1, [GROUP[1]]: "missing", [GROUP[2]]: "missing", [GROUP[3]]: "missing" });
+  await assert.rejects(p.read(), /not on the network/);
+});

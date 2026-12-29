@@ -64,14 +64,14 @@ export async function start(ctx) {
 
   // `extra`: more items, already attributed ({ items(), onChange }: a space's outsiders, `items`) — through the same filter.
   const FIRST = 50; // (a page)
-  async function in_(container, { paged = false, extra = null } = {}) {
+  async function in_(container, { paged = false, extra = null, listed = false } = {}) {
     // PAGED (phase 3, Reads): the table opened LAZY — only the newest page read (`older()` for the next), never the
     // whole history. (A table read from outside: read whole, as before. A person's PUBLIC TAIL: its newest page first, what they
     // reacted to only once it is read whole — `loadAll`.)
     paged = paged && !container?.outside;
     const listsP = ctx.require("moderation").then(m => m.lists());
     ctx.optional("content: lists", listsP, () => null); // (awaited below: a failure is said there)
-    const t = await tableOf(container, { lazy: paged });
+    const t = await tableOf(container, { lazy: paged, ...(listed ? { listed } : {}) });
     // ITS NEWEST PAGE ASKED FOR NOW: what is read beside it (its rules, what this person hides) never holds it up — the
     // page read below joins it, or finds its blocks here.
     if (paged && !t.absent) ctx.optional("content: its first page", t.page({ lo: "t", limit: FIRST }), () => null);

@@ -1,10 +1,11 @@
 // BLOCKS, a service: the ONE door for tree blocks — fetching them (raced, and rebuilt from parity when they are
 // missing) and putting them. Every table's tree goes through here; nothing else asks the node for a block.
 //
-// A FETCH RACES (the owner's rule 11, sdk#303; the SDK engine's `race_get`): a block and every other block of its
-// sibling group are asked AT ONCE, and whichever comes first ends it — the block itself, or any k of its group, from
-// which the core rebuilds it and keeps it only if it hashes to the id asked for. A slow or silent block costs nothing
-// extra, and a lost one is not waited on. Each block is asked ONCE however many reads want it. A block no held node
+// A FETCH RACES (the owner's rule 11, sdk#303; the SDK engine's `race_get`): a block, and every other block of its
+// sibling group once it has not come within WAIT.hint (at once, when it is answered not there): whichever comes
+// first ends it — the block itself, or any k of its group, from which the core rebuilds it and keeps it only if it
+// hashes to the id asked for. A slow or silent block costs that moment, and a lost one is not waited on. (All asked at
+// once until 12-29: ten asked for each one read, and a node new to them, taking each in, was what the page waited for.) Each block is asked ONCE however many reads want it. A block no held node
 // names a group for (a root written before root parity) is asked alone.
 //
 //   const blocks = await ctx.require("blocks");
@@ -23,7 +24,7 @@ const base58 = hex => {
 };
 export async function start(ctx) {
   const { Fault } = await ctx.require("fault");
-  const { core, ask, get: nodeGet } = await ctx.require("node");
+  const { core, ask, get: nodeGet, WAIT } = await ctx.require("node");
   const bytes = (await ctx.require("node")).bytes;
 
   // What this page did: blocks read, and how many of them were rebuilt from their group.
@@ -35,7 +36,9 @@ export async function start(ctx) {
   const LOST_FOR = 5 * 60 * 1000;
   // (`afresh`: asked again whatever was answered — a tree its writer has just named, its blocks still on their way:
   // `storage`'s `openAgain`, a few tries on a backoff.)
-  const get = (b, what, afresh = false) => nodeGet(b, what, { match: x => x.block === b || (x.kind === "get-failed" && x.id === b), forget: afresh ? 0 : LOST_FOR });
+  // (THE BLOCK ITSELF FIRST: urgent, what a page waits for; its group behind it, in the places left, and only while the
+  // race is on. 12-29, a visitor's Home: one queue for both, 935 gets waited in it up to 56 s, most for races won already.)
+  const get = (b, what, afresh = false, how = {}) => nodeGet(b, what, { ...how, match: x => x.block === b || (x.kind === "get-failed" && x.id === b), forget: afresh ? 0 : LOST_FOR });
 
   // (A block LOST — neither it nor enough of its group came back — is remembered ONCE, by the door: each "not there"
   // above, for LOST_FOR. A race of it again answers at once from that; no second memory of the loss here — R4.)
@@ -97,7 +100,20 @@ export async function start(ctx) {
           reject(new Error(`${what}: block ${b.slice(0, 12)}… is not on the network, and too little of its group is to rebuild it`));
         }
       };
-      get(b, what, afresh).then(a => {
+      const askGroup = () => {
+        clearTimeout(late);
+        if (done || asked) return;
+        asked = true;
+        for (const g of group)
+          get(g, what, afresh, { wanted: () => !done }).then(a => {
+            open--;
+            if (a?.kind !== "get-failed" && a?.kind !== "tail-unreadable") answered += 1;
+            settle();
+          });
+      };
+      let asked = false;
+      const late = setTimeout(askGroup, WAIT.hint);
+      get(b, what, afresh, { urgent: true, wanted: () => !done }).then(a => {
         open--;
         if (a.kind === "get-failed" && !a.waited) absent = true;
         if (done) return repair();
@@ -105,6 +121,7 @@ export async function start(ctx) {
         // may still rebuild it.
         if (a.kind === "tail-unreadable") {
           ctx.log("block refused", { what: `${what}: block ${b} (node: ${base58(b)}) — ${a.said}` });
+          askGroup();
           return settle();
         }
         if (a.kind !== "get-failed") {
@@ -117,14 +134,11 @@ export async function start(ctx) {
               core.tail_rebuild(b);
             } catch {}
           resolve("direct");
-        } else settle();
-      });
-      for (const g of group)
-        get(g, what, afresh).then(a => {
-          open--;
-          if (a?.kind !== "get-failed" && a?.kind !== "tail-unreadable") answered += 1;
+        } else {
+          askGroup();
           settle();
-        });
+        }
+      });
     });
   }
 
