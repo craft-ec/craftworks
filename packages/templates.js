@@ -53,7 +53,8 @@ export async function mount(ctx, el) {
       ? got.state?.s === "unknown" ? theme.loading("Looking for templates…") : state(none, { icon: "templates", act: own ? h("a", { className: "cw-btn primary", href: all[0][1].make, textContent: `Open ${all[0][1].name}` }) : null })
       : groups.length > 1 ? h("div", { style: "display:contents" }, ...[...groups, ...(rest.length ? [["Others", rest]] : [])].map(([name, l]) => h("section", {}, h("h2", { textContent: name }), view.tiles(l, { href, by: false, tools }))))
       : view.tiles(shown, { href, by: !own, tools });
-    return h("div", { style: "display:contents" }, head(at.who === "discover" ? "Templates" : at.title, { sub }), ...(plain ? [] : [bar.el()]), said, body, ...(plain ? [] : [bar.older("Older templates", shown.length)]));
+    // (Its `state`: still arriving, it is read again by itself, `ctx.view`.)
+    return Object.assign(h("div", { style: "display:contents" }, head(at.who === "discover" ? "Templates" : at.title, { sub }), ...(plain ? [] : [bar.el()]), said, body, ...(plain ? [] : [bar.older("Older templates", shown.length)])), { state: got.state });
   }
 
   // ── ONE ── how it looks above it; its votes, what is said of it and its comments are every item's page's.

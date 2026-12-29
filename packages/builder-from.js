@@ -32,7 +32,12 @@ export async function start(ctx) {
       const box = h("div", { style: "display:grid;gap:var(--cw-space-4)" }, theme.loading("Looking for templates…"));
       const read = src => ctx.optional("builder: templates", T.lists(src, "site"), () => []);
       ctx.background("builder: templates to begin from", (async () => {
-        const [mine, saved, all] = await Promise.all([read({ yours: true }), read({ saved: true }), read({ home: true })]);
+        // (Yours and those saved at once; others' as they are found: a list nobody is in yet is looked for a while.)
+        const others = read({ home: true });
+        const [mine, saved] = await Promise.all([read({ yours: true }), read({ saved: true })]);
+        const own = [...new Map([...mine, ...saved].map(it => [it.ref, it])).values()];
+        if (own.length) box.replaceChildren(view.tiles(own, { href: it => `#/builder/from/${it.ref}` }), theme.loading("Looking for other people’s templates…", 1));
+        const all = await others;
         const list = [...new Map([...mine, ...saved, ...view.wellLiked(all).slice(0, 6)].map(it => [it.ref, it])).values()];
         box.replaceChildren(list.length ? view.tiles(list, { href: it => `#/builder/from/${it.ref}` }) : h("p", { style: "margin:0;color:var(--cw-muted)", textContent: "None yet. Those you make or save, and what others share, are listed here." }));
       })());

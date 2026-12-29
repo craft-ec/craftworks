@@ -14,7 +14,8 @@ export async function start(ctx) {
       const got = plain ? await at.read() : bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() }));
       const none = at.saved ? "Nothing saved yet: Save on a website keeps it here." : at.shared ? "Nothing shared yet." : `No websites here ${bar.span()}. Publish one of yours and it can be listed.`;
       const body = got.length ? view.tiles(got, { href: it => at.href(`p/${it.ref}`) }) : got.state?.s === "unknown" ? theme.loading("Looking for websites…") : state(none, { icon: "builder" });
-      return h("div", { style: "display:contents" }, head(nameOf(at), { sub: at.who === "discover" ? "Made in Builder by people here" : null }), ...(plain ? [] : [bar.el()]), body, ...(plain ? [] : [bar.older("Older websites", got.length)]));
+      // (Its `state`: still arriving, it is read again by itself, `ctx.view`.)
+      return Object.assign(h("div", { style: "display:contents" }, head(nameOf(at), { sub: at.who === "discover" ? "Made in Builder by people here" : null }), ...(plain ? [] : [bar.el()]), body, ...(plain ? [] : [bar.older("Older websites", got.length)])), { state: got.state });
     }
     // (Its address is its maker's word: only one that is an address at all is opened.)
     async function one(at, ref) {

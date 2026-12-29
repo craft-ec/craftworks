@@ -2,7 +2,7 @@
 // profiles; the public spaces; and items by reference.
 export const start = async ctx => async our => {
   const {
-    spaceIdOf, itemRef, index, edge, space, TOP, me, following, circle, roles, boardOf, boardRoom, discovered,
+    spaceIdOf, itemRef, index, edge, space, TOP, me, following, circle, roles, boardOf, boardRoom, discovered, pointersSoon,
     outsideRoom, timeOf, profiles, profilesSoon, idOf, whereOf, tally, tallyIn, scored, signalPasses, postOf, shape,
   } = our;
 
@@ -291,8 +291,11 @@ export const start = async ctx => async our => {
 
   // POSTS AS DISCOVER's BAGS LIST THEM: each public space's (only listed spaces, not flagged) read from its pointed
   // writers, each person's profile items from their own public tail. `space`: one space's only.
-  async function pointedPosts(kinds_, since, { space: only = null, soon = false, withVotes = true } = {}) {
-    const ps = await discovered(kinds_, since);
+  async function pointedPosts(kinds_, since, { space: only = null, soon = false, known = soon, withVotes = true } = {}) {
+    // (`known`: the public lists as they last answered here, one that never has said so (`late`), if `soon`; else waited for.)
+    const now = known ? await pointersSoon(kinds_, index.monthsSince(since)) : null;
+    const late = soon && !!now?.late;
+    const ps = now && (soon || !now.late) ? now.ps.filter(p => (p.at ?? 0) >= since) : await discovered(kinds_, since);
     const open = only ? [only] : await (soon ? spacesSoon() : publicSpaces());
     const spaces = new Map(open.map(d => [d.id, d]));
     const bySpace = new Map();
@@ -319,7 +322,7 @@ export const start = async ctx => async our => {
     ]);
     // What a pointer claims is checked: only items there, of what was listed.
     ctx.log("posts", { what: `Discover: ${ps.length} pointer(s) — ${[...bySpace].map(([id, x]) => `${spaces.get(id).name ?? id.slice(0, 8)}: ${x.length}`).join(", ") || "no space"}; ${dids.size} profile(s); read ${inSpaces.length} space item(s), ${profile.length} profile item(s)` });
-    return ctx.stated([...inSpaces, ...profile].filter(p => listedRefs.has(p.ref)), ctx.least([inSpaces.state, profile.state, open.state?.s === "unknown" ? open.state : null].filter(Boolean)));
+    return ctx.stated([...inSpaces, ...profile].filter(p => listedRefs.has(p.ref)), ctx.least([inSpaces.state, profile.state, open.state?.s === "unknown" ? open.state : null, late ? { s: "unknown", why: "a public list has not answered" } : null].filter(Boolean)));
   }
 
   // THESE ITEMS, by their references (a catalog's page: `catalog`): each place they are in read once — a space's from the

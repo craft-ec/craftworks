@@ -34,6 +34,7 @@ export async function start(ctx) {
     .cw-feedbar .narrow option { background: var(--cw-surface); color: var(--cw-fg); }
     @media (pointer: coarse) { .cw-feedbar .feeds button, .cw-feedbar .narrow :is(select, button) { min-height: 44px; min-width: 44px; } }
     @media (max-width: 640px) { .cw-feedbar { row-gap: 0; border-bottom: 0; } .cw-feedbar .feeds { flex: 1 0 100%; border-bottom: 1px solid var(--cw-line); margin: 0; } }
+    .cw-feedbar-looking { margin: var(--cw-space-4) 0; color: var(--cw-muted); font-size: var(--cw-text-sm); text-align: center; }
     .cw-feedbar-older { display: block; margin: var(--cw-space-5) auto; font: inherit; font-size: var(--cw-text-sm); font-weight: 600; padding: 7px 18px; border-radius: var(--cw-radius-pill);
       border: 1px solid var(--cw-line); background: var(--cw-surface); color: var(--cw-fg); cursor: pointer; }
 }`;
@@ -45,7 +46,7 @@ export async function start(ctx) {
   // more as its end is scrolled to — no period); the RANKED feeds have their period; an app's sub-kinds are the bar's
   // own KIND filter (`kinds`: e.g. movie, episode, short), never chips of its own.
   function create({ onChange = () => {}, onMore = onChange, kinds = [] } = {}) {
-    const st = { arriving: false, sort: "new", window: "week", by: "votes", reorder: "ranked", desc: true, count: PAGE, more: false, counts: [], kind: null };
+    const st = { arriving: false, looking: false, sort: "new", window: "week", by: "votes", reorder: "ranked", desc: true, count: PAGE, more: false, counts: [], kind: null };
     const again = () => ((st.count = PAGE), (st.counts = []));
     const changed = () => onChange(st);
     const pick = (ariaLabel, options, value, set) => h("select", { ariaLabel, onchange: e => (set(e.target.value), again(), changed()) }, ...options.map(([v, t]) => h("option", { value: v, textContent: t, selected: v === value })));
@@ -73,6 +74,7 @@ export async function start(ctx) {
       reorder: list => {
         st.more = !!list.state?.more;
         st.arriving = !!list.state?.arriving;
+        st.looking = list.state?.s === "unknown";
         if (on) on.hidden = !list.length && st.sort === "new" && !st.kind && !st.more && !st.arriving && (list.state?.s ?? "present") !== "unknown";
         const key = { time: p => dated(p.at), votes: p => p.score ?? 0, comments: p => p.comments ?? 0, views: p => p.counts?.view ?? 0 }[st.reorder];
         const out = key ? [...list].sort((a, b) => (st.desc ? key(b) - key(a) : key(a) - key(b)) || newer(a, b)) : [...list];
@@ -82,6 +84,8 @@ export async function start(ctx) {
       // it waits: it is drawn again when it has. What is listed may be fewer than were asked for: an app
       // shows only some of them. A few pages in a row that add nothing, and it waits for a click.)
       older: (label = "Older", shown = 0) => {
+        // (Some of the lists it is made from have not answered: said under what is here, and it is drawn again when they do.)
+        if (st.looking && shown) return h("p", { className: "cw-feedbar-looking", role: "status", textContent: "Still looking for more…" });
         if (!st.more) return null;
         const page = st.count / PAGE;
         st.counts[page] = shown;

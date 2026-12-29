@@ -89,21 +89,32 @@ export const start = async ctx => {
       const shut = h("button", { type: "button", textContent: "Close", onclick: () => dlg.close() });
       dlg.append(host, acts), acts.append(shut);
       const read = src => ctx.optional("builder: templates", T.lists(src, what), () => []);
-      const [mine, saved, all] = await Promise.all([read({ yours: true }), read({ saved: true }), read({ home: true })]);
-      const had = new Set();
+      // (Yours and those saved at once; others' as they are found: a list nobody is in yet is looked for a while.)
+      let all = null;
+      const others = read({ home: true });
+      const [mine, saved] = await Promise.all([read({ yours: true }), read({ saved: true })]);
+      let had = new Set();
+      let looked = null; // the one looked at now
       const part = (title, list) => {
         const l = list.filter(it => !had.has(it.ref) && had.add(it.ref));
         return l.length ? [h("h3", { textContent: title }), look.tiles(l, { pick: it => ctx.background("builder: a template looked at", seen(it)), by: title !== "Yours" })] : [];
       };
-      const list = [...part("Yours", mine), ...part("Saved", saved), ...part("Everyone’s", look.wellLiked(all))];
-      if (!list.length) list.push(h("p", { textContent: what === "layout" ? "There are none yet. To make one, open a layout and press “Save as a template”." : "There are none yet. To make one, select something on a page and press “Save as a template”." }));
-      const lists = () => (host.replaceChildren(...list), acts.replaceChildren(shut));
+      const listed = () => {
+        had = new Set();
+        const list = [...part("Yours", mine), ...part("Saved", saved), ...(all ? part("Everyone’s", look.wellLiked(all)) : [theme.loading("Looking for other people’s templates…", 1)])];
+        return list.length ? list : [h("p", { textContent: what === "layout" ? "There are none yet. To make one, open a layout and press “Save as a template”." : "There are none yet. To make one, select something on a page and press “Save as a template”." })];
+      };
+      const lists = () => ((looked = null), host.replaceChildren(...listed()), acts.replaceChildren(shut));
       async function seen(it) {
+        looked = it;
         const page = await look.one(it);
+        if (looked !== it) return;
         host.replaceChildren(page), (host.scrollTop = 0);
         acts.replaceChildren(h("button", { type: "button", className: "go", textContent: `Add this ${word}`, onclick: () => ctx.background("builder: a template put in", put(it)) }), h("button", { type: "button", textContent: "Back to the list", onclick: lists }), shut);
       }
       lists();
+      all = await others;
+      if (!looked && host.isConnected) lists();
     }
     const put = it => (dlg.close(), our.busy("Adding it…", async () => {
       const got = await T.whole(await T.open(it));

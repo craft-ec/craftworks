@@ -3,7 +3,7 @@
 export const start = async ctx => our => {
   const {
     spaceIdOf, tagsOf, normalTags, isNsfw, itemRef, edge, space, index, Fault, dated, kindsFor, me, following,
-    followedSpaces, boards, boardOf, boardRoom, pointersIn, profileRoom, profilesSoon, whereOf, sinceOf, nodeDoor,
+    followedSpaces, boards, boardOf, boardRoom, pointersIn, pointersSoon, profileRoom, profilesSoon, whereOf, sinceOf, nodeDoor,
     within, WAIT, roomItems, profilePosts, sorter, publicSpace, outsideOf, publicSpaces, spacesSoon, pointedPosts,
     namedPosts,
   } = our;
@@ -44,7 +44,7 @@ export const start = async ctx => our => {
     return !(await boardOf(ref)) && (await publicSpaces()).state?.s === "unknown";
   }
   // (`soon`: what is here first is given while the rest arrives — `profilePosts`; a rank waits for its votes.)
-  async function fromSource(src, kinds, since, { soon = false, tag = null, withVotes = true } = {}) {
+  async function fromSource(src, kinds, since, { soon = false, known = soon, tag = null, withVotes = true } = {}) {
     // (A board read within the feed's window: what a list shows is that span of the place, never all of it.)
     // (A place still arriving marks what is read so: `arriving`, kept through the merge.)
     // (A place whose read FAILED keeps its state — `ctx.total`: a not-yet one unknown, still arriving, never an answered
@@ -79,7 +79,7 @@ export const start = async ctx => our => {
     const [tagged, inRooms, listed, inProfiles] = await Promise.all([
       tags.length ? taggedSince(tags, kinds, since) : [],
       boardsOf(sps),
-      Promise.all(pointed.map(d => (alone || d === null ? pointedPosts(kinds, since, { space: d, soon, withVotes }) : ctx.optional("items: pointedPosts", pointedPosts(kinds, since, { space: d, soon, withVotes }), () => [])))).then(x => ctx.stated(x.flat(), ctx.least(x.map(y => y.state).filter(Boolean)))),
+      Promise.all(pointed.map(d => (alone || d === null ? pointedPosts(kinds, since, { space: d, soon, known, withVotes }) : ctx.optional("items: pointedPosts", pointedPosts(kinds, since, { space: d, soon, known, withVotes }), () => [])))).then(x => ctx.stated(x.flat(), ctx.least(x.map(y => y.state).filter(Boolean)))),
       dids.length ? profilePosts(dids, [], kinds, since, { soon, withVotes }) : [],
     ]);
     // (A tag's last: the same item from its own place comes with its votes.)
@@ -132,8 +132,8 @@ export const start = async ctx => our => {
   // place says what it holds and down to what time it holds EVERY item (its floor); what is newer than the highest floor is
   // known to be the newest. While that is fewer than `n`, the place whose floor it is reads its next page (a space's), or
   // the month before (the public lists') — no other place is read further, and nothing older than them is opened.
-  // (`late`: the public lists' months before have not answered: what is known to be the newest so far, read again when
-  // they do.)
+  // (`late`: a month of the public lists has not answered: what is known to be the newest so far, or, with none known,
+  // what is held; `since` Infinity: nothing. Read again when it does.)
   // A TAG's PUBLIC LIST (`catalog`), read from its newest end and kept until something changes: its items as they are opened, and down to
   // what time all of them are here (its `floor`, as a place's). What is listed there falsely, or says the tag no more, is
   // not in it. (Two tags alike but for an accent share a list: each shows its own.)
@@ -200,13 +200,18 @@ export const start = async ctx => our => {
       const shows = p => (p.sp?.id && (known.has(p.sp.id) || only.has(p.sp.id)) ? all || only.has(p.sp.id) : all && typeof p.did === "string" && p.ref.startsWith(`${p.did}/`));
       let got = [];
       let back = 0; // months read
+      let late = false;
+      const nextOf = at => Array.from({ length: Math.min(index.monthsKept() - at, at && Math.max(3, at) || 1) }, (_, i) => index.monthBefore(index.monthOf(), at + i));
       places.push({
         floor: () => (back >= index.monthsKept() ? 0 : back ? Date.parse(`${index.monthBefore(index.monthOf(), back - 1)}-01`) : Infinity),
-        lists: true,
+        late: () => late,
         // (This month, then three, then twice as many each time: a quiet network's empty months are not asked for one after another.)
         older: async () => {
-          const next = Array.from({ length: Math.min(index.monthsKept() - back, back && Math.max(3, back) || 1) }, (_, i) => index.monthBefore(index.monthOf(), back + i));
-          got = [...got, ...(await pointersIn(kinds, next)).filter(shows)];
+          const next = nextOf(back);
+          const now = await pointersSoon(kinds, next);
+          // (Slow: the months before are asked for meanwhile, not after it.)
+          if ((late = now.late)) return void ctx.background("items: the public lists' months before", pointersSoon(kinds, nextOf(back + next.length)));
+          got = [...got, ...now.ps.filter(shows)];
           back += next.length;
         },
         items: () => got.map(p => [p.ref, p.at ?? 0]),
@@ -220,15 +225,19 @@ export const start = async ctx => our => {
       if (!floor) return { since: 0, more: false };
       if (i >= 60) return { since: floor, more: true };
       const next = places.filter(p => p.floor() === floor);
-      const read = Promise.all(next.map(p => p.older())).then(() => true);
-      if (!sure.length || !next.every(p => p.lists)) await read;
-      else if (!(await within(read, WAIT.hint))) {
-        ctx.background("items: the public lists' months before", read.then(nodeDoor.dataChanged));
-        return { since: sure.at(-1), more: true, late: true };
-      }
+      await Promise.all(next.map(p => p.older()));
+      if (next.some(p => p.late?.())) return { since: sure.at(-1) ?? held.filter(Boolean)[Math.min(n, held.length) - 1] ?? Infinity, more: true, late: true };
       // (One that reads no further — its writers silent: what is held is shown, and more is asked for later.)
       if (Math.max(0, ...places.map(p => p.floor())) === floor && floor === Infinity) return { since: held.filter(Boolean).at(-1) ?? 0, more: true };
     }
+  }
+
+  // WHAT THIS PERSON SHOWS EVERYONE, while the public lists it is on are still looked for: theirs is known here already.
+  async function ownPublic(shown, { kinds, ...how }) {
+    if (!(await me())) return [];
+    const mine = ctx.optional("items: yours meanwhile", feed({ yours: true }, { ...how, kinds, sort: "new" }), () => []);
+    const there = new Set(shown.map(p => p.ref));
+    return ((await within(mine, WAIT.hint)) ?? []).filter(p => (p.board ? p.pub : !p.private) && !there.has(p.ref));
   }
 
   // `count`: BY NUMBER (onlyabrak, 12-25: "would it be better if we paginated by number of post / item instead?"): the
@@ -247,7 +256,8 @@ export const start = async ctx => our => {
     const listsP = ctx.require("moderation").then(m => m.lists());
     ctx.optional("items: lists", listsP, () => null); // (awaited with what is read: a failure is said there)
     const seenSince = async (since, soon = false) => {
-      const [read, lists] = await Promise.all([fromSource(src, kinds, since, { soon, tag, withVotes }), listsP]);
+      if (since === Infinity) return { shown: [], arriving: true, bare: new Set() };
+      const [read, lists] = await Promise.all([fromSource(src, kinds, since, { soon, known: true, tag, withVotes }), listsP]);
       // NOTHING READ YET from a place still arriving: said as arriving (the view's "still arriving", drawn again when it
       // answers) — never "no posts" (R4; 10-22: a space's public post hidden for minutes on its first read).
       if (read?.state?.s === "unknown" && !read.length) throw new Fault("not-yet", "still arriving", { message: "its posts are still arriving" });
@@ -264,9 +274,9 @@ export const start = async ctx => our => {
         const { shown, state, arriving, bare } = await seenSince(since, true);
         if (shown.length < count && more && !arriving && !late && i < 4) continue;
         slow();
-        const list = shown.sort(sorter("new"));
-        if (home) our.homeSaw(kinds, list);
-        return ctx.stated(withVotes ? await withAnswers(list.slice(0, count), bare, kinds) : list.slice(0, count), { ...((src.yours && state) || { s: late ? "unknown" : list.length ? "present" : "absent" }), more: more || list.length > count, arriving: arriving || late });
+        const list = [...shown, ...(late && src.home ? await ownPublic(shown, { kinds, count, tag, withVotes }) : [])].sort(sorter("new"));
+        if (home && !(late && !list.length)) our.homeSaw(kinds, list);
+        return ctx.stated(withVotes ? await withAnswers(list.slice(0, count), bare, kinds) : list.slice(0, count), { ...((src.yours && state) || { s: late ? "unknown" : list.length ? "present" : "absent" }), more: (more && !(late && !list.length)) || list.length > count, arriving: arriving || late });
       }
     }
     // SAVED IS NOT A WINDOW OF A FEED (12-24: a track made over 30 days ago was saved, and never on Audio's Saved: each app

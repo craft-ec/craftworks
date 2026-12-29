@@ -306,13 +306,14 @@ export async function mount(ctx, el) {
     const hrefOf = t => { const base = root ? at.href(root) : at.base; return t ? `${base}/t/${encodeURIComponent(t)}` : base; };
     if (listed) tags.saw(place, list);
     const rows = at.who === "discover" && listed && !tag && mine.length ? await tags.rows(mine, { kinds: ["post"], only: press.isArticle }) : [];
-    return h("div", { className: "list" },
+    const looking = all.state?.s === "unknown";
+    return Object.assign(h("div", { className: "list" },
       h("div", { className: "head" }, h("h2", { textContent: title }), at.who === "discover" ? h("form", { className: "find", role: "search", onsubmit: e => (e.preventDefault(), find.blur(), (location.hash = find.value.trim() ? at.href(`search/${encodeURIComponent(find.value.trim())}`) : at.base)) }, theme.icon("search"), find) : null, at.who === "discover" && me ? h("a", { className: "cw-btn primary", href: "#/blog/write", textContent: "Write" }) : null),
       listed ? tags.bar(place, { mine, now: tag, href: hrefOf, chosen: front ? () => draw() : null }) : null,
       rows.length ? tags.shelves(rows, { href: hrefOf, open: href }) : null,
       listed ? bar.el() : null,
-      ...(list.length ? list.map(it => h("article", { className: "post" }, h("div", { className: "txt" }, heading(it, href(it)), excerpt(it), line(it, { where: true })), picture(it, href(it)))) : [none(say, { icon: "blog" })]),
-      listed ? bar.older("Older articles", list.length) : null);
+      ...(list.length ? list.map(it => h("article", { className: "post" }, h("div", { className: "txt" }, heading(it, href(it)), excerpt(it), line(it, { where: true })), picture(it, href(it)))) : [looking ? theme.loading("Looking for articles…") : none(say, { icon: "blog" })]),
+      listed ? bar.older("Older articles", list.length) : null), { state: all.state });
   }
 
   // AN ARTICLE whole.

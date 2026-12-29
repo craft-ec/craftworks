@@ -237,9 +237,40 @@ export const start = async ctx => async our => {
   const discovered = async (kinds_, since) => (await pointersIn(kinds_, index.monthsSince(since))).filter(p => (p.at ?? 0) >= since);
   async function pointersIn(kinds_, months) {
     const domains = [...new Set(kinds_.map(domainOf))];
-    const ps = (await Promise.all(domains.map(d => index.discoverPointers(d, months)))).flat();
+    return pointersOf(kinds_, (await Promise.all(domains.map(d => index.discoverPointers(d, months)))).flat());
+  }
+  function pointersOf(kinds_, ps) {
     const seen = new Set();
     return ps.filter(p => p?.ref && kinds_.includes(p.kind) && !seen.has(p.ref) && seen.add(p.ref));
+  }
+  // THE SAME, WAITED FOR NO LONGER THAN A HINT (12-29: a month nobody listed anything in is not there, and the network looks
+  // for it until it gives up, half a minute a list: a new app's Everyone page stood empty for over a minute). A list not
+  // answered by then is as it last answered this page; `late`: one never has. Whoever went on without it is told (the
+  // views' one signal) once it says anything new.
+  const monthLists = new Map(); // "<domain> <month>" → { said: as it last answered | null, as, asked, p, left }
+  function monthList(domain, month) {
+    const key = `${domain} ${month}`;
+    const l = monthLists.get(key) ?? { said: null, as: null, asked: 0, p: null, left: false };
+    monthLists.set(key, l);
+    if (l.p) return l;
+    l.asked = performance.now();
+    // (Strict: a list that did not answer has not said it is empty. It is asked again when a view reads again.)
+    const read = index.discoverPointers.strict(domain, [month], { strict: true }).then(ps => {
+      const as = JSON.stringify(ps);
+      const tell = l.left && as !== l.as;
+      Object.assign(l, { said: ps, as });
+      return tell;
+    });
+    l.p = ctx.optional("items: a month's public list", read, () => false).then(tell => (Object.assign(l, { p: null, left: false }), tell && our.nodeDoor.dataChanged()));
+    return l;
+  }
+  async function pointersSoon(kinds_, months) {
+    const domains = [...new Set(kinds_.map(domainOf))];
+    const lists = domains.flatMap(d => months.map(m => monthList(d, m)));
+    const left = Math.max(0, ...lists.map(l => (l.p ? our.WAIT.hint - (performance.now() - l.asked) : 0)));
+    await our.within(Promise.all(lists.map(l => l.p)), left);
+    for (const l of lists) if (l.p) l.left = true;
+    return { ps: pointersOf(kinds_, lists.flatMap(l => l.said ?? [])), late: lists.some(l => !l.said) };
   }
   // A PUBLIC SPACE read as its pointers name it — never every member: the room over exactly the writers of these items
   // and those who answered them (each item's own bag), and only those the space's roles count.
@@ -361,7 +392,7 @@ export const start = async ctx => async our => {
   const whereOf = ref => ref.slice(0, ref.lastIndexOf("/"));
 
   Object.assign(our, {
-    roomNow, roomOf, roles, boards, boardOf, notInBoard, domainReads, publicIn, boardRoom, discovered, pointersIn,
+    roomNow, roomOf, roles, boards, boardOf, notInBoard, domainReads, publicIn, boardRoom, discovered, pointersIn, pointersSoon,
     outsideRoom, timeOf, profileSoon, profileRoom, profiles, profilesSoon, pointersTo, idOf, whereOf,
   });
 };
