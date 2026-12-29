@@ -36,13 +36,26 @@ export async function start(ctx) {
     // the entry is made over what the list holds (`bags::over`). (12-27, live: of 8 listings put back in a row, the
     // first knew the list was full; 4 of the others went with the least work, and one went in a second time.)
     if (nearFull.has(Core.bag_id(bagCode, address))) await read(address, what);
-    const [idHex, frames, state] = core.bag_add(bagCode, address, payload);
+    let [idHex, frames, state] = core.bag_add(bagCode, address, payload);
     const name = Core.id_name(bytes(idHex));
     if (copy && payload.length) {
       core.set_sealed_code(await ctx.require("sealed-wasm"));
       setCopies(idHex, copy.kind, copy.params, state, what);
     }
-    const said = await ask(frames, x => (x.kind === "put" && x.key === name) || x.kind === "refused", what, 60000);
+    const put = () => ask(frames, x => (x.kind === "put" && x.key === name) || x.kind === "refused", what, 60000);
+    let said = await put();
+    // REFUSED: a bag FULL BY ITS BYTES, which this page had not read (12-29: a person's inbox of some 16 long history
+    // answers, 256 KB — every invite to them refused for good, each made with the least work, as for a bag with room).
+    // Read, and sent once more over what it holds.
+    if (said.kind === "refused" && payload.length) {
+      const id = Core.bag_id(bagCode, address);
+      await read(address, what);
+      if (core.bag_payloads(address, id)?.length) {
+        [idHex, frames, state] = core.bag_add(bagCode, address, payload);
+        if (copy) setCopies(idHex, copy.kind, copy.params, state, what);
+        said = await put();
+      }
+    }
     if (said.kind === "refused") throw new Error(`${what}: the node said ${said.said}`);
     wroteTo.add(idHex);
     wrote(idHex); // the door's copy is the old one: read again on the next ask
