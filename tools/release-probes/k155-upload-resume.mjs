@@ -92,7 +92,8 @@ check("after the browser was killed the unfinished upload is listed", list.lengt
 await begin(v, two);
 const last = await published(v);
 check("... the same file goes on: little is sent twice", was + last < need(two) * 1.25, { whole: MB(need(two)), before: MB(was), after: MB(last), twice: `${Math.round(((was + last) / need(two) - 1) * 100)}%` });
-check("nothing left unfinished", (await uploads(v)).length === 0);
+// (A film's small description file, written again in the background, is listed for a moment.)
+check("nothing left unfinished", await until("none listed", async () => (await uploads(v)).length === 0, 30000).then(() => true, () => false), await uploads(v));
 }
 console.log("RESULT", fails.length ? `FAIL ${fails.length}: ${fails.join("; ")}` : "PASS");
 await b.close();
