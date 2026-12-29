@@ -604,7 +604,7 @@ export async function mount(ctx, el) {
   // NOTIFICATIONS: which of them the browser shows (`edge.prefs` "quiet": the kinds turned off; `activity` asks it).
   sections.notifications = async () => {
     const prefs = await (await ctx.require("edge")).prefs();
-    const KINDS = [["messages", "Messages", "In your conversations and your spaces' channels."], ["mentions", "Mentions", "When someone writes your name."], ["posts", "Posts and comments", "On the boards of spaces you are in."]];
+    const KINDS = [["messages", "Messages", "In your conversations, your spaces' channels and River rooms. A River room starts with mentions and answers to you only: its bell button changes that."], ["mentions", "Mentions", "When someone writes your name, or answers you in a River room."], ["posts", "Posts and comments", "On the boards of spaces you are in."]];
     box.append(h("section", {},
       h("p", { className: "note", textContent: "What your browser shows while Craftworks is open. The bell at the top always lists everything." }),
       ...KINDS.map(([k, name, note]) => {

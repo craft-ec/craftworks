@@ -418,8 +418,7 @@ export async function start(ctx) {
     if (mayPostNow) ed.focus();
     // On screen: read as it arrives (`activity`), until closed.
     const activity = await ctx.require("activity");
-    if (source) source.onChange(() => open && document.visibilityState === "visible" && source.read()), source.read();
-    else activity.showing(conversation);
+    activity.showing(conversation);
     const mine = (redraw = () => open && (say(null), draw()));
     // Its messages still arriving (every author's feed tried): whoever shows the room waits on it with it.
     return {
@@ -427,8 +426,8 @@ export async function start(ctx) {
         open = false;
         if (redraw === mine) redraw = null;
         if (wanted?.in === conversation.id && wanted.marked) wanted = null;
-        if (source) source.close();
-        else activity.showing(null);
+        source?.close();
+        activity.showing(null);
       },
       settled: room.settled,
     };

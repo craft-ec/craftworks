@@ -28,11 +28,12 @@ export async function start(ctx) {
     .river pre { white-space: pre-wrap; max-height: 40vh; overflow: auto; }
     .river .said { font-size: var(--cw-text-sm); color: var(--cw-muted); padding: 0; }
     .river .said.wrong, .river-add .said { color: var(--cw-danger); }
+    .river-add .said.fine { color: var(--cw-muted); }
     .river .up { display: none; }
     dialog.river-add { border: 0; border-radius: var(--cw-radius); padding: var(--cw-space-4); width: min(520px, calc(100vw - 32px)); box-shadow: var(--cw-shadow-lg); }
     dialog.river-add textarea.key { font-family: var(--cw-font-mono); font-size: var(--cw-text-xs); }
     .river-people button { padding: 0 4px; }
-    @media (hover: hover) { .river-people:not(:hover, :focus-within) button { position: absolute; opacity: 0; pointer-events: none; } }
+    @media (hover: hover) { .river-people:not(:hover, :focus-within) button:not(.own) { position: absolute; opacity: 0; pointer-events: none; } }
     .river-away { margin: 0; padding: var(--cw-space-2) var(--cw-space-4); font-size: var(--cw-text-sm); color: var(--cw-muted); }
     dialog.river-add .row { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
     @media (max-width: 760px) { .river .up { display: block; } }
@@ -114,6 +115,48 @@ export async function start(ctx) {
     });
   }
 
+  // WHAT THE BROWSER TELLS of a room (River's own three): said where it is chosen what each means here.
+  async function notifies(box, owner, name) {
+    const r = (await river.rooms()).find(x => x.owner === owner);
+    const is = river.modeOf(r ?? {});
+    const all = [["all", "All messages", "Your browser tells you of every message."], ["mentions", "Mentions and answers", "Your browser tells you when someone mentions or answers you. The bell counts every message."], ["none", "Muted", "Nothing from your browser, nothing in the bell, and no count."]]
+      .map(([k, label, note]) => ({ k, input: h("input", { type: "radio", name: "river-notify", checked: k === is }), label, note }));
+    dialog(box, {
+      title: `Notifications from ${name}`,
+      sub: "Private messages from its members always reach you.",
+      parts: all.map(x => theme.setting(x.label, x.note, x.input)),
+      go: "Save",
+      submit: () => river.notify(owner, all.find(x => x.input.checked).k),
+    });
+  }
+
+  // ONE's OWN PLACE in a room `r`: its identity copied, the room taken out, one's Craftworks name shown there. On the page of
+  // rooms and in the open room (`you`) alike. `say(text)`, `failed(error)`: where they are said; `gone()`: once it is out.
+  function yours(r, name, say, failed, gone = () => {}) {
+    const save = h("button", { type: "button", className: "cw-btn", textContent: "Copy identity" });
+    save.onclick = async () => {
+      if (!(await theme.ask(save, { text: "This text is your key to the room. Anyone who has it can write as you there. Copy it?", ok: "Copy" }))) return;
+      await river.token(r.owner).then(t => theme.copy(t)).then(() => say(`Your identity in ${name} is copied. Paste it somewhere safe, or in River under Import identity.`), failed);
+    };
+    const out = h("button", { type: "button", className: "cw-btn danger", textContent: "Remove" });
+    out.onclick = async () => {
+      if (!(await theme.ask(out, { text: `Remove ${name} from Craftworks? Your key to it is deleted here. Unless you have it in River or saved, you lose your place in the room${r.mine ? ", and as its owner nobody else can run it" : ""}.`, ok: "Remove" }))) return;
+      await river.remove(r.owner).then(() => (say(`${name} is removed.`), gone()), failed);
+    };
+    // THEIR NAME HERE, linked: off until chosen, and said for what it is — public.
+    const on = h("input", { type: "checkbox", className: "cw-switch", checked: r.linked, disabled: !r.linked && !r.mine && !r.made });
+    on.onchange = async () => {
+      on.disabled = true;
+      await river.link(r.owner, on.checked).then(() => say(on.checked ? `Craftworks users now see your Craftworks name in ${name}.` : `Your Craftworks name is no longer shown in ${name}.`), e => ((on.checked = !on.checked), failed(e)));
+      on.disabled = false;
+    };
+    const link = r.private !== false ? null : h("label", { className: "link" }, on, h("span", {}, h("b", { textContent: "Show my Craftworks name in this room" }),
+      h("small", { textContent: on.disabled
+        ? "Your key to this room came with an invite, so whoever invited you has it too. It can't be linked to your account."
+        : `This link is public: anyone can see that your account is in this room. Turned off, it is no longer shown, but copies of it may remain. People using River see only ${r.nick ?? "your nickname"}.` })));
+    return { save, out, link };
+  }
+
   // (`invite`: a room and a direct message in it that brought an invite, `room/message`: the dialog opens with it.)
   function show(box, { back, invite = "" }) {
     const said = h("p", { className: "said", role: "status", hidden: true });
@@ -171,27 +214,7 @@ export async function start(ctx) {
     const list = h("div", { className: "river-list" });
     const one = r => {
       const name = r.name ?? "A River room";
-      const save = h("button", { type: "button", className: "cw-btn", textContent: "Copy identity" });
-      save.onclick = async () => {
-        if (!(await theme.ask(save, { text: "This text is your key to the room. Anyone who has it can write as you there. Copy it?", ok: "Copy" }))) return;
-        await river.token(r.owner).then(t => theme.copy(t)).then(() => say(`Your identity in ${name} is copied. Paste it somewhere safe, or in River under Import identity.`), failed);
-      };
-      const out = h("button", { type: "button", className: "cw-btn danger", textContent: "Remove" });
-      out.onclick = async () => {
-        if (!(await theme.ask(out, { text: `Remove ${name} from Craftworks? Your key to it is deleted here. Unless you have it in River or saved, you lose your place in the room${r.mine ? ", and as its owner nobody else can run it" : ""}.`, ok: "Remove" }))) return;
-        await river.remove(r.owner).then(() => say(`${name} is removed.`), failed);
-      };
-      // THEIR NAME HERE, linked: off until chosen, and said for what it is — public.
-      const on = h("input", { type: "checkbox", className: "cw-switch", checked: r.linked, disabled: !r.linked && !r.mine && !r.made });
-      on.onchange = async () => {
-        on.disabled = true;
-        await river.link(r.owner, on.checked).then(() => say(on.checked ? `Craftworks users now see your Craftworks name in ${name}.` : `Your Craftworks name is no longer shown in ${name}.`), e => ((on.checked = !on.checked), failed(e)));
-        on.disabled = false;
-      };
-      const link = r.private !== false ? null : h("label", { className: "link" }, on, h("span", {}, h("b", { textContent: "Show my Craftworks name in this room" }),
-        h("small", { textContent: on.disabled
-          ? "Your key to this room came with an invite, so whoever invited you has it too. It can't be linked to your account."
-          : `This link is public: anyone can see that your account is in this room. Turned off, it is no longer shown, but copies of it may remain. People using River see only ${r.nick ?? "your nickname"}.` })));
+      const { save, out, link } = yours(r, name, say, failed);
       return h("article", { className: "river-room" },
         theme.face(name, r.owner, { size: 40, square: true }),
         h("div", { className: "what" },
@@ -261,6 +284,22 @@ export async function start(ctx) {
       const name = line(p.nick);
       dialog(box, { title: "Your name in this room", parts: [theme.field("Name", name, "Everyone in the room sees it.")], go: "Save", submit: () => source.rename(name.value) });
     };
+    // ALL OF ONE's OWN here, from the open room: a phone has no list of members beside it.
+    const you = async () => {
+      const [now, me] = [(await river.rooms()).find(x => x.owner === r.owner), source.people().find(p => p.me)];
+      if (!now) return;
+      const said = h("p", { className: "said", role: "status" });
+      const say = (t, wrong = false) => ((said.textContent = t), said.classList.toggle("fine", !wrong));
+      const { save, out, link } = yours(now, nameNow(), say, e => say(ctx.say(e), true), () => (d.close(), (location.hash = "#/chat/river")));
+      out.textContent = "Remove this room";
+      const name = line(me?.nick ?? now.nick ?? "", 50);
+      const d = dialog(box, {
+        title: `You in ${nameNow()}`,
+        parts: [theme.field("Your name in this room", name, "Everyone in the room sees it."), link && h("div", { className: "river-room" }, link), h("div", { className: "row" }, save, out), said].filter(Boolean),
+        go: "Save",
+        submit: async () => name.value.trim() !== (me?.nick ?? "") && (await source.rename(name.value)),
+      });
+    };
     // (Whose account is linked: their conversation in Craftworks, as from anywhere their name is shown.)
     const inCraftworks = p => btn => person.message(p.did).catch(e => theme.ask(btn, { text: ctx.say(e), ok: "OK" }));
     const mayName = p => !p.me && !p.owner && (p.named || source.mayName());
@@ -268,7 +307,7 @@ export async function start(ctx) {
     const one = p => h("li", { className: "river-people" }, theme.face(p.name, p.did ?? p.id, { size: 24 }),
       p.did ? h("span", { className: "n", title: `${p.nick} in River`, style: "cursor: pointer", onclick: e => person.open(e.currentTarget, p.did, {}) }, ...theme.named(p.name)) : h("span", { className: "n", textContent: p.name }),
       h("span", { className: "r", textContent: [p.did && p.nick, p.owner ? "Owner" : p.deputy && "Deputy", p.me && "you"].filter(Boolean).join(", ") }),
-      ...(member ? [] : p.me ? [tool("Change your name here", "edit", () => rename(p))] : [
+      ...(member ? [] : p.me ? [Object.assign(tool("Change your name here", "edit", () => rename(p)), { className: "cw-flat own" })] : [
         p.did && tool(`Message ${p.name} in Craftworks`, "send", inCraftworks(p)),
         tool(p.did ? `Message ${p.name} privately in River` : `Message ${p.name} privately`, "comment", () => alone(p.id)),
         mayName(p) && tool(p.named ? `${p.name} is your deputy: take that back` : `Make ${p.name} a deputy`, "shield", deputy(p)),
@@ -306,7 +345,7 @@ export async function start(ctx) {
     const head = box.querySelector(".cw-room > h2");
     head.after(away);
     const act = (label, icon, run) => h("button", { type: "button", className: "cw-flat", title: label, ariaLabel: label, onclick: e => Promise.resolve(run()).catch(x => theme.ask(e.target, { text: ctx.say(x), ok: "OK" })) }, theme.icon(icon));
-    const acts = h("span", { className: "acts" }, act("Invite someone", "plus", () => invites(box, r, nameNow())), source.mine() ? act("Room settings", "settings", () => settings(box, source)) : null);
+    const acts = h("span", { className: "acts" }, act("Invite someone", "plus", () => invites(box, r, nameNow())), act("You in this room", "person", you), act("Notifications", "bell", () => notifies(box, r.owner, nameNow())), source.mine() ? act("Room settings", "settings", () => settings(box, source)) : null);
     head.prepend(acts);
     const named = () => {
       const a = source.about();

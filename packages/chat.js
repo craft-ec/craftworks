@@ -112,7 +112,7 @@ export async function mount(ctx, el) {
       ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}`, on: !ctx.space && ctx.sub === c.id, count: c.unread })),
       { label: "New conversation", run: start, role: "add" },
       ...rivers.map(riverRoom),
-      { label: "Join or make a room", href: "#/chat/river", on: !ctx.space && ctx.sub === "river", role: "add", section: RIVER },
+      { label: rivers.length ? "Manage or add rooms" : "Join or make a room", href: "#/chat/river", on: !ctx.space && ctx.sub === "river", ...(rivers.length ? { icon: "settings" } : { role: "add" }), section: RIVER },
       ...(server && ctx.space ? list().map(c => ({ label: c.name, icon: c.item?.meta?.group ? "lock" : "hash", href: `#/s/${server.id}/chat/${c.id.split("/").pop()}`, on: channel?.id === c.id, count: activity.unread(c.id), role: "here" })) : []),
       ...(server && ctx.space && may("channels") ? [{ label: "Add a channel", run: addChannel, role: "here", icon: "plus" }] : []),
     ], "/chat");

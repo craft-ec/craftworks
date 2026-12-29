@@ -203,7 +203,7 @@ export function mount(ctx, el) {
         };
         const row = x =>
           h("button", { type: "button", className: x.read ? "" : "new", onclick: () => ctx.background("header: open", openOne(x)) },
-            h("span", { className: "where" }, x.by ? directory.nameEl(x.by) : null, `${x.by ? " · " : ""}${x.where}${x.on ? ` · on ${x.on}` : ""}${x.count > 1 ? ` · ${x.count} new` : ""} · `, time(x.at), x.read ? null : h("span", { className: "unread", textContent: "Not read" })),
+            h("span", { className: "where" }, x.by ? directory.nameEl(x.by) : x.name ?? null, `${x.by || x.name ? " · " : ""}${x.where}${x.on ? ` · on ${x.on}` : ""}${x.count > 1 ? ` · ${x.count} new` : ""} · `, time(x.at), x.read ? null : h("span", { className: "unread", textContent: "Not read" })),
             h("span", { className: "what", textContent: x.text }),
             refused?.key === x.key ? h("span", { className: "why", role: "status", textContent: refused.why }) : null);
         const drawList = () => {

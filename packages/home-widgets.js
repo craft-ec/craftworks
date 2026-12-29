@@ -304,8 +304,9 @@ const starting = k => {
 };
 // ONE THING NEW: opened where it is (`activity`), read by that; one that cannot be says why, in its place.
 function entry({ ctx, h, theme, directory }, x) {
-  const line = () => [directory.nameEl(x.by), ` · ${x.where} · ${theme.when(x.at)}`];
-  const r = theme.row({ pic: directory.faceEl(x.by, 36), name: x.text || "Something new", sub: line(), end: x.count ? [h("span", { className: "cw-badge", textContent: String(x.count) })] : [] });
+  // (Someone of a River room: known by the name they have there alone; an answer to a report: by nobody's.)
+  const line = () => [x.by ? directory.nameEl(x.by) : x.name, `${x.by || x.name ? " · " : ""}${x.where} · ${theme.when(x.at)}`];
+  const r = theme.row({ pic: x.by ? directory.faceEl(x.by, 36) : theme.face(x.name ?? x.where), name: x.text || "Something new", sub: line(), end: x.count ? [h("span", { className: "cw-badge", textContent: String(x.count) })] : [] });
   const b = h("button", { type: "button", className: `cw-row${x.read ? " read" : ""}`, onclick: () => ctx.background("home: open", (async () => {
     const why = await ctx.optional("home: open", x.open(), () => "This could not be opened. Try again in a moment.");
     if (why) b.querySelector(".n > span").textContent = why;
