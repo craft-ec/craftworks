@@ -78,8 +78,30 @@ test("a node that holds this build answers the question, and is sent no Register
 
 test("a node without this build says so naming it, and is sent the Register at once", async () => {
   const w = world(f => (f.call === "frames_who" ? { kind: "delegate-missing", delegate: KEY } : f.call === "frames_register_identity" ? registered : { kind: "other" }));
-  await (await load(IDENTITY)).start(w.ctx);
-  assert.deepEqual(w.sent.map(x => x.call), ["frames_who", "frames_register_identity"]);
+  const id = await (await load(IDENTITY)).start(w.ctx);
+  // THE PAGE DOES NOT WAIT FOR IT (12-29): nobody is logged in there, said at once; its code comes behind the page.
+  assert.deepEqual(w.sent.map(x => x.call), ["frames_who"]);
+  assert.equal(id.here(), false);
+  assert.deepEqual(await id.who(), { refused: "NoSession" });
+  assert.ok(!w.asked.includes("identity-wasm"), "not fetched before the page is drawn");
+});
+
+// WHAT NEEDS THE BUILD WAITS FOR IT, and brings it: registered once for all that ask, then each asked; a session it still
+// had is told.
+test("a build the node lacks is registered by the first ask that needs it, once", async () => {
+  let there = false;
+  const yes = f => ({ kind: "identity", answers: [{ id: f.n, answer: f.call === "frames_who" ? { unlocked: { did: "aa" } } : { accounts: [] } }] });
+  const w = world(f => (f.call === "frames_register_identity" ? ((there = true), registered) : there ? yes(f) : { kind: "delegate-missing", delegate: KEY }));
+  const id = await (await load(IDENTITY)).start(w.ctx);
+  const told = [];
+  id.whenHere(x => told.push(x));
+  const [a, b] = await Promise.all([id.accounts(), id.accounts()]);
+  assert.deepEqual([a, b], [{ accounts: [] }, { accounts: [] }]);
+  assert.equal(w.sent.filter(x => x.call === "frames_register_identity").length, 1);
+  assert.deepEqual(w.sent.slice(0, 3).map(x => x.call), ["frames_who", "frames_register_identity", "frames_who"]);
+  assert.ok(id.here());
+  assert.deepEqual(told, [{ unlocked: { did: "aa" } }]);
+  assert.deepEqual(await id.who(), { unlocked: { did: "aa" } });
 });
 
 test("another ask's answer, or another build missing, is not this question's answer", async () => {
@@ -107,9 +129,11 @@ test("a refusal is a busy build: asked again until it answers, nothing registere
 });
 test("a build the node lacks, its Register refused: asked and registered again, no failure", async () => {
   let left = 1;
-  const w = world(f => (f.call === "frames_who" ? { kind: "delegate-missing", delegate: KEY } : left-- > 0 ? busy : registered));
-  await (await load(IDENTITY)).start(w.ctx);
-  assert.deepEqual(w.sent.map(x => x.call), ["frames_who", "frames_register_identity", "frames_who", "frames_register_identity"]);
+  let there = false;
+  const w = world(f => (f.call === "frames_who" ? (there ? here(f) : { kind: "delegate-missing", delegate: KEY }) : f.call !== "frames_register_identity" ? here(f) : left-- > 0 ? busy : ((there = true), registered)));
+  const id = await (await load(IDENTITY)).start(w.ctx);
+  await id.accounts();
+  assert.deepEqual(w.sent.map(x => x.call).slice(0, 5), ["frames_who", "frames_register_identity", "frames_who", "frames_register_identity", "frames_who"]);
 });
 
 // AN ACCOUNT's KEY LOG REFUSED WITH NO MORE THAN "operation_error" (12-28, 1.0.0, beside a delegate the node was cutting

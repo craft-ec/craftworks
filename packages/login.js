@@ -25,6 +25,7 @@ export async function start(ctx) {
   const life = await ctx.require("lifecycle");
 
   const again = () => location.reload();
+  const FETCHING = "Your node is getting the login part of Craftworks from the network";
   async function session({ tab = "login" } = {}) {
     const already = await auth.check.strict();
     if (already) return already;
@@ -264,7 +265,8 @@ export async function start(ctx) {
           const tell = what => (at = what);
           const clock = ctx.every(box, 1000, () => {
             const s = Math.round((performance.now() - t0) / 1000);
-            if (at && s >= 5) say(form, `Working… ${at} (${s} s).`);
+            const now = auth.identity.here?.() === false ? FETCHING : at;
+            if (now && s >= 5) say(form, `Working… ${now} (${s} s).`);
           });
           try {
             r = await run(tell).catch(err => ({ error: ctx.say(err) }));
@@ -341,10 +343,15 @@ export async function start(ctx) {
       ctx.background("login: accounts", (async () => {
         // (An earlier version slow to answer is asked again, up to a few minutes: said, the ones found shown meanwhile.)
         const looking = pick.querySelector(".looking");
+        const LOOKING = looking.textContent;
         // (And the way in that needs nothing of it, 28 Dec 2026: one cut off at every ask may never answer, and an account
         // it alone holds is then on no list.)
         const byWords = pick.querySelector(".by-words");
+        // (A first visit: the login build is still on its way to this node.)
+        if (auth.identity.here?.() === false) looking.textContent = `${FETCHING}. This happens once, and can take a minute on a slow connection.`;
+        auth.identity.whenHere?.(() => (looking.textContent = LOOKING));
         const slow = setTimeout(() => {
+          if (auth.identity.here?.() === false) return;
           looking.textContent = "Still looking. An earlier version of Craftworks on this node is slow to answer. If your account isn't listed, you don't have to wait: log in with your recovery words.";
           byWords.hidden = false;
         }, 15000);

@@ -552,6 +552,10 @@ in, Home: a first load 34.8 s and 820 requests, a repeat 11.9 s and 207; after t
   in this repo). The login build's code, 1.35 MB, is in no pack: the core is made from the build's NAME (the package
   `identity-build`), and `identity.js` fetches `identity-wasm` only when the node says it lacks the build. That one load,
   the first on a node after a new build, takes about 0.8 s longer than with the code in the pack; every other is shorter.
+  **No page waits for it (12-29)**: a node that says it lacks the build has nobody logged in, so `identity.who` answers so
+  at once and the page opens for a visitor. The code is fetched 15 s after the page is drawn, or by the first ask that
+  needs the build (Log in, Create an account), and every such ask waits for it. A session the node still held for that
+  build is found then, and the page starts again as that person's. A node that answers nothing is waited for as before.
 - **The bars and the page fill at the same time**: a side panel waiting on the login no longer keeps the page's body from
   starting; a bar that fails is filled again by itself and never fails the page.
 - **The first screen** (`wrapper/index.html` `#boot`, moved by the loader's `first`): the page's shape at once, a bar that
