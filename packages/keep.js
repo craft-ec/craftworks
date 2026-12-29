@@ -11,7 +11,9 @@
 //
 //   const keep = await ctx.require("keep");
 //   await keep.status()      // [{ name, at, groups, blocks, whole, degraded, damaged, missing, put, unmade, ms }]
-//   await keep.now()         // every table kept now; their records
+//   await keep.now()         // every table kept now; their records, and `.copies` { of, known, copies, room: [name], not: [name] }
+//   keep.onRun(f)            // f({ at, done, of, name, copies, known, end, bad, result }) as it goes; what it gives stops that
+//   await keep.goOn()        // where it is, or what the last one came to; one a closed page left is gone on with. null: none yet
 //
 // PAGE OPEN OR NOT (12-24): a freenet node since 0.2.175 keeps at most 8,192 contracts nobody subscribes to, those read
 // least let go first. So what a pass read here is handed to this node's identity (`identity.keepOnNode`: the ids, as a
@@ -56,7 +58,8 @@ export async function start(ctx) {
     return (await records()).rows().map(read).filter(r => r?.name);
   }
   // Its record, by the table's contract id (a space's feed and the account's table may share a name).
-  const hexOf = (await ctx.require("node")).hex;
+  const node = await ctx.require("node");
+  const hexOf = node.hex;
   const idOf = t => hexOf(t.id);
   // Handed to this node (PAGE OPEN OR NOT, above): the record says whether it took the list. An identity that does not
   // know the request, or no session: not kept so, said once by its record.
@@ -84,6 +87,7 @@ export async function start(ctx) {
     const [cats, rest] = [itself, []];
     for (const [id, name] of all) (isCatalog(name) ? cats : rest).push(id);
     const kept = [await onNode("catalogs", { ids: cats }), await onNode("heads", { ids: rest.slice(0, HEADS) })];
+    single = cats.length + Math.min(rest.length, HEADS);
     const both = [await copied("catalogs", RANK.catalogs, cats), await copied("heads", RANK.heads, rest.slice(0, HEADS))];
     if (kept.every(k => k.onNode) && both.every(Boolean)) headsKept = said;
   }
@@ -132,12 +136,46 @@ export async function start(ctx) {
     const fresh = ids.filter(id => !bagsCopied.has(id));
     if (fresh.length && (await copied("bags", RANK.bags, fresh, { add: true }))) for (const id of fresh) bagsCopied.add(id);
   }
+  // NOT ALL FITS (12-29): the delegate takes `copies.room` contracts and lets go of the rest by rank, then as they come —
+  // tables cut in half, and nobody told. So WHOLE TABLES give way, the largest first (the most tables stay whole), the
+  // page's own journals before any other; a catalog never. Counted from what is open here and, for the rest, the records
+  // (`tree`: its pieces when last kept). One left out is let go of, its record says so (`room: false`), and the Storage
+  // page names it; its head is copied all the same.
+  const sizes = async () => {
+    const of = new Map();
+    for (const r of (await records()).rows()) {
+      const v = read(r);
+      if (v?.tree && /^[0-9a-f]{64}$/.test(r.key)) of.set(r.key, { n: v.tree, name: v.name ?? "" });
+    }
+    for (const t of await storage.own()) if (t.blocksNow()) of.set(idOf(t), { n: t.blocksNow().length, name: t.app });
+    return of;
+  };
+  let single = 0; // (what is no table's tree: heads, catalogs, bags, as last handed)
+  const journal = v => /^moves-\d{8}$/.test(v.name);
+  async function noRoom() {
+    const of = await sizes();
+    let left = copies.room - Math.max(single, of.size) - bagsCopied.size;
+    const rest = [];
+    for (const [id, v] of of) isCatalog(v.name) ? (left -= v.n) : rest.push([id, v]);
+    rest.sort(([, a], [, b]) => journal(a) - journal(b) || a.n - b.n);
+    return new Map(rest.filter(([, v]) => (left -= v.n) < 0));
+  }
+  const NONE = "no room";
+  const out = new Set(); // the tables let go of for want of room, by this page
   // A TREE COPIED as it is now, with its root (the copy of its head moves with it): where it moved since it last was.
   const rootAt = new Map(); // a table's id → the root copied
   async function copyTree(t, rank, again = false) {
     const [id, root, ids] = [idOf(t), t.rootNow(), t.blocksNow()];
     if (!ids) return false;
+    if (rank === RANK.blocks) {
+      const no = await noRoom();
+      // (LET GO, not handed empty: an emptied list is kept beside it until its head's copy moves, and its places with it.)
+      const more = [...no.keys()].filter(x => !out.has(x));
+      if (more.length && (await ctx.optional("keep: no room", copies.letGo(more.map(x => `t/${x}`)), () => false))) for (const x of more) out.add(x), rootAt.delete(x);
+      if (no.has(id)) return NONE;
+    }
     if (!again && rootAt.get(id) === root) return true;
+    out.delete(id);
     if (!(await copied(`t/${id}`, rank, ids, { root }))) return false;
     rootAt.set(id, root);
     return true;
@@ -196,21 +234,30 @@ export async function start(ctx) {
   // ONE table kept — within LIMIT: a table whose blocks the network lost can take any time to load or ask; past it, it
   // is said so and left due (tried again later), never holding up the tables after it.
   const LIMIT = 120000;
-  async function keepOne(t) {
+  // (`quick`, the button's: a table kept whole within the day has only its CURRENT tree asked. The old versions' lost pieces
+  // were looked for on the network each time, seconds each, beside whatever the person was doing: 12-29, 30 to 45 a minute.
+  // `full`: when its history last was, which the daily keeping goes by.)
+  async function keepOne(t, quick = false) {
+    const had = quick && read((await records()).rows().find(r => r.key === idOf(t) && r.value) ?? { value: "null" });
+    const full = had && !had.error && had.onNode !== undefined && had.by === identity.build && Date.now() - (had.full ?? had.at) < TABLE_EVERY ? (had.full ?? had.at) : null;
     let timer;
     const out = await Promise.race([
-      t.keep(),
+      t.keep({ history: !full }),
       new Promise((_, no) => (timer = setTimeout(() => no(new Error(`${t.app}: not kept in ${LIMIT / 60000} min (its blocks may be missing): tried again later`)), LIMIT))),
     ])
       .catch(async e => {
+        // (Copied all the same, as far as it is open here: a long table on a slow node is never asked whole within LIMIT.)
+        await ctx.optional("keep: copied", copyTree(t, rankOf(t)), () => false);
         // Its own table: this node holds it, so never lost — asked again within the hour.
         await ctx.background("keep: put", (await records()).put(idOf(t), JSON.stringify({ name: t.app, at: Date.now(), error: e?.message ?? String(e) })));
         throw e;
       })
       .finally(() => clearTimeout(timer));
     if (!out) return out;
-    const rec = await onNode(`t/${idOf(t)}`, out);
-    rec.copied = (await copyTree(t, rankOf(t), true)) ? copies.build : undefined;
+    const { ids, ...asked } = out;
+    const rec = full ? { ...asked, full, onNode: had.onNode, by: had.by } : await onNode(`t/${idOf(t)}`, out);
+    const c = await copyTree(t, rankOf(t), true);
+    Object.assign(rec, { copied: c ? copies.build : undefined, tree: t.blocksNow()?.length ?? 0, ...(c === NONE ? { room: false } : {}) });
     await (await records()).put(idOf(t), JSON.stringify(rec));
     return rec;
   }
@@ -240,19 +287,28 @@ export async function start(ctx) {
       const r = held.get(k);
       // (A failed attempt is not a keep: "not found" can be a search that missed — asked again within the hour.)
       // (Kept before this node's login build took it, or any list: due now, its list handed over with it.)
-      return !r || (!r.error && k !== all && (r.onNode === undefined || (r.onNode && r.by !== identity.build) || r.copied !== copies.build)) || Date.now() - r.at > (r.error ? RETRY : every);
+      return !r || (!r.error && k !== all && (r.onNode === undefined || (r.onNode && r.by !== identity.build) || r.copied !== copies.build)) || Date.now() - (r.full ?? r.at) > (r.error ? RETRY : every);
     };
     return { tables: catalogFirst((await storage.own()).filter(t => stale(idOf(t), TABLE_EVERY))), all: stale(all, 7 * TABLE_EVERY) };
   }
 
   // A TABLE NOBODY OPENED (a space not visited for months): keeping keeps what this page opened (`storage.own`), so once
   // a WEEK, with nothing else due, every table this node writes is opened — the account's and each space's, as the
-  // Storage page reads them — and is due from then on. Noted per NODE (`all/<its key>`): each writes its own feeds.
-  const allKey = async () => `all/${(await space.account.strict()).self}`;
+  // Storage page reads them — and is due from then on. Noted per NODE (`every/<its key>`): each writes its own feeds.
+  // (EVERY one, 12-29: until then another app's tables and every conversation but a server's were passed over, `all/…`: a
+  // document not opened since had no copy. And noted once none of them is due any more, not as they open: a page closed
+  // before its turn came left the rest for a week.)
+  const allKey = async () => `every/${(await space.account.strict()).self}`;
+  let opened = false;
+  // Those that did not open, or that this site has no key of: their names.
+  async function openEvery() {
+    const [mine, spaces] = [await storage.describe({ all: true }), await storage.describeSpaces({ all: true })];
+    opened = true;
+    return [...mine.filter(t => t.closed).map(t => t.name), ...spaces.flatMap(s => (s.failed ? [s.space.name ?? s.space.kind] : s.tables.filter(t => t.closed).map(t => t.name)))];
+  }
   async function openAll() {
-    await storage.describe();
-    await storage.describeSpaces();
-    await (await records()).put(await allKey(), JSON.stringify({ at: Date.now() }));
+    if (opened) await (await records()).put(await allKey(), JSON.stringify({ at: Date.now() }));
+    else await openEvery();
   }
 
   let running = false;
@@ -277,6 +333,7 @@ export async function start(ctx) {
     running = true;
     try {
       await openKeys();
+      await goOn().catch(e => ctx.failed("keep", e, `what was begun is not gone on with: ${e?.message ?? e}`));
       await letGo().catch(e => ctx.failed("keep", e, `files not let go of on this node: ${e?.message ?? e}`));
       await keepApp().catch(e => ctx.failed("keep", e, `the app not kept on this node: ${e?.message ?? e}`));
       await keepHeads().catch(e => ctx.failed("keep", e, `the tables' heads not kept on this node: ${e?.message ?? e}`));
@@ -299,25 +356,128 @@ export async function start(ctx) {
       running = false;
     }
   }
-  // EVERY table kept now, saying how far it is (`onProgress({ done, of, name })`).
-  async function now({ onProgress = () => {} } = {}) {
-    const out = [];
-    // (Every table opened first: pressed on a page just up, `storage.own` knew of none, and "0 of 0 kept" said nothing.)
-    await openKeys();
-    await storage.describe();
-    await storage.describeSpaces();
-    const ts = catalogFirst(await storage.own());
-    const of = ts.length;
-    let done = 0;
-    for (const t of ts) {
-      onProgress({ done, of, name: t.app });
-      out.push(await keepOne(t).catch(e => ({ name: t.app, error: e?.message ?? String(e) })));
-      done += 1;
+  // THE COPIES MADE, waited for: asked how far it is, the delegate makes the next ones. Until all are, or none was added
+  // over a whole look at them (`STILL` questions); then, where some are not, WHOSE. null: no answer.
+  const STILL = 24;
+  const fault = await ctx.require("fault");
+  async function copiesMade(onProgress) {
+    await keepHeads();
+    await keepBags();
+    await copySiblings();
+    // (A look with nothing new is asked again a moment later. And one question left unanswered: 12-29, 0.2.160 executed it,
+    // and its answer never came.)
+    const again = { "not-yet": { tries: STILL, wait: () => 250, report: "never" }, transient: { tries: 3, wait: () => 0, report: "final" } };
+    let c = null;
+    const more = was => async () => {
+      const now = await copies.look();
+      if (!now) throw new fault.Fault("transient", "the copies delegate did not answer");
+      c = now;
+      onProgress({ copies: c.copies, known: c.known });
+      if (c.copies < c.known && c.copies <= was) throw new fault.Fault("not-yet", "no more pieces copied yet");
+      return c.copies < c.known;
+    };
+    const made = async () => {
+      while (await ctx.optional("keep: the copies", fault.attempt("keep", "the copies made", more(c?.copies ?? -1), { policy: again }), () => false));
+    };
+    await made();
+    if (!c) return null;
+    // WHOSE IS NOT WHOLE: pieces the node gave no answer for as they were handed (`short`), or that the delegate has not.
+    const left = t => copies.short(`t/${idOf(t)}`).size + ["catalogs", "heads", "siblings"].some(l => copies.short(l).has(idOf(t)));
+    const lacking = async () => {
+      const no = await noRoom();
+      const some = c.copies < c.known || c.known >= copies.room; // (else all that was handed is copied)
+      const out = [];
+      for (const [ts, whose, rank] of [[await storage.own(), ""], [await storage.siblings(), " (another device's)", RANK.siblingBlocks]])
+        for (const t of ts) {
+          if (no.has(idOf(t)) || (!left(t) && !some)) continue;
+          const has = left(t) ? null : await copies.held(idOf(t));
+          if (!has || !(t.blocksNow() ?? []).every(id => has.has(id))) out.push({ t, name: `${t.app}${whose}`, n: left(t), rank: rank ?? rankOf(t) });
+        }
+      return { no, out };
+    };
+    // READ AND HANDED AGAIN, twice (12-29: 0.2.160 lost an answer; 1.0.0 did not hold 6 of a table's 95 at the delegate's
+    // look, and it looks again only in 5 minutes, or at once when handed). Not where there is no room.
+    let { no, out: not } = await lacking();
+    for (let i = 0; i < 2 && not.length && c.known < copies.room; i++) {
+      for (const { t, rank } of not) {
+        await ctx.optional("keep: read again", node.within(Promise.resolve(t.keep?.({ history: false })), LIMIT), () => null);
+        await copyTree(t, rank, true);
+      }
+      await keepHeads();
+      if (copies.short("siblings").size) siblingHeads = "";
+      await copySiblings();
+      await made();
+      ({ no, out: not } = await lacking());
     }
-    return out.filter(Boolean);
+    const short = not.reduce((n, x) => n + x.n, 0);
+    return { known: c.known, copies: c.copies, of: c.known + short + [...no.values()].reduce((n, v) => n + v.n, 0), room: [...no.values()].map(v => v.name), not: not.map(x => x.name), full: c.known >= copies.room };
   }
+  // EVERY TABLE KEPT NOW (the Storage page's button). ONE RUN a page, whoever asks: it goes on while the person is on other
+  // pages, and says how far it is to whoever looks (`state`, `onRun`). NOTED for this node (`now/<its key>`) as it begins and
+  // as it ends: a page closed or reloaded in between left nothing to see (owner 12-29: "i'm not sure if it is still in
+  // progress"), so the next one goes on (`goOn`) with the tables not kept since it began.
+  const nowKey = async () => `now/${(await space.account.strict()).self}`;
+  const watching = new Set();
+  let state = null; // { at, from: gone on with, done, of, name, copies, known, end, bad: [name], result }
+  let going = null;
+  const said_ = x => {
+    state = { ...state, ...x };
+    // (Whoever looks never stops the run.)
+    for (const f of watching)
+      try {
+        f(state);
+      } catch (e) {
+        ctx.failed("keep", e, `how far it is not shown: ${e?.message ?? e}`);
+      }
+  };
+  const now = () => (going ??= everyTable(Date.now()).finally(() => (going = null)));
+  async function everyTable(at, from = 0) {
+    state = null;
+    said_({ at, from });
+    try {
+      await (await records()).put(await nowKey(), JSON.stringify({ at }));
+      const out = [];
+      // (Every table opened first: pressed on a page just up, `storage.own` knew of none, and "0 of 0 kept" said nothing.
+      // EVERY one, 12-29: what other apps wrote and what was not open was left out.)
+      await openKeys();
+      const closed = await openEvery();
+      const { tables, missing } = await storage.ownAnswered();
+      const ts = catalogFirst(tables);
+      let done = 0;
+      for (const t of ts) {
+        said_({ done, of: ts.length, name: t.app });
+        const had = from ? read((await records()).rows().find(r => r.key === idOf(t) && r.value) ?? { value: "null" }) : null;
+        // (Gone on with: one kept since it began is not read again; its tree is handed all the same.)
+        if (had && !had.error && had.at >= at) await copyTree(t, rankOf(t)), out.push(had);
+        else out.push(await keepOne(t, true).catch(e => ({ name: t.app, error: e?.message ?? String(e) })));
+        done += 1;
+      }
+      const kept = [...out.filter(Boolean), ...closed.map(name => ({ name, error: "not opened" })), ...missing.map(name => ({ name, error: "not found" }))];
+      said_({ done, name: null });
+      kept.copies = await ctx.optional("keep: the copies made", copiesMade(said_), () => null);
+      const end = { end: Date.now(), of: kept.length, bad: kept.filter(k => k.error || k.damaged).map(k => k.name), result: kept.copies };
+      said_(end);
+      await (await records()).put(await nowKey(), JSON.stringify({ at, ...end }));
+      return kept;
+    } catch (e) {
+      said_({ end: Date.now(), error: e?.message ?? String(e) });
+      throw e;
+    }
+  }
+  // What this node's last run came to, or how far this page's is; one another page left unfinished, gone on with here.
+  async function goOn() {
+    if (going || state) return state;
+    const key = await nowKey();
+    const r = read((await records()).rows().find(x => x.key === key && x.value) ?? { value: "null" });
+    if (going || state || !r) return state ?? r;
+    if (r.end) return r;
+    going = everyTable(r.at, Date.now()).finally(() => (going = null));
+    ctx.background("keep: gone on with", going);
+    return state;
+  }
+  const onRun = f => (watching.add(f), () => watching.delete(f));
   // After the page has settled; then one due table a minute.
   // (A JOB: every minute, two minutes after the page is up, while someone is logged in.)
   (await ctx.require("lifecycle")).job("keep", { every: 60000, delay: 120000, needs: async () => !!(await space.account()) || "nobody is logged in", run: () => tick() });
-  return { status: ctx.total("keep.status", () => [], status), now };
+  return { status: ctx.total("keep.status", () => [], status), now, goOn, onRun };
 }

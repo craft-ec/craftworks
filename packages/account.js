@@ -245,7 +245,7 @@ export async function mount(ctx, el) {
         const m = Math.round((Date.now() - at) / 60000);
         return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
       };
-      const health = k => (!k ? "—" : k.error ? `failed: ${k.error}` : !k.groups ? "no tree yet" : `${k.whole}/${k.groups} whole${k.degraded ? `, ${k.degraded} degraded` : ""}${k.damaged ? `, ${k.damaged} DAMAGED` : ""} · ${k.blocks - k.missing}/${k.blocks} blocks`);
+      const health = k => (!k ? "—" : k.error ? `failed: ${k.error}` : !k.groups ? "no tree yet" : `${k.whole}/${k.groups} whole${k.degraded ? `, ${k.degraded} degraded` : ""}${k.damaged ? `, ${k.damaged} DAMAGED` : ""} · ${k.blocks - k.missing}/${k.blocks} blocks${k.room === false ? " · no room for its copy" : ""}`);
       const row = (t, label) => {
         const tr = document.createElement("tr");
         const where = (t.unopened ? `${t.unopened} feed(s) not readable here — log in with your recovery words; ` : "") + (t.flushed ? (t.pending ? `tree + ${t.pending} in the tail` : "tree") : `tail (${t.pending} row${t.pending === 1 ? "" : "s"})`);
@@ -256,7 +256,8 @@ export async function mount(ctx, el) {
         return tr;
       };
       let last = new Map();
-      const draw = () => Promise.all([storage.describe(), keep.status(), storage.describeSpaces()]).then(
+      let all = false; // (once the button opened every table: shown with the rest)
+      const draw = () => Promise.all([storage.describe(), keep.status(), storage.describeSpaces({ all })]).then(
         ([list, kept, spaces]) => {
           last = new Map();
           for (const k of kept) if (k.name && (!last.has(k.name) || last.get(k.name).at < k.at)) last.set(k.name, k);
@@ -273,8 +274,8 @@ export async function mount(ctx, el) {
             // EACH SPACE's tables this node writes: its CATALOG first (what every other member reads to find the rest).
             ...spaces.flatMap(s => [
               Object.assign(document.createElement("tr"), { innerHTML: `<th colspan="7"></th>` }),
-              ...s.tables.map(t => row(t, t.catalog ? "catalog" : t.name.replace(/^x[0-9a-f]{12}-/, ""))),
-            ].map((tr, i) => (i === 0 && (tr.querySelector("th").textContent = `${s.space.name ?? s.space.id.slice(0, 8)} (a space)`), tr))),
+              ...s.tables.filter(t => !t.closed).map(t => row(t, t.catalog ? "catalog" : t.name.replace(/^x[0-9a-f]{12}-/, ""))),
+            ].map((tr, i) => (i === 0 && (tr.querySelector("th").textContent = `${s.space.name || s.space.id.slice(0, 8)} (${s.space.kind === "server" ? "a space" : s.space.kind === "direct" ? "a conversation" : "a group"})`), tr))),
           );
           const b = blocks.stats();
           sto.querySelector(".blocks").textContent = `This page read ${b.read} tree block${b.read === 1 ? "" : "s"}; ${b.rebuilt} came from their recovery group first (rebuilt and checked).`;
@@ -282,17 +283,28 @@ export async function mount(ctx, el) {
         e => (sto.querySelector("tbody").textContent = `Could not read: ${ctx.say(e)}`),
       );
       draw();
-      sto.querySelector(".keep-now").onclick = async e => {
-        e.target.disabled = true;
-        const said = sto.querySelector(".kept-said");
-        said.textContent = "Keeping every table…";
-        const out = await keep.now({ onProgress: p => (said.textContent = `Keeping ${p.done + 1} of ${p.of}: ${p.name}…`) }).catch(err => [{ error: ctx.say(err) }]);
-        const bad = out.filter(k => k.error || k.damaged);
-        // What needs attention, named (a table not kept in time, one damaged).
-        said.textContent = `${out.length - bad.length} of ${out.length} kept${bad.length ? `; not kept: ${bad.map(k => k.name ?? "?").join(", ")}` : ""}.`;
-        e.target.disabled = false;
-        draw();
+      // HOW FAR IT IS, or what the last one came to: read again on coming back to this page, and after a reload (`keep.goOn`).
+      const button = sto.querySelector(".keep-now"), said = sto.querySelector(".kept-said");
+      const n = x => x.toLocaleString("en-US");
+      const names = l => [...new Set(l)].map(x => x.replace(/^x[0-9a-f]{12}-/, "")).join(", ");
+      // What this device COPIED apart, and what it did not: named, and why.
+      const copiesSaid = c => (!c ? " How much of it is copied could not be read." : ` ${n(c.copies)} of ${n(c.of)} pieces copied on this device.${c.room.length ? ` No room for a copy of: ${names(c.room)}.` : ""}${c.not.length ? ` Not copied whole${c.full ? ` (this device's room for copies, ${n(c.known)} pieces for all its accounts, is full)` : " yet"}: ${names(c.not)}.` : ""}`);
+      const sayRun = r => {
+        button.disabled = !r.end;
+        if (r.end && r.error) said.textContent = `Stopped after ${n(r.done ?? 0)} of ${n(r.of ?? 0)}: ${ctx.say(new Error(r.error))} Press it again to go on.`;
+        else if (r.end) said.textContent = `Finished ${ago(r.end)}: ${n(r.of - r.bad.length)} of ${n(r.of)} kept${r.bad.length ? `; not kept: ${names(r.bad)}` : ""}.${copiesSaid(r.result)}`;
+        else said.textContent = `${r.from ? "It stopped when the page was closed; going on. " : ""}${r.known ? `Copying: ${n(r.copies)} of ${n(r.known)} pieces…` : r.of && !r.name ? "Copying…" : r.of ? `Keeping ${n(r.done + 1)} of ${n(r.of)}: ${names([r.name])}…` : "Opening every table…"} You can go to other pages; keep Craftworks open.`;
       };
+      let ended = null;
+      let shown = false;
+      const stop = keep.onRun(r => {
+        if (!(shown ||= said.isConnected)) return;
+        if (!said.isConnected) return stop();
+        sayRun(r);
+        if (r.end && ended !== r.end) (ended = r.end), (all = true), draw();
+      });
+      button.onclick = () => ctx.background("account: keep everything", keep.now());
+      ctx.background("account: how far keeping is", keep.goOn().then(r => r && sayRun(r)));
     },
 
     async apps() {

@@ -107,11 +107,13 @@ export const start = async ctx => our => {
     let rawFailed = false;
     const changed = [];
     let queue = Promise.resolve(); // one write at a time: each builds on the step before it
+    let keeping = Promise.resolve(); // …and one keeping of this table
     const t = {
       app,
       owner,
       id,
       spaceId,
+      blinded: !!blindedAs,
       absent: false,
       took: tail => took(tail),
       rows: () => rows,
@@ -167,7 +169,9 @@ export const start = async ctx => our => {
             }));
       },
       // KEEP it (phase 4, Lifecycle): see `keep` below.
-      keep: () => (queue = ctx.background("storage: queue", queue).then(keep)),
+      // (AFTER the saves made before it, and BESIDE those made since — in their queue only for its last step, below. 12-29,
+      // live: a block "not found" takes 4 s, and a post, an upload's row waited for a whole table's.)
+      keep: how => (keeping = Promise.all([ctx.background("storage: keeping", keeping), ctx.background("storage: queue", queue)]).then(() => keep(how))),
       // ITS TREE's BLOCKS as it stands (their contracts; null where it is not all here), and its root.
       rootNow: () => core.tail_root(id),
       blocksNow: () => core.tail_asset(id).groups?.flatMap(g => g.slots.map(([, c]) => c)) ?? null,
@@ -791,8 +795,10 @@ export const start = async ctx => our => {
     // KEEP (phase 4, Lifecycle): the table's ASSET — every block its current tree reaches, in its groups — each block
     // ASKED (its health: a group is WHOLE with all its blocks there, DEGRADED with at least its k, DAMAGED below), then
     // PUT again (re-published where it is there; repaired — made from what is held, parity coded again — where it is
-    // not), then the tail's signed state put again. In the write queue: no flush moves the tree under it.
-    async function keep() {
+    // not), then the tail's signed state put again, that alone in the write queue. A FLUSH MAY MOVE THE TREE meanwhile: every
+    // block of the new one was just put by it, and one of the old one's that can no longer be made is nothing lost.
+    // (`history: false`: the current tree alone.)
+    async function keep({ history = true } = {}) {
       await t.answer();
       if (t.absent) return null;
       const t0 = performance.now();
@@ -824,9 +830,10 @@ export const start = async ctx => our => {
           else await Promise.all(a.need.map(b => ctx.optional("storage: an old block", blocks.fetch(idHex, [b], app), () => lost.add(b))));
         }
       };
+      const root = core.tail_root(id);
       const current = await assetOf();
       // ITS HISTORY kept too (every version it can read back) — never holding up the current tree's keeping.
-      const old = await historyOf().catch(e => (ctx.failed("history", e, `${app}: its history not kept: ${e.message}`), { groups: [], lost: 0, expired: 0, unkeyed: 0 }));
+      const old = !history ? { groups: [], lost: 0, expired: 0, unkeyed: 0 } : await historyOf().catch(e => (ctx.failed("history", e, `${app}: its history not kept: ${e.message}`), { groups: [], lost: 0, expired: 0, unkeyed: 0 }));
       const older = old.groups;
       if (old.lost || old.unkeyed) ctx.failed("history", new Error(`${app}: ${old.lost} old block(s) not there, ${old.unkeyed} version(s) under a key not held here; the rest of its history kept`));
       const out = { name: app, at: Date.now(), groups: current.length + older.length, history: older.length, lost: old.lost, unkeyed: old.unkeyed, expired: old.expired, blocks: 0, whole: 0, degraded: 0, damaged: 0, missing: 0, put: 0, unmade: 0 };
@@ -846,12 +853,12 @@ export const start = async ctx => our => {
           if (there[i]) return;
           const p = core.tail_keep_put(id, b);
           if (p) puts.push(p);
-          else out.unmade += 1;
+          else if (core.tail_root(id) === root) out.unmade += 1;
         });
         await blocks.put(puts, `keeping ${app}`);
         out.put += puts.length;
       }
-      const said = await ask(core.tail_keep_state(id), x => (x.kind === "put" && x.key === name) || x.kind === "refused", `keeping ${app}`, 60000);
+      const said = await (queue = ctx.background("storage: queue", queue).then(() => ask(core.tail_keep_state(id), x => (x.kind === "put" && x.key === name) || x.kind === "refused", `keeping ${app}`, 60000)));
       if (said.kind === "refused") throw new Error(`${app}: its state was refused: ${said.said}`);
       out.ms = Math.round(performance.now() - t0);
       ctx.log("kept", { what: `${app}: ${out.blocks} block(s) in ${out.groups} group(s) — ${out.whole} whole, ${out.degraded} degraded, ${out.damaged} damaged; ${out.put} put again (not answering)${out.unmade ? `, ${out.unmade} not made here` : ""}${out.lost ? `; ${out.lost} old block(s) lost` : ""}`, ms: out.ms });
