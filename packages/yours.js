@@ -25,7 +25,7 @@ const MARK = "~";
 const HOME = 40;
 const FIELDS = ["kind", "title", "body", "at", "edited", "aud", "private", "pub", "board", "files", "meta"];
 export async function start(ctx) {
-  const [space, storage] = await Promise.all([ctx.require("space"), ctx.require("storage")]);
+  const [space, storage, kindsOf] = await Promise.all(["space", "storage", "kinds"].map(n => ctx.require(n)));
   const LISTS = { yours: null, home: null, front: null };
   const tableOf = async name => (LISTS[name] ??= (await space.account()) ? storage.table(name) : null);
   addEventListener("craftworks:auth", () => ((LISTS.yours = LISTS.home = LISTS.front = null), fresh.clear()));
@@ -72,7 +72,7 @@ export async function start(ctx) {
     const t = await tableOf("yours");
     if (!t) return null;
     const mark = Math.max(...kinds.map(k => markOf(t, k)));
-    const ats = entries(t).filter(e => kinds.includes(e.kind) && e.at >= mark).map(e => e.at).sort((a, b) => b - a);
+    const ats = entries(t).filter(e => kinds.includes(e.kind) && e.at >= mark).map(e => kindsOf.dated(e.at)).filter(at => at >= mark).sort((a, b) => b - a);
     if (ats.length >= n) return { since: ats[n - 1], more: mark > 0 || ats.length > n };
     return mark === 0 ? { since: 0, more: false } : null;
   }
@@ -114,7 +114,7 @@ export async function start(ctx) {
     );
 
   // THE FEED LAST SHOWN.
-  const listed = (t, kinds) => t.rows().filter(r => r.value).map(itemOf).filter(e => e && kinds.includes(e.kind)).sort((a, b) => b.at - a.at);
+  const listed = (t, kinds) => t.rows().filter(r => r.value).map(itemOf).filter(e => e && kinds.includes(e.kind)).sort(kindsOf.newer);
   const lastShown = name => {
     const last = async kinds => {
       const t = await tableOf(name);
@@ -128,7 +128,7 @@ export async function start(ctx) {
         write(t => {
           const here = new Set(items.map(it => it.ref));
           const kept = listed(t, kinds);
-          const all = [...items, ...kept.filter(e => !here.has(e.ref) && !gone(e))].sort((a, b) => b.at - a.at).slice(0, HOME);
+          const all = [...items, ...kept.filter(e => !here.has(e.ref) && !gone(e))].sort(kindsOf.newer).slice(0, HOME);
           const stay = new Set(all.map(e => e.ref));
           return [...all.filter(e => here.has(e.ref)).map(it => [it.ref, rowOf(it, ["by", "place", "cut", ...FIELDS])]), ...kept.filter(e => !stay.has(e.ref)).map(e => [e.ref, null])];
         }, name),
@@ -139,7 +139,7 @@ export async function start(ctx) {
   async function open() {
     const t = await tableOf("yours");
     await t?.settled;
-    return t ? entries(t).filter(e => e.pub || (!e.board && !e.private)).sort((a, b) => b.at - a.at).map(e => e.ref) : [];
+    return t ? entries(t).filter(e => e.pub || (!e.board && !e.private)).sort(kindsOf.newer).map(e => e.ref) : [];
   }
   return { held, newest, note, open, keep, home: lastShown("home"), front: lastShown("front") };
 }

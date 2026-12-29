@@ -162,5 +162,22 @@ for (let i = 0; i < 8; i++) {
   seenAt.push(await shown(A));
 }
 check("Board's page: 20, then the rest as its end is scrolled to", at20 >= 20 && at20 <= 40 && seenAt.at(-1) === 43, seenAt);
+// DATED A YEAR AHEAD (`kinds.dated`: an item's date is its writer's word): listed after all the others, taking no place on
+// the page before, for its writer and for another person; not in Home, nor the week's Hot. One four minutes ahead: in its place.
+await step("A posts one dated next year, and one four minutes ahead", (async () => { await post(A, "next year", -365); await post(A, "a fast clock", -4 / 1440); })());
+// (Home's public lists are kept by month: that one is in next year's, and not in Home before.)
+for (const [who, u, src] of [["its writer", A, { yours: true }], ["another person, on its writer's page", Z, { person: aDid }]]) {
+  const top = await settledPage(u, src, 20, x => x.titles[0] === "a fast clock" && x.same);
+  check(`dated ahead: ${who}, the newest 20`, top.n === 20 && top.same && top.titles[0] === "a fast clock" && !top.titles.includes("next year"), top.titles);
+  const every = await settledPage(u, src, 100, x => x.titles.at(-1) === "next year");
+  check(`dated ahead: ${who}, last of all`, every.titles.at(-1) === "next year" && every.more === false, every.titles.slice(-3));
+}
+const zh = await settledPage(Z, { home: true }, 20, x => x.titles[0] === "a fast clock" && x.same);
+check("dated ahead: another person's Home", zh.n === 20 && zh.same && zh.titles[0] === "a fast clock" && !zh.titles.includes("next year"), zh.titles);
+const hot = await Z.ev(async () => (await (await app.require("items")).feed({ home: true }, { kinds: ["post"], sort: "hot", window: "week" })).map(x => x.title));
+check("dated ahead: not in the week's Hot", hot.includes("a fast clock") && !hot.includes("next year"), hot.length);
+Z.ev(() => (location.hash = "#/board")).catch(() => null);
+await until("Board's page of another person", async () => (await shown(Z)) >= 20, 60000).catch(() => null);
+await Z.p.screenshot({ path: `${TRACE}/board.png` });
 say("RESULT", fails.length ? `FAIL ${fails.join("; ")}` : "PASS");
 await b.close();

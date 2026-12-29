@@ -100,6 +100,7 @@ export async function start(ctx) {
   const signals = await ctx.require("signals");
   // What stands on its own (a post, a video, a movie …: `kinds`): comments and votes answer these.
   const kinds = await ctx.require("kinds");
+  const { dated, newer } = kinds;
   const TOP = new Set(kinds.all());
   // One item BY ITS REFERENCE may also be one that attaches to another (a caption): opened, saved and edited as any is
   // (12-24: `placeOf` a caption answered "that item is not here", so no edit of a caption was ever saved).
@@ -145,6 +146,10 @@ export async function start(ctx) {
     const p = await edge.people();
     return [...new Set([...p.list("follow"), ...p.list("friend")])].filter(id => id.startsWith("did:"));
   };
+  // THIS PERSON's CIRCLE (their DIDs): what tells people they know from strangers — in an item's votes (`near`), its
+  // comments (`followed`) and what is asked for. It decides where something is shown, never whether it counts. (Never given to
+  // an app: its frame gets the mark on each item it shows, not the list of whom one follows.)
+  const circle = async () => new Set(await ctx.optional("items: whom this person follows", following(), () => []));
   // The SHARED spaces followed (not joined): each read from outside, as Discover reads a public one.
   const followedSpaces = async () => {
     const p = await edge.people();
@@ -552,10 +557,13 @@ export async function start(ctx) {
     if (of.size) votes.counts.set(key, of);
   }
   // An item's counts: its votes (`score`, `ups`, `downs`, `mine`), and `counts` — per signal, how many people gave it
-  // (a many-signal: per value) — and `signaled`: this person's own (a save's state, the tags they put).
-  const scored = (key, votes, self) => {
+  // (a many-signal: per value) — and `signaled`: this person's own (a save's state, the tags they put). `near`: of the
+  // votes, those of the people they follow (`known`: their `circle`), where there are any.
+  const scored = (key, votes, self, known = null) => {
     const on = votes.get(key);
     const vs = on ? [...on.values()] : [];
+    const theirs = known?.size && on ? [...on].filter(([by, v]) => v && by !== self && known.has(by)).map(x => x[1]) : [];
+    const near = theirs.length ? { near: { ups: theirs.filter(v => v > 0).length, downs: theirs.filter(v => v < 0).length } } : {};
     const counts = {};
     const signaled = {};
     for (const [id, by] of votes.counts?.get(key) ?? []) {
@@ -577,7 +585,7 @@ export async function start(ctx) {
       } else counts[id] = by.size;
       if (by.has(self)) signaled[id] = many ? [...by.get(self)] : true;
     }
-    return { score: vs.reduce((n, v) => n + v, 0), ups: vs.filter(v => v > 0).length, downs: vs.filter(v => v < 0).length, mine: on?.get(self) ?? 0, counts, signaled, ...(votes.more?.has(key) ? { countsMore: true } : {}) };
+    return { score: vs.reduce((n, v) => n + v, 0), ups: vs.filter(v => v > 0).length, downs: vs.filter(v => v < 0).length, mine: on?.get(self) ?? 0, ...near, counts, signaled, ...(votes.more?.has(key) ? { countsMore: true } : {}) };
   };
   // Who may give a signal, by its policy action: a READ one (a view, a save, a share) whoever reads it — they read it.
   const signalPasses = (emoji, check) => {
@@ -619,7 +627,7 @@ export async function start(ctx) {
       if (!since) await r.loadAll?.();
       else await r.since?.(since);
     }
-    const self = await me();
+    const [self, known] = [await me(), await circle()];
     const items = r.list();
     const votes = tally(r.reactions(), new Map(), since);
     // (Its OUTSIDERS' use, from the space's list: `outsideSource`.)
@@ -633,7 +641,7 @@ export async function start(ctx) {
     for (const it of items) if (it.kind === "comment" && it.at >= since) counts.set(postOf(it), (counts.get(postOf(it)) ?? 0) + 1);
     const out = items
       .filter(it => kinds.includes(it.kind))
-      .map(it => ({ ...shape(it, `space:${sp.id}/${it.id}`, { id: sp.id, name: sp.name }), pub: it.pub, comments: counts.get(it.id) ?? 0, ...scored(it.id, votes, self), mayRemove: r.mayRemove(it), mayEdit: !!r.mayEdit?.(it) }));
+      .map(it => ({ ...shape(it, `space:${sp.id}/${it.id}`, { id: sp.id, name: sp.name }), pub: it.pub, comments: counts.get(it.id) ?? 0, ...scored(it.id, votes, self, known), mayRemove: r.mayRemove(it), mayEdit: !!r.mayEdit?.(it) }));
     // ITS ROOM's READ STATE on what it gives (`ctx.stated`): still arriving is said with what it holds, never as all of it.
     return ctx.stated(out, r.state);
   }
@@ -737,6 +745,7 @@ export async function start(ctx) {
       const more = [...new Set((await Promise.all([...new Set(listed)].map(async ref => (abouts.set(ref, await index.about(ref, { bags })), abouts.get(ref).from)))).flat())].filter(d => !held.has(d));
       if (more.length) rs = [...rs, ...(await profiles(more))];
     }
+    const known = await circle();
     const votes = new Map();
     const counts = new Map();
     // What counts about an item: by its rule (`roles.mayWrite`: the one check, as in a space) — as it was when written.
@@ -756,7 +765,7 @@ export async function start(ctx) {
         // One made in a SPACE (an outsider's post there) is that space's: listed in its room, not here.
         if (!kinds.includes(it.kind) || !authorSet.has(it.by) || it.meta?.space) continue;
         const ref = itemRef(it.by, it.id);
-        out.push({ ...shape(it, ref, null), comments: counts.get(ref) ?? 0, ...scored(ref, votes, self), mayRemove: it.by === self, mayEdit: it.by === self });
+        out.push({ ...shape(it, ref, null), comments: counts.get(ref) ?? 0, ...scored(ref, votes, self, known), mayRemove: it.by === self, mayEdit: it.by === self });
       }
     // (Whether each author's profile has answered: `ctx.stated`, as a space's items say it.)
     return ctx.stated(out, ctx.least(rs.slice(0, authorSet.size).map(r => r.state)));
@@ -764,7 +773,7 @@ export async function start(ctx) {
 
   // THE RANKS (Grid's), each over its window's counts: HOT — activity (every vote, up or down, and comments); BEST —
   // quality (net votes and comments); RISING — interactions per hour of age; TOP — net votes (or, `by: "comments"`,
-  // comments); NEW — newest. Ties go to the newer.
+  // comments); NEW — newest (`kinds.newer`). Ties go to the newer.
   // ACTIVITY: every vote, comment and signal the catalog counts as activity (`signals`: a save, a share, a tag).
   const activity = p =>
     (p.ups ?? 0) + (p.downs ?? 0) + (p.comments ?? 0) + signals.all().filter(s => s.activity && s.value !== "updown").reduce((n, s) => n + (typeof p.counts?.[s.id] === "object" ? Object.values(p.counts[s.id]).reduce((a, b) => a + b, 0) : (p.counts?.[s.id] ?? 0)), 0);
@@ -777,7 +786,7 @@ export async function start(ctx) {
     top: p => p.score ?? 0,
     comments: p => p.comments ?? 0,
   };
-  const sorter = (sort, by) => (sort === "new" ? (a, b) => b.at - a.at : (a, b) => RANK[sort === "top" && by === "comments" ? "comments" : sort in RANK ? sort : "hot"](b) - RANK[sort === "top" && by === "comments" ? "comments" : sort in RANK ? sort : "hot"](a) || b.at - a.at);
+  const sorter = (sort, by) => (sort === "new" ? newer : (a, b) => RANK[sort === "top" && by === "comments" ? "comments" : sort in RANK ? sort : "hot"](b) - RANK[sort === "top" && by === "comments" ? "comments" : sort in RANK ? sort : "hot"](a) || newer(a, b));
 
   // ONE public space's description (as Discover lists it), or null.
   // (`wait`, ms: a page about to say "not in that space" waits that long for a list still ARRIVING — a visitor opening a
@@ -1131,7 +1140,7 @@ export async function start(ctx) {
       });
     }
     for (let i = 0; ; i++) {
-      const held = [...new Map(places.flatMap(p => p.items())).values()].sort((a, b) => b - a);
+      const held = [...new Map(places.flatMap(p => p.items())).values()].map(dated).sort((a, b) => b - a);
       const floor = Math.max(0, ...places.map(p => p.floor()));
       const sure = held.filter(at => at >= floor);
       if (sure.length >= n) return { since: sure[n - 1], more: floor > 0 || held.length > n };
@@ -1139,7 +1148,7 @@ export async function start(ctx) {
       if (i >= 60) return { since: floor, more: true };
       await Promise.all(places.filter(p => p.floor() === floor).map(p => p.older()));
       // (One that reads no further — its writers silent: what is held is shown, and more is asked for later.)
-      if (Math.max(0, ...places.map(p => p.floor())) === floor && floor === Infinity) return { since: held.at(-1) ?? 0, more: true };
+      if (Math.max(0, ...places.map(p => p.floor())) === floor && floor === Infinity) return { since: held.filter(Boolean).at(-1) ?? 0, more: true };
     }
   }
 
@@ -1394,8 +1403,8 @@ export async function start(ctx) {
         if (id) (by.get(id) ?? by.set(id, { id, space: !!p.sp?.id, name: null, refs: [] }).get(id)).refs.push([p.ref, p.at ?? 0, p.kind]);
       }
     }
-    for (const p of by.values()) p.refs.sort((a, b) => b[1] - a[1]);
-    return [...by.values()].sort((a, b) => b.refs[0][1] - a.refs[0][1]);
+    for (const p of by.values()) p.refs.sort((a, b) => dated(b[1]) - dated(a[1]));
+    return [...by.values()].sort((a, b) => dated(b.refs[0][1]) - dated(a.refs[0][1]));
   }
   // THE NEWEST FEW a room holds: read back a page at a time until it holds them, or a few pages were looked at.
   async function roomFew(r, enough) {
@@ -1478,7 +1487,7 @@ export async function start(ctx) {
       // answers) — never "no posts" (R4; 10-22: a space's public post hidden for minutes on its first read).
       if (read?.state?.s === "unknown" && !read.length) throw new Fault("not-yet", "still arriving", { message: "its posts are still arriving" });
       const once = new Set();
-      const kept = read.filter(p => p && !p.meta?.movedTo && !once.has(p.ref) && once.add(p.ref) && (since === 0 || p.at >= since) && !lists.flagged({ by: p.by, id: p.id, ref: p.ref, space: p.board?.id }));
+      const kept = read.filter(p => p && !p.meta?.movedTo && !once.has(p.ref) && once.add(p.ref) && (since === 0 || dated(p.at) >= since) && !lists.flagged({ by: p.by, id: p.id, ref: p.ref, space: p.board?.id }));
       return { shown: await shownOf(kept, { tag }), state: read.state, arriving: !!read.arriving, bare: read.bare ?? new Set() };
     };
     const slow = () => performance.now() - t0 > WAIT.hint && ctx.log("posts", { what: `the feed ${Object.keys(src).join("+")}: read slowly`, ms: Math.round(performance.now() - t0) });
@@ -1824,7 +1833,7 @@ export async function start(ctx) {
     return [...here, ...before.flat()];
   }
   async function threadHere(ref, { outside = null } = {}) {
-    const self = await me();
+    const [self, known] = [await me(), await circle()];
     const all = [];
     if (ref.startsWith("space:")) {
       const sp = outside ?? (await boardOf(ref));
@@ -1837,7 +1846,7 @@ export async function start(ctx) {
       const post = idOf(ref);
       for (const it of r.list())
         if (it.kind === "comment" && postOf(it) === post)
-          all.push({ ...it, ref: `space:${sp.id}/${it.id}`, parent: it.re === post ? ref : `space:${sp.id}/${it.re}`, ...scored(it.id, votes, self), mayRemove: r.mayRemove(it), replies: [] });
+          all.push({ ...it, ref: `space:${sp.id}/${it.id}`, parent: it.re === post ? ref : `space:${sp.id}/${it.re}`, ...scored(it.id, votes, self, known), followed: known.has(it.by), mayRemove: r.mayRemove(it), replies: [] });
     } else {
       const rs = await profiles([whereOf(ref), self, ...(await following()), ...(await pointersTo(ref))]);
       // The post's rule (`roles.mayWrite`): who may comment and vote on it, as it was when each was written (a rule made
@@ -1850,7 +1859,7 @@ export async function start(ctx) {
         for (const it of r.list())
           if (it.kind === "comment" && postOf(it) === ref && may("comment", it.by, it.meta?.cred, it.at)) {
             const cref = itemRef(it.by, it.id);
-            all.push({ ...it, ref: cref, parent: it.re, ...scored(cref, votes, self), mayRemove: it.by === self, replies: [] });
+            all.push({ ...it, ref: cref, parent: it.re, ...scored(cref, votes, self, known), followed: known.has(it.by), mayRemove: it.by === self, replies: [] });
           }
     }
     const byRef = new Map(all.map(c => [c.ref, c]));

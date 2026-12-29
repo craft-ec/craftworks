@@ -21,6 +21,7 @@
 //   kinds.catalogsOf("music")     // ["artist", "album", …]: what it is browsed by, declared in its schema (`CATALOGS`)
 //   kinds.parts("movie")     // its PAGE's parts (`item-page`): { look: "player"|"card", votes, comments, about } — what
 //                            // shows around the item, declared once per domain, never per app
+//   kinds.dated(at)          // when it says it was made; 0: a time to come (not the newest). kinds.newer(a, b): newest first
 //   kinds.action("ballot")   // the policy action a kind is written under when not the default ("vote"), else null
 //   kinds.policyDomain("movie") // the DOMAIN whose settings govern it in a space ("video"; a post: "text"; a subtitle:
 //                             // "subtitle") — content decides, not the app showing it (one app may show every domain)
@@ -34,6 +35,12 @@ const FADES = "A file nobody opens for a long time can disappear, so keep your o
 // WHAT IS WRITTEN is put back by its writer's own node (`keep.js`), so it is lost only with them gone for long: said where
 // documents are listed, beside how to take a copy (`office-app`).
 const LEAVES = "Craftworks is not an archive: if you stay away for a long time, what you wrote here can disappear.";
+// AN ITEM's DATE IS ITS WRITER's WORD. `dated(at)`: that date, or 0 for one of a time to come — so whatever is listed newest
+// first has it last until its day, and no period holds it: one dated next year stood first in New for a year. (`AHEAD`: a
+// clock some minutes fast is an honest one.) `newer`: THE order "newest first", for every list of items.
+const AHEAD = 10 * 60e3;
+const dated = at => (at > Date.now() + AHEAD ? 0 : (at ?? 0));
+const newer = (a, b) => dated(b.at) - dated(a.at) || (b.at ?? 0) - (a.at ?? 0);
 // The domains kept private at first in their maker's own space (`yoursStartsAs`).
 const KEPT_PRIVATE = new Set(["file", "note", "doc", "sheet", "slides", "wiki", "bundle", "chat", "link"]);
 // THE CATALOGS: what items are browsed by — an artist, a writer, a genre, a year … Each kind's schema below says, beside
@@ -238,6 +245,8 @@ export async function start() {
     LEVELS_OPEN,
     FADES,
     LEAVES,
+    dated,
+    newer,
     // (A BUNDLE's page is a card — its members listed by its app — with votes, comments and its about.)
     parts: kind => (kind === "bundle" ? { look: "list", votes: true, comments: true, about: true } : PARTS[byKind.get(kind)?.domain] ?? { look: "card", votes: false, comments: false, about: false }),
     of: kind => byKind.get(kind) ?? onTo.get(kind) ?? null,

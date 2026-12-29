@@ -118,7 +118,6 @@ const inOrder = (...keys) => (a, b) => {
   }
   return 0;
 };
-const newest = (a, b) => (b.it.at ?? 0) - (a.it.at ?? 0);
 const title = x => norm(x.it.title);
 const number_ = { season: x => x.d.season, episode: x => x.d.episode, chapter: x => x.d.chapter };
 const VIEW = {
@@ -210,6 +209,7 @@ export function spread(items, placeOf, n = Infinity) {
 
 // MADE FOR the schemas (`kinds`): what each kind is browsed by is theirs to say.
 export function make(kinds) {
+  const newest = (a, b) => kinds.newer(a.it, b.it);
   const SPECS = kinds.catalogs();
   // …and back: `album/Nina%20Simone/Pastel%20Blues` → { by, names }, or null. (A broken escape: as it is written.)
   function readPath(sub) {
@@ -270,7 +270,7 @@ export function make(kinds) {
           cover: [...xs].sort((a, b) => (b.it.counts?.view ?? 0) - (a.it.counts?.view ?? 0)).map(x => x.it.files?.find(f => f?.preview)?.preview).find(Boolean) ?? null,
           // (Every copy counts here: an album somebody else had uploaded already is new again, and holds the new copy's songs.)
           refs: new Set(g.xs.map(x => x.it.ref)),
-          at: g.xs.reduce((t, x) => Math.max(t, x.it.at ?? 0), 0),
+          at: g.xs.reduce((t, x) => Math.max(t, kinds.dated(x.it.at)), 0),
           views: xs.reduce((n, x) => n + (x.it.counts?.view ?? 0), 0),
           year: years.length ? Math.max(...years) : null,
         });

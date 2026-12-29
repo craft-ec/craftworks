@@ -337,10 +337,9 @@ export async function start(ctx) {
     const lists = from ? [] : SPECS[by].split ? [...(await partsOf(list))].filter(p => ks.includes(p)).map(p => inPart(list, p)) : [list];
     const at = from ?? lists.map(list => ({ list, k: null, i: 0 }));
     const mine = await known();
-    const now = Date.now() + DAY;
-    // (One that says it is of a day to come is not the newest: last.)
-    const rank = x => (mine.has(x.ref.split("/")[0]) ? 2 : x.at <= now ? 1 : 0);
-    const first = (a, b) => rank(b) - rank(a) || b.at - a.at || (a.ref < b.ref ? -1 : 1);
+    // (One that says it is of a time to come is not the newest: last, `kinds.dated`.)
+    const rank = x => (mine.has(x.ref.split("/")[0]) ? 2 : kinds.dated(x.at) ? 1 : 0);
+    const first = (a, b) => rank(b) - rank(a) || kinds.newer(a, b) || (a.ref < b.ref ? -1 : 1);
     const parts = await Promise.all(
       at.map(async c => {
         const got = await long.read(c.list, c.k, { strict: true });

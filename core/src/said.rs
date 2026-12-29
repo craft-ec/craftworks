@@ -107,7 +107,7 @@ pub(crate) fn copies_json(m: &[u8]) -> Value {
     let a = match a {
         A::Wanted { ids } => json!({ "wanted": ids.iter().map(|i| hex(i)).collect::<Vec<_>>() }),
         A::Taken { code } => json!({ "taken": true, "code": code }),
-        A::Status { known, copies, bytes, full, missing, back } => json!({ "known": known, "copies": copies, "bytes": bytes, "full": full, "missing": missing, "back": back }),
+        A::Status { known, copies, bytes, full, missing, back, waiting, stale } => json!({ "known": known, "copies": copies, "bytes": bytes, "full": full, "missing": missing, "back": back, "waiting": waiting, "stale": stale }),
         A::Refused => json!({ "refused": "Refused" }),
         A::Back { had, puts, next } => json!({ "had": had, "next": next.map(|n| hex(&n)), "puts": puts.iter().map(|p| json!({ "code": hex(&p.code), "params": hex(&p.params), "state": hex(&p.state) })).collect::<Vec<_>>() }),
     };
