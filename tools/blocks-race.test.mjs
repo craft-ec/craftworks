@@ -18,7 +18,8 @@ async function page(answers) {
     if (a === "silent") return new Promise(() => {});
     return new Promise(r => setTimeout(() => (came.add(id), r({ kind: "got", id, block: id })), a));
   };
-  const core = { tail_group: () => GROUP, tail_rebuild: () => came.has(B) || GROUP.filter(g => came.has(g)).length >= 2, tail_keep_put: () => null };
+  // (As the core does: a block's group is those of it not held yet, the block itself left out.)
+  const core = { tail_group: (_, b) => GROUP.filter(g => g !== b && !came.has(g)), tail_rebuild: b => came.has(b) || GROUP.filter(g => came.has(g)).length >= 2, tail_keep_put: () => null };
   const mods = { fault: { Fault: Error }, node: { core, ask: null, get, WAIT: { hint: HINT }, bytes: x => x } };
   const blocks = await start({ require: async n => mods[n], log() {}, background: (_, p) => p });
   const t0 = performance.now();
@@ -57,4 +58,28 @@ test("a tree with a lost block on each level waits for the first alone", async (
   for (const b of levels) await p.read(b);
   assert.ok(p.took() < HINT * 2, `${Math.round(p.took())} ms`);
   assert.deepEqual(p.ends(), ["rebuilt", "rebuilt", "rebuilt"]);
+});
+// 12-29, a private space with pieces that never answer: the rest of the group was here, and the read waited 30 s.
+test("enough of the group is here already, the block and the rest silent: rebuilt once it is late", async () => {
+  const p = await page({ [GROUP[0]]: 1, [GROUP[1]]: 1 });
+  await Promise.all([p.read(GROUP[0]), p.read(GROUP[1])]);
+  await p.read();
+  assert.ok(p.took() < HINT * 2, `${Math.round(p.took())} ms`);
+  assert.equal(p.ends()[2], "rebuilt");
+  assert.equal(p.asked.length, 3, "nothing more asked");
+});
+test("another read's answer completes the group of one that waits, both ways round", async () => {
+  const p = await page({ [GROUP[0]]: 1, [GROUP[1]]: HINT * 3 });
+  await p.read(GROUP[0]);
+  const waits = p.read(); // (its own asks of the group join, or come before, the other read's)
+  await p.read(GROUP[1]);
+  await waits;
+  assert.ok(p.took() < HINT * 4, `${Math.round(p.took())} ms`);
+});
+test("others' answers that were simply first do not make a tree one that needs its groups", async () => {
+  const p = await page({ [B]: HINT / 2, [GROUP[0]]: 1, [GROUP[1]]: 1, ["b7".repeat(32)]: HINT / 2 });
+  await Promise.all([B, GROUP[0], GROUP[1]].map(b => p.read(b)));
+  const n = p.asked.length;
+  await p.read("b7".repeat(32));
+  assert.equal(p.asked.length, n + 1);
 });

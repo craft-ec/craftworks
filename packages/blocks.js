@@ -55,6 +55,11 @@ export async function start(ctx) {
     if (!racing.has(k)) racing.set(k, raceOnce(tail, b, what, afresh).finally(() => racing.delete(k)));
     return racing.get(k);
   }
+  // (WHAT ONE RACE BRINGS SETTLES EVERY RACE THAT WANTED IT: races of one group start apart, and the later one's own
+  // members may be the silent ones while the rest of the group is here already. 12-29, a private space with 6 of 48
+  // pieces unanswered: its posts were listed when an ask gave up, after 30 s.)
+  const waiting = new Map(); // member (hex) → the settles of the open races it belongs to
+  const came = id => [...(waiting.get(id) ?? [])].forEach(f => f());
   function raceOnce(tail, b, what, afresh) {
     let group = [];
     // NAMED: a group holds it — perhaps with nothing of it left to ask (every member held here already: owner 10-07,
@@ -85,6 +90,11 @@ export async function start(ctx) {
       let open = 1 + group.length;
       let answered = 0; // of its group: how many came
       let done = false;
+      let asked = false; // its group
+      const end = () => {
+        done = true;
+        for (const g of group) if (waiting.get(g)?.delete(settle) && !waiting.get(g).size) waiting.delete(g);
+      };
       const settle = () => {
         if (done) return;
         let held = false;
@@ -92,13 +102,13 @@ export async function start(ctx) {
           held = named ? core.tail_rebuild(b) : false;
         } catch {}
         if (held) {
-          done = true;
+          end();
           rec.end = "rebuilt";
-          mended.add(tail);
+          if (asked) mended.add(tail); // (not when others' answers were simply first: that tree is well)
           repair();
           resolve("rebuilt");
         } else if (open === 0) {
-          done = true;
+          end();
           rec.end = "lost";
           // In FULL — the node's address (base58) too — and its group: what can be followed in the node's log.
           ctx.log("block lost", { what: `${what}: block ${b} (node: ${base58(b)}) — ${named ? `its group: ${group.length} asked, ${answered} answered` : "no group names it (asked alone)"}; ${group.map(g => base58(g)).join(", ")}` });
@@ -109,14 +119,16 @@ export async function start(ctx) {
         clearTimeout(late);
         if (done || asked) return;
         asked = true;
+        settle(); // (enough of it may be here already: brought by other races, or by an earlier read)
+        if (done) return;
         for (const g of group)
           get(g, what, afresh, { wanted: () => !done }).then(a => {
             open--;
-            if (a?.kind !== "get-failed" && a?.kind !== "tail-unreadable") answered += 1;
+            if (a?.kind !== "get-failed" && a?.kind !== "tail-unreadable") (answered += 1), came(g);
             settle();
           });
       };
-      let asked = false;
+      for (const g of group) (waiting.get(g) ?? waiting.set(g, new Set()).get(g)).add(settle);
       const late = setTimeout(askGroup, WAIT.hint);
       get(b, what, afresh, { urgent: true, wanted: () => !done }).then(a => {
         open--;
@@ -130,7 +142,7 @@ export async function start(ctx) {
           return settle();
         }
         if (a.kind !== "get-failed") {
-          done = true;
+          end();
           rec.end = "direct";
           // Forget the race: the block itself is held. Another read of the same block (two tails sharing a tree: a
           // table and its moved copy) may have forgotten it already — never a throw here, or this read waits forever.
@@ -139,6 +151,7 @@ export async function start(ctx) {
               core.tail_rebuild(b);
             } catch {}
           resolve("direct");
+          came(b);
         } else {
           askGroup();
           settle();
