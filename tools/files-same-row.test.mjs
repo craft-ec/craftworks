@@ -64,6 +64,7 @@ const node = {
   }),
   ask: async () => ({ kind: "updated" }),
   listen: () => {},
+  idle: () => new Promise(() => {}),
   WAIT: { hint: 40, show: 80, ask: 1000, answer: 2000 },
   within: (p, ms, dflt = undefined) => Promise.race([p, new Promise(r => setTimeout(r, ms, dflt))]),
   contract: async id => (isFiles(id) && read(), { held: true }),

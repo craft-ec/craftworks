@@ -51,7 +51,7 @@ export async function start(ctx) {
     const { preview, ...size } = await look(file);
     // (WHOLE IN ITS ROW only when tiny: an item is one row of at most 64 KiB, and a picture has its preview to show at
     // once — two of 45 KB in one article were refused, 12-24; one of 50 KB alone would be.)
-    const up = await files.put(file, { space, public: !!pub, app, inline: file.size <= 8 * 1024, draft, onProgress: p => onProgress({ stage: "uploading", p: p.done / Math.max(1, p.size) }) });
+    const up = await files.put(file, { space, public: !!pub, app, inline: file.size <= 8 * 1024, draft, onProgress: p => p.phase !== "reading" && onProgress({ stage: "uploading", slow: !!p.slow, p: p.done / Math.max(1, p.size) }) });
     return { ...up, name: file.name, ...size, ...(preview ? { preview } : {}) };
   }
   return { make, thumbnail, shapeOf, ready };

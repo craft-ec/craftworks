@@ -15,7 +15,7 @@ const [GEN, EXTRA, CHUNK, MOST] = [4, 2, 10, 12];
 // One upload of `text`, in parts of 4 pieces and 2 more; `refuse(id, nth)`: the nth ask of that piece is refused.
 // `kept`: the account's tables, for an upload that is remembered (`opts`: how it is put); `cut`: after that many asks nothing
 // answers any more, as a page closed.
-async function upload(text, refuse = () => false, { kept = null, opts = {}, cut = Infinity } = {}) {
+async function upload(text, refuse = () => false, { kept = null, opts = {}, cut = Infinity, slow = () => null } = {}) {
   const asks = new Map();
   let all = 0;
   const listed = [];
@@ -25,6 +25,7 @@ async function upload(text, refuse = () => false, { kept = null, opts = {}, cut 
     const id = what.id;
     const nth = (asks.get(id) ?? 0) + 1;
     asks.set(id, nth);
+    await slow(id);
     const x = refuse(id, nth) ? { kind: "refused" } : { kind: "put", key: id };
     return want(x) ? x : null;
   };
@@ -58,14 +59,15 @@ async function upload(text, refuse = () => false, { kept = null, opts = {}, cut 
   core.file_encode = (...a) => file_encode(...a).map(framed);
   core.file_mint = (...a) => framed(file_mint(...a));
   core.file_index = (...a) => { const i = file_index(...a); return { ...i, puts: i.puts.map(p => [p[0], { id: p[0] }]) }; };
-  const node = { core, glue, ask: (frames, want) => ask(frames, want, frames), get: async () => null, hex, bytes: h => new Uint8Array(Buffer.from(h, "hex")) };
+  const node = { core, glue, idle: () => new Promise(() => {}), ask: (frames, want) => ask(frames, want, frames), get: async () => null, hex, bytes: h => new Uint8Array(Buffer.from(h, "hex")) };
   const parts = {
     node, storage: { table: async name => kept.table(name) }, space: { shared: () => false }, "sealed-wasm": 0, "piece-wasm": 0,
-    fault: { Fault: Error, say: String },
+    fault: { Fault: class extends Error { constructor(kind, _w, o = {}) { super(o.message ?? kind); } }, say: String, attempt: async (_s, _w, f) => { for (let n = 0; ; n++) try { return await f(n); } catch (e) { if (n > 3) throw e; } } },
   };
   const ctx = {
     require: async n => parts[n],
-    optional: (_w, p, f) => p.catch(f), background: (_w, p) => p, total: (_w, _e, f) => f, log() {}, failed(_w, e) { throw e; },
+    cache: (m, k, make) => (m.has(k) || m.set(k, Promise.resolve().then(make).catch(e => (m.delete(k), Promise.reject(e)))), m.get(k)),
+    optional: (_w, p, f) => (typeof p === "function" ? p() : p).catch(f), background: (_w, p) => p, total: (_w, _e, f) => f, log() {}, failed(_w, e) { throw e; },
   };
   const files = await (await import(FILES)).start(ctx);
   const put = files.put(new File([text], "film"), { public: true, bare: !kept, ...opts });
@@ -112,6 +114,7 @@ function tables() {
         rows.set(k, v);
       },
       remove: async k => rows.delete(k),
+      putRows: async l => l.forEach(([k, v]) => (v === null ? rows.delete(k) : rows.set(k, v))),
       onChange() {},
     };
   };
@@ -133,4 +136,55 @@ test("cut off, the same file again asks only for what was not stored", async t =
   assert.ok(twice < 60, `${twice} of the 700 were asked for again (${whole} in all)`);
   assert.ok(rest.size >= whole - 700);
   assert.deepEqual(await files.uploads(), []);
+});
+
+// PUBLISHED BEFORE ALL OF IT IS STORED: with one more than it needs in each part (6 pieces a part here, 4 needed), the reference
+// is given out; the rest is asked for in the background, and its row stays until then.
+const held = (...ids) => { const open = new Set(ids); const waits = new Map(); return { of: id => (open.has(id) ? new Promise(r => waits.set(id, [...(waits.get(id) ?? []), r])) : null), free: () => (open.clear(), [...waits.values()].flat().forEach(r => r())) }; };
+const soon = (p, ms = 200) => Promise.race([p.then(() => true), new Promise(r => setTimeout(r, ms, false))]);
+
+test("one slow piece in each part: given out without them, the same root, and its row gone once they are stored", async () => {
+  const { root } = await upload(TEXT);
+  const slow = held("0/1", "1/3", "2/0");
+  const kept = tables();
+  const up = await upload(TEXT, () => false, { kept, slow: slow.of });
+  assert.equal(up.root, root);
+  const row = () => kept.table("uploads").rows().find(r => !r.key.includes("/"));
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(JSON.parse(row().value).late.root, root);
+  assert.deepEqual(await up.files.uploads(), [], "not listed as an upload under way");
+  slow.free();
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(row(), undefined);
+});
+
+test("a part with no piece to spare is waited for", async () => {
+  const slow = held("0/1", "0/2");
+  const p = upload(TEXT, () => false, { kept: tables(), slow: slow.of });
+  assert.equal(await soon(p), false);
+  slow.free();
+  assert.equal(await soon(p), true);
+});
+
+test("its index not stored: not given out", async () => {
+  const slow = held("0/1", "leaf");
+  const p = upload(TEXT, () => false, { kept: tables(), slow: slow.of });
+  assert.equal(await soon(p), false);
+  slow.free();
+  assert.equal(await soon(p), true);
+});
+
+test("a draft's, posted with a piece on its way: its row stays, no draft's any more; thrown away: gone", async () => {
+  for (const posted of [true, false]) {
+    const slow = held("0/1");
+    const kept = tables();
+    const { files } = await upload(TEXT, () => false, { kept, slow: slow.of, opts: { draft: "d1" } });
+    await files.sent("d1", { posted });
+    const rows = kept.table("uploads").rows().filter(r => !r.key.includes("/"));
+    assert.equal(rows.length, posted ? 1 : 0);
+    if (posted) assert.equal(JSON.parse(rows[0].value).draft, undefined);
+    slow.free();
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(kept.table("uploads").rows().length, 0);
+  }
 });

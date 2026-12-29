@@ -127,9 +127,11 @@ export async function start(ctx) {
     if (TOP.has(x.kind)) {
       const set = await indexed(domainOf(x.kind), x.at);
       if (set.has(ref)) return;
-      await index.discoverPoint(domainOf(x.kind), x.at, { ref, kind: x.kind, at: x.at, ...where });
-      set.add(ref);
-      await ctx.background("items: index.openPointers", index.openPointers(ref));
+      // (Beside each other: each is a large save, and either can be slow.)
+      await Promise.all([
+        index.discoverPoint(domainOf(x.kind), x.at, { ref, kind: x.kind, at: x.at, ...where }).then(() => set.add(ref)),
+        ctx.background("items: index.openPointers", index.openPointers(ref)),
+      ]);
       return;
     }
     if (!where.w) return;

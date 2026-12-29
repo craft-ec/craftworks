@@ -510,6 +510,11 @@ both. The original is not stored too; the smaller ones are made from the copy. T
 (`base`: nothing in it of this upload), which the player falls back to when its own is gone. For this an upload also
 asks once more for the fragments refused at first (`files` `store`): the same file, the same root. Not covered: what has
 to be encoded, and entries from before this whose pieces are gone.
+GIVEN OUT ONCE ENOUGH IS STORED (12-29, `files` `store`): any 16 of a part's 24 pieces rebuild it, so an upload waits for 20
+of them (18 once 10 s have passed) in every part, and for the whole index, not for the slowest piece. The rest goes on in the
+background; its row in `uploads` says `late` until all of it is stored, and the uploader's next page finishes it
+(`finishLate`, for a week). A reader who meets one missing puts it back too. The index names the first pieces either way, so
+the root is the same as any other upload's.
 FAST, THEN IN THE BACKGROUND: the upload keeps the original, makes one H.264 rendition and posts (seconds); the rest
 is PENDING in the manifest — due work, no job list — made by any open page of the uploader's devices, one at a time
 (a lease in the account's table `encodes`, with its progress shown on the video; a rendition a device cannot encode

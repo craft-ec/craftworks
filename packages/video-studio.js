@@ -37,7 +37,7 @@ const beside = (own, heights, rateOf) => (own.codec === "avc" ? heights.filter(h
 
 // A file on its way (`files.put`), said as the stage `what`: how much was SENT. (It is read through first, for its
 // address; told as sent, that put the bar at its end before anything had gone.)
-const sent = (say, what) => e => e.phase !== "reading" && say(what, e.done / Math.max(1, e.size));
+const sent = (say, what) => e => e.phase !== "reading" && say(what, e.done / Math.max(1, e.size), !!e.slow);
 
 export async function start(ctx) {
   const [files, storage, space, items, kinds, node, copy] = await Promise.all(["files", "storage", "space", "items", "kinds", "node", "video-copy"].map(n => ctx.require(n)));
@@ -161,13 +161,13 @@ export async function start(ctx) {
       ctx.failed("video-studio", err, `${file.name}: not encoded here (${err?.message ?? err}): the file as it is`);
       const isVideo = /^video\//.test(file.type);
       const m = isVideo ? await ctx.optional("video-studio: meta", (await ctx.require("video-player")).meta(file), () => ({})) : {};
-      const up = await files.put(file, { space: opts.space ?? null, public: !!opts.public, app: opts.app ?? "video", draft: opts.draft ?? null, onProgress: sent((stage, p) => opts.onProgress?.({ stage, p }), "uploading") });
+      const up = await files.put(file, { space: opts.space ?? null, public: !!opts.public, app: opts.app ?? "video", draft: opts.draft ?? null, onProgress: sent((stage, p, slow) => opts.onProgress?.({ stage, p, slow }), "uploading") });
       return { ...up, name: file.name, ...(m.poster ? { preview: m.poster } : {}), ...(m.duration ? { duration: m.duration } : {}) };
     }
   }
   async function encode(file, { space = null, public: pub = false, keepOriginal = false, draft = null, onProgress = () => {} } = {}) {
     const M = await mb();
-    const say = (stage, p = 0) => onProgress({ stage, p });
+    const say = (stage, p = 0, slow = false) => onProgress({ stage, p, slow });
     const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
     const track = await input.getPrimaryVideoTrack();
     if (!track) return makeAudio(M, file, input, { space, pub, keepOriginal, draft, say });
@@ -211,7 +211,7 @@ export async function start(ctx) {
     // ONE rendition now: H.264 at up to 720p (the hardware encoder: seconds) — the rest pending.
     const first = plan.filter(r => r.codec === "avc").sort((a, b) => Math.abs(a.height - 720) - Math.abs(b.height - 720))[0];
     if (now) {
-      const made = await makeRendition(M, file, first, { space, pub, name: file.name, draft, say: (st, p) => say(st, p), width: widthOf(first.height) });
+      const made = await makeRendition(M, file, first, { space, pub, name: file.name, draft, say, width: widthOf(first.height) });
       if (!made) throw new Error("no H.264 rendition could be made here");
       renditions.push(made);
     }
@@ -235,8 +235,8 @@ export async function start(ctx) {
       // The ORIGINAL is kept for good only when asked (a newer codec later); else released once the ladder is made.
       keepOriginal: !!keepOriginal,
     };
-    const ref = await putManifest(manifest, space, pub);
-    const base = own ? await putManifest(baseOf(manifest), space, pub) : null;
+    // (Beside each other: either can be slow.)
+    const [ref, base] = await Promise.all([putManifest(manifest, space, pub), own ? putManifest(baseOf(manifest), space, pub) : null]);
     say("done", 1);
     // The rest: in the background, once the item is posted (a moment for its row to be there).
     setTimeout(kick, 3000);

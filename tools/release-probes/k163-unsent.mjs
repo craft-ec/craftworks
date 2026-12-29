@@ -10,7 +10,7 @@ const { A = 17691, B = 17692, SHOTS, ONLY } = process.env;
 const t0 = Date.now(), say = (...a) => console.log(`${((Date.now() - t0) / 1000).toFixed(0)}s`, ...a);
 let bad = 0;
 const check = (what, ok, more) => (ok || bad++, say(ok ? "ok    " : "FAILED", what, ok ? "" : JSON.stringify(more)?.slice(0, 700) ?? ""));
-const browser = await chromium.launch();
+const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
 async function open(port, at, called) {
   const c = await browser.newContext({ viewport: { width: 1200, height: 800 }, deviceScaleFactor: 2 });
   const p = await c.newPage();

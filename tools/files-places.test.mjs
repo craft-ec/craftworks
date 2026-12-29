@@ -64,7 +64,7 @@ async function world({ merged = [], each = merged, shared = true } = {}) {
   }
   const sp = { id: "s1" };
   const mods = {
-    node: { core, glue, hex, bytes, get: async () => ({ kind: "none" }) },
+    node: { core, glue, hex, bytes, get: async () => ({ kind: "none" }), idle: () => new Promise(() => {}) },
     storage: { table: async () => t },
     space: { shared: x => shared && !!x, tableOf: (_s, n) => n, mine: async () => [sp] },
     fault: { Fault, say: x => x.kind },

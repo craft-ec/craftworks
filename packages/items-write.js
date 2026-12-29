@@ -3,8 +3,9 @@
 export const start = async ctx => our => {
   const {
     space, kinds, TOP, domainOf, listPublic, me, roles, boards, boardOf, notInBoard, domainReads, publicIn, boardRoom,
-    profileRoom, idOf, whereOf, pointToSpace, route, placeOf, openNow,
+    profileRoom, idOf, whereOf, pointToSpace, route, placeOf, openNow, within,
   } = our;
+  const LIST_MS = 5000;
 
   // WHAT THIS PERSON SAID ABOUT SOMETHING IS READ AS THAT THING IS (12-24: a post made private left its author's comments
   // and votes on it in their public tail): each of their comments, captions, votes and other marks kept in their own
@@ -123,7 +124,9 @@ export const start = async ctx => our => {
     // Listed in Discover (its own bag made with it: nobody reading it waits on one that does not exist).
     // (A request is no post: it is found in the list of what is asked for, `catalog`.)
     // UNLISTED (`meta.unlisted`): public — anyone with its link reads it — but never listed in Discover.
-    if (!only && !meta.unlisted && kind !== "request") await listPublic(ref, { kind, at }, { did: self }).catch(e => ctx.failed("posts", e, `listing ${ref}: ${e.message}`));
+    // (The post is saved by now, and its followers read it: a listing the network is slow to take is waited for LIST_MS, then
+    // goes on beside the page — one of a photo's took 43 s, and only then was it "Published".)
+    if (!only && !meta.unlisted && kind !== "request") await within(listPublic(ref, { kind, at }, { did: self }).catch(e => ctx.failed("posts", e, `listing ${ref}: ${e.message}`)), LIST_MS);
     return ref;
   }
 

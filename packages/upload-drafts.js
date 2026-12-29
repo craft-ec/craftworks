@@ -9,7 +9,7 @@
 //   await kept.check(id, file, going)   // whether it is that draft's file; no id: the draft whose file it is, or null
 //   await kept.again(job, going)        // (another file for an item) the draft it was, or null
 //   kept.saving()              // whether one is still being saved
-//   await kept.drop(id)        // gone, with what its uploads remember
+//   await kept.drop(id, { posted })   // gone, with what its uploads remember (posted: but for pieces still on their way)
 // A LONG TEXT IN ROWS (pure): a table's row holds 64 KiB, and a letter takes up to three bytes.
 export const PIECE = 16 * 1024;
 export const inPieces = text => Array.from({ length: Math.ceil(text.length / PIECE) }, (_, i) => text.slice(i * PIECE, (i + 1) * PIECE));
@@ -124,12 +124,14 @@ export async function start(ctx) {
     const d = all.find(d => d.mark === mark);
     return id ? !!d : (d?.id ?? null);
   }
-  async function drop(id) {
+  async function drop(id, { posted = false } = {}) {
     newest.delete(id);
     await inTurn(async () => {
       const t = await table();
-      for (const r of t.rows().filter(r => r.value && (r.key === `d/${id}` || r.key.startsWith(`d/${id}/`)))) await t.remove(r.key);
-      await files.sent(id);
+      // (In one save: one after another, each was waited for before "Published" was said.)
+      const mine = t.rows().filter(r => r.value && (r.key === `d/${id}` || r.key.startsWith(`d/${id}/`)));
+      if (mine.length) await t.putRows(mine.map(r => [r.key, null]));
+      await files.sent(id, { posted });
     });
   }
   // ANOTHER FILE FOR AN ITEM, stopped before: the draft it was, by its file.
