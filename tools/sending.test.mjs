@@ -1,0 +1,143 @@
+// A SAVE THIS NODE HOLDS IS GONE ON WITH, and what no other node has said it has is SENT AGAIN (`packages/node.js` `goneOn`,
+// `packages/sending.js`): 12-29, one silent node made a save wait 75 s that was on one's own node in milliseconds.
+//   node --test tools/sending.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+const load = p => import(new URL(`../packages/${p}.js`, import.meta.url).href);
+const [faultMod, nodeMod, sendingMod] = await Promise.all(["fault", "node", "sending"].map(load));
+globalThis.addEventListener ??= () => {};
+globalThis.dispatchEvent ??= () => true;
+globalThis.CustomEvent ??= class { constructor(type) { this.type = type; } };
+globalThis.location ??= { protocol: "http:", host: "127.0.0.1:1", hostname: "127.0.0.1" };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+// THE NODE: holds a put at once, answers it when `say(id)` is called; a GET of what it holds is answered, of anything else not.
+const [A, B] = ["aa".repeat(32), "bb".repeat(32)];
+const held = new Set();
+let gets = 0;
+let sock;
+globalThis.WebSocket = class {
+  constructor() { sock = this; setTimeout(() => this.onopen?.(), 0); }
+  say(o) { this.onmessage?.({ data: new TextEncoder().encode(JSON.stringify(o)).buffer }); }
+  send(f) {
+    if (f.get) return void ((gets += 1), held.has(f.get) && setTimeout(() => this.say({ kind: "got", id: f.get }), 1));
+    if (!f.lost) held.add(f.id);
+  }
+  close() {}
+};
+const hexOf = b => Buffer.from(b).toString("hex");
+const glue = {
+  default: async () => {},
+  hex_of: hexOf,
+  bytes_of: h => new Uint8Array(Buffer.from(h, "hex")),
+  ws_url: () => "ws://x",
+  CraftworksCore: class {
+    take(d) { return new TextDecoder().decode(d); }
+    take_got() { return null; }
+    frames_get(id) { return [hexOf(id), [{ get: hexOf(id) }]]; }
+  },
+};
+let fault;
+const ctx = {
+  params: new URLSearchParams(), log: () => {}, failed: () => {},
+  background: (w, p) => Promise.resolve(p).catch(() => {}),
+  optional: (w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)),
+  require: async n => (n === "fault" ? fault : n === "core-glue" ? glue : new Uint8Array(0)),
+};
+fault = await faultMod.start(ctx);
+fault.reportTo(() => {});
+const node = await nodeMod.start(ctx);
+node.WAIT.own = 30;
+const put = (id, o = {}, f = {}) => node.ask([{ id, byteLength: 90000, ...f }], x => (x.kind === "put" && x.key === id) || x.kind === "refused", id, 1000, null, o);
+
+test("not answered, and on this node: gone on with, said to be on its way; its answer still comes", async () => {
+  let told;
+  node.onItsWay(x => (told = x));
+  const a = await put(A, { own: A });
+  assert.deepEqual(a, { kind: "put", onItsWay: true });
+  assert.equal(told.id, A);
+  sock.say({ kind: "put", key: A });
+  assert.equal((await told.answer).key, A);
+});
+test("answered in time: nothing looked for", async () => {
+  gets = 0;
+  const p = put(A, { own: A });
+  await wait(5);
+  sock.say({ kind: "put", key: A });
+  assert.equal((await p).key, A);
+  await wait(60);
+  assert.equal(gets, 0);
+});
+test("not on this node either: waited for as ever, and a refusal is the save's", async () => {
+  const p = put(B, { own: B }, { lost: true });
+  await wait(80);
+  sock.say({ kind: "refused", said: "no" });
+  assert.equal((await p).kind, "refused");
+  await assert.rejects(put(B, { own: B }, { lost: true }), e => e.kind === "transient");
+});
+test("without `own` nothing is gone on with", async () => {
+  await assert.rejects(put(A), e => e.kind === "transient");
+});
+
+// SENDING, over a node of its own: `answers`: what each time of sending again gives.
+async function sending({ rows = {}, answers = ["put"], loggedIn = true, holds = () => true } = {}) {
+  const st = { rows: new Map(Object.entries(rows)), sent: [], jobs: {}, tasks: [], on: null };
+  const t = { settled: Promise.resolve(), rows: () => [...st.rows].map(([key, value]) => ({ key, value })), putRows: async r => r.forEach(([k, v]) => (v === null ? st.rows.delete(k) : st.rows.set(k, v))) };
+  const parts = {
+    node: {
+      WAIT: { own: 8000, save: 90000 }, bytes: x => x, onItsWay: f => (st.on = f), whole: async id => holds(id),
+      core: { frames_again: id => [id, [{ id }]] },
+      ask: async (_f, m, w) => (st.sent.push(_f[0].id), (answers.length > 1 ? answers.shift() : answers[0]) === "put" ? { kind: "put", key: _f[0].id } : { kind: "refused" }),
+    },
+    fault: { Fault: fault.Fault, attempt: async (_s, _w, f, { policy }) => { for (let n = 1; ; n++) try { return await f(); } catch (e) { if (n >= policy.transient.tries) throw e; } } },
+    storage: { table: async () => t }, space: { account: async () => (loggedIn ? {} : null) },
+    tasks: { add: x => (st.tasks.push(x.what), { update: y => st.tasks.push(y.what), drop: () => st.tasks.push(null) }) },
+    drafts: { holds: f => (st.holds = f) }, lifecycle: { job: (n, j) => (st.jobs[n] = j) },
+  };
+  st.s = await sendingMod.start({ ...ctx, require: async n => parts[n] });
+  return st;
+}
+test("on its way: counted and said, the page held, a row for the next page; all of it gone once another node has it", async () => {
+  const st = await sending();
+  let answer;
+  st.on({ id: A, answer: new Promise(r => (answer = r)) });
+  assert.equal(st.s.count(), 1);
+  assert.equal(st.holds(), true);
+  assert.match(st.tasks[0], /1 part left/);
+  await wait(1100);
+  assert.ok(st.rows.has(A));
+  answer({ kind: "put" });
+  await wait(1100);
+  assert.equal(st.s.count(), 0);
+  assert.equal(st.tasks.at(-1), null);
+  assert.deepEqual(st.sent, []);
+  assert.equal(st.rows.size, 0);
+});
+test("its answer a refusal or none: sent again until taken; never taken, its row stays for the next page", async () => {
+  let st = await sending({ answers: ["refused", "refused", "put"] });
+  st.on({ id: A, answer: Promise.resolve({ kind: "refused" }) });
+  await wait(1100);
+  assert.equal(st.sent.length, 3);
+  assert.equal(st.rows.size, 0);
+  st = await sending({ answers: ["refused"] });
+  st.on({ id: A, answer: Promise.reject(new Error("no answer")) });
+  await wait(1100);
+  assert.equal(st.sent.length, 5);
+  assert.ok(st.rows.has(A));
+  assert.equal(st.s.count(), 0);
+});
+test("an answer that came late is no other node's word: sent again", async () => {
+  const st = await sending();
+  const real = performance.now;
+  st.on({ id: A, answer: new Promise(r => setTimeout(() => ((performance.now = () => real.call(performance) + 60000), r({ kind: "put" })), 5)) });
+  await wait(50);
+  performance.now = real;
+  await wait(50);
+  assert.deepEqual(st.sent, [A]);
+});
+test("what an earlier page left is sent again and its row taken away; one just noted, or not held here, stays", async () => {
+  const at = ms => JSON.stringify({ at: Date.now() - ms });
+  const st = await sending({ rows: { [A]: at(300000), [B]: at(1000), cc: at(300000), dd: at(8 * 864e5) }, holds: id => id === A });
+  await st.jobs.sending.run();
+  assert.deepEqual(st.sent, [A]);
+  assert.deepEqual([...st.rows.keys()].sort(), [B, "cc"].sort());
+});

@@ -103,6 +103,7 @@ export const start = async ctx => our => {
     const id = bytes(idHex);
     const name = Core.id_name(id);
     const isJournal = /^moves-\d{8}$/.test(app); // (the lifecycle's: its writes go behind every other, `node.ask`)
+    const sure = app === "unsent"; // (`sending`'s own: what is on its way is noted in it, so its writes are waited for)
     let rows = [];
     let lastRaw = null; // its rows as stored, as last read (`raw`)
     let rawFailed = false;
@@ -697,7 +698,7 @@ export const start = async ctx => our => {
         // "saving to pins: no answer from the node in 60 s".)
         if (copy) ctx.background("storage: a step's copy", ctx.optional("storage: a step's copy put", ask(Array.from(copy[1]), x => x.kind === "put" && x.key === copy[0], `${app}: its copy at seq ${p.seq}`, WAIT.save), () => null));
         const ok = k === "put" ? "put" : "updated";
-        const send = () => ask(frames, x => (x.kind === ok && x.key === name) || x.kind === "refused", `${doing} ${app}`, WAIT.save);
+        const send = () => ask(frames, x => (x.kind === ok && x.key === name) || x.kind === "refused", `${doing} ${app}`, WAIT.save, null, { own: k === "put" && !sure ? idHex : null });
         telling?.("Sending it, and waiting for your node to say it is kept");
         let said;
         try {
@@ -892,7 +893,7 @@ export const start = async ctx => our => {
             continue;
           }
           try {
-            await blocks.put(f.puts, app, { last: isJournal });
+            await blocks.put(f.puts, app, { last: isJournal, sure });
           } catch (e) {
             core.tail_reset(id);
             await read(wait, { again: true });

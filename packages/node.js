@@ -88,7 +88,7 @@ export async function start(ctx) {
   // spares work (a space's writers bag), never waited on longer.
   // `save`: a write's answer comes from the end of a chain of nodes, and a silent one there costs the node 15 s and then
   // 60 s before it answers "kept" (freenet 0.2.160 and 1.0.0, 12-29: 75.1 s). Given up at 60 s, a write that was kept read as failed.
-  const WAIT = { hint: 1500, show: 5000, ask: 30000, save: 90000, answer: 120000 };
+  const WAIT = { hint: 1500, show: 5000, ask: 30000, save: 90000, answer: 120000, own: 8000 };
   // WITHIN a wait (one of `WAIT`'s): `p`'s value, or `dflt` once `ms` passed first — `p` itself goes on (what comes
   // later is the caller's to merge). The one race against a wait.
   const within = (p, ms, dflt = undefined) => Promise.race([p, new Promise(r => setTimeout(r, ms, dflt))]);
@@ -232,11 +232,39 @@ export async function start(ctx) {
   const LARGE = 64 * 1024;
   const largeSlot = places("large write", 32, 24);
   const lastSlot = places("journal write", 2, 2);
-  const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false, last = false } = {}) => {
-    const send = () => asked(frames, match, what, ms, signal);
-    if (frames.reduce((n, f) => n + (f.byteLength ?? 0), 0) <= LARGE) return send();
+  const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false, last = false, own = null } = {}) => {
+    let sent = null;
+    const out = new Promise(r => (sent = r));
+    const send = () => (sent(), asked(frames, match, what, ms, signal));
+    const goOn = answer => (own ? goneOn(own, what, out, answer) : answer);
+    if (frames.reduce((n, f) => n + (f.byteLength ?? 0), 0) <= LARGE) return goOn(send());
     large += 1;
-    return last ? lastSlot(() => largeSlot(send)) : largeSlot(send, { urgent: !bulk });
+    return goOn(last ? lastSlot(() => largeSlot(send)) : largeSlot(send, { urgent: !bulk }));
+  };
+
+  // GONE ON WITH BEFORE ITS ANSWER (`own`: the contract a PUT makes, hex; 12-29): the node holds a write in milliseconds and
+  // answers when the last of a chain of nodes has, up to 75 s later where one is silent. So a write not answered WAIT.own after
+  // it was SENT is looked for on this node, and found there it is answered `{ kind: "put", onItsWay: true }`: it holds here, and
+  // that no other node has said so yet is TOLD (`onItsWay`: `sending` asks again until one has). Its place among the large
+  // writes stays taken until the real answer: the node has it in hand as long. (Asked too soon the question goes out to the
+  // network and waits there itself: so WAIT.own first, and never waited on longer than OWN_ASK_MS.)
+  const OWN_ASK_MS = 4000;
+  const onWay = [];
+  const goneOn = (own, what, out, answer) => {
+    const over = Promise.allSettled([answer]);
+    const here = out.then(async () => {
+      while ((await within(over, WAIT.own, "late")) === "late") {
+        const a = await ctx.optional("node: is it here", asked(plainGet(own), x => (x.kind === "got" || x.kind === "get-failed") && x.id === own, "looking for a write on this node", OWN_ASK_MS), () => null);
+        if (a?.kind !== "got") continue;
+        letGo(own);
+        if ((await within(over, 0, "late")) !== "late") break;
+        ctx.log("write on its way", { what: `${what}: on this node, no other has said so yet: gone on with` });
+        for (const f of onWay) f({ id: own, what, answer });
+        return { kind: "put", onItsWay: true };
+      }
+      return answer;
+    });
+    return Promise.race([answer, here]);
   };
 
   // IDLE: nothing asked of the node for WAIT.hint (the one wait policy's) — what BACKGROUND work waits for before each
@@ -585,5 +613,5 @@ export async function start(ctx) {
   // `drop()`: close the connection as a sleep or a network change does (to see the recovery work).
   // WHAT IS IN FLIGHT now — each request's label and how long it has waited (ms): to see what a page waits on.
   const inFlight = () => waiters.map(w => ({ what: w.what, ms: Math.round(performance.now() - w.at) })).sort((a, b) => b.ms - a.ms);
-  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, whole, letGo, read, versioned, versionedElement, setCopies, contract, onContract, changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits, answers };
+  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, whole, letGo, read, versioned, versionedElement, setCopies, contract, onContract, onItsWay: f => onWay.push(f), changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits, answers };
 }

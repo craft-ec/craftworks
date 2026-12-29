@@ -24,7 +24,7 @@ const base58 = hex => {
 };
 export async function start(ctx) {
   const { Fault } = await ctx.require("fault");
-  const { core, ask, get: nodeGet, WAIT } = await ctx.require("node");
+  const { core, glue, hex, ask, get: nodeGet, WAIT } = await ctx.require("node");
   const bytes = (await ctx.require("node")).bytes;
 
   // What this page did: blocks read, and how many of them were rebuilt from their group.
@@ -191,10 +191,10 @@ export async function start(ctx) {
     });
   }
 
-  // PUT a flush's blocks: every one accepted, or the first refusal thrown. (`last`: behind every other write, `node.ask`.)
-  async function put(puts, what, { last = false } = {}) {
+  // PUT a flush's blocks: every one accepted, or the first refusal thrown. (`last`: behind every other write; `sure`: waited for until another node has it — `node.ask`.)
+  async function put(puts, what, { last = false, sure = false } = {}) {
     const said = await Promise.all(
-      puts.map(([key, frames]) => ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", `putting ${what}'s tree`, WAIT.save, null, { last })),
+      puts.map(([key, frames]) => ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", `putting ${what}'s tree`, WAIT.save, null, { last, own: last || sure ? null : hex(glue.CraftworksCore.id_bytes(key)) })),
     );
     const refused = said.find(s => s.kind === "refused");
     if (refused) throw new Fault("refused", "putting a tree block", { message: `a tree block was refused: ${refused.said}`, d: { said: String(refused.said).slice(0, 80) } });

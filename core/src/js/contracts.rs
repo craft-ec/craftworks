@@ -51,6 +51,13 @@ impl CraftworksCore {
     pub fn made_code(&mut self, id: &[u8]) -> Result<Option<Vec<u8>>, JsValue> {
         Ok(self.0.made.remove(&b32(id)?).map(|m| m.0))
     }
+    /// A CONTRACT THIS NODE HOLDS, PUT AGAIN as it holds it (`frames_get_whole` answered: how it is made, and its state, both
+    /// taken): `[id base58, frames]`, or null.
+    pub fn frames_again(&mut self, id: &[u8]) -> Result<Option<js_sys::Array>, JsValue> {
+        let id = b32(id)?;
+        let (Some((code, params)), Some(state)) = (self.0.made.remove(&id), self.0.take_got(&id)) else { return Ok(None) };
+        self.frames_put_as(&code, &params, &state).map(Some)
+    }
     /// `[id base58, frames]` of a PUT of another app's contract as it is.
     pub fn frames_put_as(&mut self, code: &[u8], params: &[u8], state: &[u8]) -> Result<js_sys::Array, JsValue> {
         let (id, f) = self.0.frames_put_as(code, params, state).map_err(err)?;
