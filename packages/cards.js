@@ -440,7 +440,14 @@ export async function start(ctx) {
     t ? t.after(to) : c.querySelector(".in > .meta").after(to);
     return c;
   }
-  const LOOKS = { video: media, audio: media, book, note, file, image: file, document: file, text, caption, paste, wiki: text, vote: text, bundle: text, link };
+  // A TEMPLATE (Builder): what it is for, said; how it looks is its page's (`template-view`).
+  function template(it, o) {
+    const c = text({ ...it, files: [] }, o);
+    const what = { layout: "A layout", section: "A section" }[it.meta?.what] ?? "A website";
+    (c.querySelector(".in > h3, .in > h1") ?? c.querySelector(".in > .meta")).after(h("p", { className: "s", style: "margin:0;color:var(--cw-muted);font-size:var(--cw-text-sm)", textContent: `${what} to begin from, in Builder` }));
+    return c;
+  }
+  const LOOKS = { template, video: media, audio: media, book, note, file, image: file, document: file, text, caption, paste, wiki: text, vote: text, bundle: text, link };
   function card(it, { href = items.pageOf(it.ref, it.kind), actions = [], by = true, corner = null, below = null, open = null, lead = null, body = null, tile = false, where = true } = {}) {
     // (A kind without a look of its own — a form, a document, a kind a later app brings — is its title and its words: one
     // such item threw here, and the whole list it was in, a person's Latest, stayed empty; 12-27.)

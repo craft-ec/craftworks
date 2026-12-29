@@ -140,6 +140,8 @@ export async function start() {
     ["bundle", "bundle", "Bundle", []],
     // Link (Bookmarks: an address outside this app — a Freenet site, a page of the web — its name the title: `links`)
     ["link", "link", "Link", ["url"], ["tag"]],
+    // Template (Builder: a website, a layout or a section to begin from — `meta.what`; itself in its file: `site-template`)
+    ["template", "template", "Website template", [], ["tag"]],
     // Note (Notes: a card of text, its own domain — its own policy)
     ["note", "note", "Note", []],
     // Doc (Docs: a document written together, live — its text the merge of its editors' changes, `codoc`)
@@ -235,6 +237,7 @@ export async function start() {
     // is its theme's.
     note: { look: "card", votes: true, comments: true, about: false },
     link: { look: "card", votes: true, comments: true, about: false },
+    template: { look: "card", votes: true, comments: true, about: false },
     file: { look: "card", votes: true, comments: true, about: true },
     document: { look: "card", votes: true, comments: true, about: true },
     wiki: { look: "card", votes: true, comments: true, about: false },

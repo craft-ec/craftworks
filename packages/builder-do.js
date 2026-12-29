@@ -117,7 +117,7 @@ export const start = async ctx => {
 
     const DO = {
       close: () => dlg.close(), undo: () => our.step(our.past, our.future), redo: () => our.step(our.future, our.past),
-      preview, publish, publishnow, newpage, copypage, delpage, part, unpart, newlayout: () => our.newLayout(), dellayout: () => our.delLayout(), dellayoutnow: () => our.delLayout(true), delnow: () => our.remove(true), origin: () => our.toOrigin(), pageback: () => our.pageBack(), keeplook, keepnow,
+      preview, publish, publishnow, newpage, copypage, delpage, part, unpart, newlayout: () => our.newLayout(), savesite: () => our.saveSite(), savelayout: () => our.saveLayout(), savething: () => our.saveThing(), sectionfrom: () => our.chooseTemplate("section"), layoutfrom: () => our.chooseTemplate("layout"), dellayout: () => our.delLayout(), dellayoutnow: () => our.delLayout(true), delnow: () => our.remove(true), origin: () => our.toOrigin(), pageback: () => our.pageBack(), keeplook, keepnow,
       copyaddress: async b => (await ctx.copy(our.info.url), (b.textContent = "Copied")),
       copy: () => our.dup(), del: () => our.remove(), clearbp: () => change(() => delete node()[our.bp]),
       insert: () => our.insert(), insertpic: () => our.insertPicture(), newest: () => our.newest(), fresh: () => our.freshen(),

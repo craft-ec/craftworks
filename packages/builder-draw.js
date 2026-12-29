@@ -10,11 +10,7 @@ export const start = async ctx => {
     function draw(panels = true) {
       const { site } = our;
       const p = page();
-      const c = B.css(site, p, "@container");
-      const foot = document.createElement("footer");
-      foot.attachShadow({ mode: "closed" }).innerHTML = B.credit(site).inside;
-      shadow.innerHTML = `<style>:host{display:block}.root{container-type:inline-size;contain:layout paint style inline-size;min-height:700px;${c.vars};font-family:var(--font-text);line-height:1.55;font-size:16px;background:var(--c-bg);color:var(--c-ink);${c.page}}${c.text}${CANVAS}</style><div class="root${viewing() ? " view" : ""}">${p.kids.map(k => B.html(k, site, p, false)).join("")}</div>`;
-      shadow.querySelector(".root").append(foot);
+      B.drawIn(shadow, site, p, CANVAS, viewing() ? "view" : "");
       fit();
       $("[data-do=undo]").disabled = !our.past.length;
       $("[data-do=redo]").disabled = !our.future.length;

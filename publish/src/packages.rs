@@ -287,6 +287,11 @@ fn builder(app: &Path, built: &Path, contracts: &Path) -> Vec<(&'static str, &'s
         ("builder-master", "service", app.join("packages/builder-master.js")),
         ("builder-do", "service", app.join("packages/builder-do.js")),
         ("builder-agent", "service", app.join("packages/builder-agent.js")),
+        ("builder-templates", "service", app.join("packages/builder-templates.js")),
+        // …a site, a layout or a section kept for others to begin from, and how one looks in a list.
+        ("site-template", "service", app.join("packages/site-template.js")),
+        ("builder-browse", "service", app.join("packages/builder-browse.js")),
+        ("template-view", "service", app.join("packages/template-view.js")),
         // …media by link in a published site: the site's one script, and what it reads files with.
         ("site-reader", "bytes", app.join("media-read/reader.js")),
         ("site-reader-wasm", "bytes", built.join("site-reader.wasm")),

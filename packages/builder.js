@@ -1,6 +1,10 @@
 // BUILDER, an app (`#/builder`): A PERSON'S OWN WEBSITES, made without code and published on Freenet, each at an address
-// of its own. This page is the list of them and a new one — empty, or a copy of a sample; one opened fills the app
-// (`builder-editor`). What is saved, and publishing, are `sites`.
+// of its own. This page is the list of them and a new one — empty, or a copy of a sample or a template; one opened fills the
+// app (`builder-editor`). What is saved, and publishing, are `sites`.
+// TEMPLATES (`site-template`) are the app's items: yours, those of who you follow, everyone's — each with a page of its own
+// (`item-page`, how it looks above it), and used by copying: what is made from one is one's own, and changes by itself.
+const picture = data => new Blob([Uint8Array.from(atob(data.split(",")[1]), c => c.charCodeAt(0))], { type: "image/webp" });
+
 export async function mount(ctx, el) {
   const [theme, where, sites, kit, text] = await Promise.all(["theme", "where", "sites", "site-kit", "site-text"].map(n => ctx.require(n)));
   const { h, icon, head, state } = theme;
@@ -20,8 +24,9 @@ export async function mount(ctx, el) {
   el.append(root);
   const said = h("p", { className: "said", role: "alert" });
   const fail = async e => (said.textContent = (await ctx.say(e)) ?? "");
+  let at = null;
   const sub = () => (ctx.sub ?? "").replace(/^\//, "");
-  const menu = () => where.menu([{ label: "Your websites", icon: "home", href: "#/builder", on: !sub() }, { label: "New website", icon: "plus", href: "#/builder/new", on: sub() === "new" }], "/builder");
+  const menu = () => at.tabs([{ label: "Your templates", icon: "grid", href: "#/builder/templates", on: at.sub === "templates" }], { yoursOn: !at.sub, create: { label: "New website", href: "#/builder/new", on: at.sub === "new" } });
 
   // ── A NEW ONE ──
   const samples = async () => JSON.parse(new TextDecoder().decode(await ctx.require("site-samples")));
@@ -30,11 +35,10 @@ export async function mount(ctx, el) {
     const id = await sites.make({ units: await units(site), pictures });
     location.hash = `#/builder/p/${id}`;
   }
-  const picture = async data => new Blob([Uint8Array.from(atob(data.split(",")[1]), c => c.charCodeAt(0))], { type: "image/webp" });
   async function copyOf(sample) {
     const { site, wrong } = text.fromText(JSON.stringify(sample.site), { media: sample.pictures, files: [], listing: null });
     if (wrong.length) throw new Error(`The sample could not be read: ${wrong[0]}`);
-    const pictures = Object.fromEntries(await Promise.all(Object.entries(sample.pictures).map(async ([k, v]) => [k, await picture(v)])));
+    const pictures = Object.fromEntries(Object.entries(sample.pictures).map(([k, v]) => [k, picture(v)]));
     await begin(site, pictures);
   }
   async function fresh() {
@@ -48,8 +52,11 @@ export async function mount(ctx, el) {
     const list = await samples();
     return h("div", { style: "display:contents" }, theme.back("#/builder", "Your websites"), head("New website"), theme.field("Its name", name), h("div", { className: "starts" },
       start("Empty", "One page with a top bar and a bottom bar. Build the rest yourself.", ["#ffffff", "#e9e4d4", "#1b1c1f"], () => begin(kit.emptySite(name.value.trim() || "My website"))),
-      ...list.map(s => start(s.name, s.about, s.site.colors.slice(1, 5).map(c => c.v), () => copyOf({ ...s, site: name.value.trim() ? named(s.site) : s.site })))), said);
+      ...list.map(s => start(s.name, s.about, s.site.colors.slice(1, 5).map(c => c.v), () => copyOf({ ...s, site: name.value.trim() ? named(s.site) : s.site })))), said,
+      ...(await templates.toBegin(() => name.value.trim())));
   }
+
+  const templates = (await ctx.require("builder-browse")).pages({ said, fail, begin, at: () => at, again: () => view.refresh() });
 
   // ── THE LIST ──
   function one(s) {
@@ -68,25 +75,33 @@ export async function mount(ctx, el) {
     return h("div", { style: "display:contents" }, head("Your websites", { acts: list.length ? [make()] : [] }), list.length ? h("div", {}, ...list.map(one)) : state("Make a website of your own, without code, and publish it on Freenet.", { act: make(), icon: "builder" }), said);
   }
 
-  // ── ONE SCREEN AT A TIME (`ctx.view`); a site open is never drawn again under the person ──
+  // ── ONE SCREEN AT A TIME (`ctx.view`) ──
   let editor = null; // { id, close }
   let host = null;
   async function draw() {
     const id = /^p\/([0-9a-f]{16})$/.exec(sub())?.[1] ?? null;
+    const still = x => ((x.dataset.at = sub()), x); // (one being read or written in: not drawn again at this address)
     if (editor && editor.id === id) return host;
     if (editor) {
       const was = editor;
       editor = null;
       await was.close();
     }
+    at = await where.of({ kind: "template", app: "builder", yours: "Your websites" });
     menu();
     root.classList.toggle("on", !!id);
     el.classList.toggle("cw-fill", !!id);
-    if (!id) return sub() === "new" ? fresh() : home();
-    host = h("div", { style: "display:contents" });
+    said.textContent = "";
+    if (!id) {
+      const ref = /^p\/(.+)$/.exec(at.sub)?.[1];
+      if (ref) return still(await templates.one(decodeURIComponent(ref)));
+      if (at.who !== "mine" || at.sub === "templates" || at.saved || at.shared || at.following || at.friends) return templates.list();
+      return at.sub === "new" ? still(await fresh()) : home();
+    }
+    host = still(h("div", { style: "display:contents" }));
     editor = { id, ...(await (await ctx.require("builder-editor")).open(host, id)) };
     return host;
   }
-  const view = ctx.view(root, { render: draw, hold: () => !!root.querySelector(".bd") && sub() === `p/${editor?.id}` });
+  const view = ctx.view(root, { render: draw, hold: () => root.firstElementChild?.dataset.at === sub() });
   where.onMove(el, () => view.refresh(), "/builder");
 }

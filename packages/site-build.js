@@ -308,6 +308,15 @@ export function credit(site) {
   return { style, inside: `<style>${style}</style><a href="${CREDIT}" target="_blank" rel="noopener">Built with <b>Craftworks</b></a>` };
 }
 
+// ONE PAGE DRAWN in a shadow tree (the canvas, a template's picture), as wide as it is given.
+export function drawIn(shadow, site, page, more = "", cls = "") {
+  const c = css(site, page, "@container");
+  const foot = document.createElement("footer");
+  foot.attachShadow({ mode: "closed" }).innerHTML = credit(site).inside;
+  shadow.innerHTML = `<style>:host{display:block}.root{container-type:inline-size;contain:layout paint style inline-size;min-height:700px;${c.vars};font-family:var(--font-text);line-height:1.55;font-size:16px;background:var(--c-bg);color:var(--c-ink);${c.page}}${c.text}${more}</style><div class="root ${cls}">${page.kids.map(k => html(k, site, page, false)).join("")}</div>`;
+  shadow.querySelector(".root").append(foot);
+}
+
 // ── THE PUBLISHED SITE: plain files ──
 const uses = site => JSON.stringify([site.pages, site.parts, lists(site).length ? site.layouts.find(l => l.id === site.listing) : null]);
 export const reads = site => /"ref":\{/.test(uses(site));

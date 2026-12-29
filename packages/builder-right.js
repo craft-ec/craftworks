@@ -133,7 +133,7 @@ export const start = async ctx => {
       const p = partOf(n);
       if (n.type === "slot") return void (box.innerHTML = `${way(x)}<h2>${esc(nameOf(n))}</h2><p class="note">What is on each page itself goes here. Move this place to put things above or below it.</p>`);
       const from = our.inherited(n);
-      const acts = `<div class="acts"><button data-do="copy">Copy</button><button data-do="del">${from ? "Hide here" : "Delete"}</button>${n.type !== "part" && !p ? '<button data-do="part">Make it a part</button>' : ""}${n.type === "part" ? '<button data-do="unpart">Separate it here</button>' : ""}</div>`;
+      const acts = `<div class="acts"><button data-do="copy">Copy</button><button data-do="del">${from ? "Hide here" : "Delete"}</button>${n.type !== "part" && !p ? '<button data-do="part">Make it a part</button>' : ""}${n.type === "part" ? '<button data-do="unpart">Separate it here</button>' : ""}<button data-do="savething">Save as a template…</button></div>`;
       const said = p ? `<p class="note">Inside the part “${esc(p.name)}”: it changes on every page that uses it.</p>` : "";
       const whence = our.fromAbove(n);
       if (n.type === "part") return void (box.innerHTML = `${way(x)}${whence}${acts}${f("Name", `<input id="ptn" value="${esc(our.site.parts[n.ref]?.name)}" maxlength="60">`, "ptn")}<p class="note">Press something in it to change it. It changes wherever it is shown.</p>`);

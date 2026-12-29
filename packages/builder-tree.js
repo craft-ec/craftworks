@@ -53,6 +53,7 @@ export const start = async ctx => {
     function add(n, apart = false) {
       if (page().list) our.cur = our.site.listing;
       change(() => {
+        if (typeof n === "function") n = n(); // (one that brings something into the site as it is made)
         const f = our.sel && find(our.sel);
         if (n.type === "section" || !f || f.n.type === "slot" || (apart && our.isRoot(f.parent))) put(n, ...spot(f));
         else if (HOLDS(f.n)) put(n, f.n);

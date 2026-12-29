@@ -18,8 +18,8 @@ export const start = async ctx => {
       return new Promise(done => c.toBlob(done, "image/webp", 0.8));
     }
     let n = 0;
-    async function keep(blob, large = false) {
-      const made = await small(blob, large ? 1600 : 900);
+    const keep = async (blob, large = false) => keepAs(await small(blob, large ? 1600 : 900));
+    async function keepAs(made) {
       const id = `p${Date.now().toString(36)}${(n++).toString(36)}`;
       await sites.keepPicture(our.id, id, made);
       our.site.media[id] = URL.createObjectURL(made);
@@ -154,6 +154,6 @@ export const start = async ctx => {
       const rows = await from.cellsOf(our.itemOver(n).item.ref, text);
       change(() => Object.assign(find(n.id).n, { range: text.trim(), rows }));
     });
-    Object.assign(our, { arrive, pictureFile, fontFile, insert, insertPicture, newest, lookAgain, freshen, showAs, refreshNewest, range, busy });
+    Object.assign(our, { keepAs, arrive, pictureFile, fontFile, insert, insertPicture, newest, lookAgain, freshen, showAs, refreshNewest, range, busy });
   };
 };

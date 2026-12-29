@@ -57,13 +57,13 @@ export const start = async ctx => {
 
     // ── THE SITE TAB AND THE PAGE TAB ──
     const row = (g, now, d) => `<button class="row" data-page="${g.id}" aria-current="${g === now}" style="padding-left:${7 + d * 16}px"><span>${esc(g.name)}</span></button>`;
-    const mastersTab = now => `<h3>Master and layouts</h3><p class="note">Pages start from a layout, and layouts from the Master, as in a slide show. Change one and every page that starts from it changes.</p>${row(our.site.master, now, 0)}${our.site.layouts.map(l => row(l, now, 1)).join("")}<button data-do="newlayout" style="margin-top:6px">Add a layout</button>`;
+    const mastersTab = now => `<h3>Master and layouts</h3><p class="note">Pages start from a layout, and layouts from the Master, as in a slide show. Change one and every page that starts from it changes.</p>${row(our.site.master, now, 0)}${our.site.layouts.map(l => row(l, now, 1)).join("")}<div class="acts" style="margin-top:6px"><button data-do="newlayout">Add a layout</button><button data-do="layoutfrom">From a template…</button></div>`;
     const layoutOptions = id => our.site.layouts.map(l => `<option value="${l.id}"${l.id === id ? " selected" : ""}>${esc(l.name)}</option>`).join("");
     function masterTab(g, field, input) {
       if (g === our.site.master) return '<h3>Master</h3><p class="note">What every page has, such as the top bar and the bottom bar. Its style is on the right, its layers are under Layers.</p>';
       const has = our.site.pages.filter(p => p.layout === g.id).map(p => p.name);
       const used = [...has, ...(g.id === our.site.listing ? ["the lists of categories and tags"] : [])];
-      return `<h3>${esc(g.name)}</h3>${field("pn", "Name", input("pn", g.name, 'maxlength="100"'))}<p class="note">${used.length ? `Used by ${esc(used.join(", "))}.` : "No page uses it yet. Choose it for one on its Page tab."}</p>${our.site.layouts.length > 1 ? '<button data-do="dellayout">Delete this layout</button>' : ""}`;
+      return `<h3>${esc(g.name)}</h3>${field("pn", "Name", input("pn", g.name, 'maxlength="100"'))}<p class="note">${used.length ? `Used by ${esc(used.join(", "))}.` : "No page uses it yet. Choose it for one on its Page tab."}</p><div class="acts"><button data-do="savelayout">Save as a template…</button>${our.site.layouts.length > 1 ? '<button data-do="dellayout">Delete this layout</button>' : ""}</div>`;
     }
     const pageDiffers = g => (M.differs(g, M.over(our.site, g)) ? '<p class="note">This page changed some of its layout for itself. <button data-do="pageback">Put the layout back</button></p>' : "");
     // (All but the page's own content: that is moved into the layout as it is.)

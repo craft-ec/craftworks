@@ -7,7 +7,7 @@
 //   builder-left      Site, Page, Layers, Blocks          builder-right   what is chosen: its style, its content
 //   builder-master    the master and the layouts, and what a page changes of them for itself
 //   builder-insert    pictures, fonts, and what is in Craftworks        builder-do   the buttons, and publishing
-//   builder-agent     an AI agent let into this draft
+//   builder-agent     an AI agent let into this draft       builder-templates   what is open kept as a template, and one put in
 //
 //   const editor = await (await ctx.require("builder-editor")).open(host, id)     // host: an element that fills the app
 //   await editor.close()                                                          // (what is not saved yet is, first)
@@ -137,7 +137,7 @@ export async function start(ctx) {
       $(".lp [data-layer][aria-current=true]")?.scrollIntoView({ block: "nearest" });
     }
     Object.assign(our, { M, nextNumber: () => B.count.next++, partsOf, page, isRoot, find, node, design, styled, partOf, nameOf, own, val, free, change, step, setStyle, at, select, viewing });
-    const parts = await Promise.all(["builder-save", "builder-draw", "builder-tree", "builder-canvas", "builder-left", "builder-right", "builder-insert", "builder-master", "builder-do", "builder-agent"].map(n => ctx.require(n)));
+    const parts = await Promise.all(["builder-save", "builder-draw", "builder-tree", "builder-canvas", "builder-left", "builder-right", "builder-insert", "builder-master", "builder-do", "builder-agent", "builder-templates"].map(n => ctx.require(n)));
     for (const part of parts) part(our);
     host.replaceChildren(root);
     const size = new ResizeObserver(() => our.fit());
@@ -154,5 +154,17 @@ export async function start(ctx) {
     }
     return { close };
   }
-  return { open, partsOf, empty: name => kit.emptySite(name) };
+  // A LAYOUT OR A SECTION from a template (`site-template`) put in a site that is not open: the section on its first page.
+  async function addTo(id, got, name) {
+    const [T, saved] = await Promise.all([ctx.require("site-template"), sites.load(id)]);
+    const site = siteOf(saved);
+    numbered(site);
+    const names = {};
+    for (const [k, blob] of Object.entries(got.blobs)) await sites.keepPicture(id, (names[k] = `p${Date.now().toString(36)}t${Object.keys(names).length}`), blob);
+    const one = T.intoSite(site, got, k => names[k] ?? "");
+    if (got.what === "layout") site.layouts.push({ ...one, name: name.slice(0, 100) });
+    else M.slotOf(site.pages[0]).kids.push(one.type === "section" ? one : B.N("section", { layout: "stack", ...kit.pad(40) }, {}, [one]));
+    await sites.keepDraft(id, { units: partsOf(site) });
+  }
+  return { open, partsOf, addTo, empty: name => kit.emptySite(name) };
 }

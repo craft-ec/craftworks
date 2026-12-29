@@ -28,7 +28,7 @@ export const start = async ctx => {
       const agent = our.agentIn ? `<p class="note">An agent may change this draft now.</p><button data-do="agentstop">Stop it</button>` : `<p class="note">Let an agent, such as Claude, work on this draft while you watch. Only you can publish.</p><button data-do="agent">Let an agent help…</button>`;
       return `${field("sn", "Site name", input("sn", site.name, 'maxlength="100"'))}<h3>Pages</h3>${inOrder(site).map(x => row(x, g)).join("")}
         <div class="acts" style="margin-top:10px"><button data-do="newpage">Add a page</button>${real ? '<button data-do="copypage">Copy this one</button>' : ""}</div>
-        ${our.mastersTab(g)}<h3>Lists made for you</h3><p class="note">Every category and tag in use gets a page that lists what is in it, made again at each publish.</p>${made}${field("sl", "Their layout", `<select id="sl">${our.layoutOptions(site.listing)}</select>`)}${address}<h3>AI agent</h3>${agent}`;
+        ${our.mastersTab(g)}<h3>Lists made for you</h3><p class="note">Every category and tag in use gets a page that lists what is in it, made again at each publish.</p>${made}${field("sl", "Their layout", `<select id="sl">${our.layoutOptions(site.listing)}</select>`)}${address}<h3>Template</h3><p class="note">Keep this site as a template: to start others from, or for anyone you choose to use.</p><button data-do="savesite">Save as a template…</button><h3>AI agent</h3>${agent}`;
     }
 
     // ── PAGE ──
@@ -61,7 +61,7 @@ export const start = async ctx => {
     }
     const tiles = (l, k) => l.map((e, i) => `<button data-add="${k}${i}">${e[1] ? icon(e[1]) : ""}${e[0]}</button>`).join("");
     const blocksTab = () =>
-      `<button class="go wide" data-do="insert">Insert from Craftworks</button><button class="wide" data-do="newest" style="margin:6px 0 14px">Your newest posts</button>
+      `<button class="go wide" data-do="insert">Insert from Craftworks</button><button class="wide" data-do="newest" style="margin:6px 0">Your newest posts</button><button class="wide" data-do="sectionfrom" style="margin:0 0 14px">From a template…</button>
       <h3>Drag onto the page, or press</h3><div class="tiles">${tiles(kit.ELEMENTS, "e")}</div><h3>Whole sections</h3><div class="tiles two">${tiles(kit.SECTIONS, "s")}</div>
       <h3>Your parts</h3>${Object.entries(our.site.parts).map(([k, p]) => `<button class="row" data-add="p:${esc(k)}">${icon(TABS[3][2])}<span>${esc(p.name)}</span></button>`).join("")}<p class="note">Change a part anywhere and it changes everywhere it is used. To make one, select something and press “Make it a part”.</p>`;
 
