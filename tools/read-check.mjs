@@ -59,6 +59,7 @@ const CLOCK_HOMES = {
   "doc-editor.js": 2, "sheet-grid.js": 1, "slide-deck.js": 1, // typing in progress; an undo step's grouping
   "now-playing.js": 5, // what plays: its place between two tellings, how often a place is told or kept
   "usage.js": 1, // a view's clock (time on the page)
+  "index.js": 1, // the date from which an unsigned notice counts no more (`identity::NOTICE_SIGNED_SINCE_MS`)
   "river.js": 1, // a message dated ahead of now is not counted as new until its time: its writer sets the date
   "apphost.js": 1, // a gesture's credit: one action's writes, 2 minutes at most (CREDIT_WRITES)
   "video-studio.js": 4, // an encode lease: quiet for LEASE_QUIET, another device takes it; progress said every 5 s
@@ -92,7 +93,7 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
 const rust = dir => readdirSync(join(root, dir)).filter(f => f.endsWith(".rs") && !f.endsWith("tests.rs")).map(f => `${dir}/${f}`);
 const rcode = src => src.split("\n").map(l => (/^\s*\/\//.test(l) ? "" : l.replace(/\/\/.*$/, ""))).join("\n").replace(/#\[cfg\(test\)\]\s*mod \w+\s*\{[\s\S]*$/, "");
 const UNSUBSCRIBED = /subscribe:\s*false/g;
-const UNSUB_HOMES = { "delegate/src/file_io.rs": 2, "delegate/src/table.rs": 2, "delegate/src/versioned.rs": 1, "delegate/src/kept.rs": 1, "delegate/src/first.rs": 2, "delegate/src/door.rs": 1 }; // (door.rs: `again` — a contract held already, asked only for the call its answer makes, the answer used by nothing; first.rs: a contract the node lacks, followed once its answer is here — asked with no page, or after a page said twice it is there and the node still lacks it;) file pieces, tree blocks, a versioned copy (FOUNDATION "VERSIONED COPIES"): content-addressed, never change; what the node keeps: read to be kept, its answer used by nothing
+const UNSUB_HOMES = { "delegate/src/file_io.rs": 2, "delegate/src/table.rs": 3, "delegate/src/versioned.rs": 1, "delegate/src/kept.rs": 1, "delegate/src/first.rs": 2, "delegate/src/door.rs": 1 }; // (table.rs: `devices_of` — another account's devices, whose a signature is: read once, since anyone can have themselves asked for; door.rs: `again` — a contract held already, asked only for the call its answer makes, the answer used by nothing; first.rs: a contract the node lacks, followed once its answer is here — asked with no page, or after a page said twice it is there and the node still lacks it;) file pieces, tree blocks, a versioned copy (FOUNDATION "VERSIONED COPIES"): content-addressed, never change; what the node keeps: read to be kept, its answer used by nothing
 const UNSUB_NOT_YET = {};
 const RCLOCK = /saturating_sub\([^)]*\)\s*(?:>=|<|>|<=)\s*[\w:]*(?:EVERY|_MS|STUCK|AGAIN|KEEP)\b|saturating_sub\([^)]*\)\s*(?:>=|<|>|<=)\s*(?:crate::)?\w*::EVERY/g;
 const RCLOCK_HOMES = {
