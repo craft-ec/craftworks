@@ -222,7 +222,7 @@ pub const FEEDS_AT_ONCE: usize = 8;
 pub const FEEDS_EVERY: u64 = 64;
 /// The next turn of a wait: `(state, feeds)` to `(state after, which feeds; none: not due)`. The state: the wake-up due,
 /// the turns had, the feed next in turn.
-fn feeds_turn(at: Option<(u64, u32, u32)>, now: u64, feeds: usize) -> ((u64, u32, u32), Option<Vec<usize>>) {
+fn feeds_turn(at: Option<(u64, u32, u32)>, now: u64, feeds: usize, once: usize) -> ((u64, u32, u32), Option<Vec<usize>>) {
     let Some((due, n, from)) = at else { return ((now + 2, 0, 0), None) };
     // (A wake-up count begun again below what was kept — a store moved: begun afresh.)
     if now + FEEDS_EVERY < due {
@@ -231,7 +231,7 @@ fn feeds_turn(at: Option<(u64, u32, u32)>, now: u64, feeds: usize) -> ((u64, u32
     if now < due {
         return ((due, n, from), None);
     }
-    let take = feeds.min(FEEDS_AT_ONCE);
+    let take = feeds.min(once);
     let from = from as usize % feeds.max(1);
     let which = (0..take).map(|k| (from + k) % feeds).collect();
     ((now + (4u64 << n.min(8)).min(FEEDS_EVERY), n.saturating_add(1), (from + take) as u32), Some(which))
@@ -268,11 +268,11 @@ fn feeds_again<H: Host>(h: &mut H, c: &Held, r: &Round, placed: bool) -> Vec<Io>
     if NO_FEEDS_AGAIN.with(|f| f.get()) {
         return Vec::new();
     }
-    let feeds = r.reading.key_feeds(&c.tail);
+    let feeds = r.reading.feeds_of(&c.tail, &["pub-keyops"]);
     let others: Vec<_> = feeds.iter().filter(|f| f.0 != r.member).collect();
     let key = [FEEDS_AGAIN, &r.member[..], &r.space[..]].concat();
     let at = h.get_secret(&key).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
-    let (next, which) = feeds_turn(at, identity::upkeep_wakeups(h), others.len());
+    let (next, which) = feeds_turn(at, identity::upkeep_wakeups(h), others.len(), FEEDS_AT_ONCE);
     if at != Some(next) {
         h.set_secret(&key, &bincode::serialize(&next).expect("numbers encode"));
     }
@@ -289,6 +289,53 @@ fn feeds_again<H: Host>(h: &mut H, c: &Held, r: &Round, placed: bool) -> Vec<Io>
             vec![crate::work::post(&crate::work::list_address(&r.space), &item, crate::work::Seal::Open(&r.space))]
         }
         _ => Vec::new(),
+    }
+}
+/// THE STEPS THE LIST ITSELF LOST, LOOKED FOR where the whole read leaves this account off a space it was listed in: a
+/// removal, or its adding again lost on the way (29 Dec 2026, private nodes: A's feed of acts one step short on C's node,
+/// for good: "not on its list", and nothing asked — a member's node had read the list from its copies before a new login
+/// program began without them). No telling which, so every other's feed that makes the list has its turn, `LIST_PASSES`
+/// times over and no more: a real removal costs these reads once.
+const LIST_AGAIN: &[u8] = b"identity_keys/list-again/";
+pub const LIST_PASSES: usize = 3;
+pub const LIST_AT_ONCE: usize = 16;
+fn list_again<H: Host>(h: &mut H, c: &Held, r: &Round) {
+    #[cfg(test)]
+    if NO_FEEDS_AGAIN.with(|f| f.get()) {
+        return;
+    }
+    let mut feeds = r.reading.feeds_of(&c.tail, &["acts", "pub-acts", "departed", "pub-departed"]);
+    feeds.retain(|f| f.0 != r.member);
+    let key = [LIST_AGAIN, &r.member[..], &r.space[..]].concat();
+    let at: Option<(u64, u32, u32)> = h.get_secret(&key).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
+    if feeds.is_empty() || at.is_some_and(|(_, n, _)| n as usize * LIST_AT_ONCE >= LIST_PASSES * feeds.len().max(LIST_AT_ONCE)) {
+        return;
+    }
+    let (next, which) = feeds_turn(at, identity::upkeep_wakeups(h), feeds.len(), LIST_AT_ONCE);
+    if at != Some(next) {
+        h.set_secret(&key, &bincode::serialize(&next).expect("numbers encode"));
+    }
+    let Some(which) = which else { return };
+    identity::upkeep_trace(h, &[format!("list [{}]: this account is not on it: the next step of {} of its {} feeds looked for", identity::hex(&r.space[..6]), which.len(), feeds.len())]);
+    for i in which {
+        let (_, id, params, seq) = &feeds[i];
+        crate::versioned::repair(h, id, params, *seq);
+    }
+}
+/// (Tests: the turns had; `afresh`: none yet.)
+#[cfg(test)]
+pub(crate) fn list_looked_for_tests<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], afresh: bool) -> u32 {
+    if afresh {
+        list_settled(h, member, space);
+    }
+    let key = [LIST_AGAIN, &member[..], &space[..]].concat();
+    h.get_secret(&key).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize::<(u64, u32, u32)>(&b).ok()).map_or(0, |a| a.1)
+}
+/// On the list: that wait is over (one put out later begins its own).
+fn list_settled<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) {
+    let key = [LIST_AGAIN, &member[..], &space[..]].concat();
+    if h.get_secret(&key).is_some_and(|b| !b.is_empty()) {
+        h.set_secret(&key, &[]);
     }
 }
 /// Placed, nothing waiting: the wait is over.
@@ -411,6 +458,9 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     let on = craftworks_groups::Check::listed(&pic.list, &me_did);
     if on {
         listed_once(h, &r.member, &r.space);
+        list_settled(h, &r.member, &r.space);
+    } else if pic.list.owner != me_did {
+        list_again(h, c, &r);
     }
     // A SPACE THIS ACCOUNT KNOWS OF AND DOES NOT LIST (`identity::MANDATE_KNOWN` — a row its list held, taken out: a v465
     // page forgot every space whose owner's key operations it read empty, 12-09 gate-3): JUDGED from this whole picture,
@@ -1530,7 +1580,7 @@ mod feeds_again_tests {
     fn each_feed_has_its_turn_ever_further_apart() {
         let (mut at, mut seen, mut when) = (None, std::collections::BTreeSet::new(), Vec::new());
         for now in 100..400 {
-            let (next, which) = feeds_turn(at, now, 10);
+            let (next, which) = feeds_turn(at, now, 10, FEEDS_AT_ONCE);
             at = Some(next);
             if let Some(which) = which {
                 assert_eq!(which.len(), FEEDS_AT_ONCE, "some of them each time");
@@ -1540,7 +1590,7 @@ mod feeds_again_tests {
         }
         assert_eq!(when, [2, 6, 14, 30, 62, 126, 190, 254], "further apart, never past {FEEDS_EVERY}");
         assert_eq!(seen.len(), 10, "every feed had its turn");
-        assert_eq!(feeds_turn(Some((9000, 5, 0)), 3, 1).0 .0, 5, "a count begun again: no wait of thousands");
-        assert_eq!(feeds_turn(Some((1, 0, 0)), 3, 0).1, Some(Vec::new()), "nobody else's read: its own is still named");
+        assert_eq!(feeds_turn(Some((9000, 5, 0)), 3, 1, FEEDS_AT_ONCE).0 .0, 5, "a count begun again: no wait of thousands");
+        assert_eq!(feeds_turn(Some((1, 0, 0)), 3, 0, FEEDS_AT_ONCE).1, Some(Vec::new()), "nobody else's read: its own is still named");
     }
 }

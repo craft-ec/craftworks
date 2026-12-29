@@ -520,3 +520,63 @@ fn a_lost_key_step_is_found_by_its_copy_and_put_for_everyone() {
     assert!(run(true, false).0, "named by its writer: found and put");
     assert!(!run(true, true).0, "before: nobody looks");
 }
+
+/// THE ACT LETTING ONE IN AGAIN, LOST ON THE WAY, IS FOUND BY THE ONE IT NAMES (29 Dec 2026, private nodes: A's acts one
+/// step short on C's node for good, its login program new and so without the copies the one before had read: "not on
+/// its list", a space only known of, and nothing asked). C, added by A, that act's step lost on every node; C's list
+/// holds the space as KNOWN: its node looks for the next step of the list's feeds, reads the copy, says `listed`, and
+/// the network has the step again. Off: `not-listed`, for good.
+/// `lost` false — C not added at all, the same to its node: `not-listed`, and it stops looking.
+#[test]
+fn a_lost_act_is_found_by_the_one_it_lets_in() {
+    use craftworks_rules::steps::{LISTED, NOT_LISTED};
+    let people = People::new();
+    let run = |lost: bool, off: bool| {
+        let mut w = world(&people, &[json!({ "act": "added", "did": people.did(1), "at": 10 })], &[1]);
+        let mut count = Count::default();
+        // (Nothing looked for before the step is lost.)
+        crate::upkeep::keys_round::NO_FEEDS_AGAIN.with(|f| f.set(true));
+        settle(&mut w, &people, &mut count, &[]);
+        let feed = data::Open::new(TAIL, &w.nodes[0].member, &blinded("acts"));
+        let id = feed.id_bytes();
+        let seq = |st: &[u8]| crate::versioned::seq_of(&feed.params, st).expect("a tail");
+        let before = w.net.st[&id].clone();
+        if lost {
+            w.acts.push((format!("a{}", w.acts.len()), json!({ "act": "added", "did": people.did(2), "at": 11 })));
+            write_acts(&mut w);
+        }
+        let last = seq(&w.net.st[&id]);
+        // (Taken back a step on the network and wherever it was told; the step's own copy stays. C's node: a new login
+        // program, looking from the start.)
+        w.net.st.insert(id, before.clone());
+        for n in &mut w.nodes {
+            crate::door::notified(&mut n.h, &id, &before);
+            n.told.insert(id, before.clone());
+        }
+        w.down = [0, 1, 3].into_iter().collect();
+        let node = &mut w.nodes[2];
+        let (me, mut ms) = identity::upkeep_mandate(&node.h, &node.member).expect("its mandate");
+        ms.iter_mut().for_each(|m| m.state = identity::MANDATE_KNOWN.to_vec());
+        identity::upkeep_set_mandate(&mut node.h, &node.member, &me, &ms);
+        crate::upkeep::keys_round::list_looked_for_tests(&mut node.h, &node.member, &SPACE, true);
+        let since = identity::upkeep_decided(&node.h, &node.member).iter().map(|d| d.seq).max().unwrap_or(0);
+        page_looks(&mut w, 2);
+        crate::upkeep::keys_round::NO_FEEDS_AGAIN.with(|f| f.set(off));
+        for _ in 0..12 {
+            settle(&mut w, &people, &mut count, &[]);
+            page_looks(&mut w, 2);
+        }
+        settle(&mut w, &people, &mut count, &[]);
+        crate::upkeep::keys_round::NO_FEEDS_AGAIN.with(|f| f.set(false));
+        let n = &mut w.nodes[2];
+        let said = identity::upkeep_decided(&n.h, &n.member).into_iter().filter(|d| d.space == SPACE && d.seq > since && [LISTED, NOT_LISTED].contains(&d.step.as_str())).max_by_key(|d| d.seq).map(|d| d.step);
+        let looked = crate::upkeep::keys_round::list_looked_for_tests(&mut n.h, &n.member, &SPACE, false);
+        (seq(&w.net.st[&id]) == last, said.as_deref() == Some(LISTED), looked)
+    };
+    let (whole, listed, _) = run(true, false);
+    assert!(whole && listed, "found: on the list, the feed whole again: {whole} {listed}");
+    let (whole, listed, _) = run(true, true);
+    assert!(!whole && !listed, "before: never: {whole} {listed}");
+    let (_, listed, looked) = run(false, false);
+    assert!(!listed && looked > 0 && looked <= crate::upkeep::keys_round::LIST_PASSES as u32, "not let in: looked for {looked} times, and no more");
+}
