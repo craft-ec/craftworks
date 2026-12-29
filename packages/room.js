@@ -4,7 +4,8 @@
 // On a message: Reply (a quote above the composer, the reply keeps `re`), React (a few emoji; a chip per emoji, yours
 // marked — click to take it back), Edit (your own), Delete (your own) or Remove (a moderator's). Mentions — `@name#abc123`,
 // suggested while typing `@` — are marked, and a message that mentions this person stands out. The newest messages
-// are shown; earlier ones on asking.
+// are shown; earlier ones on asking. These options show as the mouse is over a message; where nothing hovers (a phone, a
+// tablet), at a tap on it; by keyboard, on the message gone to (Tab, then the arrows from one to the next).
 //
 //   const room = await ctx.require("room");
 //   const r = await room.show(el, conversation, "# general")   // renders into `el`
@@ -13,6 +14,37 @@
 // `source` as `river.talk` gives it: no files, and a person's card only where they linked their account (`source.did`); `plain`:
 // words alone, with no answer, reaction or change to a message. A message's `act`: a button under it ({ label, run }); `more(m)`:
 // tools of its own on one, beside those here ([{ label, run(button), danger }]).
+
+// The pointer hovers (a mouse), whatever the window's size: asked each time, as one may be plugged in.
+const HOVER = matchMedia("(hover: hover)");
+const ON = "li[tabindex]"; // (a message with options)
+// A message's options, placed as the mouse, a tap or the keyboard comes to it; `leave` as the mouse goes.
+function options(li, tools, msgs, leave) {
+  li.append(tools);
+  li.tabIndex = -1; // (the newest is the one Tab goes to: `keyboard`)
+  const place = () => li.classList.toggle("under", li.getBoundingClientRect().top - msgs.getBoundingClientRect().top < 36);
+  for (const e of ["mouseenter", "focusin", "click"]) li.addEventListener(e, place);
+  li.addEventListener("mouseleave", () => HOVER.matches && leave());
+}
+// By keyboard, from one message to the next (on a message itself, never in what is on it). What it gives is called before
+// the messages are drawn again; what that gives, after: the message the keyboard is on stays the one it is on.
+function keyboard(msgs) {
+  msgs.addEventListener("keydown", e => {
+    if (!e.target.matches(ON) || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
+    const all = [...msgs.querySelectorAll(ON)];
+    e.preventDefault();
+    all[all.indexOf(e.target) + (e.key === "ArrowUp" ? -1 : 1)]?.focus();
+  });
+  return () => {
+    const at = msgs.getRootNode().activeElement;
+    const on = at && msgs.contains(at) && !at.closest(".editing") ? at.closest(ON)?.dataset.id : null;
+    return () => {
+      const all = [...msgs.querySelectorAll(ON)];
+      if (all.length) all.at(-1).tabIndex = 0;
+      if (on) all.find(li => li.dataset.id === on)?.focus({ preventScroll: true });
+    };
+  };
+}
 export async function start(ctx) {
   const [directory, space, attachments, markdown, mdEditor] = await Promise.all(["directory", "space", "attachments", "markdown", "md-editor"].map(n => ctx.require(n)));
   // The emoji offered: the react signal's (`signals`: one list for messages and every kind).
@@ -58,9 +90,13 @@ export async function start(ctx) {
     .cw-room .msg.system summary { cursor: pointer; width: fit-content; }
     .cw-room .msg.system summary:hover { color: var(--cw-fg); }
     .cw-room .msg.system .names { padding: 2px 0 2px var(--cw-space-4); overflow-wrap: anywhere; }
-    .cw-room .msg .tools { position: absolute; top: -14px; right: 4px; z-index: 2; display: none; gap: 2px; background: var(--cw-surface);
+    .cw-room .msg .tools { position: absolute; bottom: calc(100% - 5px); right: 4px; z-index: 2; display: none; gap: 2px; background: var(--cw-surface);
       border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); padding: 2px; box-shadow: var(--cw-shadow); }
-    .cw-room .msg .tools.open { display: flex; }
+    .cw-room .msg .tools.open, .cw-room .msg:is(:focus-visible, :has(:focus-visible)) > .tools { display: flex; }
+    .cw-room .msg:focus-visible { outline: 2px solid var(--cw-accent); outline-offset: -2px; }
+    @media (hover: hover) { .cw-room .msg:hover > .tools { display: flex; } }
+    /* Above the message, off its words; under it where the list's top edge would cut them off. */
+    .cw-room .msg.under .tools { top: calc(100% - 5px); bottom: auto; }
     /* (In a conversation theirs are at the left, as short as their words: opened to the right, never under the side panel.) */
     .cw-room.direct .msg:not(.mine) .tools { right: auto; left: 4px; }
     .cw-room .msg .tools button { border: 0; background: none; cursor: pointer; font-size: var(--cw-text-sm); padding: 4px 8px; border-radius: var(--cw-radius-sm); color: var(--cw-fg); }
@@ -269,14 +305,14 @@ export async function start(ctx) {
           ),
         );
       if (m.act) li.append(el("button", { type: "button", className: "cw-btn act", textContent: m.act.label, onclick: m.act.run }));
-      if (m.kind === "system" || m.closed) return li;
-      const tools = el("div", { className: "tools" });
+      if (m.kind === "system" || m.closed || editing === m.id) return li;
+      const tools = el("div", { className: "tools", role: "toolbar", ariaLabel: "Message options" });
       // A TAP on the message (not on a link or a button in it) opens its tools — a touch screen has no hover.
-      li.addEventListener("click", e => !e.target.closest("button, a, input, textarea, video, audio, .who") && tools.classList.toggle("open"));
+      li.addEventListener("click", e => !HOVER.matches && !e.target.closest("button, a, input, textarea, video, audio, .who") && tools.classList.toggle("open"));
       const pick = el("div", { className: "pick", hidden: true }, ...EMOJI.map(emoji => el("button", { type: "button", textContent: emoji, onclick: () => room.react(m.id, emoji, !(m.reactions?.[emoji] ?? []).includes(me)).catch(fail("Not reacted")) })));
       if (!source?.plain) tools.append(
         el("button", { type: "button", textContent: "Reply", onclick: () => ((replyTo = m), drawReplying(), ed.focus()) }),
-        el("button", { type: "button", textContent: "React", onclick: () => ((pick.hidden = !pick.hidden), tools.classList.toggle("open", !pick.hidden)) }),
+        el("button", { type: "button", textContent: "React", onclick: () => ((pick.hidden = !pick.hidden), HOVER.matches || tools.classList.toggle("open", !pick.hidden)) }),
         pick,
       );
       for (const x of source?.more?.(m) ?? []) tools.append(el("button", { type: "button", className: x.danger ? "danger" : "", textContent: x.label, onclick: e => x.run(e.currentTarget) }));
@@ -284,7 +320,7 @@ export async function start(ctx) {
       // Hidden for you only (`moderation`: the one check); its author removes it; a moderator hides it for everyone.
       if (m.by !== me && !source) tools.append(el("button", { type: "button", textContent: "Hide", onclick: async () => await (await ctx.require("moderation")).lists().then(l => l.hide({ by: m.by, id: m.id })).catch(fail("Not hidden")) }));
       if (room.mayRemove(m)) tools.append(el("button", { type: "button", className: "danger", textContent: m.by === me ? "Delete" : "Remove", onclick: () => room.remove(m.id).catch(fail("Not removed")) }));
-      if (tools.childElementCount) li.append(tools);
+      if (tools.childElementCount) options(li, tools, msgs, () => (pick.hidden = true));
       return li;
     }
 
@@ -305,6 +341,7 @@ export async function start(ctx) {
       const earlier = items.length - shown.length;
       // EARLIER: those held but not shown, else the next page read.
       const readMore = !earlier && room.hasMore?.();
+      const heldAgain = held();
       msgs.replaceChildren(
         ...(earlier || readMore
           ? [el("li", {}, el("button", { type: "button", className: "earlier", textContent: earlier ? `Show earlier messages (${earlier})` : "Load earlier messages", onclick: async e => {
@@ -318,6 +355,7 @@ export async function start(ctx) {
           : []),
         ...blocks(shown, byId),
       );
+      heldAgain();
       // A MESSAGE asked for (`focus`: a notification or a mention opened): shown — earlier ones brought in until it is —,
       // marked, and KEPT IN VIEW as the room is drawn again (names, reactions arriving), until the person moves.
       if (wanted?.in === conversation.id) {
@@ -343,6 +381,7 @@ export async function start(ctx) {
       if (kept) msgs.scrollTop += kept.getBoundingClientRect().top - from;
       else if (atEnd) msgs.scrollTop = msgs.scrollHeight;
     }
+    const held = keyboard(msgs);
     let bringing = null;
     const missing = () => {
       if (wanted?.in !== conversation.id) return;
