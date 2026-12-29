@@ -696,7 +696,7 @@ export const start = async ctx => our => {
         const copy = isJournal || ownList ? null : core.tail_versioned_put(id);
         // (Its waiter matches ITS OWN put by name — a bare "put" matcher took the step's own answer: live k87-rot on 4411bbf,
         // "saving to pins: no answer from the node in 60 s".)
-        if (copy) ctx.background("storage: a step's copy", ctx.optional("storage: a step's copy put", ask(Array.from(copy[1]), x => x.kind === "put" && x.key === copy[0], `${app}: its copy at seq ${p.seq}`, WAIT.save), () => null));
+        if (copy) ctx.background("storage: a step's copy", ctx.optional("storage: a step's copy put", ask(Array.from(copy[1]), x => x.kind === "put" && x.key === copy[0], `${app}: its copy at seq ${p.seq}`, WAIT.save, null, { last: true }), () => null));
         const ok = k === "put" ? "put" : "updated";
         const send = () => ask(frames, x => (x.kind === ok && x.key === name) || x.kind === "refused", `${doing} ${app}`, WAIT.save, null, { quiet: ownList, own: k === "put" ? idHex : null });
         telling?.("Sending it, and waiting for your node to say it is kept");
