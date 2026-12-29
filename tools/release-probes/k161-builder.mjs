@@ -2,6 +2,7 @@
 // is on every page, one changed on a page stays that page's; a layer hidden on one page only; an agent's change through the
 // command box, a wrong one refused, publishing refused to it; kept over a reload; PUBLISHED, and read by a visitor on the
 // other node (17692), with the foot line on it, nothing asked from outside; changed and published again at the same address.
+// Its size said before; a large picture from this device read by link, a small one of it in the site.
 //   node k161-builder.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, traced, traceDir, pageReady, until, register } = await import(new URL("./trace.mjs", import.meta.url));
@@ -91,8 +92,25 @@ await a.locator(".site a", { hasText: NAME }).first().click();
 a = await within(".bd .right h2");
 await to("prices");
 check("kept over a reload", (await text()).includes("Only here") && (await text()).includes("Open every day"), await text());
+// A picture that can't be made small: 1500 x 1000 of noise.
+await to("home");
+await a.locator(".canvas").locator("img").first().click();
+await a.locator("[data-side=content]").click();
+const noise = await p.evaluate(async () => {
+  const c = Object.assign(document.createElement("canvas"), { width: 1500, height: 1000 });
+  const x = c.getContext("2d");
+  const d = x.createImageData(1500, 1000);
+  for (let i = 0; i < d.data.length; i += 65536) crypto.getRandomValues(d.data.subarray(i, i + 65536));
+  for (let i = 3; i < d.data.length; i += 4) d.data[i] = 255;
+  x.putImageData(d, 0, 0);
+  return c.toDataURL("image/jpeg", 0.8).split(",")[1];
+});
+await a.locator("#pf").setInputFiles({ name: "noise.jpg", mimeType: "image/jpeg", buffer: Buffer.from(noise, "base64") });
+await until("the picture in the draft", async () => /^Saved/.test(await a.locator(".kept").textContent()) && (await a.locator(".canvas").locator("img").first().getAttribute("src"))?.startsWith("blob:"), 60000);
 const publish = async () => {
   await a.locator("[data-do=publish]").click();
+  const weight = await a.locator(".weight b").textContent({ timeout: 60000 }).catch(() => null);
+  check("its size is said before", /^\d+ KB$/.test(weight ?? ""), weight);
   await a.locator("[data-do=publishnow]").click();
   await a.locator(".dlg code, .dlg .bad").first().waitFor({ timeout: 180000 });
   const at = await a.locator(".dlg code").first().textContent({ timeout: 1000 }).catch(() => null);
@@ -107,15 +125,18 @@ const visit = async (at, file) => {
   await v.goto(at.replace("17691", "17692") + file).catch(() => null);
   await pause(2500);
   // (The foot line is in a closed root, so a site's own CSS can't reach it: its text is read from the page's source.)
+  const linked = await until("the whole picture", () => v.frames().at(-1).evaluate(() => { const i = document.querySelector("img[data-link]"); return i ? i.dataset.state === "whole" && i.naturalWidth : 0; }), file ? 1 : 15000).catch(() => null);
   const { said, foot } = await v.frames().at(-1).evaluate(async () => ({ said: document.body.innerText, foot: document.querySelector("body > footer")?.offsetHeight > 10 && /Built with <b>Craftworks<\/b>/.test(await (await fetch(location.href)).text().catch(() => "")) })).catch(() => ({ said: "", foot: false }));
   await v.context().close();
-  return { said, foot, outside };
+  return { said, foot, outside, linked };
 };
 const at = await publish();
 if (at) {
   const seen = await until("the site on the other node", async () => { const x = await visit(at, "prices.html"); return x.said.includes("Only here") ? x : null; }, 120000, { every: 3000 }).catch(() => null);
   check("a visitor on the other node reads it", !!seen, seen);
   check("the foot line is on it", seen?.foot === true, seen);
+  const front = await visit(at, "");
+  check("the large picture is read by link, whole", front.linked === 1500, front.linked);
   check("nothing is asked from outside", seen?.outside.length === 0, seen?.outside);
   await to("prices");
   await write("Only here", "Second time");

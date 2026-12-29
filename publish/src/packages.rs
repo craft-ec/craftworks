@@ -268,6 +268,7 @@ fn builder(app: &Path, built: &Path, contracts: &Path) -> Vec<(&'static str, &'s
         ("builder", "module", app.join("packages/builder.js")),
         ("site-build", "module", app.join("packages/site-build.js")),
         ("site-file", "module", app.join("packages/site-file.js")),
+        ("site-xz", "module", app.join("packages/site-xz.js")),
         ("site-kit", "service", app.join("packages/site-kit.js")),
         ("site-master", "service", app.join("packages/site-master.js")),
         ("site-text", "service", app.join("packages/site-text.js")),

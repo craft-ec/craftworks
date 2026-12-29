@@ -90,7 +90,20 @@ export const start = async ctx => {
     function publish() {
       const pages = B.everyPage(our.site).length;
       const text = our.info.live ? "The published site is replaced by the draft as it is now. Its address stays the same." : "Your site gets an address of its own on Freenet. Anyone can open it, and you can publish again whenever you change it.";
-      dialog(`<h2>Publish ${esc(our.site.name)}</h2><p>${text}</p><p class="note">${pages} ${pages === 1 ? "page" : "pages"}. Each has “Built with Craftworks” at its foot.</p><div class="acts"><button class="go" data-do="publishnow">Publish</button><button data-do="close">Not now</button></div>`);
+      dialog(`<h2>Publish ${esc(our.site.name)}</h2><p>${text}</p><p class="note">${pages} ${pages === 1 ? "page" : "pages"}. Each has “Built with Craftworks” at its foot.</p><div class="weight" role="status"><p class="note">Working out its size…</p></div><div class="acts"><button class="go" data-do="publishnow">Publish</button><button data-do="close">Not now</button></div>`);
+      const at = dlg.querySelector(".weight");
+      ctx.background("builder: its size", ctx.optional("builder: its size", weight(), () => "").then(html => (at.innerHTML = html)));
+    }
+    // WHAT IT WEIGHS: a visitor's node downloads the whole site before its first page shows. (Freenet's own advice: 500 KB
+    // is a good size, 3 MB the most.)
+    async function weight() {
+      await our.flush();
+      const { bytes, of, pictures } = await sites.weigh(our.id);
+      const kb = n => (n < 1e6 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`);
+      const parts = [[pictures === 1 ? "1 picture" : `${pictures} pictures`, of.pictures], ["fonts", of.fonts], ["showing films, songs and large pictures from Craftworks", of.reader], ["the pages", of.pages]];
+      const most = parts.filter(p => p[1] > 1024).sort((a, b) => b[1] - a[1]).map(([what, n]) => `${what} ${kb(n)}`).join(", ");
+      const hint = bytes > 500 * 1024 ? `<p>It opens faster under 500 KB. Use fewer or smaller ${of.fonts > of.pictures ? "fonts" : "pictures"}.</p>` : "";
+      return `<p><b>${kb(bytes)}</b> to download for each visitor.</p><p class="note">${most[0].toUpperCase()}${most.slice(1)}.</p>${hint}`;
     }
     async function publishnow() {
       dialog(`<h2>Publishing ${esc(our.site.name)}</h2><p role="status">Saving</p><progress max="1" value="0.05"></progress>`);

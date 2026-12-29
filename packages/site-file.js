@@ -3,7 +3,7 @@
 // it and which version it is. Pure bytes: no network, no key kept.
 //
 //   const f = await ctx.require("site-file");
-//   f.pack([{ name, bytes }])                                   // the files as one: a tar in xz
+//   f.tar([{ name, bytes }])                                    // the files as one (`site-xz` presses it: `web`)
 //   f.params(publicKey)                                         // the contract's parameters: with its code, the address
 //   f.state({ web, params, seq, hash, sign })                   // the whole state, signed: a higher `seq` replaces a lower
 //   f.seqOf(state)                                              // the version a state holds
@@ -17,11 +17,6 @@ export function join(...parts) {
 const u64 = (n, little) => {
   const b = new Uint8Array(8);
   new DataView(b.buffer).setBigUint64(0, BigInt(n), little);
-  return b;
-};
-const u32 = n => {
-  const b = new Uint8Array(4);
-  new DataView(b.buffer).setUint32(0, n >>> 0, true);
   return b;
 };
 
@@ -43,43 +38,11 @@ function header(name, size) {
   text(148, h.reduce((a, x) => a + x, 0).toString(8).padStart(6, "0") + "\0 ");
   return h;
 }
-function tar(files) {
+export function tar(files) {
   const sorted = [...files].sort((a, b) => (a.name < b.name ? -1 : 1));
   const one = f => [header(f.name, f.bytes.length), f.bytes, new Uint8Array((512 - (f.bytes.length % 512)) % 512)];
   return join(...sorted.flatMap(one), new Uint8Array(1024));
 }
-
-// ── XZ, STORED: the wrapping the node opens, with nothing pressed smaller (pictures are already, and a page is small) ──
-const TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
-  for (let i = 0; i < 8; i++) n = n & 1 ? (n >>> 1) ^ 0xedb88320 : n >>> 1;
-  return n;
-});
-const crc = b => {
-  let c = ~0;
-  for (const x of b) c = TABLE[(c ^ x) & 255] ^ (c >>> 8);
-  return u32(~c);
-};
-const vint = v => {
-  const o = [];
-  while (v >= 128) o.push((v & 127) | 128), (v = Math.floor(v / 128));
-  return Uint8Array.from([...o, v]);
-};
-const padded = b => join(b, new Uint8Array((4 - (b.length % 4)) % 4));
-function xz(data) {
-  const flags = Uint8Array.of(0, 1); // (its check: CRC32)
-  const block = Uint8Array.of(2, 0, 0x21, 1, 0, 0, 0, 0); // (one filter, LZMA2, the smallest dictionary)
-  const chunks = [];
-  for (let at = 0; at < data.length; at += 65536) {
-    const c = data.subarray(at, at + 65536);
-    chunks.push(Uint8Array.of(at ? 2 : 1, (c.length - 1) >> 8, (c.length - 1) & 255), c);
-  }
-  const body = join(...chunks, Uint8Array.of(0));
-  const listed = padded(join(Uint8Array.of(0), vint(1), vint(12 + body.length + 4), vint(data.length)));
-  const index = join(listed, crc(listed));
-  const tail = join(u32(index.length / 4 - 1), flags);
-  return join(Uint8Array.of(0xfd, 0x37, 0x7a, 0x58, 0x5a, 0), flags, crc(flags), block, crc(block), padded(body), crc(data), index, crc(tail), tail, E.encode("YZ"));
-}
-export const pack = files => xz(tar(files));
 
 // ── WHOSE, AND WHICH VERSION ──
 const RULE = E.encode("RG01");

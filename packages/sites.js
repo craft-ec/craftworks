@@ -19,17 +19,21 @@
 //   await sites.load(id)                                 // { units, pictures: [id] } (`live: true`: as last published)
 //   await sites.keepDraft(id, { units, gone, name })     // what changed, saved
 //   await sites.keepPicture(id, picture, blob)   await sites.picture(id, picture)   // a picture or a font: kept, read
+//   await sites.weigh(id)  →  { bytes, of: { pages, pictures, fonts, reader }, pictures: how many }   // as it would be sent
 //   await sites.publish(id, onProgress)  →  { address, url, bytes }
 //   await sites.remove(id)                               // its draft and pictures; a published one is replaced by an empty page
 //   await sites.linkOf(ref)                              // a file's reference for a site to read it by (null: it is private)
 //   await sites.openly(refOrFile, onProgress)  →  ref    // …a private one, or one from this device, made one anyone can read
 export async function start(ctx) {
-  const [storage, space, node, files, build, F] = await Promise.all(["storage", "space", "node", "files", "site-build", "site-file"].map(n => ctx.require(n)));
+  const [storage, space, node, files, build, F, X] = await Promise.all(["storage", "space", "node", "files", "site-build", "site-file", "site-xz"].map(n => ctx.require(n)));
   const { core, glue, ask, hex, bytes, newHex } = node;
   const Core = glue.CraftworksCore;
   const PIECE = 12000; // (letters: at most 36,000 bytes, with room for how a row is sealed)
   const MOST = 3 * 1024 * 1024; // Freenet's own advice for a website
   const OPENLY = 200 * 1024 * 1024; // a private file made readable by all goes through this page's memory
+  const LARGE = 20000; // a picture of more bytes than this is read by link, with a small one in the site
+  const SMALL = 640; // (the small one's longer side)
+  const WORTH = 60000; // …where that takes more out of the site than the reader it needs brings in
   const HEAD = "This site's draft";
   const hash = b => {
     const h = new glue.FileHasher();
@@ -151,18 +155,60 @@ export async function start(ctx) {
     const b64 = btoa(Array.from(wasm, c => String.fromCharCode(c)).join(""));
     return new TextEncoder().encode(`{\n${new TextDecoder().decode(program).replace("@PIECES@", hex(hash(piece))).replace("@READER@", b64)}}\n`);
   }
-  async function filesOf(id, site, onProgress) {
+  // PICTURES KEPT LIGHT: everyone who opens a site downloads all of it first (onlyabrak, 12-29: "it will be small right?"),
+  // so a large picture stays outside, as a file anyone can read, and only a small one is in the site: shown at once, the
+  // other takes its place as it comes near. Done as a site is published: a draft's pictures are the person's alone.
+  // `send`: those not outside yet are put there; without it (a site only weighed) they are taken as if they were.
+  async function smaller(blob) {
+    const b = await createImageBitmap(blob);
+    const k = Math.min(1, SMALL / Math.max(b.width, b.height));
+    const c = Object.assign(document.createElement("canvas"), { width: Math.max(1, Math.round(b.width * k)), height: Math.max(1, Math.round(b.height * k)) });
+    c.getContext("2d").drawImage(b, 0, 0, c.width, c.height);
+    return { w: b.width, h: b.height, blob: await new Promise(done => c.toBlob(done, "image/webp", 0.7)) };
+  }
+  async function light(id, site, send) {
+    const large = [];
+    for (const name of build.usedMedia(site)) {
+      const blob = await picture(id, name);
+      const s = blob.size > LARGE ? await smaller(blob) : null;
+      if (s?.blob && s.blob.size < blob.size * 0.7) large.push({ name, whole: blob, ...s });
+    }
+    if (!build.reads(site) && large.reduce((n, p) => n + p.whole.size - p.blob.size, 0) < WORTH) return new Map();
+    const t = await table("sites");
+    site.links = {};
+    for (const { name, whole: blob, w, h } of large) {
+      const key = `${id}/l/${name}`;
+      let ref = JSON.parse(t.rows().find(r => r.key === key)?.value || "null");
+      if (!ref && send) {
+        ref = await openly(new File([blob], `${name}.webp`, { type: blob.type }));
+        await t.put(key, JSON.stringify(ref));
+      }
+      site.links[name] = { ...(ref ?? { key: newHex(32), root: newHex(32), size: blob.size, name, type: blob.type }), w, h };
+    }
+    return new Map(large.map(p => [p.name, p.blob]));
+  }
+  async function filesOf(id, site, onProgress, sending = true) {
     const out = [];
+    const small = await light(id, site, sending);
     const all = Object.entries(build.files(site, { base: location.pathname }));
     const text = new TextEncoder();
     const reader = build.reads(site) ? await mediaReader() : null;
     for (const [i, [name, value]] of all.entries()) {
       onProgress({ said: "Making the pages", p: (0.6 * i) / all.length });
       const kept = /^(pictures|fonts)\/([\w-]+)\./.exec(name);
-      const bytes = name === "media.js" ? reader : kept ? await read(await picture(id, kept[1] === "fonts" ? site.files[Number(kept[2])].id : kept[2])) : text.encode(value);
+      const bytes = name === "media.js" ? reader : kept ? await read((kept[1] === "pictures" && small.get(kept[2])) || (await picture(id, kept[1] === "fonts" ? site.files[Number(kept[2])].id : kept[2]))) : text.encode(value);
       out.push({ name, bytes });
     }
     return out;
+  }
+  // WHAT IT WOULD WEIGH, published as it is now: said before it is.
+  async function weigh(id) {
+    const { units, pictures } = await load(id);
+    const list = await filesOf(id, whole(units, pictures), () => {}, false);
+    const bytes = X.xz(F.tar(list)).length;
+    const kind = f => /^(pictures|fonts)\//.exec(f.name)?.[1] ?? (f.name === "media.js" ? "reader" : "pages");
+    const of = Object.fromEntries(["pages", "pictures", "fonts", "reader"].map(k => [k, X.xz(F.tar(list.filter(f => kind(f) === k))).length]));
+    return { bytes, of, pictures: list.filter(f => f.name.startsWith("pictures/")).length };
   }
 
   // ── PUBLISHING ──
@@ -177,7 +223,7 @@ export async function start(ctx) {
   async function send(id, list, seq) {
     const seed = await seedOf(id);
     const params = F.params(Core.public_of(seed));
-    const state = F.state({ web: F.pack(list), params, seq, hash, sign: m => Core.sign_with(seed, m) });
+    const state = F.state({ web: X.xz(F.tar(list)), params, seq, hash, sign: m => Core.sign_with(seed, m) });
     if (state.length > MOST) throw refused(`This site is ${(state.length / 1048576).toFixed(1)} MB, and a site can be at most 3 MB. Take out a picture or a font, or use smaller ones.`);
     const [address, frames] = core.frames_put_as(await ctx.require("site-wasm"), params, state);
     const said = await ask(Array.from(frames), x => (x.kind === "put" && x.key === address) || x.kind === "refused", "a website put", 120000);
@@ -244,5 +290,5 @@ export async function start(ctx) {
     const ref = await files.put(new File([blob], what.name ?? "file", { type: what.type }), { public: true, inline: false, app: "builder", onProgress });
     return plain(ref);
   }
-  return { list, make, load, keepDraft, keepPicture, picture, publish, remove, linkOf, openly };
+  return { list, make, load, keepDraft, keepPicture, picture, weigh, publish, remove, linkOf, openly };
 }

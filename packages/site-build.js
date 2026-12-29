@@ -141,7 +141,8 @@ const DRAW = {
   },
   image(n, { a, site, out }) {
     if (!has(site, n.src)) return out ? "" : `<div ${a}><span class="nopic">Choose a picture</span></div>`;
-    return `<img ${a} src="${esc(picture(site, n.src, out))}" alt="${esc(n.alt)}"${out && n.ref ? ` data-link="${link(n.ref)}"` : ""}${out ? ' loading="lazy"' : " draggable=false"}>`;
+    const whole = out && site.links?.[n.src]; // (its size said too: the small one stands where the whole one will)
+    return `<img ${a} src="${esc(picture(site, n.src, out))}" alt="${esc(n.alt)}"${whole ? ` width="${Number(whole.w)}" height="${Number(whole.h)}" data-link="${link(whole)}"` : ""}${out ? ' loading="lazy"' : " draggable=false"}>`;
   },
   table(n, { a, site, out }) {
     const row = (r, t) => `<tr>${r.map(c => `<${t}>${words(c, site, out)}</${t}>`).join("")}</tr>`;
@@ -319,7 +320,12 @@ export function drawIn(shadow, site, page, more = "", cls = "") {
 
 // ── THE PUBLISHED SITE: plain files ──
 const uses = site => JSON.stringify([site.pages, site.parts, lists(site).length ? site.layouts.find(l => l.id === site.listing) : null]);
-export const reads = site => /"ref":\{/.test(uses(site));
+// (`site.links`: its pictures that are read by link, put there by `sites` as it publishes.)
+export function reads(site) {
+  let any = Object.keys(site.links ?? {}).length > 0;
+  JSON.parse(uses(site), (_, v) => ((any ||= v?.type === "player" && !!v.ref), v));
+  return any;
+}
 export const usedMedia = site => {
   const all = uses(site);
   return Object.keys(site.media).filter(k => ID.test(k) && all.includes(`"src":"${k}"`));
@@ -329,7 +335,9 @@ export function files(site, { base = "/" } = {}) {
   where.base = base;
   const f = {};
   const script = reads(site);
-  const faces = site.files.map((x, i) => (FONT_FILE.test(x.ext) ? `@font-face{font-family:"${family(x.name).replace(/"/g, "")}";src:url(fonts/${i}.${x.ext})}` : "")).join("");
+  const styled = JSON.stringify([site.fonts, site.css, site.pages, site.parts, site.layouts]);
+  const faced = x => FONT_FILE.test(x.ext) && styled.includes(x.name); // (a font nothing uses any more stays in the draft)
+  const faces = site.files.map((x, i) => (faced(x) ? `@font-face{font-family:"${family(x.name).replace(/"/g, "")}";src:url(fonts/${i}.${x.ext})}` : "")).join("");
   const foot = `<footer><template shadowrootmode="closed">${credit(site).inside}</template></footer>`;
   for (const p of everyPage(site)) {
     const c = css(site, p, "@media");
@@ -340,6 +348,6 @@ export function files(site, { base = "/" } = {}) {
   }
   if (script) f["media.js"] = "";
   for (const k of usedMedia(site)) f[`pictures/${k}.webp`] = site.media[k];
-  site.files.forEach((x, i) => FONT_FILE.test(x.ext) && (f[`fonts/${i}.${x.ext}`] = x.data));
+  site.files.forEach((x, i) => faced(x) && (f[`fonts/${i}.${x.ext}`] = x.data));
   return f;
 }
