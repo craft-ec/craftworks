@@ -1,7 +1,7 @@
 // HOW LONG AN UPLOAD TAKES, from its button to "Published" (12-29): two photos of about 1 MB and a film of about 12 MB, first with every
 // node answering, then with one (fz) that loses every large packet, as in k167 (root and iptables, the nodes' own network). A
 // save is made while the film goes up. It compares two builds, so nothing here passes or fails but an upload that never ends.
-//   PRIVATE_NODES=<the node set> node k168-upload-speed.mjs <fresh>   (PHOTOS=<n>, 2; FILMS=<n>, 1: how many each time)
+//   PRIVATE_NODES=<the node set> node k168-upload-speed.mjs <fresh>   (PHOTOS=<n>, 2, then with the silent one SILENT=<n>, 5; FILMS=<n>, 1, both times)
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, statSync } from "node:fs";
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
@@ -48,11 +48,11 @@ async function upload(kind, how) {
   say(`${how}: ${kind} of ${(statSync(f).size / 1e6).toFixed(1)} MB after ${s()} s${save ? `, a save beside it ${await save} ms` : ""} (${steps.join(", ")})`);
   await p.waitForTimeout(10000);
 }
-const all = async how => { for (let i = 0; i < +(process.env.PHOTOS ?? 2); i++) await upload("image", how); for (let i = 0; i < +(process.env.FILMS ?? 1); i++) await upload("video", how); };
-await all("every node answers");
+const all = async (how, photos) => { for (let i = 0; i < photos; i++) await upload("image", how); for (let i = 0; i < +(process.env.FILMS ?? 1); i++) await upload("video", how); };
+await all("every node answers", +(process.env.PHOTOS ?? 2));
 lossy("-A");
 try {
-  await all("one node silent");
+  await all("one node silent", +(process.env.SILENT ?? 5));
 } finally {
   lossy("-D");
 }

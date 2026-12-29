@@ -44,7 +44,7 @@ async function page(space) {
   };
   const sp = { id: "s1" };
   const mods = {
-    node: { core, glue, idle: () => new Promise(() => {}), hex, bytes, get: async () => ({ kind: "none" }), ask: async () => ({ kind: w.refuse ? "refused" : "put" }) },
+    node: { core, glue, WAIT: { save: 90000 }, idle: () => new Promise(() => {}), hex, bytes, get: async () => ({ kind: "none" }), ask: async () => ({ kind: w.refuse ? "refused" : "put" }) },
     storage: { table: async (n, s) => (s ? space : n === "uploads" ? uploads : own) },
     space: { shared: x => !!x, tableOf: (_s, n) => n, mine: async () => [sp] },
     fault: { Fault: Error, attempt: async (_s, _w, f) => f(0), say: x => x.kind },
