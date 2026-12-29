@@ -19,6 +19,7 @@
 //   node --test tools/page-cost-gate.test.mjs
 // (`GATE_MINUTES`: how long the page is lived in — default 10.)
 import test, { mock } from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -359,7 +360,8 @@ async function livePage(mods = {}, { owner = false, newGeneration = false, write
     if (name === "keys") return { ready: async () => null, onChange: () => {}, mustWrite: async () => {} };
     if (name === "identity-build") return new TextEncoder().encode("build");
     if (name.endsWith("-wasm")) return new Uint8Array(0);
-    return anything;
+    if (mods[name]) return load(name, mods[name]);
+    return (await part(name, ctx)) ?? anything;
   }
 
   // THE PAGE's CLOCK: the node's answers, the door's backoff, the views' clocks and the journal's flush all run on it.

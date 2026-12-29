@@ -1,0 +1,6 @@
+// A PACKAGE IN PARTS (docs/CODE-GUIDE.md, "A package in several files"), as a test loads it: the package asks for its
+// parts by name through `ctx.require`, so a test's own `require` hands them over, the real ones.
+//
+//   require: async name => (await part(name, ctx)) ?? …
+const PARTS = new Set(["lifecycle-machines", "lifecycle-journal"]);
+export const part = async (name, ctx) => (PARTS.has(name) ? (await import(new URL(`../packages/${name}.js`, import.meta.url).href)).start(ctx) : undefined);

@@ -7,6 +7,7 @@
 // `AUTH_JS`, `LIFECYCLE_JS`: other copies of the files to test (the negative control: the build before 11-25 kept a
 // localStorage record that never wrote, and found-walked an unnamed login the lists could not name).
 import nodeTest, { after } from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -61,7 +62,7 @@ const base = {
 const fault = await faultMod.start({ ...base, require: async () => { throw new Error("none"); } });
 fault.reportTo(() => {});
 // (The group's steps are not this test's: none.)
-const L = await lifeMod.start({ ...base, require: async n => (n === "fault" ? fault : n === "auth" ? { check: async () => null } : n === "node" ? { glue: { group_steps: () => "[]" } } : Promise.reject(new Error(`no ${n}`))) });
+const L = await lifeMod.start({ ...base, require: async n => (await part(n, base)) ?? (n === "fault" ? fault : n === "auth" ? { check: async () => null } : n === "node" ? { glue: { group_steps: () => "[]" } } : Promise.reject(new Error(`no ${n}`))) });
 const life = { ...L, MACHINES: L.MACHINES, state: L.state, transition: L.transition, accountsOf: L.accountsOf, keepNow: async () => true, job: () => {} };
 
 // A NODE of 200 earlier builds (`p<i>`, newest first) — the owner's on 11-05: one holds the member (`holder`), one other

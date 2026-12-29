@@ -610,7 +610,7 @@ async fn main() -> Result<()> {
 
     // 2. Packages, immutable.
     let built = app.join("packages/build");
-    let packages: [(&str, &str, PathBuf); 177] = [
+    let packages: [(&str, &str, PathBuf); 179] = [
         // The look: design tokens and base styles, applied by the loader before anything mounts.
         ("theme", "service", app.join("packages/theme.js")),
         ("header", "module", app.join("packages/header.js")),
@@ -625,6 +625,8 @@ async fn main() -> Result<()> {
         ("fault", "service", app.join("packages/fault.js")),
         // LIFECYCLES: every process's states, one table each (FOUNDATION.md §1, §3).
         ("lifecycle", "service", app.join("packages/lifecycle.js")),
+        ("lifecycle-machines", "service", app.join("packages/lifecycle-machines.js")),
+        ("lifecycle-journal", "service", app.join("packages/lifecycle-journal.js")),
         // DRAFTS: what is typed, saved as it is typed and put back (FOUNDATION.md §3, "Close at any time").
         ("drafts", "service", app.join("packages/drafts.js")),
         // THE DESKTOP (ARCHITECTURE §1): installed apps, the App Store, the Spaces app.

@@ -3,6 +3,7 @@
 // `LIFECYCLE_JS`: another copy of the file to test (the negative control: one whose `create` guard is removed lets a
 // words login make a second group, and fails).
 import nodeTest, { after } from "node:test";
+import { part } from "./parts.mjs";
 // (Each test's failure COUNTED here and printed: the file exits by its own count — 11-01, `process.exitCode` was not
 // set yet when `after` forced the exit, so a failing test exited 0.)
 const failures = [];
@@ -56,6 +57,8 @@ const ctx = {
     if (name === "auth") return { check: async () => ({ member: "dev" }) };
     if (name === "health") return { report: async item => (healths.push(item), true) };
     if (name === "node") return { glue: { group_steps: () => JSON.stringify(groupSteps) } };
+    const p = await part(name, ctx);
+    if (p) return p;
     throw new Error(`no ${name}`);
   },
 };

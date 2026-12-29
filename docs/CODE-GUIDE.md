@@ -68,6 +68,17 @@ Two kinds, never mixed ([ARCHITECTURE.md §1](ARCHITECTURE.md)): a **capability*
 rules and draws nothing; an **app**, **page** or **component** draws and keeps no data of its own. So Board and Blog are
 two ways of showing the same posts.
 
+**A package in several files.** A package that has outgrown one file is cut into *parts*: `lifecycle.js` with
+`lifecycle-machines.js` and `lifecycle-journal.js`. A part is a package only its own package asks for. What they share is
+one plain object, `st`, made in the main file, which runs the parts in order:
+
+- a part takes what was made before it at its top (`const { pending, flush } = st;`) and puts what it makes on `st` at its
+  end (`Object.assign(st, { … })`), so the first and last lines of a part say what goes in and out;
+- a value that is *replaced* while the page runs is never taken out, always read and set as `st.owner`;
+- `st.name(…)` for anything else means: made by a part that runs later.
+
+A new part is also listed in `publish/src/main.rs` and, for the tests, in `tools/parts.mjs`.
+
 Each app runs in a frame of its own and can call only what `publish/src/main.rs` lists for it (`framed`). If a new call
 works in a test and fails in the app, look there first.
 
@@ -82,7 +93,7 @@ The best first hour in this code. Read these in order, only the function named:
 5. `packages/storage.js`, `writeRows`: puts the row in this device's own feed of that table. The core seals it, and the
    login program is asked to sign the step (`auth.identity.sign`).
 6. `identity/src/lib.rs`, `serve_for`: the login program answers. It alone has the key.
-7. `core/src/lib.rs`, the `tail_…` functions: the signed step becomes the message the node takes.
+7. `core/src/tails.rs` and `tree.rs` (what the page calls is in `core/src/js/`): the signed step becomes the message the node takes.
 8. `packages/node.js` sends it, and the node passes it on to the network.
 
 Reading goes the other way. `storage` follows each writer's feed and merges them (`feed/`), `items` turns rows into
