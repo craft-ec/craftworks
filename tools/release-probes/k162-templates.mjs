@@ -145,6 +145,14 @@ await a.locator("#site-name").fill(`From a file ${fresh}`);
 await choose(its);
 a = await within(".bd .right h2");
 check("a website from a file", await until("its text", async () => (await a.locator(".canvas").evaluate(e => e.shadowRoot.textContent)).includes("Tove"), 20000).catch(() => false));
+// (Its pictures are kept behind the editor: said until they are, and then there on a page opened afresh.)
+check("its pictures are kept", await until("all kept", async () => (await a.locator(".kept").innerText()) === "Saved", 90000).catch(() => false), await a.locator(".kept").innerText());
+const madeAt = await page().evaluate(() => location.hash.slice(1));
+await go("/");
+await go(madeAt);
+a = await within(".bd .right h2");
+await pause(2000);
+check("opened again, nothing of it is missing", !(await a.locator(".dlg[open]").count()), await a.locator(".dlg").innerText().catch(() => ""));
 await go("/");
 const bad = await page().evaluate(async title => {
   const [items, files] = [await app.require("items"), await app.require("files")];

@@ -140,11 +140,13 @@ export async function start(ctx) {
     const parts = await Promise.all(["builder-save", "builder-draw", "builder-tree", "builder-canvas", "builder-left", "builder-right", "builder-insert", "builder-master", "builder-do", "builder-agent", "builder-templates"].map(n => ctx.require(n)));
     for (const part of parts) part(our);
     host.replaceChildren(root);
-    const size = new ResizeObserver(() => our.fit());
+    let absent = saved.missing.length; // (said once it is on the screen: a dialog cannot open before)
+    const size = new ResizeObserver(() => (our.fit(), absent && root.isConnected && (our.tell(our.absent(absent)), (absent = 0))));
     size.observe($(".stage")), size.observe($(".canvas"));
     our.draw();
     our.rest();
     ctx.background("builder: its pictures", our.arrive(saved.pictures));
+    ctx.background("builder: its pictures kept", our.keeping());
     ctx.background("builder: what changed since", our.lookAgain());
     async function close() {
       gone.abort();

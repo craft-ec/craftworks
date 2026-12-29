@@ -22,6 +22,7 @@ export const start = async ctx => {
     async function keepAs(made) {
       const id = `p${Date.now().toString(36)}${(n++).toString(36)}`;
       await sites.keepPicture(our.id, id, made);
+      ctx.background("builder: its pictures kept", our.keeping());
       our.site.media[id] = URL.createObjectURL(made);
       return id;
     }
@@ -67,6 +68,7 @@ export const start = async ctx => {
       document.fonts.add(font);
       const id = `f${Date.now().toString(36)}`;
       await sites.keepPicture(our.id, id, file);
+      ctx.background("builder: its pictures kept", our.keeping());
       change(() => (our.site.files.push({ name, ext, id }), (our.site.fonts.title = `"${name}", sans-serif`)));
     });
 

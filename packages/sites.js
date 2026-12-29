@@ -19,6 +19,7 @@
 //   await sites.load(id)                                 // { units, pictures: [id] } (`live: true`: as last published)
 //   await sites.keepDraft(id, { units, gone, name })     // what changed, saved
 //   await sites.keepPicture(id, picture, blob)   await sites.picture(id, picture)   // a picture or a font: kept, read
+//   await sites.saved(id, onLeft, { again })   // { wrong, said }, once its pictures are in the account (kept behind it)
 //   await sites.weigh(id)  →  { bytes, of: { pages, pictures, fonts, reader }, pictures: how many }   // as it would be sent
 //   await sites.publish(id, onProgress)  →  { address, url, bytes }
 //   await sites.remove(id)                               // its draft and pictures; a published one is replaced by an empty page
@@ -30,6 +31,7 @@ export async function start(ctx) {
   const Core = glue.CraftworksCore;
   const PIECE = 12000; // (letters: at most 36,000 bytes, with room for how a row is sealed)
   const MOST = 3 * 1024 * 1024; // Freenet's own advice for a website
+  const SMALL_FILE = 2e6; // (sent again from its start costs less than keeping how far it is)
   const OPENLY = 200 * 1024 * 1024; // a private file made readable by all goes through this page's memory
   const LARGE = 20000; // a picture of more bytes than this is read by link, with a small one in the site
   const SMALL = 640; // (the small one's longer side)
@@ -94,7 +96,7 @@ export async function start(ctx) {
   let looked = false;
   async function list() {
     const t = await table("sites");
-    const all = t.rows().filter(r => r.value && /^[0-9a-f]{16}$/.test(r.key)).map(r => shown(r.key, JSON.parse(r.value))).sort((a, b) => b.at - a.at);
+    const all = t.rows().filter(r => r.value && /^[0-9a-f]{16}$/.test(r.key)).map(r => ({ ...shown(r.key, JSON.parse(r.value)), left: owing(r.key).length })).sort((a, b) => b.at - a.at);
     // (Once a visit: each published one the network no longer has, put back.)
     if (!looked) ctx.background("sites: put back", (async () => {
       looked = true;
@@ -107,36 +109,103 @@ export async function start(ctx) {
     const t = await table("sites");
     const id = newHex(8);
     await t.putRows([...written(t, id, "d", units), [id, JSON.stringify({ name: nameIn(units), made: Date.now(), at: Date.now() })]]);
-    for (const [name, blob] of Object.entries(pictures)) await keepPicture(id, name, blob);
+    await Promise.all(Object.entries(pictures).map(([name, blob]) => keepPicture(id, name, blob)));
     return id;
   }
   async function load(id, { live = false } = {}) {
     const t = await table("sites");
     const from = `${id}/m/`;
-    return { ...shown(id, headOf(t, id)), units: unitsOf(t, id, live ? "p" : "d"), pictures: t.rows().filter(r => r.value && r.key.startsWith(from)).map(r => r.key.slice(from.length)) };
+    const units = unitsOf(t, id, live ? "p" : "d");
+    const here = t.rows().filter(r => r.value && r.key.startsWith(from)).map(r => r.key.slice(from.length));
+    const mine = owing(id).map(o => o.picture);
+    const pictures = [...new Set([...here, ...mine])];
+    return { left: mine.length, ...shown(id, headOf(t, id)), units, pictures, missing: build.named(units).filter(p => !pictures.includes(p)) };
   }
   async function keepDraft(id, { units = {}, gone = [] }) {
     const t = await table("sites");
     const h = headOf(t, id);
-    await t.putRows([...written(t, id, "d", units), ...gone.flatMap(u => leftOver(t, id, "d", u, 0)), [id, JSON.stringify({ ...h, name: nameIn(units) ?? h.name, at: Date.now() })]]);
+    await ahead(() => t.putRows([...written(t, id, "d", units), ...gone.flatMap(u => leftOver(t, id, "d", u, 0)), [id, JSON.stringify({ ...h, name: nameIn(units) ?? h.name, at: Date.now() })]]));
     return true;
   }
 
   // ── PICTURES AND FONTS: private files of the account, named in the site by a short id ──
   const held = new Map(); // "<id>/<picture>" → Promise<Blob>
+  // KEPT BEHIND THE EDITOR: a picture is there to use at once, held by this page, and goes to the account while the person
+  // works on (a save can take a minute on a busy node, and a website brings many). `saved` says how that stands, and the
+  // page stays open, or the browser asks, until they are there.
+  const owed = new Map(); // "<id>/<picture>" → { id, picture, blob, wrong: why it was not saved | null }
+  const owing = id => [...owed.values()].filter(o => o.id === id);
+  const waiting = new Set(); // (told when one of them is saved, or not)
+  const AT_ONCE = 8;
+  let running = 0;
+  let before = 0; // (a draft being saved or a site published: that goes first, and no other picture is begun)
+  async function ahead(run) {
+    before++;
+    try {
+      return await run();
+    } finally {
+      before--;
+      more();
+    }
+  }
   async function keepPicture(id, picture, blob) {
     if (!/^[\w-]{1,40}$/.test(picture)) throw new Error("a picture's name here is letters and digits");
-    const t = await table("sites");
-    headOf(t, id);
-    const ref = await files.put(new File([blob], picture, { type: blob.type }), { app: "builder", inline: blob.size <= 16000 });
-    await t.put(`${id}/m/${picture}`, JSON.stringify(ref));
+    headOf(await table("sites"), id);
     held.set(`${id}/${picture}`, Promise.resolve(blob));
+    owed.set(`${id}/${picture}`, { id, picture, blob, wrong: null, going: false });
+    more();
     return true;
   }
+  function more() {
+    for (const o of owed.values()) {
+      if (before || running >= AT_ONCE) return;
+      if (o.going || o.wrong) continue;
+      o.going = true;
+      running++;
+      ctx.background("sites: a picture kept", toAccount(o));
+    }
+  }
+  // (A file whose sending was cut off goes on where it stopped when it is sent again, `files`: so once more by itself
+  // before anything is said — of a website's many, one very slow save is likely.)
+  const twice = async run => {
+    const got = await ctx.optional("sites: sent, the first time", async () => ({ is: await run() }), () => null);
+    return got ? got.is : run();
+  };
+  const row = files.together(async rows => (await table("sites")).putRows(rows)); // (their rows, those of many in one step)
+  async function toAccount(o) {
+    const key = `${o.id}/${o.picture}`;
+    try {
+      const ref = await twice(() => files.put(new File([o.blob], o.picture, { type: o.blob.type }), { app: "builder", inline: o.blob.size <= 16000, passing: true }));
+      // (Its website deleted meanwhile: no row is left behind.)
+      await row(`${o.id}/m/${o.picture}`, JSON.stringify(ref), () => owed.get(key) === o);
+      if (owed.get(key) === o) owed.delete(key);
+    } catch (e) {
+      o.wrong = (await ctx.say(e)) ?? "It was stopped.";
+    }
+    o.going = false;
+    running--;
+    for (const go of waiting) go();
+    waiting.clear();
+    more();
+  }
+  // Until this website's pictures are in the account: `onLeft(n)` as they go; what is said if some could not be.
+  async function saved(id, onLeft = () => {}, { again = false } = {}) {
+    if (again) owing(id).forEach(o => (o.wrong = null)), more();
+    for (;;) {
+      const mine = owing(id);
+      const left = mine.filter(o => !o.wrong).length;
+      if (!left) return { wrong: mine.length, said: mine[0]?.wrong ?? null };
+      onLeft(left);
+      await new Promise(go => waiting.add(go));
+    }
+  }
+  const busy = () => owed.size > 0;
+  (await ctx.require("drafts")).holds(busy);
+  addEventListener("beforeunload", e => busy() && (e.preventDefault(), (e.returnValue = "Pictures of your website are still being saved, and are lost if you leave.")));
   function picture(id, name) {
     return ctx.cache(held, `${id}/${name}`, async () => {
       const ref = (await table("sites")).rows().find(r => r.key === `${id}/m/${name}`)?.value;
-      if (!ref) throw refused("A picture of this site is still arriving. Try again in a moment.", "not-yet");
+      if (!ref) throw refused("A picture of this site is not here. If it was added on another device, it may still be arriving.", "not-yet");
       return files.get(JSON.parse(ref));
     });
   }
@@ -166,7 +235,7 @@ export async function start(ctx) {
     c.getContext("2d").drawImage(b, 0, 0, c.width, c.height);
     return { w: b.width, h: b.height, blob: await new Promise(done => c.toBlob(done, "image/webp", 0.7)) };
   }
-  async function light(id, site, send) {
+  async function light(id, site, send, onProgress = () => {}) {
     const large = [];
     for (const name of build.usedMedia(site)) {
       const blob = await picture(id, name);
@@ -176,25 +245,30 @@ export async function start(ctx) {
     if (!build.reads(site) && large.reduce((n, p) => n + p.whole.size - p.blob.size, 0) < WORTH) return new Map();
     const t = await table("sites");
     site.links = {};
-    for (const { name, whole: blob, w, h } of large) {
-      const key = `${id}/l/${name}`;
-      let ref = JSON.parse(t.rows().find(r => r.key === key)?.value || "null");
-      if (!ref && send) {
-        ref = await openly(new File([blob], `${name}.webp`, { type: blob.type }));
-        await t.put(key, JSON.stringify(ref));
+    const outside = Object.fromEntries(large.map(({ name }) => [name, JSON.parse(t.rows().find(r => r.key === `${id}/l/${name}`)?.value || "null")]));
+    // (Several at a time: one slow save holds back no other.)
+    const todo = send ? large.filter(p => !outside[p.name]) : [];
+    const all = todo.length;
+    let done = 0;
+    const tell = () => all && onProgress({ said: `Uploading large pictures: ${done} of ${all} done`, p: 0.05 + (0.25 * done) / all });
+    tell();
+    await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+      for (let p; (p = todo.shift()); done++, tell()) {
+        outside[p.name] = await twice(() => openly(new File([p.whole], `${p.name}.webp`, { type: p.whole.type })));
+        await row(`${id}/l/${p.name}`, JSON.stringify(outside[p.name]));
       }
-      site.links[name] = { ...(ref ?? { key: newHex(32), root: newHex(32), size: blob.size, name, type: blob.type }), w, h };
-    }
+    }));
+    for (const { name, whole: blob, w, h } of large) site.links[name] = { ...(outside[name] ?? { key: newHex(32), root: newHex(32), size: blob.size, name, type: blob.type }), w, h };
     return new Map(large.map(p => [p.name, p.blob]));
   }
   async function filesOf(id, site, onProgress, sending = true) {
     const out = [];
-    const small = await light(id, site, sending);
+    const small = await light(id, site, sending, onProgress);
     const all = Object.entries(build.files(site, { base: location.pathname }));
     const text = new TextEncoder();
     const reader = build.reads(site) ? await mediaReader() : null;
     for (const [i, [name, value]] of all.entries()) {
-      onProgress({ said: "Making the pages", p: (0.6 * i) / all.length });
+      onProgress({ said: "Making the pages", p: 0.3 + (0.3 * i) / all.length });
       const kept = /^(pictures|fonts)\/([\w-]+)\./.exec(name);
       const bytes = name === "media.js" ? reader : kept ? await read((kept[1] === "pictures" && small.get(kept[2])) || (await picture(id, kept[1] === "fonts" ? site.files[Number(kept[2])].id : kept[2]))) : text.encode(value);
       out.push({ name, bytes });
@@ -203,12 +277,12 @@ export async function start(ctx) {
   }
   // WHAT IT WOULD WEIGH, published as it is now: said before it is.
   async function weigh(id) {
-    const { units, pictures } = await load(id);
+    const { units, pictures, missing } = await load(id);
     const list = await filesOf(id, whole(units, pictures), () => {}, false);
     const bytes = X.xz(F.tar(list)).length;
     const kind = f => /^(pictures|fonts)\//.exec(f.name)?.[1] ?? (f.name === "media.js" ? "reader" : "pages");
     const of = Object.fromEntries(["pages", "pictures", "fonts", "reader"].map(k => [k, X.xz(F.tar(list.filter(f => kind(f) === k))).length]));
-    return { bytes, of, pictures: list.filter(f => f.name.startsWith("pictures/")).length };
+    return { bytes, of, pictures: list.filter(f => f.name.startsWith("pictures/")).length, missing: missing.length };
   }
 
   // ── PUBLISHING ──
@@ -231,7 +305,8 @@ export async function start(ctx) {
     return { address, bytes: state.length };
   }
   const nextSeq = h => Math.max((h.seq ?? 0) + 1, Math.floor(Date.now() / 1000));
-  async function publish(id, onProgress = () => {}) {
+  const publish = (...a) => ahead(() => published(...a));
+  async function published(id, onProgress = () => {}) {
     const t = await table("sites");
     const { units, pictures } = await load(id);
     const site = whole(units, pictures);
@@ -267,6 +342,7 @@ export async function start(ctx) {
     const t = await table("sites");
     const h = headOf(t, id);
     if (h.address) await send(id, [{ name: "index.html", bytes: new TextEncoder().encode(EMPTY) }], nextSeq(h));
+    for (const o of owing(id)) owed.delete(`${id}/${o.picture}`);
     await t.putRows(t.rows().filter(r => r.value && (r.key === id || r.key.startsWith(`${id}/`))).map(r => [r.key, null]));
     await (await table("site-keys")).remove(id);
     return true;
@@ -287,8 +363,8 @@ export async function start(ctx) {
     if (what.size > OPENLY) throw refused("This file is private and too large to copy here. Make it public in its own app first, then put it in the site.");
     if (streams) throw refused("This video is private. Make it public in its own app first, then put it in the site.");
     const blob = what instanceof Blob ? what : await files.get(what);
-    const ref = await files.put(new File([blob], what.name ?? "file", { type: what.type }), { public: true, inline: false, app: "builder", onProgress });
+    const ref = await files.put(new File([blob], what.name ?? "file", { type: what.type }), { public: true, inline: false, app: "builder", onProgress, passing: what.size < SMALL_FILE });
     return plain(ref);
   }
-  return { list, make, load, keepDraft, keepPicture, picture, weigh, publish, remove, linkOf, openly };
+  return { list, make, load, keepDraft, keepPicture, saved, picture, weigh, publish, remove, linkOf, openly };
 }

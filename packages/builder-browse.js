@@ -28,7 +28,7 @@ export async function start(ctx) {
       const none = own ? "Templates you make are kept here. To make one, open a website and press “Save as a template” on its Site tab. One layout or one section can be a template too." : at().saved ? "Nothing saved yet: Save on a template keeps it here." : `No templates here ${bar.span()}.`;
       const href = it => at().href(`p/${it.ref}`);
       return h("div", { style: "display:contents" }, head(own ? "Your templates" : at().who === "discover" ? "Website templates" : at().title, { sub: own ? "" : "Websites, layouts and sections to begin from" }), ...(own || at().saved ? [] : [bar.el()]),
-        all.length ? look.tiles(all, { href, by: !own }) : all.state?.s === "unknown" ? theme.loading("Looking for templates…") : state(none, { icon: "builder" }), ...(own || at().saved ? [] : [bar.older("Older templates", all.length)]), said);
+        all.length ? look.tiles(all, { href, by: !own }) : all.state?.s === "unknown" ? theme.loading("Looking for templates…") : state(none, { icon: "builder" }), ...(own || at().saved ? [] : [bar.older("Older templates", all.length)]));
     }
     // USING ONE: a website made from it, or a layout or a section put in one of yours.
     async function using(it) {
@@ -50,7 +50,7 @@ export async function start(ctx) {
       // (Adult content, hidden: the page asks first, and how it looks is not shown above it.)
       const hidden = it && items.isNsfw(it) && !(await items.nsfwShown());
       if (!it || hidden) return h("div", { style: "display:contents" }, theme.back(...to), page);
-      return h("div", { style: "display:contents" }, theme.back(...to), head(it.title, { sub: look.nameOf(it), acts: await using(it) }), said, look.large(it), page);
+      return h("div", { style: "display:contents" }, theme.back(...to), head(it.title, { sub: look.nameOf(it), acts: await using(it) }), look.large(it), page);
     }
     return { list, one, toBegin };
   }

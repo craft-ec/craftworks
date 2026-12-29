@@ -5,6 +5,7 @@
 // (`item-page`, how it looks above it), and used by copying: what is made from one is one's own, and changes by itself.
 const picture = data => new Blob([Uint8Array.from(atob(data.split(",")[1]), c => c.charCodeAt(0))], { type: "image/webp" });
 
+const notYet = n => (n ? ` · ${n === 1 ? "1 picture" : `${n} pictures`} not saved yet, keep this page open` : "");
 // (A template's file from this device: the whole website in it, as one's own.)
 function fromFile(ctx, h, start, begin) {
   const input = h("input", { type: "file", accept: ".json,application/json", hidden: true, ariaLabel: "A template’s file" });
@@ -32,17 +33,16 @@ export async function mount(ctx, el) {
     .bl .starts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: var(--cw-space-4); }
     .bl .starts button { display: grid; gap: 4px; align-content: start; text-align: left; padding: var(--cw-space-4); border-radius: var(--cw-radius); } .bl .starts b { font-size: 1rem; } .bl .starts span { color: var(--cw-muted); font-size: var(--cw-text-sm); font-weight: 400; }
     .bl .starts i { display: flex; height: 54px; border-radius: var(--cw-radius-sm); overflow: hidden; margin-bottom: 6px; border: 1px solid var(--cw-line); } .bl .starts i > u { flex: 1; } .bl .starts i > u:first-child { flex: 3; }
-    .bl .said { color: var(--cw-danger); margin: 0; }
+    .bl-said { color: var(--cw-danger); margin: 0 auto; width: 100%; max-width: var(--cw-page); box-sizing: border-box; padding: var(--cw-space-5) var(--cw-gutter) 0; } .bl-said:empty { display: none; }
   }</style>`;
   const root = h("div", { className: "bl" });
-  el.append(root);
-  const said = h("p", { className: "said", role: "alert" });
-  const fail = async e => (said.isConnected || root.firstElementChild?.append(said), (said.textContent = (await ctx.say(e)) ?? "")); // (on the screen shown, if another draw took it)
+  const said = h("p", { className: "said bl-said", role: "alert" }); // (over the screens, never in one: a screen built again is thrown away when it is the same)
+  el.append(said, root);
+  const fail = async e => ((said.textContent = (await ctx.say(e)) ?? ""), said.scrollIntoView({ block: "nearest" }));
   let at = null;
   const sub = () => (ctx.sub ?? "").replace(/^\//, "");
   const menu = () => at.tabs([{ label: "Your templates", icon: "grid", href: "#/builder/templates", on: at.sub === "templates" }], { yoursOn: !at.sub, create: { label: "New website", href: "#/builder/new", on: at.sub === "new" } });
 
-  // ── A NEW ONE ──
   const samples = async () => JSON.parse(new TextDecoder().decode(await ctx.require("site-samples")));
   const units = async site => (await ctx.require("builder-editor")).partsOf(site);
   async function begin(site, pictures = {}) {
@@ -59,14 +59,15 @@ export async function mount(ctx, el) {
     const name = h("input", { id: "site-name", maxLength: 100, placeholder: "My website" });
     const start = (title, about, colours, run) => {
       const b = h("button", { type: "button" }, h("i", { ariaHidden: "true" }, ...colours.map(c => h("u", { style: `background:${theme.colourOf(c)}` }))), h("b", { textContent: title }), h("span", { textContent: about }));
-      b.onclick = () => ((said.textContent = ""), theme.action(b, run, { busy: "Making it…", done: "Made ✓" })().then(null, fail));
+      const face = [...b.childNodes]; // (put back after a failure: `theme.action` puts back its words alone)
+      b.onclick = () => ((said.textContent = ""), theme.action(b, run, { busy: "Making it…", done: "Made ✓" })().then(null, e => (b.replaceChildren(...face), fail(e))));
       return b;
     };
     const named = site => ({ ...site, name: name.value.trim() || site.name });
     const list = await samples();
     return h("div", { style: "display:contents" }, theme.back("#/builder", "Your websites"), head("New website"), theme.field("Its name", name), h("div", { className: "starts" },
       start("Empty", "One page with a top bar and a bottom bar. Build the rest yourself.", ["#ffffff", "#e9e4d4", "#1b1c1f"], () => begin(kit.emptySite(name.value.trim() || "My website"))),
-      ...list.map(s => start(s.name, s.about, s.site.colors.slice(1, 5).map(c => c.v), () => copyOf({ ...s, site: name.value.trim() ? named(s.site) : s.site }))), ...fromFile(ctx, h, start, (site, blobs) => begin(named(site), blobs))), said,
+      ...list.map(s => start(s.name, s.about, s.site.colors.slice(1, 5).map(c => c.v), () => copyOf({ ...s, site: name.value.trim() ? named(s.site) : s.site }))), ...fromFile(ctx, h, start, (site, blobs) => begin(named(site), blobs))),
       ...(await templates.toBegin(() => name.value.trim())));
   }
 
@@ -81,12 +82,12 @@ export async function mount(ctx, el) {
       const yes = await theme.ask(del, { text: s.live ? `Delete “${s.name}”? Its address will show that the site was taken down. The draft and its pictures are deleted.` : `Delete “${s.name}”? The draft and its pictures are deleted.`, ok: "Delete it" });
       if (yes) await theme.action(del, async () => (await sites.remove(s.id), view.refresh()), { busy: "Deleting…", done: "Deleted ✓" })().then(null, fail);
     };
-    return h("div", { className: "site" }, h("a", { href: `#/builder/p/${s.id}`, textContent: s.name }), h("small", { textContent: now }), h("span", { className: "acts" }, h("a", { className: "cw-btn", href: `#/builder/p/${s.id}`, textContent: "Edit" }), open, del));
+    return h("div", { className: "site" }, h("a", { href: `#/builder/p/${s.id}`, textContent: s.name }), h("small", { textContent: now + notYet(s.left) }), h("span", { className: "acts" }, h("a", { className: "cw-btn", href: `#/builder/p/${s.id}`, textContent: "Edit" }), open, del));
   }
   async function home() {
     const list = await sites.list();
     const make = () => h("a", { className: "cw-btn primary", href: "#/builder/new" }, icon("plus"), "New website");
-    return h("div", { style: "display:contents" }, head("Your websites", { acts: list.length ? [make()] : [] }), list.length ? h("div", {}, ...list.map(one)) : state("Make a website of your own, without code, and publish it on Freenet.", { act: make(), icon: "builder" }), said);
+    return h("div", { style: "display:contents" }, head("Your websites", { acts: list.length ? [make()] : [] }), list.length ? h("div", {}, ...list.map(one)) : state("Make a website of your own, without code, and publish it on Freenet.", { act: make(), icon: "builder" }));
   }
 
   // ── ONE SCREEN AT A TIME (`ctx.view`) ──
@@ -105,7 +106,7 @@ export async function mount(ctx, el) {
     menu();
     root.classList.toggle("on", !!id);
     el.classList.toggle("cw-fill", !!id);
-    said.textContent = "";
+    if (said.dataset.at !== sub()) (said.textContent = ""), (said.dataset.at = sub()); // (what was said here stays when this is drawn again)
     if (!id) {
       const ref = /^p\/(.+)$/.exec(at.sub)?.[1];
       if (ref) return still(await templates.one(decodeURIComponent(ref)));

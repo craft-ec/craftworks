@@ -8,9 +8,30 @@ export const start = async ctx => {
     let safe = partsOf(our.site);
     let timer = null;
     let saving = null;
+    let left = our.info.left; // its pictures still on their way to the account…
+    let lost = null; // …and those that could not be saved: { wrong, said }
+    const count = n => (n === 1 ? "1 picture" : `${n} pictures`);
     const status = (text, bad = false) => (($(".kept").textContent = text), $(".kept").classList.toggle("bad", bad));
     // (What it says once nothing is being done.)
-    const rest = () => status(timer || saving ? "Saving…" : !our.info.live ? "Saved" : our.info.changed ? "Saved, not published yet" : "Published");
+    function rest() {
+      if (lost) {
+        status(`${count(lost.wrong)} not saved `, true);
+        const again = Object.assign(document.createElement("button"), { type: "button", textContent: "Try again", title: lost.said ?? "" });
+        again.onclick = () => ctx.background("builder: its pictures kept", keeping(true));
+        return $(".kept").append(again);
+      }
+      status(timer || saving ? "Saving…" : left ? `Saving ${count(left)}…` : !our.info.live ? "Saved" : our.info.changed ? "Saved, not published yet" : "Published");
+    }
+    // ITS PICTURES are kept behind the editor (`sites`): said here until they are, and what could not be.
+    let looking = false;
+    async function keeping(again = false) {
+      if (looking) return;
+      looking = true;
+      lost = null;
+      const last = await sites.saved(id, n => ((left = n), rest()), { again }).finally(() => ((left = 0), (looking = false)));
+      if (last.wrong) lost = last;
+      rest();
+    }
     function save() {
       our.info.changed = true;
       status("Saving…");
@@ -41,6 +62,6 @@ export const start = async ctx => {
 
     // (Publishing saves what each page's file is called: that is no change of the person's.)
     const resaved = () => ((safe = partsOf(our.site)), rest());
-    Object.assign(our, { save, flush, status, rest, resaved });
+    Object.assign(our, { save, flush, status, rest, resaved, keeping });
   };
 };

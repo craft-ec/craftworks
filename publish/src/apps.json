@@ -97,11 +97,11 @@
       "roles.of", "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared",
       "share.open", "site-agent.connector", "site-agent.letIn", "site-agent.letOut", "site-agent.replyAgent",
       "sites.keepDraft", "sites.keepPicture", "sites.linkOf", "sites.list", "sites.load", "sites.make",
-      "sites.openly", "sites.picture", "sites.publish", "sites.remove", "sites.weigh", "space.account", "space.find",
-      "space.loginNeeded", "space.madeBy", "space.me", "space.mine", "space.shown", "usage.level", "usage.mayOpen",
-      "usage.opened", "usage.played", "usage.reaches", "usage.reading", "usage.track", "usage.trackItem",
-      "usage.watch", "video-studio.MANIFEST", "video-studio.make", "video-studio.probe", "video-studio.progress",
-      "vote-tally.pollView", "wiki-pages.of"
+      "sites.openly", "sites.picture", "sites.publish", "sites.remove", "sites.saved", "sites.weigh", "space.account",
+      "space.find", "space.loginNeeded", "space.madeBy", "space.me", "space.mine", "space.shown", "usage.level",
+      "usage.mayOpen", "usage.opened", "usage.played", "usage.reaches", "usage.reading", "usage.track",
+      "usage.trackItem", "usage.watch", "video-studio.MANIFEST", "video-studio.make", "video-studio.probe",
+      "video-studio.progress", "vote-tally.pollView", "wiki-pages.of"
     ],
     "slides": [
       "app-settings.href", "catalog.names", "codoc.create", "codoc.mark", "codoc.set", "codoc.splice", "codoc.state",

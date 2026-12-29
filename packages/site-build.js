@@ -326,6 +326,12 @@ export function reads(site) {
   JSON.parse(uses(site), (_, v) => ((any ||= v?.type === "player" && !!v.ref), v));
   return any;
 }
+// (Every picture and font a draft's text names, whether it is here or not.)
+export const named = units => {
+  const at = JSON.parse(units.site ?? "{}");
+  const seen = Object.values(units).flatMap(text => [...text.matchAll(/"src":"([^"]+)"/g)].map(m => m[1])).filter(k => ID.test(k));
+  return [...new Set([...seen, ...(at.files ?? []).map(f => f.id).filter(Boolean)])];
+};
 export const usedMedia = site => {
   const all = uses(site);
   return Object.keys(site.media).filter(k => ID.test(k) && all.includes(`"src":"${k}"`));

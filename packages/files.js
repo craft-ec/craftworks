@@ -235,10 +235,34 @@ export async function start(ctx) {
   const putOne = ([, id, frames], what) =>
     ctx.optional("files: ask", ask(frames, x => (x.kind === "put" && x.key === id) || x.kind === "refused", what, 60000, null, { bulk: true }).then(x => x.kind === "put"), () => false);
 
+  // ROWS OF MANY SMALL FILES IN ONE STEP: what comes while one step is written is the next (one row a step, a website's
+  // pictures waited in line for the table, some seconds each: 12-29, live). `write(rows)`: `[[key, value]]`; a row
+  // whose `still()` is false by then is left out. Each is answered with its own step.
+  function together(write) {
+    let next = null; // { rows, done }
+    let last = Promise.resolve();
+    return (key, value, still = () => true) => {
+      if (!next) {
+        const mine = (next = { rows: [], done: null });
+        const step = async () => {
+          await last;
+          next = null;
+          const rows = mine.rows.filter(r => r.still()).map(r => [r.key, r.value]);
+          if (rows.length) await write(rows);
+        };
+        mine.done = step();
+        last = ctx.optional("files: rows together", mine.done, () => null);
+      }
+      next.rows.push({ key, value, still });
+      return next.done;
+    };
+  }
+  const ownRow = together(async rows => (await table(null)).putRows(rows));
+  const inPage = new Map(); // file key → its upload's progress, kept by this page alone
   // `bare`: its PIECES only — no row in the files table, no upload progress (a key operation stored as a file, from
   // inside its group's own queue: those tables are sealed by that group, and the write would wait on the queue making
   // the tree clean — 10-29 inventory; a public piece set its row names in full needs neither).
-  async function put(file, { space: sp = null, public: pub = false, app = null, inline = true, made = false, of = null, draft = null, bare = false, onProgress = () => {} } = {}) {
+  async function put(file, { space: sp = null, public: pub = false, app = null, inline = true, made = false, of = null, draft = null, bare = false, passing = false, onProgress = () => {} } = {}) {
     const size = file.size;
     const name = file.name ?? "file";
     const type = file.type || "application/octet-stream";
@@ -257,13 +281,14 @@ export async function start(ctx) {
     const secret = pub ? null : await secretOf(st.s, key);
     const burn = secret ? await sha(secret) : new Uint8Array(32);
     if (bare && !pub) throw new Error("files: a bare put is public only");
-    // (A bare put's progress: this page's own, in memory — nothing written.)
-    let mem = null;
-    const noRow = { read: () => mem, write: v => (mem = v), done: () => (mem = null) };
-    const root = await store(key, size, name, type, (a, b) => file.slice(a, b).arrayBuffer().then(x => new Uint8Array(x)), onProgress, bare ? noRow : null, burn, { ...(made ? { made: true } : {}), ...(of ? { of: { name: of.name, size: of.size } } : {}), ...(draft ? { draft, place: pub ? "public" : inOf(sp) ? "space" : "own" } : {}) });
+    // (A bare put's progress: this page's own, in memory — nothing written. `passing` the same: many small files whose
+    // bytes only this page holds — a website's pictures — can't go on in another one, and five saves of `uploads` each
+    // took longer than the files: 12-29, live, 20 minutes for 17. Put again here, it goes on from what is stored.)
+    const noRow = { read: () => inPage.get(keyHex) ?? null, write: v => inPage.set(keyHex, v), done: () => inPage.delete(keyHex) };
+    const root = await store(key, size, name, type, (a, b) => file.slice(a, b).arrayBuffer().then(x => new Uint8Array(x)), onProgress, bare || passing ? noRow : null, burn, { ...(made ? { made: true } : {}), ...(of ? { of: { name: of.name, size: of.size } } : {}), ...(draft ? { draft, place: pub ? "public" : inOf(sp) ? "space" : "own" } : {}) });
     const id = root;
     // The row keeps the BURN SECRET (`x`): whoever re-keys the file later burns these pieces with it.
-    if (!bare && !(await ctx.optional("files: rowOf", rowOf(sp, id), () => null))) await setRow(sp, { id, key: keyHex, root, b: hex(burn), ...(secret ? { x: hex(secret) } : {}), h: hex(hash), pub: !!pub, app, n: pub ? -1 : st.n });
+    if (!bare && !(await ctx.optional("files: rowOf", rowOf(sp, id), () => null))) await (passing && !shared(sp) ? row => ownRow(...written(row)) : row => setRow(sp, row))({ id, key: keyHex, root, b: hex(burn), ...(secret ? { x: hex(secret) } : {}), h: hex(hash), pub: !!pub, app, n: pub ? -1 : st.n });
     // AN UPLOAD TO A SPACE recorded in this person's OWN files (`u/<id>`: G2c 4a unit c — one owner per fact): the node
     // keeps it as theirs once they leave that space (`rekey_round::keep_own`; file-keys.js `keepOwn` before).
     if (!bare && shared(sp)) await uploaded(sp, { id, key: keyHex, root, b: hex(burn), h: hex(hash), app });
@@ -712,5 +737,5 @@ export async function start(ctx) {
   }
   // Told when the uploads change (a page's or another device's): what shows them redraws then, never on a timer.
   const onUploads = async fn => (await storage.table("uploads")).onChange(fn);
-  return { put, uploads, onUploads, sent, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), rowFor: ctx.total("files.rowFor", () => null, rowFor), salt, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
+  return { put, together, uploads, onUploads, sent, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), rowFor: ctx.total("files.rowFor", () => null, rowFor), salt, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
 }

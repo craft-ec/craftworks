@@ -9,6 +9,8 @@ export const start = async ctx => {
     const dlg = $(".dlg");
     const dialog = html => ((dlg.innerHTML = html), dlg.open || dlg.showModal());
     const tell = text => dialog(`<p>${esc(text)}</p><div class="acts"><button class="go" data-do="close">OK</button></div>`);
+    // (Pictures its text names and the account does not hold: the page closed before they were saved, or still on their way.)
+    const absent = n => `${n === 1 ? "1 picture or font" : `${n} pictures or fonts`} of this website ${n === 1 ? "is" : "are"} not here. They may still be arriving from another device. If the page was closed before they were saved, choose them again, or make the website again.`;
     // (A failure's own words; a quiet kind says nothing.)
     const say = async e => {
       const text = await ctx.say(e);
@@ -98,12 +100,13 @@ export const start = async ctx => {
     // is a good size, 3 MB the most.)
     async function weight() {
       await our.flush();
-      const { bytes, of, pictures } = await sites.weigh(our.id);
+      const { bytes, of, pictures, missing } = await sites.weigh(our.id);
       const kb = n => (n < 1e6 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`);
       const parts = [[pictures === 1 ? "1 picture" : `${pictures} pictures`, of.pictures], ["fonts", of.fonts], ["showing films, songs and large pictures from Craftworks", of.reader], ["the pages", of.pages]];
       const most = parts.filter(p => p[1] > 1024).sort((a, b) => b[1] - a[1]).map(([what, n]) => `${what} ${kb(n)}`).join(", ");
       const hint = bytes > 500 * 1024 ? `<p>It opens faster under 500 KB. Use fewer or smaller ${of.fonts > of.pictures ? "fonts" : "pictures"}.</p>` : "";
-      return `<p><b>${kb(bytes)}</b> to download for each visitor.</p><p class="note">${most[0].toUpperCase()}${most.slice(1)}.</p>${hint}`;
+      const less = missing ? `<p class="bad">${esc(our.absent(missing))} Published now, it is without them.</p>` : "";
+      return `${less}<p><b>${kb(bytes)}</b> to download for each visitor.</p><p class="note">${most[0].toUpperCase()}${most.slice(1)}.</p>${hint}`;
     }
     async function publishnow() {
       dialog(`<h2>Publishing ${esc(our.site.name)}</h2><p role="status">Saving</p><progress max="1" value="0.05"></progress>`);
@@ -165,6 +168,6 @@ export const start = async ctx => {
       if (r instanceof Promise) ctx.background("builder", r.then(null, say));
     });
     $(".pages").addEventListener("change", e => (Object.assign(our, { cur: e.target.value, sel: null }), draw()));
-    Object.assign(our, { dialog, tell, say, makePart });
+    Object.assign(our, { dialog, tell, absent, say, makePart });
   };
 };
