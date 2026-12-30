@@ -97,7 +97,9 @@ export const start = async ctx => {
       const text = our.info.live ? "The published site is replaced by the draft as it is now. Its address stays the same." : "Your site gets an address of its own on Freenet. Anyone can open it, and you can publish again whenever you change it.";
       dialog(`<h2>Publish ${esc(our.site.name)}</h2><p>${text}</p><p class="note">${pages} ${pages === 1 ? "page" : "pages"}${lists ? ` and ${lists} ${lists === 1 ? "list" : "lists"} of pages, one for each category and tag` : ""}. Each has “Built with Craftworks” at its foot.</p><div class="weight" role="status"><p class="note">Working out its size…</p></div><label class="tick"><input type="checkbox" id="listed"${on ? " checked" : ""}> List it on Builder’s Everyone page</label><p class="note">People see it there with your name, and can vote and comment. If not, only those you give the address know of it.</p><div class="acts"><button class="go" data-do="publishnow">Publish</button><button data-do="close">Not now</button></div>`);
       const at = dlg.querySelector(".weight");
-      ctx.background("builder: its size", ctx.optional("builder: its size", weight(), () => "").then(html => (at.innerHTML = html)));
+      // (Not known, it says why: a picture that is gone stops the publishing too.)
+      const unknown = async e => ((at.innerHTML = `<p class="bad" role="alert">${esc((await ctx.say(e)) ?? "Its size could not be worked out.")}</p>`), Promise.reject(e));
+      ctx.background("builder: its size", weight().then(html => (at.innerHTML = html), unknown));
     }
     // WHAT IT WEIGHS: a visitor's node downloads the whole site before its first page shows. (Freenet's own advice: 500 KB
     // is a good size, 3 MB the most.)

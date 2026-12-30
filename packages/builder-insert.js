@@ -70,7 +70,8 @@ export const start = async ctx => {
       const id = `f${Date.now().toString(36)}`;
       await sites.keepPicture(our.id, id, file);
       ctx.background("builder: its pictures kept", our.keeping());
-      change(() => (our.site.files.push({ name, ext, id }), (our.site.fonts.title = `"${name}", sans-serif`)));
+      // (One of the same name takes its place: chosen again, say, as the first is gone from the network.)
+      change(() => ((our.site.files = [...our.site.files.filter(f => f.name !== name), { name, ext, id }]), (our.site.fonts.title = `"${name}", sans-serif`)));
     });
 
     // ── FROM CRAFTWORKS ──

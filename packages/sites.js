@@ -15,6 +15,8 @@
 //
 //   const sites = await ctx.require("sites");
 //   await sites.list()                                   // [{ id, name, at, address, url, live, changed }], newest first
+//   await sites.look()                                   // each published one no longer on the network, put back; and
+//                                                        // all of them handed to this node, to read once a day
 //   await sites.make({ units, pictures })   →  id        // units: { "site": json, "page:home": json, … }; pictures: { id: blob }; added: { id: name }, those from this device
 //   await sites.load(id)                                 // { units, pictures: [id] } (`live: true`: as last published)
 //   await sites.keepDraft(id, { units, gone, name })     // what changed, saved
@@ -96,16 +98,30 @@ export async function start(ctx) {
   const url = address => `${location.origin}/v1/contract/web/${address}/`;
   const urlOf = address => (typeof address === "string" && /^[1-9A-HJ-NP-Za-km-z]{42,45}$/.test(address) ? url(address) : null);
   const shown = (id, h) => ({ id, name: h.name, at: h.at, made: h.made, address: h.address ?? null, url: h.address ? url(h.address) : null, live: h.live ?? null, listed: h.listed ?? null, changed: !!h.live && h.at > h.live });
-  let looked = false;
   async function list() {
     const t = await table("sites");
     const all = t.rows().filter(r => r.value && /^[0-9a-f]{16}$/.test(r.key)).map(r => ({ ...shown(r.key, JSON.parse(r.value)), left: owing(r.key).length })).sort((a, b) => b.at - a.at);
-    // (Once a visit: each published one the network no longer has, put back.)
-    if (!looked) ctx.background("sites: put back", (async () => {
-      looked = true;
-      for (const s of all.filter(x => x.live)) await ctx.optional("sites: put back", putBack(s.id), () => false);
-    })());
+    ctx.background("sites: put back", look());
     return all;
+  }
+  // STILL THERE? Each published one the network no longer has is put back: once a page, as Builder is opened, and once a
+  // day whatever is opened (`keep`), one at a time and behind what the person is doing. Whether all could be asked.
+  let looked = null;
+  const look = () => (looked ??= (async () => {
+    const t = await table("sites");
+    let all = true;
+    for (const r of t.rows().filter(r => r.value && /^[0-9a-f]{16}$/.test(r.key) && JSON.parse(r.value).live)) {
+      await node.idle();
+      await ctx.optional("sites: put back", putBack(r.key), () => (all = false));
+    }
+    return (await onNode()) && all;
+  })().catch(e => ((looked = null), Promise.reject(e))));
+  // READ ONCE A DAY BY THIS NODE ITSELF, with Craftworks closed too (`identity.keepOnNode`, as `keep` has the tables read):
+  // a node lets go first of what nobody reads. The published site alone; its large pictures are Freenet's to hold.
+  async function onNode() {
+    const t = await table("sites");
+    const ids = t.rows().filter(r => r.value && /^[0-9a-f]{16}$/.test(r.key)).map(r => JSON.parse(r.value)).filter(h => h.live && h.address).map(h => hex(Core.id_bytes(h.address)));
+    return (await (await ctx.require("identity")).keepOnNode("sites", ids))?.kept === true || !ids.length;
   }
   const nameIn = units => (units.site ? String(JSON.parse(units.site).name || "My site").slice(0, 100) : null);
   async function make({ units, pictures = {}, added = {} }) {
@@ -241,8 +257,24 @@ export async function start(ctx) {
     return ctx.cache(held, `${id}/${name}`, async () => {
       const ref = (await table("sites")).rows().find(r => r.key === `${id}/m/${name}`)?.value;
       if (!ref) throw refused("A picture of this site is not here. If it was added on another device, it may still be arriving.", "not-yet");
-      return files.get(JSON.parse(ref));
+      // (Nobody keeps a file. The one its site reads by link is the same picture, and visitors ask for that one.)
+      return files.get(JSON.parse(ref)).catch(async e => {
+        const outside = (await table("sites")).rows().find(r => r.key === `${id}/l/${name}`)?.value;
+        const same = outside && (await ctx.optional("sites: its copy outside", files.get(JSON.parse(outside)), () => null));
+        if (!same) throw e;
+        return same;
+      });
     });
+  }
+  // EVERY PICTURE AND FONT A SITE NEEDS, there to be sent; else which are not, for the person to choose again.
+  async function allThere(id, site) {
+    const names = Object.keys(build.files(site, { base: location.pathname })).map(f => /^(pictures|fonts)\/([\w-]+)\./.exec(f)).filter(Boolean).map(([, kind, k]) => (kind === "fonts" ? site.files[Number(k)].id : k));
+    const wrong = (await Promise.all(names.map(name => picture(id, name).then(() => null, e => ({ name, e }))))).filter(Boolean);
+    if (!wrong.length) return;
+    const other = wrong.find(w => w.e.kind !== "gone");
+    if (other) throw other.e;
+    const list = wrong.map(w => build.whichIs(site, w.name)).join(", ");
+    throw refused(`${wrong.length === 1 ? "This is" : "These are"} no longer on the network: ${list}. Choose ${wrong.length === 1 ? "it" : "them"} again in the draft, then publish.`);
   }
 
   // ── A SITE MADE WHOLE from its units ──
@@ -274,6 +306,12 @@ export async function start(ctx) {
     const t = await table("sites");
     site.links = {};
     const outside = Object.fromEntries(large.map(({ name }) => [name, JSON.parse(t.rows().find(r => r.key === `${id}/l/${name}`)?.value || "null")]));
+    // (One put outside before may be there no more, as nobody opened the site for long: its visitors would have the small
+    // one for good. No answer is not gone.)
+    if (send) {
+      onProgress({ said: "Looking for the large pictures", p: 0.05 });
+      await Promise.all(large.filter(p => outside[p.name]).map(({ name }) => files.get(outside[name]).catch(e => e.kind === "gone" && (outside[name] = null))));
+    }
     // (Several at a time: one slow save holds back no other.)
     const todo = send ? large.filter(p => !outside[p.name]) : [];
     const all = todo.length;
@@ -291,6 +329,7 @@ export async function start(ctx) {
   }
   async function filesOf(id, site, onProgress, sending = true) {
     const out = [];
+    await allThere(id, site);
     const small = await light(id, site, sending, onProgress);
     const all = Object.entries(build.files(site, { base: location.pathname }));
     const text = new TextEncoder();
@@ -349,6 +388,7 @@ export async function start(ctx) {
     const kept = { ...units, site: JSON.stringify({ ...JSON.parse(units.site), names: site.names }) };
     const gone = Object.keys(unitsOf(t, id, "p")).filter(u => !Object.hasOwn(kept, u)).flatMap(u => leftOver(t, id, "p", u, 0));
     await t.putRows([...written(t, id, "p", kept), ...gone, ...written(t, id, "d", { site: kept.site }), [id, JSON.stringify({ ...headOf(t, id), address, seq, live: now, at: now })]]);
+    ctx.background("sites: read by this node", onNode());
     // (Published is published: a list that could not be changed is said, no more.)
     let unsaid = null;
     if (onList !== null) {
@@ -357,15 +397,14 @@ export async function start(ctx) {
     }
     return { address, url: url(address), bytes: size, names: site.names, listed: headOf(t, id).listed ?? null, unsaid };
   }
-  // PUT BACK where the network no longer has it: as it was last published, never the draft of today.
+  // PUT BACK where the network no longer has it: as it was last published, never the draft of today. (Under the number it
+  // had: a newer one, published on another device and not read here yet, stays the newer one.)
   async function putBack(id) {
     const t = await table("sites");
     const h = headOf(t, id);
     if (!h.address || (await node.read(Core.id_bytes(h.address), "a website of yours"))) return false;
     const { units, pictures } = await load(id, { live: true });
-    const seq = nextSeq(h);
-    await send(id, await filesOf(id, whole(units, pictures), () => {}), seq);
-    await setHead(t, id, { seq });
+    await send(id, await filesOf(id, whole(units, pictures), () => {}), h.seq);
     ctx.log("sites", { what: "a website of this person's was not on the network: put back" });
     return true;
   }
@@ -400,6 +439,7 @@ export async function start(ctx) {
     for (const o of owing(id)) owed.delete(`${id}/${o.picture}`);
     await t.putRows(t.rows().filter(r => r.value && (r.key === id || r.key.startsWith(`${id}/`))).map(r => [r.key, null]));
     await (await table("site-keys")).remove(id);
+    ctx.background("sites: read by this node", onNode());
     return true;
   }
 
@@ -424,5 +464,5 @@ export async function start(ctx) {
     if (added) uploads.push({ id: null, ref: { ...ref, pub: true }, name: ref.name, blob }), ctx.background("sites: listed in Drive", inDrive());
     return plain(ref);
   }
-  return { list, make, load, keepDraft, keepPicture, saved, picture, weigh, publish, isShown, urlOf, remove, linkOf, openly };
+  return { list, look, make, load, keepDraft, keepPicture, saved, picture, weigh, publish, isShown, urlOf, remove, linkOf, openly };
 }

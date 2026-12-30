@@ -366,6 +366,21 @@ export async function start(ctx) {
     else await openEvery();
   }
 
+  // THIS PERSON's WEBSITES (`sites`): once a day on each node (`sites/<its key>`) looked for, put back where the network
+  // lost one, and handed to its login build, a new build at once. Until then only opening Builder looked. Told by the
+  // account's own list of tables, so one with no website has nothing read for it.
+  let sitesSeen = false;
+  async function keepSites() {
+    if (sitesSeen) return;
+    sitesSeen = true;
+    if (!(await storage.has("sites"))) return;
+    const [t, me] = [await records(), `sites/${(await space.account.strict()).self}`];
+    const had = read(t.rows().find(r => r.key === me && r.value) ?? { value: "null" });
+    if (had?.by === identity.build && Date.now() - had.at < TABLE_EVERY) return;
+    await node.idle();
+    if (await (await ctx.require("sites")).look()) await t.put(me, JSON.stringify({ by: identity.build, at: Date.now() }));
+  }
+
   let running = false;
   let lastCopies = "";
   let said = false;
@@ -396,6 +411,7 @@ export async function start(ctx) {
       await copyMoved().catch(e => ctx.failed("keep", e, `a table's blocks not copied: ${e?.message ?? e}`));
       await copySiblings().catch(e => ctx.failed("keep", e, `another device's tables not copied: ${e?.message ?? e}`));
       await copyOthers().catch(e => ctx.failed("keep", e, `others' tables not copied: ${e?.message ?? e}`));
+      await keepSites().catch(e => ctx.failed("keep", e, `this person's websites not looked for: ${e?.message ?? e}`));
       const c = await ctx.optional("keep: the copies", copies.look(), () => null);
       if (c && JSON.stringify(c) !== lastCopies) ctx.log("copies", { what: `${c.copies} of ${c.known} copied, ${Math.round(c.bytes / 1024)} KB; ${c.missing} not on this node now; ${c.back} put back so far${c.full ? `; no room or not yet for ${c.full}` : ""}` });
       lastCopies = JSON.stringify(c);
