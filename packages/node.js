@@ -430,12 +430,12 @@ export async function start(ctx) {
   // (12-30) And while none is `stuck` only the main connection's (`atOnce`), `largeSlot.look` asking again when one may be.
   const largeSlot = places("large write", urgent => (bounded ? atOnce(urgent) : 32), () => (!bounded ? 24 : atOnce(false) - (stuck() ? 3 : 0)));
   const lastSlot = places("write nobody waits for", () => (bounded ? 2 : 8), () => (bounded ? 2 : 8));
-  const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false, last = false, own = null, quiet = false, moved = null, block = false } = {}) => {
+  const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false, last = false, own = null, quiet = false, moved = null, block = false, begun = null } = {}) => {
     let sent = null;
     const out = new Promise(r => (sent = r));
     let on = null; // (the side connection it went over, and when)
     let since = 0;
-    const send = side => ((on = side), (since = performance.now()), sent(), asked(frames, match, what, ms, signal, side));
+    const send = side => ((on = side), (since = performance.now()), begun?.(), sent(), asked(frames, match, what, ms, signal, side));
     let free = null; // (gone on with, on a node without the bound: its place is given back, the node keeps no place for it)
     const freed = new Promise(r => (free = r));
     const goOn = answer => (own ? goneOn(own, what, out, answer, () => (bounded || free(), !quiet), found => alive(on, since, found && own)) : answer);

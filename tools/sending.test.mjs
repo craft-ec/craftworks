@@ -103,15 +103,19 @@ test("without the bound its place is given back once it is gone on with", async 
   assert.ok(performance.now() - t0 < 400, `${performance.now() - t0} ms`);
 });
 
+// (The clock `ms` further on.)
+const clock = performance.now;
+const late = ms => { const was = performance.now; performance.now = () => was.call(performance) + ms; };
+after(() => (performance.now = clock));
 // SENDING, over a node of its own: `answers`: what each time of sending again gives.
-async function sending({ rows = {}, answers = ["put"], loggedIn = true, holds = () => true } = {}) {
+async function sending({ rows = {}, answers = ["put"], loggedIn = true, holds = () => true, queued = 0 } = {}) {
   const st = { rows: new Map(Object.entries(rows)), sent: [], jobs: {}, tasks: [], on: null };
   const t = { settled: Promise.resolve(), rows: () => [...st.rows].map(([key, value]) => ({ key, value })), putRows: async r => r.forEach(([k, v]) => (v === null ? st.rows.delete(k) : st.rows.set(k, v))) };
   const parts = {
     node: {
       WAIT: { own: 8000, save: 90000 }, bytes: x => x, onItsWay: f => (st.on = f), whole: async id => holds(id),
       core: { frames_again: id => [id, [{ id }]] },
-      ask: async (_f, m, w) => (st.sent.push(_f[0].id), (answers.length > 1 ? answers.shift() : answers[0]) === "put" ? { kind: "put", key: _f[0].id } : { kind: "refused" }),
+      ask: async (_f, m, w, _ms, _s, o = {}) => (queued && late(queued), o.begun?.(), st.sent.push(_f[0].id), (answers.length > 1 ? answers.shift() : answers[0]) === "put" ? { kind: "put", key: _f[0].id } : { kind: "refused" }),
     },
     fault: { Fault: fault.Fault, attempt: async (_s, _w, f, { policy }) => { for (let n = 1; ; n++) try { return await f(); } catch (e) { if (n >= policy.transient.tries) throw e; } } },
     storage: { table: async () => t }, space: { account: async () => (loggedIn ? {} : null) },
@@ -121,19 +125,19 @@ async function sending({ rows = {}, answers = ["put"], loggedIn = true, holds = 
   st.s = await sendingMod.start({ ...ctx, require: async n => parts[n] });
   return st;
 }
-test("on its way: counted and said, the page held, a row for the next page; all of it gone once another node has it", async () => {
+test("on its way: counted, the page held until there is a row for the next one, nothing said; the row gone once another node has it", async () => {
   const st = await sending();
   let answer;
   st.on({ id: A, answer: new Promise(r => (answer = r)) });
   assert.equal(st.s.count(), 1);
   assert.equal(st.holds(), true);
-  assert.match(st.tasks[0], /1 part left/);
   await wait(1100);
   assert.ok(st.rows.has(A));
+  assert.equal(st.holds(), false, "noted: the next page goes on with it");
   answer({ kind: "put" });
   await wait(1100);
   assert.equal(st.s.count(), 0);
-  assert.equal(st.tasks.at(-1), null);
+  assert.deepEqual(st.tasks, []);
   assert.deepEqual(st.sent, []);
   assert.equal(st.rows.size, 0);
 });
@@ -181,6 +185,25 @@ test("an answer that came late is no other node's word: sent again", async () =>
   performance.now = real;
   await wait(50);
   assert.deepEqual(st.sent, [A]);
+});
+test("one that waited long for its turn in the page, then was taken at once, is not sent again", async () => {
+  const st = await sending({ queued: 60000 });
+  st.on({ id: A, answer: Promise.reject(new Error("no answer")) });
+  await wait(1100);
+  assert.deepEqual(st.sent, [A]);
+  assert.equal(st.rows.size, 0);
+});
+test("not noted (nobody logged in): the page is needed, and says so after a minute", async () => {
+  const st = await sending({ loggedIn: false });
+  const real = setTimeout;
+  let later;
+  globalThis.setTimeout = (f, ms) => (ms === 60000 ? ((later = f), 0) : real(f, ms));
+  st.on({ id: A, answer: new Promise(() => {}) });
+  globalThis.setTimeout = real;
+  assert.deepEqual(st.tasks, []);
+  later();
+  assert.equal(st.holds(), true);
+  assert.match(st.tasks[0], /1 part left/);
 });
 test("what an earlier page left is sent again and its row taken away; one just noted, or not held here, stays", async () => {
   const at = ms => JSON.stringify({ since: Date.now() - ms, next: Date.now() - ms + 120000, n: 0 });

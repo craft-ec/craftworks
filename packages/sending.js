@@ -1,10 +1,11 @@
 // SENDING, a service: WHAT IS SAVED ON THIS NODE AND NO OTHER HAS SAID IT HAS YET (12-29). A save is gone on with once this
 // node holds it (`node.ask` `own`): where another node is silent, the answer comes up to 75 s later. Until then it is held here
-// alone, and lost to others should this node go off. So it is counted here, said ("Sending what you saved…", the header's
-// list), the browser asks before the page is closed, and it is SENT AGAIN until another node has taken it, a FEW at a time
+// alone, and lost to others should this node go off. So it is counted here, NOTED for the next page, and SENT AGAIN until another node has taken it, a FEW at a time
 // (all neighbours silent, k167: hundreds of pieces sent five times each): while nobody takes one, only a few are tried, with one
 // growing pause for all, TRIES times by this page; then once after each of PAUSES by whichever page of the account is open (the
 // table `unsent`: a row each, taken away once it is there). After the last, four days on, it stays on this node, and that is said, with "Try again".
+// ONLY WHAT IS NOT NOTED YET NEEDS THIS PAGE: said in the header's list after UNNOTED_MS, and the browser asks before the page is
+// closed. (12-30, the owner: "still on going even after all websites are published": a line for hours, of work the next page goes on with.)
 //
 //   const sending = await ctx.require("sending");
 //   sending.count()          // how many are on their way
@@ -13,6 +14,7 @@
 // AN ANSWER THAT COMES LATE SAYS NOTHING: freenet answers "kept" too when every node it tried was silent (its own copy
 // counts: 0.2.160 and 1.0.0). So one that took SAID_MS or more is sent again, once more, as one not answered.
 export const SAID_MS = 25000;
+const UNNOTED_MS = 60000;
 const FEW = 4;
 const TRIES = 5; // rounds in a row that nobody took anything of
 const KEPT_DAYS = 7;
@@ -22,14 +24,16 @@ export async function start(ctx) {
   const { core, ask, bytes, WAIT } = node;
   const { Fault, attempt } = await ctx.require("fault");
   const [storage, space, tasks, drafts] = await Promise.all(["storage", "space", "tasks", "drafts"].map(n => ctx.require(n)));
-  const owed = new Map(); // id → { noted } — on its way from this page
+  const owed = new Map(); // id → { noted, safe, long } — on its way from this page; `safe`: its row is written; `long`: UNNOTED_MS without one
   const fns = new Set();
   let task = null;
   const words = n => `Sending what you saved to other nodes (${n} ${n === 1 ? "part" : "parts"} left). You can go on; keep this page open.`;
+  const needs = () => [...owed.values()].filter(x => !x.safe);
   function tell() {
-    if (!owed.size) (task?.drop(), (task = null));
-    else if (task) task.update({ what: words(owed.size) });
-    else task = tasks.add({ id: "sending", what: words(owed.size) });
+    const n = needs().filter(x => x.long).length;
+    if (!n) (task?.drop(), (task = null));
+    else if (task) task.update({ what: words(n) });
+    else task = tasks.add({ id: "sending", what: words(n) });
     for (const f of fns) f();
   }
 
@@ -49,6 +53,8 @@ export async function start(ctx) {
     const rows = [...on.map(([id]) => [id, JSON.stringify({ since: Date.now(), next: Date.now() + PAUSES[0], n: 0 })]), ...gone.filter(id => has.has(id)).map(id => [id, null])];
     try {
       if (rows.length) await t.putRows(rows, false);
+      for (const [, x] of on) x.safe = true;
+      tell();
     } catch (e) {
       there.push(...gone);
       for (const [, x] of on) x.noted = false;
@@ -62,8 +68,10 @@ export async function start(ctx) {
     if (!(await node.whole(id, "what is to be sent again"))) return null;
     const [key, frames] = core.frames_again(bytes(id)) ?? [];
     if (!key) return null;
-    const t0 = performance.now();
-    const a = await ctx.optional("sending: sent again", ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", "a write sent again", WAIT.save, null, { last: true }), () => null);
+    // (Timed from when it is SENT, never while it waits its turn in this page: 12-30, live, beside other uploads each piece taken in a
+    // second read as "late" and was sent again, 4 at a time, for as long as the page was open.)
+    let t0 = performance.now();
+    const a = await ctx.optional("sending: sent again", ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", "a write sent again", WAIT.save, null, { last: true, begun: () => (t0 = performance.now()) }), () => null);
     return a?.kind === "put" && performance.now() - t0 < SAID_MS;
   }
   // ROUNDS of FEW until the `queue` ({ id, done }) is empty, or `tries` of them in a row were for nothing: the rest is not taken
@@ -81,7 +89,9 @@ export async function start(ctx) {
   const mine = [];
   let going = false;
   async function until(id, first) {
-    owed.set(id, { noted: false });
+    const it = { noted: false, safe: false, long: false };
+    owed.set(id, it);
+    setTimeout(() => ((it.long = true), tell()), UNNOTED_MS);
     tell();
     note();
     const ok = await ctx.optional("sending: until another has it", (async () => {
@@ -106,8 +116,8 @@ export async function start(ctx) {
     ctx.background("sending: a write", until(id, ctx.optional("sending: its first answer", first, () => false)));
   });
   // (Closed now, what only this node has waits for the next page.)
-  drafts.holds(() => owed.size > 0);
-  addEventListener("beforeunload", e => owed.size && (e.preventDefault(), (e.returnValue = "What you saved is still being sent to other nodes.")));
+  drafts.holds(() => needs().length > 0);
+  addEventListener("beforeunload", e => needs().length && (e.preventDefault(), (e.returnValue = "What you saved is still being sent to other nodes.")));
 
   // WHAT AN EARLIER PAGE LEFT, or this one gave up: once more after each of PAUSES, then no more, and said. Each round is NOTED
   // before it is sent (`n`, `next`), so that of many pages open one sends it. (Not held by this node: another device's to send;
