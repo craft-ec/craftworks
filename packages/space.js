@@ -200,7 +200,8 @@ export async function start(ctx) {
     ctx.background("space: members tree", ctx.require("members").then(m => m.group(sp).reconcile()));
     ctx.log("space", { what: `${kind} “${name}” made: ${sp.id.slice(0, 12)}…` });
     // CHAT is always on in a space (owner 10-13: chat, mail and contact are its BASE — `roles`): its first channel made.
-    if (kind === "server")
+    // (A GROUP has none: a channel's readers' own "general" stood beside the space's channels — 12-30.)
+    if (kind === "server" && !isGroup(extra))
       await (async () => {
         const c = await (await ctx.require("conversation")).channels(sp);
         await c.settled;

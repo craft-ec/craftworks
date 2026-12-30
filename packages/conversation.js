@@ -562,6 +562,28 @@ export async function start(ctx) {
     // G2c 4a; the space's round keeps the view it is kept to, and marks it.)
     return g;
   }
+  // A "general" OF AN AUDIENCE's GROUP, made with the group until 12-30 and never meant: left out of the space's channels
+  // while it is as it was made and nothing is written in it (nothing is deleted; written in, it is shown). `fire`: once
+  // that is known. Returns whether a channel item counts.
+  function meantIn(server, items, fire) {
+    const written = new Map(); // ref → its room, once read (null: being read; true: it could not be, so it is shown)
+    const read = async it => {
+      const room = await items.room(space.channel(server, it.meta?.cid ?? it.id, it.title));
+      room.onChange(fire);
+      await room.settled;
+      return room;
+    };
+    return it => {
+      const { read: who, group, write } = it.meta ?? {};
+      if (it.ref.startsWith(`space:${server.id}/`) || it.title !== "general" || who || group || write) return true;
+      if (!written.has(it.ref)) {
+        written.set(it.ref, null);
+        ctx.background("conversation: a group's own channel", ctx.optional("conversation: what is written in it", read(it), () => true).then(x => (written.set(it.ref, x), fire())));
+      }
+      const room = written.get(it.ref);
+      return room === true || !!room?.list().length;
+    };
+  }
   function channels(server) {
     // (`ctx.cache`: one failed to read is not kept.)
     return ctx.cache(channelSets, server.id, async () => {
@@ -570,6 +592,7 @@ export async function start(ctx) {
           const r = await roles.of.strict(server);
           const changed = [];
           const fire = () => changed.forEach(f => f());
+          const meant = meantIn(server, items, fire);
           let its = [];
           let reading = null;
           const read = () =>
@@ -582,7 +605,7 @@ export async function start(ctx) {
           const list = () => {
             const out = new Map();
             for (const it of its) {
-              if (!r.can(it.by, "channels")) continue;
+              if (!r.can(it.by, "channels") || !meant(it)) continue;
               const cid = it.meta?.cid ?? it.id;
               out.set(cid, space.channel(server, cid, it.title || cid, it));
             }
