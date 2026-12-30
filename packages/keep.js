@@ -411,7 +411,6 @@ export async function start(ctx) {
       await copyMoved().catch(e => ctx.failed("keep", e, `a table's blocks not copied: ${e?.message ?? e}`));
       await copySiblings().catch(e => ctx.failed("keep", e, `another device's tables not copied: ${e?.message ?? e}`));
       await copyOthers().catch(e => ctx.failed("keep", e, `others' tables not copied: ${e?.message ?? e}`));
-      await keepSites().catch(e => ctx.failed("keep", e, `this person's websites not looked for: ${e?.message ?? e}`));
       const c = await ctx.optional("keep: the copies", copies.look(), () => null);
       if (c && JSON.stringify(c) !== lastCopies) ctx.log("copies", { what: `${c.copies} of ${c.known} copied, ${Math.round(c.bytes / 1024)} KB; ${c.missing} not on this node now; ${c.back} put back so far${c.full ? `; no room or not yet for ${c.full}` : ""}` });
       lastCopies = JSON.stringify(c);
@@ -423,6 +422,8 @@ export async function start(ctx) {
       });
       if (d.tables[0]) await keepOne(d.tables[0]).catch(e => ctx.failed("keep", e, `${d.tables[0].app}: ${e?.message ?? e}`));
       else if (d.all) await openAll().catch(e => ctx.failed("keep", e, `not every table opened: ${e?.message ?? e}`));
+      // (Last: the round's own copying first, as a large site's reading and sending takes the node a while.)
+      await keepSites().catch(e => ctx.failed("keep", e, `this person's websites not looked for: ${e?.message ?? e}`));
     } finally {
       running = false;
     }

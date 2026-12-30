@@ -60,10 +60,14 @@ export async function start(ctx) {
 
   async function table(name) {
     if (!(await space.account.strict())) throw space.loginNeeded();
-    const t = storage.table(name);
+    const t = await storage.table(name);
     await t.settled;
+    // (SETTLED is shown, not known: 12-30, some 500 rows came a second after it, and "no website" was taken for the answer.)
+    if (!t.rows().length && !(await known(t)) && !t.rows().length) throw refused("Your websites are still arriving. Try again in a moment.", "not-yet");
     return t;
   }
+  // READ WHOLE, every device's writing: what is decided on what is NOT in a table waits for it.
+  const known = async t => storage.decided(await t.decided());
   const refused = (message, kind = "refused-expected") => Object.assign(new Error(message), { kind });
   const headOf = (t, id) => {
     const v = t.rows().find(r => r.key === id)?.value;
@@ -127,7 +131,7 @@ export async function start(ctx) {
   let looked = null;
   const look = () => (looked ??= (async () => {
     const t = await table("sites");
-    let all = true;
+    let all = await known(t);
     for (const { key: id } of t.rows().filter(isSite)) {
       for (const v of V.versions(t.rows(), id, headOf(t, id))) {
         await node.idle();
@@ -140,6 +144,7 @@ export async function start(ctx) {
   // a node lets go first of what nobody reads. The published site alone; its large pictures are Freenet's to hold.
   async function onNode() {
     const t = await table("sites");
+    if (!(await known(t))) return false; // (a list cut short would end the reading of the others)
     const ids = t.rows().filter(isSite).flatMap(r => V.versions(t.rows(), r.key, headOf(t, r.key))).map(v => hex(Core.id_bytes(v.address)));
     return (await (await ctx.require("identity")).keepOnNode("sites", ids))?.kept === true || !ids.length;
   }
@@ -374,10 +379,13 @@ export async function start(ctx) {
   }
 
   // ── PUBLISHING ──
-  async function seedOf(id, v) {
+  async function seedOf(id, { id: v, address }) {
     const t = await table("site-keys");
-    const had = t.rows().find(r => r.key === V.keyOf(id, v))?.value;
+    const held = () => t.rows().find(r => r.key === V.keyOf(id, v))?.value;
+    const had = held() ?? ((await known(t)), held());
     if (had) return bytes(JSON.parse(had).seed);
+    // (Never a second one for an address there is: it would be another address, and the first could not be changed again.)
+    if (address || !(await known(t))) throw refused("The key of this website’s address is not here yet. It may still be arriving. Try again in a moment.", "not-yet");
     const seed = crypto.getRandomValues(new Uint8Array(32));
     await t.put(V.keyOf(id, v), JSON.stringify({ seed: hex(seed) }));
     return seed;
@@ -431,7 +439,7 @@ export async function start(ctx) {
     }
     const v = to ? versionOf(t, id, to) : { kind, name, made: Date.now(), ...(await place(t, id, name)) };
     const seq = nextSeq(v);
-    return { ...v, ...(await send(id, v.id, list, seq)), seq };
+    return { ...v, ...(await send(id, v, list, seq)), seq };
   }
   const publish = (...a) => ahead(() => published(...a));
   async function published(id, onProgress = () => {}, { to = null, kind = "normal", name = null, pin = false, list: onList = null } = {}) {
@@ -468,7 +476,7 @@ export async function start(ctx) {
     if (v.kind === "permanent") await put(await copyFrames(await read(await files.get(v.file))));
     else {
       const { units, pictures } = await load(id, { live: v.id });
-      await send(id, v.id, await filesOf(id, whole(units, pictures), () => {}), v.seq);
+      await send(id, v, await filesOf(id, whole(units, pictures), () => {}), v.seq);
     }
     ctx.log("sites", { what: `a website of this person's (${v.kind}) was not on the network: put back` });
     return true;
@@ -520,7 +528,7 @@ export async function start(ctx) {
 
   // TAKEN DOWN: its address shows an empty page from now on (what is on the network can be replaced, not called back).
   const EMPTY = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Taken down</title></head><body style="font:18px system-ui;display:grid;place-items:center;min-height:90vh;margin:0"><p>This site was taken down by its owner.</p></body></html>`;
-  const empty = (id, v) => send(id, v.id, [{ name: "index.html", bytes: new TextEncoder().encode(EMPTY) }], nextSeq(v));
+  const empty = (id, v) => send(id, v, [{ name: "index.html", bytes: new TextEncoder().encode(EMPTY) }], nextSeq(v));
   const under = (t, from) => t.rows().filter(r => r.value && r.key.startsWith(from)).map(r => [r.key, null]);
   async function takeDown(id, version, { pin: next = null } = {}) {
     const t = await table("sites");
