@@ -247,8 +247,7 @@ export async function start(ctx) {
     reads = await storage.table("reads");
     reads.onChange(fire);
     fire(); // (what was kept, at once)
-    // Notifications: offered once — the shell asks the person, in its own bar.
-    parent.postMessage({ __freenet_shell__: true, type: "notification_enable_prompt" }, "*");
+    offer();
     ctx.background("activity: River rooms", beginRivers());
     await scan();
     // (Answers to this person's reports, last of the background: it puts itself in the bell.)
@@ -256,6 +255,21 @@ export async function start(ctx) {
     // (And that something they asked for is here.)
     ctx.background("activity: requests", ctx.require("requests"));
   }
+  // NOTIFICATIONS OFFERED, once: the shell asks the person, in a bar of its own over the foot of the page — where the
+  // dock is (12-30: the app browser's button could not be pressed until it was answered). The page moves up while it is
+  // there (`cw-asked`, theme). The shell says nothing when it shows the bar, "default" when asked again while it is there,
+  // and how it went once it is answered: so asked twice, and a "default" at once is a bar on the screen. (A node that
+  // answers nothing moves nothing.)
+  let offeredAt = 0;
+  const barThere = on => document.documentElement.classList.toggle("cw-asked", on);
+  function offer() {
+    offeredAt = performance.now();
+    for (let i = 0; i < 2; i++) parent.postMessage({ __freenet_shell__: true, type: "notification_enable_prompt" }, "*");
+  }
+  addEventListener("message", e => {
+    const d = e.data;
+    if (e.source === parent && d?.__freenet_shell__ && d.type === "notification_status") barThere(d.status === "default" && performance.now() - offeredAt < 1000);
+  });
   // A NOTIFICATION CLICKED: its entry opened — once it is known here (a page loaded again reads what it kept first).
   // (An address as a tag: shown by the build before, whole only where it was short.)
   let clicked = null;

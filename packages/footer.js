@@ -13,7 +13,7 @@ export function mount(ctx, el) {
 async function mountDock(ctx, el) {
   el.innerHTML = `<style>@layer components {
     /* THE DOCK's BAR: the page ends at its line — nothing of the page behind the dock, no empty strip above it. */
-    .cw-dock-bar { display: flex; justify-content: center; align-items: center; height: var(--cw-dock-h); box-sizing: border-box; background: var(--cw-chrome); }
+    .cw-dock-bar { display: flex; justify-content: center; align-items: center; height: var(--cw-dock-h); padding-bottom: var(--cw-ask); box-sizing: border-box; background: var(--cw-chrome); }
     .cw-dock { position: relative; z-index: 45; display: flex; align-items: center; gap: 4px; max-width: 100%; }
     .cw-dock a, .cw-dock button { position: relative; flex: none; display: grid; place-items: center; padding: 0; width: 44px; height: 48px; font-size: 34px; line-height: 1;
       text-decoration: none; border: 0; background: none; cursor: pointer; border-radius: var(--cw-radius); color: inherit; }
@@ -36,7 +36,7 @@ async function mountDock(ctx, el) {
       font-size: var(--cw-text-xs); white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .1s; }
     .cw-dock a:hover .tip, .cw-dock button:hover .tip, .cw-dock a:focus-visible .tip { opacity: 1; }
     /* A PHONE: the ☰ of the side panel has the bar's left end (places-side), the dock the rest — it scrolls, never covers. */
-    @media (max-width: 760px) { .cw-dock-bar { padding: 0 8px 0 56px; } .cw-dock { overflow-x: auto; scrollbar-width: none; gap: 2px; } .cw-dock .sep { margin-inline: 2px; } .cw-dock .tip { display: none; } }
+    @media (max-width: 760px) { .cw-dock-bar { padding-inline: 56px 8px; } .cw-dock { overflow-x: auto; scrollbar-width: none; gap: 2px; } .cw-dock .sep { margin-inline: 2px; } .cw-dock .tip { display: none; } }
     /* The page's TRACE is opened from the header while there are bars (its own button: only on a page with none). */
     #cw-trace:not(.on) { display: none; }
   }</style><div class="cw-np-at"></div><div class="cw-dock-bar"><nav class="cw-dock" aria-label="Dock"></nav></div>`;

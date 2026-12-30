@@ -322,7 +322,10 @@ export async function start(ctx) {
     #app > .slot-side > section[aria-busy="true"]::before { content: ""; position: absolute; top: 0; left: 0; right: 0; z-index: 6; height: 2px;
       background: linear-gradient(90deg, transparent, var(--cw-accent), transparent) 0 0 / 40% 100% no-repeat; animation: cw-busy 1.1s ease-in-out infinite; }
     /* The two bars: a fixed height each, their content on the bar's middle line. */
-    :root { --cw-bar: 48px; --cw-bar-low: 36px; --cw-dock-h: 60px; --cw-gutter: 16px; }
+    :root { --cw-bar: 48px; --cw-bar-low: 36px; --cw-ask: 0px; --cw-dock-h: calc(60px + var(--cw-ask)); --cw-gutter: 16px; }
+    /* (Freenet's own question about notifications lies over the foot of the page until it is answered: all of ours above it; asked in activity.js) */
+    :root.cw-asked { --cw-ask: 68px; }
+    @media (max-width: 800px) { :root.cw-asked { --cw-ask: 116px; } } /* (it is half as wide as the window at most: its words on several lines) */
     /* (Two in a bar while a page of another layout takes over — the old one until the new is ready: in one place.) */
     #app > .slot-header, #app > .slot-footer { display: grid; grid-template-columns: minmax(0, 1fr); }
     #app > .slot-header > section, #app > .slot-footer > section { grid-area: 1 / 1; min-width: 0; }

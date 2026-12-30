@@ -36,6 +36,7 @@ async function open(opts, label) {
   return u;
 }
 const mid = async l => {
+  await l.scrollIntoViewIfNeeded().catch(() => null); // (an app lower in the browser than the window: 12-30, Drive, once Utilities had two more)
   // (A thing drawn again just then has no box: asked until it is there — 12-26, Home drawn again after a pin was saved.)
   let r = null;
   for (const end = Date.now() + 10000; !(r = await l.boundingBox()) && Date.now() < end; ) await new Promise(f => setTimeout(f, 50));

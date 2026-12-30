@@ -34,7 +34,7 @@ export async function mount(ctx, el) {
       @media (max-width: 760px) {
         .cw-side { width: min(300px, 84vw); }
         .cw-side .line { min-height: 44px; }
-        .cw-side-open { display: inline-grid; place-items: center; position: fixed; left: 8px; bottom: calc((var(--cw-dock-h) - 44px) / 2); z-index: 46; width: 44px; height: 44px; padding: 0; border: 0; font-size: var(--cw-text-xl); border-radius: var(--cw-radius-sm); }
+        .cw-side-open { display: inline-grid; place-items: center; position: fixed; left: 8px; bottom: calc((var(--cw-dock-h) + var(--cw-ask) - 44px) / 2); z-index: 46; width: 44px; height: 44px; padding: 0; border: 0; font-size: var(--cw-text-xl); border-radius: var(--cw-radius-sm); }
         .cw-side-open[hidden] { display: none; }
       }
     }`,
