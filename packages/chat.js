@@ -128,6 +128,7 @@ export async function mount(ctx, el) {
     chans.replaceChildren(theme.loading("Loading channels…"));
     people.replaceChildren(theme.loading("Loading members…", 2));
     roomEl.replaceChildren(theme.loading(`Opening ${s.name}…`));
+    sayArriving(s);
     try {
       // At once: its roles, moderation and channels (each opens what it reads; the keys come with the tables).
       const chsP = conversation.channels(s);
@@ -196,8 +197,11 @@ export async function mount(ctx, el) {
   // blank page until one came — onlyabrak, 12-27, a new login). Never "none" as a fact: this device may not have the
   // space's keys yet, and what it cannot read looks the same as nothing.
   const SLOW_MS = 10000;
+  // (JUST JOINED, its keys on their way: said at once.)
+  const sayArriving = s => ctx.background("chat: a space just joined", where.arriving(s, { apart: true, then: () => server === s && noChannel() }).then(line => (line && server === s && !channel && !list().length ? roomEl.replaceChildren(line) : null)));
   function noChannel() {
-    if (channel || list().length) return;
+    if (channel || list().length || roomEl.querySelector(":scope > [data-arriving]")) return;
+    sayArriving(server);
     if (!chs?.done) {
       if (roomEl.querySelector(":scope > .cw-loading")) return;
       const box = theme.loading("Loading channels…");
@@ -434,9 +438,10 @@ export async function mount(ctx, el) {
       return personal();
     }
     shownConv = riverOpen = null;
-    const f = ctx.space ? await space.find(ctx.space) : null;
+    if (server?.id !== ctx.space) roomEl.replaceChildren(theme.loading("Opening this space…"));
+    const f = await space.find(ctx.space);
     const s = f?.kind === "server" ? f : null;
-    if (!s) return;
+    if (!s) return f ? null : ((server = null), chans.replaceChildren(), people.replaceChildren(), showOpen(true), notIn(ctx, roomEl, () => el.isConnected && !server, at));
     const cid = ctx.sub || null;
     // CHAT's OWN SETTINGS (its channels, who posts and reads each — `app-settings`): the space's settings page has them.
     if (cid === "settings") return void location.replace((await ctx.require("app-settings")).href(s, "chat"));
@@ -447,6 +452,32 @@ export async function mount(ctx, el) {
   };
   addEventListener("craftworks:route", () => el.isConnected && ctx.route === "/chat" && at());
   await at();
+}
+
+// A SPACE THIS PERSON IS NOT IN (its Chat's link opened by a stranger): said, with the way in — and opened (`open`) once
+// they are in it. (12-30: a blank page, and it stayed blank after joining, until a reload.)
+async function notIn(ctx, host, waiting, open) {
+  const [where, space, items, theme, roles, buttons] = await Promise.all(["where", "space", "items", "theme", "roles", "join-button"].map(n => ctx.require(n)));
+  const id = ctx.space, here = () => waiting() && ctx.space === id;
+  const joined = async () => {
+    const stop = () => removeEventListener("craftworks:data", joined);
+    if (!here()) return stop();
+    if ((await space.mine()).some(s => s.id === id) && here()) return stop(), open();
+  };
+  addEventListener("craftworks:data", joined);
+  host.replaceChildren(theme.loading("Looking for this space…"));
+  // (Its list still arriving: waited for, then looked for on, and this page shown again once it is found.)
+  const d = await items.publicSpace(id, { wait: 10000 });
+  if (!d) {
+    const text = await where.notListed();
+    return here() && host.replaceChildren(theme.state(text));
+  }
+  const pr = await roles.ofPublic(d);
+  await pr?.settled;
+  const policy = pr?.policy("", "join"), name = space.shown(d);
+  const ctl = await buttons.control(d, { open: `#/s/${id}/chat`, policy });
+  const says = { anyone: "Anyone can join.", ask: "You can ask to join." }[policy] ?? "They join by an invite.";
+  if (here()) host.replaceChildren(theme.state(`Chat in ${name} is for its members. ${says}`, { act: ctl }));
 }
 
 // RIVER's ROOMS, each as a space is: what is new in all of it, and, while it is open, its chat and beneath that whom this

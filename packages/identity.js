@@ -801,7 +801,7 @@ export async function start(ctx) {
     writing: (space = NONE, marked = d => d?.writing != null, wait) => writing(space, marked, wait),
     // A table's key in an MLS epoch (-1: the newest this node holds).
     // (HELD here once asked, its "no key" too: `heldKey` — asked again only once its space's keys can have changed.)
-    tableKeyAt: (table, epoch = -1, space = NONE) => heldKey(spaceOf(space), table, epoch, () => call(() => core.frames_table_key_at(table, epoch, space), `the key of “${table}”`, undefined, { key: table })),
+    tableKeyAt: (table, epoch = -1, space = NONE) => heldKey(spaceOf(space), table, epoch, () => call(() => core.frames_table_key_at(table, epoch, typeof space === "string" ? node.bytes(space) : space), `the key of “${table}”`, undefined, { key: table })),
     // KEYS MOVED where this page did not move them (the node's upkeep kept a space's history, decided for a group):
     // that space's held keys dropped (`space`: hex; none: every key).
     keysMoved: space => moved(space == null ? null : String(space).toLowerCase()),

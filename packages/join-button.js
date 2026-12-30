@@ -41,6 +41,7 @@ export async function start(ctx) {
       },
     });
   };
+  const joining = new Set(); // the spaces being joined now: every button of one says so (redrawn meanwhile, it read "Join" again)
   // `policy`: the space's join policy as seen from outside — the open door ("anyone": in at once), a request ("ask"), or
   // by invite only (a Follow button).
   async function control(d, { open = `#/s/${d.id}`, policy = "anyone" } = {}) {
@@ -66,11 +67,13 @@ export async function start(ctx) {
         type: "button",
         textContent: joinable === "ask" ? "Request to join" : "Join",
         onclick: async () => {
-          b.disabled = true;
-          b.textContent = joinable === "ask" ? "Asking…" : "Joining…";
-          await conversation.joinOpen(d).then(draw, err => ((said.textContent = ctx.say(err)), (said.hidden = false), (b.disabled = false), (b.textContent = joinable === "ask" ? "Request to join" : "Join")));
+          joining.add(d.id);
+          busy();
+          await conversation.joinOpen(d).finally(() => joining.delete(d.id)).then(draw, err => ((said.textContent = ctx.say(err)), (said.hidden = false), (b.disabled = false), (b.textContent = joinable === "ask" ? "Request to join" : "Join")));
         },
       });
+      const busy = () => ((b.disabled = true), (b.textContent = joinable === "ask" ? "Asking…" : "Joining…"));
+      if (joining.has(d.id)) busy();
       box.replaceChildren(h("div", { style: "display:flex;gap:8px" }, b, await followButton(d)), said);
     };
     await draw();

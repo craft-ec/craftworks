@@ -27,6 +27,7 @@
 //   where.onMove(el, draw)   // the app drawn again for each new address of its own, while `el` is on the page
 //   where.missing(text)  // an item that is not there, said (a visitor: that it may be private, and Log in)
 //   where.opening(build) // an item opened by its address: its page, or "still looking" until every place it may be in answered
+//   where.arriving(sp) // a space just joined, its keys still on their way: the line that says so (null: nothing awaited)
 //   where.notListed() // a space that is not on the public list, said (its page looks on by itself)
 //   where.placeKey()  // the PLACE as a key (yours, a space, a person, Discover): another place, the app opened afresh
 export async function start(ctx) {
@@ -229,6 +230,20 @@ export async function start(ctx) {
     if (await space.me()) return gone(theme.state(text));
     return gone(theme.state(`${text} If it is private and yours to see, log in to open it.`, { act: theme.h("button", { type: "button", className: "cw-btn", textContent: "Log in", onclick: () => void space.loginNeeded() }) }));
   }
+  // A SPACE JUST JOINED whose keys are not all here yet (`space.awaited`), said: what is waited for, and that the page goes
+  // on by itself. The line goes with the wait (`then`); null when nothing is waited for. (`apart`: an empty page's middle.)
+  const ARRIVING = sp => `You are in ${space.shown(sp)}. What its members wrote is still locked here: one of their devices is sending this one the keys. That takes from a few seconds to a few minutes, and longer while no member's Freenet is running. It opens by itself, and you can leave this page meanwhile.`;
+  async function arriving(sp, { apart = false, then = null } = {}) {
+    if (!sp || sp.outside || !(await space.awaited(sp))) return null;
+    const theme = await ctx.require("theme");
+    const line = apart ? theme.state(ARRIVING(sp)) : theme.h("p", { className: "cw-slow", role: "status", textContent: ARRIVING(sp) });
+    line.dataset.arriving = sp.id;
+    const again = async () => {
+      if (line.isConnected && !(await space.awaited(sp)) && line.isConnected) (line.remove(), then?.());
+    };
+    ctx.every(line, 2000, () => ctx.background("where: a space just joined", again()));
+    return line;
+  }
   // AN ITEM OPENED BY ITS ADDRESS: `build()` makes its page (its reads strict). While a place it may be in has not answered
   // it says that it is still looking, and looks again as they do (`ctx.view`); one said to be not there is drawn if it comes.
   // Once drawn it is left alone: a comment being written or a film playing is never built again.
@@ -268,5 +283,5 @@ export async function start(ctx) {
     addEventListener("craftworks:route", moved);
     return () => removeEventListener("craftworks:route", moved); // (stop: an app mounted again in the same element)
   }
-  return { of, menu, missing, notListed, opening, spacesPage, spacesFor, opensFromOutside, personOf, onMove, key, placeKey: () => `${ctx.space ?? ""}|${personOf() ?? ""}` };
+  return { of, menu, missing, notListed, arriving, opening, spacesPage, spacesFor, opensFromOutside, personOf, onMove, key, placeKey: () => `${ctx.space ?? ""}|${personOf() ?? ""}` };
 }

@@ -456,7 +456,9 @@ export async function start(ctx) {
       // (12-29: a Drive's folders, and the Drives one may pick from, `drive-store`.)
       "folders", "drives",
       // (12-30: a permanent copy's file, `sites`: the person's own, to save.)
-      "copyFile"]);
+      "copyFile",
+      // (12-30: whether a space just joined still waits for its keys, `space`.)
+      "awaited"]);
     // THE WRITES (the person's gesture): every call an app's frame makes that is not a READ is named here — the build's
     // frame rules (`tools/app-check.mjs`) fail a call on neither list, so a read is never refused for want of a name
     // (10-30: \`share.groups\`, \`editions.section\` were). The gate itself: anything not a READ.

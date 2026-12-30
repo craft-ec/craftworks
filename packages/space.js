@@ -100,7 +100,7 @@ export async function start(ctx) {
   function made(id, v, acc, self = acc.self) {
     // A DIRECT conversation someone else began is with WHO MADE IT, as its id proves — never whom its notice or its row says.
     const other = v.kind === "direct" && v.owner && acc && v.owner !== acc.id ? v.owner : (v.with ?? null);
-    const sp = { kind: v.kind, id, idBytes: bytes(id), name: v.name, with: other, circle: v.circle ?? null, group: v.group ?? null, governance: Object.freeze({ kind: "owner", owner: v.owner, nonce: v.nonce ?? null }), self };
+    const sp = { kind: v.kind, id, idBytes: bytes(id), name: v.name, with: other, circle: v.circle ?? null, group: v.group ?? null, governance: Object.freeze({ kind: "owner", owner: v.owner, nonce: v.nonce ?? null }), self, since: v.at ?? null };
     sp.tables = Object.freeze({ catalog: tableOf(sp, "tables"), members: tableOf(sp, "members"), channel: tableOf(sp, "log") });
     // A space that is itself a conversation (a direct one): its messages, in its own scope.
     sp.messages = tableOf(sp, "messages");
@@ -174,6 +174,15 @@ export async function start(ctx) {
     return made(id, v, acc);
   }
 
+  // JUST JOINED, AND ITS KEYS NOT ALL HERE YET (`since`: when it was listed; one of their own making waits for nobody):
+  // this person's node waits for a member's to answer. (An hour at most: what is still locked then is no joining.)
+  const JUST_JOINED_MS = 3600e3;
+  async function awaited(sp) {
+    if (!sp?.since || !(sp.since > Date.now() - JUST_JOINED_MS)) return false;
+    const [life, storage, mine] = await Promise.all([ctx.require("lifecycle"), ctx.require("storage"), me()]);
+    return !madeBy(sp, mine) && (life.state("group", sp.id).s !== "HELD" || storage.lockedIn(sp.id) > 0);
+  }
+
   // A space as it would be listed, before it is (to join its group first).
   const describe = async (id, v) => made(id, v, await account());
 
@@ -244,5 +253,5 @@ export async function start(ctx) {
 
   // A GROUP (a person's circle, a channel's readers — `groups`): a space of its own, never listed as one.
   // SHARED: a space others are in (every kind but the account's own).
-  return { shared, isGroup, account: ctx.total("space.account", () => null, account), me: ctx.total("space.me", () => null, me), loginNeeded, tables, mine: ctx.total("space.mine", () => [], mine), find: ctx.total("space.find", () => null, find), create, record, describe, idOf, madeBy, tableOf, channel, board, owner: ctx.total("space.owner", () => null, owner), leave, forget, left, shown };
+  return { shared, isGroup, account: ctx.total("space.account", () => null, account), me: ctx.total("space.me", () => null, me), loginNeeded, tables, mine: ctx.total("space.mine", () => [], mine), find: ctx.total("space.find", () => null, find), awaited: ctx.total("space.awaited", () => false, awaited), create, record, describe, idOf, madeBy, tableOf, channel, board, owner: ctx.total("space.owner", () => null, owner), leave, forget, left, shown };
 }

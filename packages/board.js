@@ -164,10 +164,11 @@ export async function mount(ctx, el) {
   async function listPage(w) {
     const outside = w.pub ? await descOf(w.pub) : null;
     const pub = w.discover || w.pub;
-    const sp = !pub && w.board ? await posts.boardOf(w.board) : null;
+    const sp = !pub && w.board ? ((await posts.boardOf(w.board)) ?? (at.space?.id === w.board ? at.space : null)) : null; // (one just joined is not among the boards read before)
     // ITS HEAD: whose posts these are, and Create post where this person may.
     const mayPost = !sp || (await (await roles.of(sp)).allowsIn("post", me, "text"));
     const create = !w.pub && mayPost && (!w.by || w.by === me) && !w.via && me ? [h("a", { className: "cw-btn primary", href: at.space ? `${base()}/submit` : "#/board/submit" }, theme.icon("plus"), "Create post")] : [];
+    const coming = await whereCap.arriving(sp);
     const head = sp || outside ? spaceTop({ sp, d: outside }, create) : theme.head(w.pub ? "A public board" : w.discover ? "Everyone" : w.board ? "A space" : w.by === me ? "Your posts" : (at.title ?? "Posts"), { acts: create, sub: w.discover && !w.pub ? "Public posts, from people and spaces" : null });
     if (w.by && w.by !== me) {
       head.querySelector("h1").replaceChildren(who(w.by));
@@ -207,7 +208,7 @@ export async function mount(ctx, el) {
       draw: list => (tags.saw(`board ${root}`, list), drawChips(), h("div", {}, wallOf(cardsOf(list, p => postCard(p))), w.saved ? null : bar.older("Older posts", list.length))),
       looks: { empty: () => h("div", { style: "display:contents" }, theme.state(empty(), { icon: "board", act: bar.sort() === "new" && create.length ? h("a", { className: "cw-btn primary", href: create[0].getAttribute("href") }, theme.icon("plus"), "Create post") : null }), w.saved ? null : bar.older("Older posts", 0)), loading: () => theme.loading("Reading the posts…") },
     });
-    return [head, chips, rows, w.saved ? null : sortBar(), host].filter(Boolean);
+    return [head, coming, chips, rows, w.saved ? null : sortBar(), host].filter(Boolean);
   }
 
   // A public space's description (Discover): `items.publicSpace`.

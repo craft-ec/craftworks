@@ -22,7 +22,7 @@ export async function start(ctx) {
     try {
       const me = await space.account.strict();
       if (!me) return;
-      await absorb().catch(e => ctx.failed("upkeep", e, `what the delegate did: ${e.message}`));
+      await absorb(true).catch(e => ctx.failed("upkeep", e, `what the delegate did: ${e.message}`));
       // THE SPACES THIS ACCOUNT KNOWS OF AND DOES NOT LIST, gathered (handed to its node with the mandate, below).
       await gather().catch(e => ctx.failed("upkeep", e, `spaces known of: ${e.message}`));
       // THE CARD as it should be (once a page): its inbox and devices.
@@ -50,9 +50,7 @@ export async function start(ctx) {
       // just logged in this is also what gets each space its keys. (One at a time: a round's cost grows faster than its space's
       // members, and freenet gives a run 5 s.) Not waited for longer than what is unread is.
       // (NOT PLACED is left to the loop below: a space this account was put out of is said removed there, never "not held".)
-      const lifecycle = await ctx.require("lifecycle");
       const inOrder = [...servers.filter(s => s.id === ctx.space), ...servers.filter(s => s.id !== ctx.space)];
-      const stands = (sp, self) => !self.why && self.placed != null && lifecycle.become("group", sp.id, !self.placed ? "not-held" : self.u?.length ? "unreadable" : "held", { e: self.e, u: self.u });
       const standing = async () => {
         for (const sp of inOrder) {
           // (One not answered in 5 s waits on the network: the next is asked beside it.)
@@ -131,22 +129,19 @@ export async function start(ctx) {
       running = false;
     }
   }
+  const lifecycle = await ctx.require("lifecycle");
+  const stands = (sp, self) => !self.why && self.placed != null && lifecycle.become("group", sp.id, !self.placed ? "not-held" : self.u?.length ? "unreadable" : "held", { e: self.e, u: self.u });
   // WHAT THE NODE DID: each group it moved (its removals), loaded; its decisions, moves of the lifecycle.
   // (One look at a time: two at once would record each of its steps twice.)
   let absorbing = null;
-  const absorb = () => (absorbing ??= absorbNow().finally(() => (absorbing = null)));
-  async function absorbNow() {
+  const absorb = wait => (absorbing ??= absorbNow(wait).finally(() => (absorbing = null)));
+  async function absorbNow(wait) {
     const st = (await auth.identity.upkeepStatus())?.upkeep;
     if (!st) return;
-    const mine = await space.mine.strict();
-    const of = id => mine.find(s => s.id === id);
     // ITS DECISIONS: moves of the `group` machine (by the node), reported like a page's — ONCE each: those past the newest
     // of the node's this journal holds, by the node's SEQUENCE (I5: never its clock).
-    const life = await ctx.require("lifecycle");
     // (Its LATEST word on each space, whatever this journal holds: `gone`'s "not migrated".)
     for (const d of [...(st.decided ?? [])].sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0))) nodeSaid.set(String(d.space), d.step);
-    // (Each space known of, settled by its node's word since it was handed: put back, or left out.)
-    await settle(st.decided ?? []).catch(e => ctx.failed("upkeep", e, `spaces known of: ${e.message}`));
     // EACH SPACE THE NODE DECIDED ON SINCE THIS PAGE LAST LOOKED — by THIS page's own mark of the node's sequence, never
     // the journal's: the journal is the ACCOUNT's, written by its other devices' pages from THEIR nodes' sequences (G2c 3b,
     // k87-rot on fz: fy's page had journaled fy's node's steps past fz's node's numbers, so none of fz's node's steps were
@@ -158,11 +153,24 @@ export async function start(ctx) {
       auth.identity.keysMoved(/^0+$/.test(sp) ? "" : sp);
       dispatchEvent(new CustomEvent("craftworks:node-decided", { detail: { space: sp } }));
     }
+    // (WRITTEN DOWN behind it: its tables may wait on the network, and the next look must not — a newcomer's page heard
+    // of its keys only once its journal had answered, 12-30.)
+    const kept = (recording ??= record(st).finally(() => (recording = null)));
+    if (wait) await kept;
+  }
+  let recording = null, recorded = 0; // (`recorded`: the newest of the node's steps this page wrote down)
+  async function record(st) {
+    const life = lifecycle;
+    // (Each space known of, settled by its node's word since it was handed: put back, or left out.)
+    await settle(st.decided ?? []).catch(e => ctx.failed("upkeep", e, `spaces known of: ${e.message}`));
     // WHAT THIS DEVICE's PAGES RECORDED of ITS node's steps (the journal is the ACCOUNT's: another device's rows carry
     // ITS node's numbers — taken as this one's, a higher one left this node's steps unrecorded, a lower one made a gap).
     const device = String((await ctx.optional("upkeep: auth.check", auth.check(), () => null))?.member ?? "").slice(0, 16);
-    const since = Math.max(0, ...(await life.journal()).filter(e => e.by === "node" && (!e.device || !device || e.device === device)).map(e => Number(e.seq) || 0));
+    // (…and those this page recorded: a step its node dated before its clock was set is in no journal read back, and was
+    // recorded again at every look.)
+    const since = Math.max(recorded, ...(await life.journal()).filter(e => e.by === "node" && (!e.device || !device || e.device === device)).map(e => Number(e.seq) || 0));
     const fresh = (st.decided ?? []).filter(d => (Number(d.seq) || 0) > since);
+    recorded = Math.max(since, ...fresh.map(d => Number(d.seq) || 0));
     // LOST to the node's limit (its newest 128 kept while no page reads them): THE NODE SAYS WHICH (`dropped`, their
     // numbers) — those past what was recorded here REPORTED. Never guessed from a gap: a case the node records again is
     // re-numbered, its old number a gap with nothing lost (12-19, a false "2 of the node's steps dropped").
@@ -322,12 +330,15 @@ export async function start(ctx) {
   // THE MANDATE: every shared space this person is in, NAMED (its id, name, owner, channel; a group of another space,
   // its GROUP KEY — what the node keeps it to: `acts::kept`) — never its member list (the node reads that from the acts),
   // never an MLS group (K8.6: epoch 0, no state — the fields stay in the wire).
+  // (`waiting`: the spaces just joined whose keys are not all here yet, `space.awaited`.)
   const FRESH = 20;
-  let handed = null, fresh = 0;
+  const waiting = new Map();
+  let handed = null, fresh = 0, turn = 0;
   async function mandate(me) {
-    const spaces = [];
+    const spaces = [], all = await space.mine.strict();
+    for (const sp of all) if (await space.awaited(sp)) waiting.set(sp.id, sp);
     // EVERY KIND (a server, a conversation, a level group, an audience, a circle): one follower for all.
-    for (const sp of await space.mine.strict()) {
+    for (const sp of all) {
       // (Its GROUP KEY — a circle THIS PERSON made names its circle, `circle:<which>`: its node keeps it to their people.)
       const group = sp.circle && space.madeBy(sp, me.id) ? `circle:${sp.circle}` : (sp.group ?? null);
       spaces.push({ space: sp.id, name: sp.name, kind: sp.kind, owner: sp.governance.owner, nonce: sp.governance.nonce ?? null, channel: sp.tables.channel, epoch: 0, state: "", group });
@@ -342,7 +353,7 @@ export async function start(ctx) {
       spaces.push({ space: id, name: sp.name, kind: sp.kind, owner: k.v.owner, nonce: k.v.nonce, channel: sp.tables.channel, epoch: 0, state: KNOWN });
     }
     // (A SPACE NEW HERE: the ask its node sends is repeated after 6 s, in a request of this page — `upkeep: a new space`.)
-    if (handed && spaces.some(x => !handed.has(x.space))) fresh = FRESH;
+    if (spaces.some(x => !handed?.has(x.space) && (handed || waiting.has(x.space)))) fresh = FRESH;
     handed = new Set(spaces.map(x => x.space));
     const r = await auth.identity.upkeepMandate(me.id, spaces);
     // (Each known one judged NOW — its node asked, as a space just joined is: a round runs on a change to its inputs.)
@@ -367,7 +378,7 @@ export async function start(ctx) {
   addEventListener("craftworks:auth", () => ctx.background("upkeep: handOver", handOver()));
   // A JOB (FOUNDATION.md §3): every 30 s, only while this device may write for the account (its session open, its
   // account group a member) — paused, and said why, otherwise.
-  const life = await ctx.require("lifecycle");
+  const life = lifecycle;
   const job = life.job("upkeep", { every: 30000, needs: () => keys.writable(), run: tick });
   // WHAT THE NODE WAITS FOR THIS PAGE TO GET (`identity.firstReads`): told with each answer too; asked for what a run with
   // no page's question wanted, and to say that a page is here. Every 3 s, inside the 5 s a silent page is given (`first.rs`
@@ -381,7 +392,19 @@ export async function start(ctx) {
   // A SPACE JUST JOINED: what its node did is looked at every 2 s for 40 s, never at the next tick alone (12-26, mixed: the
   // node held the space's history 8 s after the join, its page read it at 20). Each look is a request too: the node's ask
   // for that history goes out once more in one, 6 s after the first (`history_round::soon`).
-  life.job("upkeep: a new space", { every: 2000, needs: () => keys.writable(), run: () => void (fresh-- > 0 && ctx.background("upkeep: a new space", absorb())) });
+  // …and while it still waits for its keys, every 6 s (12-30: a new account's first space was in
+  // its page's FIRST mandate, so never looked at, and one whose keys came after the 40 s was seen at the next tick: up to
+  // a minute and a half with the keys already here). Where it stands is said in the same look.
+  const look = async () => {
+    await absorb();
+    for (const sp of waiting.values()) {
+      const said = nodeSaid.has(sp.id) && nodeSaid.get(sp.id) !== "keys-short" && (await conversation.selfState(sp));
+      if (said?.placed) stands(sp, said);
+      if (!(await space.awaited(sp))) waiting.delete(sp.id);
+    }
+  };
+  let looking = null;
+  life.job("upkeep: a new space", { every: 2000, needs: () => keys.writable(), run: () => void ((fresh-- > 0 || (waiting.size && ++turn % 3 === 0)) && (looking ??= ctx.background("upkeep: a new space", look()).finally(() => (looking = null)))) });
   // THE NODE's WRITES THIS PAGE CARRIES (interim — `identity.carryForNode`: a sole holder's writes freenet 0.2.146 does
   // not host when its delegate puts them), every 30 s.
   life.job("upkeep: carry", { every: 30000, needs: () => keys.writable(), run: () => void ctx.background("upkeep: carry", auth.identity.carryForNode()) });

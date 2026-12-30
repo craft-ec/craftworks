@@ -427,6 +427,10 @@ export async function start(ctx) {
   async function joinOpen(desc) {
     const pr = await (await ctx.require("roles")).ofPublic(desc);
     await pr?.settled;
+    // (NONE OF ITS ACTS READ YET, by a page that opened seconds ago, is not "by invite": waited for, 20 s at most. 12-30: a
+    // stranger pressing Join at once was told an open space lets people in only by an invite.)
+    if (pr && !pr.acts().length) await new Promise(r => (setTimeout(r, 20000), pr.onChange(() => pr.acts().length && r())));
+    if (pr && !pr.acts().length) throw new Error("this space's rules have not arrived yet. Try again in a moment");
     const how = pr?.policy("", "join");
     const d = { id: desc.id, kind: desc.kind ?? "server", name: desc.name ?? null, owner: desc.governance?.owner ?? desc.owner, nonce: desc.governance?.nonce ?? desc.nonce };
     if (how === "anyone") return joinBy(d, { join: "open" }, "open");
