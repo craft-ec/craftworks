@@ -4,6 +4,7 @@
 // NEGATIVE CONTROL: daa473be — pieces left without a copy, or a tree block "refused".
 //   node k178-full-node.mjs <fresh> <file of the filling's ids, hex, one a line>
 import fs from "node:fs";
+const PORT = process.env.PORT ?? 17691; // (another: a slow line to the same node, tools beside it)
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 import { SITE, traced, traceDir, pageReady, register, until } from "./trace.mjs";
 const TRACE = traceDir(import.meta.url);
@@ -20,7 +21,7 @@ const open = async hash => {
   const label = `17691-${Date.now() % 1e6}`;
   pages.push(`${TRACE}/${label}.trace`);
   await traced(p, label, TRACE);
-  await p.goto(`http://127.0.0.1:17691/v1/contract/web/${SITE}/?fresh=${fresh}${hash}`);
+  await p.goto(`http://127.0.0.1:${PORT}/v1/contract/web/${SITE}/?fresh=${fresh}${hash}`);
   await pageReady(p);
   const page = () => p.frames().find(x => x !== p.mainFrame() && x.url() !== "about:srcdoc");
   return { p, f: p.frameLocator("#app"), ev: (fn, arg) => page().evaluate(fn, arg) };

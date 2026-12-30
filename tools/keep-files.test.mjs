@@ -290,10 +290,19 @@ test("a table that failed is tried again at the end; the button asks current tre
   assert.ok(said.some(r => r.again && r.name === "doc-1"));
   assert.equal(JSON.parse(p.keep.get(d.id)).full, 0);
 });
-test("a piece with no copy that is of no table open here is named; one of nothing here is counted as an earlier version's", async () => {
+test("a piece with no copy that is of no table open here is named; one of nothing here is not counted as missing", async () => {
   const n = Object.assign(node(), { lists: new Map(), lacks: ["inbox"], held: () => new Set(["b1", "b2"]), look: () => ({ known: 7, copies: 5, bytes: 1 }) });
   const { copies } = await (await page(n, {})).now();
-  assert.deepEqual([copies.not, copies.pieces, copies.other], [[], ["what your account is found by"], 1]);
+  assert.deepEqual([copies.not, copies.pieces, copies.other, copies.of], [[], ["what your account is found by"], 0, 6]);
+});
+test("a head whose copy names an earlier tree is held here till its copy moves, all its pieces copied or not", async () => {
+  let root = "0ld";
+  const held = [];
+  const d = doc("doc-1", "1", 3);
+  const has = () => Object.assign(new Set([d.id, "10", "11", "12", "b1", "b2"]), { head: `aa${root}bb` });
+  const n = Object.assign(node(), { lists: new Map(), held: id => (id === d.id ? has() : new Set(["b1", "b2"])), look: () => ({ known: 9, copies: root === "0ld" ? 7 : 9, bytes: 1 }), holding: (ids, on) => on && (held.push(...ids), (root = "r")) });
+  const { copies } = await (await page(n, { more: [d] })).now();
+  assert.deepEqual([held, copies.not, copies.of], [[d.id], [], 9]);
 });
 test("a table whose tree could not be read is named as not copied whole, never as an earlier version's pieces", async () => {
   const lost = { ...doc("doc-lost", "1", 3), blocksNow: () => null, keep: async () => { throw new Error("its tree did not finish loading"); } };

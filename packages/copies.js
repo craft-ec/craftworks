@@ -157,7 +157,7 @@ export async function start(ctx) {
     return p ? bytes(p.state) : null;
   }
   // WHICH of a table's are copied: read off what it would put back (its answers carry the states, so only where the counts
-  // of `look` say that something is not copied).
+  // of `look` say that something is not copied). `head`: its head's copy, hex: a tail's state, its tree's root in it.
   async function heldOf(id) {
     await registered();
     await codes();
@@ -168,7 +168,9 @@ export async function start(ctx) {
       if (!a.had) return null;
       for (const p of a.puts) {
         const at = core.frames_copy(p.code, p.params, p.state)?.[0];
-        if (at) ids.add(hex(node.glue.CraftworksCore.id_bytes(at)));
+        const one = at && hex(node.glue.CraftworksCore.id_bytes(at));
+        if (at) ids.add(one);
+        if (one === id) ids.head = p.state;
       }
       if (!a.next) return ids;
       after = a.next;

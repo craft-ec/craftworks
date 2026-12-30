@@ -76,6 +76,8 @@ export async function start(ctx) {
   let headsKept = "";
   let heads = new Map(); // (…and what was handed: a table's id → its name, and what the account is found by)
   let singly = [];
+  // (A write CREDENTIAL's table, `circles`, is named by its token, which says nothing to a person: 12-30, live, "not kept: b404a081…".)
+  const called = name => (/^[0-9a-f]{32}$/.test(name) ? "what lets a friend or follower comment" : name);
   async function keepHeads() {
     const rows = (await records()).rows().filter(r => /^[0-9a-f]{64}$/.test(r.key)).map(r => [r.key, read(r)]).sort((a, b) => (b[1]?.at ?? 0) - (a[1]?.at ?? 0));
     const all = new Map([...(await storage.own()).map(t => [idOf(t), t.app]), ...rows.map(([id, r]) => [id, r?.name ?? ""])]);
@@ -229,6 +231,10 @@ export async function start(ctx) {
     rootAt.set(id, root);
     return true;
   }
+  // THE HEAD's COPY of an earlier tree (12-30, live: every piece of now copied, and "7 more, of an earlier version"): the
+  // delegate looked at the head while this node had it not, or before its new tree was copied. Until it moves, the earlier
+  // tree's pieces are listed beside it, and a lost table would come back as it was then.
+  const behind = (t, has) => !!has.head && !!t.rootNow() && !has.head.includes(t.rootNow());
   // WHAT IS NOT COPIED OF IT, HELD HERE WHILE IT IS (12-30, live): the delegate copies what this node HAS as it looks, and a 1.0.0 node
   // with 8,192 contracts nobody follows deletes a new one within milliseconds, a page's own write too: 23 pieces stood uncopied for
   // ten minutes, read and written again and again. A followed one stays: `node.holding`. true: all of it is copied.
@@ -239,7 +245,7 @@ export async function start(ctx) {
     if (!ids) return false;
     const lacks = async () => {
       const has = await copies.held(idOf(t));
-      return has ? ids.filter(id => !has.has(id)) : [idOf(t), ...ids];
+      return has ? [...(behind(t, has) ? [idOf(t)] : []), ...ids.filter(id => !has.has(id))] : [idOf(t), ...ids];
     };
     const not = await lacks();
     if (!not.length) return true;
@@ -506,7 +512,7 @@ export async function start(ctx) {
           if (isJournal(t.app) || no.has(idOf(t)) || (!left(t) && !some)) continue;
           const has = left(t) ? null : await copies.held(idOf(t));
           // (Its tree not open here: which its pieces are is not known, so never said to be whole.)
-          if (!has || !t.blocksNow()?.every(id => has.has(id))) out.push({ t, name: `${t.app}${whose}`, n: left(t), rank: rank ?? rankOf(t) });
+          if (!has || behind(t, has) || !t.blocksNow()?.every(id => has.has(id))) out.push({ t, name: `${t.app}${whose}`, n: left(t), rank: rank ?? rankOf(t) });
         }
       return { no, out };
     };
@@ -529,11 +535,14 @@ export async function start(ctx) {
     }
     const short = not.reduce((n, x) => n + x.n, 0);
     const lost = await ctx.optional("keep: which pieces", whichPieces(c.known - c.copies, not), () => null);
-    return { known: c.known, copies: c.copies, of: c.known + short + [...no.values()].reduce((n, v) => n + v.n, 0), room: [...no.values()].map(v => v.name), not: not.map(x => x.name), pieces: lost?.names ?? [], other: lost ? lost.other : null, full: c.known >= copies.room };
+    // (THOSE OF NO TABLE AS IT IS NOW are not missing: every table's tree and head were looked at, above. An earlier version's,
+    // or another account's of this node, which has its own page. Said to be missing, a person could do nothing about them.)
+    if (lost?.other) ctx.log("copies", { what: `${lost.other} piece(s) without a copy are of no table of this account as it is now: not counted` });
+    return { known: c.known, copies: c.copies, of: c.known - (lost?.other ?? 0) + short + [...no.values()].reduce((n, v) => n + v.n, 0), room: [...no.values()].map(v => v.name), not: not.map(x => x.name), pieces: lost?.names ?? [], other: lost && lost.other !== null ? 0 : null, full: c.known >= copies.room };
   }
   // WHICH PIECES the delegate has no copy of, past the tables named (12-29, live: "1,613 of 1,614 pieces", and nothing said of
   // the one): the heads of tables not open here, what the account and its spaces are found by, others' tables. `other`: those that
-  // are none of these, so of no table as it is now (an earlier version's); null: not all could be asked within ASKING.
+  // are none of these, so of no table as it is now (an earlier version's, another account's); null: not all could be asked within ASKING.
   const ASKING = 60000;
   async function whichPieces(n, not) {
     const names = [];
@@ -542,7 +551,7 @@ export async function start(ctx) {
     const open = new Set([...(await storage.own()), ...(await storage.siblings())].map(idOf));
     const lone = [
       ...singly.map(id => [id, "what your account is found by"]),
-      ...[...heads].filter(([id]) => !open.has(id)).map(([id, name]) => [id, `${name || "a table"} (not open here)`]),
+      ...[...heads].filter(([id]) => !open.has(id)).map(([id, name]) => [id, `${called(name) || "a table"} (not open here)`]),
       ...[...bagsCopied].map(id => [id, "a list in one of your spaces"]),
     ];
     for (const [id, name] of lone) {
@@ -624,10 +633,10 @@ export async function start(ctx) {
         }
       }
       await pay();
-      const kept = [...[...kept_.values()].filter(Boolean), ...closed.map(name => ({ name, error: "not opened" })), ...missing.map(name => ({ name, error: "not found" }))];
+      const kept = [...[...kept_.values()].filter(Boolean), ...closed.map(name => ({ name: called(name), error: "not opened" })), ...missing.map(name => ({ name: called(name), error: "not found" }))];
       said_({ done: tables.length, name: null, blocks: null, again: false });
       kept.copies = await ctx.optional("keep: the copies made", copiesMade(said_), () => null);
-      const end = { end: Date.now(), of: kept.length, bad: kept.filter(k => k.error || k.damaged).map(k => k.name), result: kept.copies };
+      const end = { end: Date.now(), of: kept.length, bad: kept.filter(k => k.error || k.damaged).map(k => called(k.name)), result: kept.copies };
       said_(end);
       await (await records()).put(await nowKey(), JSON.stringify({ at, ...end }));
       return kept;
