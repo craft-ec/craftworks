@@ -77,9 +77,8 @@ try {
     await chs.settled;
     await chs.add("leaders");
     await chs.setRead(chs.list().find(c => c.name === "leaders"), "role:a1b2c3d4e5f6");
-    await r.act({ act: "grant", did, role: "a1b2c3d4e5f6" });
-    // (Put into the readers' group here, as A's node does by itself some time after: 12-30, not within 5 minutes.)
-    await conv.invite((await space.mine()).find(s => s.group === `audience:${id}/role:a1b2c3d4e5f6`), did);
+    // (A space's own role is given with "assign": "grant" counts for admin and member alone. A's node puts them among its readers.)
+    await r.act({ act: "assign", did, role: "a1b2c3d4e5f6", on: true });
     return true;
   }, [made.one, B.did]).catch(e => e.message);
   check("A makes a channel only a role reads", channel === true, channel);
