@@ -271,6 +271,13 @@ export const start = async ctx => our => {
       // The catalog's key comes with any grant: listing a table is part of using it.
       // A PUBLIC tail (a person's card): in the clear, no key.
       if (open) core.tail_public(id);
+      // ASKED FOR WITH ITS KEYS, not after them (12-30, 238 ms an answer: every table of a page's opening waited its key, then
+      // its newest epoch's, then the table, each a round trip). The table's address is known here, and the read below
+      // happens whatever the keys say: it joins this one ("the door": one GET), or finds it held and opens it with the
+      // keys come meanwhile. Not one taken for never made (`known: false`): that is not asked for.
+      const grouped = !open && !sealWith && !UNGROUPED.has(app) && !catalogKey && !app.endsWith(`-${CATALOG}`);
+      if (known !== false) ctx.optional("storage: a table asked for with its keys", askTable(wait), () => null);
+      if (grouped) ctx.optional("storage: a table's newest key asked for with it", access.keyAt(app, -1, { catalog: catalogKey, space: spaceId }), () => null);
       const k = open ? {} : sealWith ? { key: sealWith } : await access.key(app, { catalog: catalogKey, space: spaceId });
       mark("key");
       t.sealed = !!k.key;
@@ -281,7 +288,7 @@ export const start = async ctx => our => {
       // after): the group brought current first. Not a channel (a node reads the MLS channel before it has any epoch),
       // and the catalog not after the group (the group's channel is found through it). No group here: the table's key.
       // (A space's catalog is named in that space — `x<id>-tables`: a catalog all the same.)
-      if (k.key && !sealWith && !UNGROUPED.has(app) && !catalogKey && !app.endsWith(`-${CATALOG}`)) {
+      if (k.key && grouped) {
         // (SEALED BY THE GROUP: its table key reads what came before, never written with — `data::Open::group_sealed`.)
         core.tail_group_sealed(id);
         // (A space's: its tree's generations reach the identity as it reconciles — held, `members.keepGenerations` —
@@ -396,11 +403,14 @@ export const start = async ctx => our => {
     // with whatever keys are held now) — no GET. `again`: this page knows its copy is wrong (a write refused, its tail
     // reset): read from the node.
     const fromCopy = () => ctx.optional("storage: a lost table's copy", ctx.require("copies").then(c => c.back(idHex)), () => false);
+    function askTable(ms) {
+      return contract(idHex, `reading ${app}`, { follow: follows, frames: () => core.tail_get(id)[1], match: x => (x.kind === "tail" || x.kind === "tail-need" || x.kind === "tail-keys" || x.kind === "tail-unreadable" || x.kind === "get-failed") && x.id === idHex, ms });
+    }
     async function read(ms = wait, { again = false, afresh = false, putBack = false } = {}) {
       if (again) wrote(idHex);
       let said;
       try {
-        said = await contract(idHex, `reading ${app}`, { follow: follows, frames: () => core.tail_get(id)[1], match: x => (x.kind === "tail" || x.kind === "tail-need" || x.kind === "tail-keys" || x.kind === "tail-unreadable" || x.kind === "get-failed") && x.id === idHex, ms });
+        said = await askTable(ms);
         if (said.held) said = JSON.parse(core.tail_view(id));
         answered = true;
       } catch (e) {
