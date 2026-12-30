@@ -169,7 +169,10 @@ export function mount(ctx, el) {
     // THE NAME CHOSEN AT SIGN-UP goes on their card now (kept until it is there: `life.chosenName`).
     const called = life.chosenName();
     if (!called) return;
-    await directory.publish({ handle: called });
+    // (Refused while the account's tree has not placed this device, seconds after a sign-up: tried again. 12-30: 4 of 21 new
+    // accounts on busy nodes had no name for anybody else, asked for once and never again.)
+    const soon = { tries: 12, wait: n => Math.min(1000 * 2 ** n, 30000), report: "final" };
+    await (await ctx.require("fault")).attempt("header", "the name chosen at sign-up", () => directory.publish({ handle: called }), { policy: { "not-yet": soon, refused: soon } });
     life.chosenName(null);
     draw();
     dispatchEvent(new CustomEvent("craftworks:named"));
