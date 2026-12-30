@@ -212,6 +212,25 @@ test("four stuck: the last block answered is sent there again, one alone, and a 
     await Promise.all([...four, ...all]);
   }
 });
+test("one a side connection answered while the main one is stuck is sent there at once: known 2 s later without the bound", async () => {
+  for (const run of [4, 1000]) {
+    const from = socks.length;
+    RUN = run;
+    const other = await nodeMod.start(ctx);
+    const send = (id, opts) => other.ask([{ id, byteLength: 90000 }], x => x.kind === "put" && x.key === id, id, 9000, null, opts).then(x => x.kind, e => e.kind);
+    const main = socks[from];
+    const four = Array.from({ length: 4 }, (_, i) => (silent.add(`aa${run}-${i}`), send(`aa${run}-${i}`)));
+    await new Promise(r => setTimeout(r, 3200));
+    assert.equal(await send("aside", { block: true }), "put");
+    await new Promise(r => setTimeout(r, 100));
+    assert.deepEqual(main.queue, run === 4 ? ["aside"] : []);
+    await new Promise(r => setTimeout(r, 2100));
+    const all = Array.from({ length: 12 }, (_, i) => (silent.add(`v${run}-${i}`), send(`v${run}-${i}`)));
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(main.running, run === 4 ? 4 : 16);
+    await Promise.all([...four, ...all]);
+  }
+});
 test("four given up in one moment, the next one's answer before theirs: no sign of a node without the bound", async () => {
   RUN = 4;
   const from = socks.length;

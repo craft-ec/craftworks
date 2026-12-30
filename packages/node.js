@@ -93,7 +93,8 @@ export async function start(ctx) {
   // TRIED ON PURPOSE (12-29, 12-30): with a silent node the four wait for minutes and nothing may come after them. So once one has waited
   // STUCK, one of `goods` is sent there again, the last blocks of tables answered at once: the same again changes nothing. Every
   // AGAIN_MS another of them, three on their way at most: one alone may lie by the silent node itself (0.2.160 then went unknown
-  // for minutes, and a photo took 205 s); a node with the bound holds them back.
+  // for minutes, and a photo took 205 s); a node with the bound holds them back. And AT ONCE one a side connection had answered
+  // while the main one is stuck: that one does not lie by the silent node.
   let bounded = true;
   const STUCK = 5000;
   const SURE = 2000;
@@ -102,6 +103,7 @@ export async function start(ctx) {
   const goods = [];
   let tries = 0; // (so far, and on their way)
   let trying = 0;
+  let proving = false;
   let next = null;
   const main = { busy: 0, sent: [] };
   // (12-30) A SIDE CONNECTION ONLY WHILE THE MAIN ONE'S WRITES ARE STUCK: with nobody silent the node answers in well under a second,
@@ -148,7 +150,10 @@ export async function start(ctx) {
     try {
       const said = await f(at === main ? null : at);
       if (it.more) trials += 1;
-      if (block && said.kind === "put" && performance.now() - it.at < SLOW) goods.push(f), goods.length > 3 && goods.shift();
+      if (block && said.kind === "put" && performance.now() - it.at < SLOW) {
+        goods.push(f), goods.length > 3 && goods.shift();
+        if (at !== main && stuck() && !proving) (proving = true), sendAgain(f).then(() => (proving = false));
+      }
       if (bounded && at === main && said.kind === "put") overtook(main.sent.filter(x => it.at - x.at >= AHEAD));
       return said;
     } finally {
@@ -168,10 +173,9 @@ export async function start(ctx) {
     next = setTimeout(() => ((next = null), tryIt()), AGAIN_MS);
     if (!goods.length || trying >= 3) return;
     trying += 1;
-    const done = () => void (trying -= 1);
-    const f = goods[tries++ % goods.length];
-    ctx.background("node: is it without a bound", ctx.optional("node: is it without a bound", () => onLeastBusy(f, false, main, true), () => null).then(done, done));
+    sendAgain(goods[tries++ % goods.length]).then(() => (trying -= 1));
   }
+  const sendAgain = f => ctx.background("node: is it without a bound", ctx.optional("node: is it without a bound", () => onLeastBusy(f, false, main, true), () => null));
   // (A question's frames, on its connection as it is when it opens: moved to the main one meanwhile, `leave` sent them there.)
   const sendOn = w => {
     const side = w.side;

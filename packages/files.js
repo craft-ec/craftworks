@@ -272,7 +272,7 @@ export async function start(ctx) {
 
   // One PUT: whether the node stored it (a refusal or no answer in 90 s: not).
   const putOne = ([, id, frames], what, { bulk = true } = {}) =>
-    ctx.optional("files: ask", ask(frames, x => (x.kind === "put" && x.key === id) || x.kind === "refused", what, WAIT.save, null, { bulk }).then(x => x.kind === "put"), () => false);
+    ctx.optional("files: ask", ask(frames, x => (x.kind === "put" && x.key === id) || x.kind === "refused", what, WAIT.save, null, { bulk, block: true }).then(x => x.kind === "put"), () => false);
 
   // ROWS OF MANY SMALL FILES IN ONE STEP: what comes while one step is written is the next (one row a step, a website's
   // pictures waited in line for the table, some seconds each: 12-29, live). `write(rows)`: `[[key, value]]`; a row
