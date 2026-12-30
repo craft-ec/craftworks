@@ -26,7 +26,7 @@ export async function start(ctx) {
   const [build, ...earlier] = new TextDecoder().decode(await ctx.require("copies-build")).split("\n").filter(Boolean);
   const keyOf = b => b.split(":")[0];
 
-  // ONE QUESTION AT A TIME (the node keeps 8 of a delegate's and refuses the rest).
+  // ONE QUESTION AT A TIME (the node keeps 8 of a delegate's and refuses the rest), but for how contracts are made (`TOLD`).
   let last = Promise.resolve();
   const inTurn = f => (last = last.then(f, f));
   async function to(which, [id, frames], what) {
@@ -85,6 +85,7 @@ export async function start(ctx) {
   // WHAT WAS LEFT OUT of a list as last handed: the ids this node could not tell the making of (12-29, 0.2.160: a question
   // with no answer, and a conversation copied in part was taken for whole).
   const short = new Map(); // a list's name → those ids
+  const TOLD = 4;
   async function handed(name, rank, ids, add, root) {
     await registered();
     const { self } = await (await ctx.require("space")).account.strict();
@@ -103,7 +104,11 @@ export async function start(ctx) {
         await to(build, core.frames_copies_hand(build, list, rank, add, new Uint8Array(rest.flatMap(i => [...bytes(i)])), root), "what is to be copied");
         return true;
       }
-      for (const id of want) if (!(await tell(id))) missed.add(id);
+      // (`TOLD` AT ONCE, 12-30: one after another, each two answers of the node, 0.5 s a piece over a line of 240 ms: four of a table's
+      // five minutes. Not more: the node keeps 8 of a delegate's questions, whoever asks, and refuses the rest.)
+      await Promise.all(Array.from({ length: TOLD }, async () => {
+        for (let id; (id = want.pop()); ) if (!(await tell(id))) missed.add(id);
+      }));
     }
   }
   // A LIST ON ITS WAY OUT, handed shorter: nothing asked of how its pieces are made. How many of them the delegate was never
