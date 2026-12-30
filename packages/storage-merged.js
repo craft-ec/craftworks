@@ -71,7 +71,13 @@ export const start = async ctx => our => {
       const openOwn = c => (ownKeys.add(scope.self), tail(scope.self, name, { ...scope.opts(name), lazy, catalog: c }));
       const catalogAnswered = scope.catalogOf(scope.self).then(async c => (await c.answer(), c));
       if (sp.kind === "account") ctx.optional("storage: its own feed", catalogAnswered.then(openOwn), () => null);
-      const [mine, nowWriters] = await Promise.all([catalogAnswered, scope.writers(name)]);
+      // (AN ACCOUNT's TABLE OPENS WITH THIS DEVICE's OWN FEED: who else writes it, the account's other devices, is another
+      // table and their list read first. Theirs are gathered behind it, and its state says so until they are. 12-30, live
+      // v524: with several devices, every table of a page waited for all of them.)
+      const later = sp.kind === "account" ? scope.writers(name) : null;
+      let writersUnread = !!later;
+      if (later) ctx.optional("storage: the account's writers", later, () => []);
+      const [mine, nowWriters] = await Promise.all([catalogAnswered, later ? [] : scope.writers(name)]);
       // A space: its WRITERS BAG says whose catalogs exist — only those are read (the account: its directory's nodes).
       const bag = scope.bag ? await ctx.optional("storage: scope.bag", scope.bag(), () => null) : null;
       // THIS DEVICE's catalog made but not in the bag (its listing, written after the make, failed): listed now.
@@ -263,7 +269,16 @@ export const start = async ctx => our => {
         return ctx.background("storage: gather", gather(o));
       };
       const seen = new Set();
-      const gathering = Promise.all([...others.filter(listed).map(o => admit(o, "open")).filter(Boolean), gatherDeparted().catch(e => ctx.failed("feed not read", e, `${name}: departed writers: ${e.message}`))]);
+      const theOthers = async () => {
+        try {
+          const ws = await later;
+          writersUnread = false;
+          await Promise.all(ws.map(o => admit(o, "open")).filter(Boolean));
+        } catch (e) {
+          ctx.failed("feed not read", e, `${name}: who else writes it: ${e?.message ?? e}`); // (its next writers check asks again)
+        }
+      };
+      const gathering = Promise.all([...(later ? [theOthers()] : others.filter(listed).map(o => admit(o, "open")).filter(Boolean)), gatherDeparted().catch(e => ctx.failed("feed not read", e, `${name}: departed writers: ${e.message}`))]);
       const settled = our.soon(gathering, name);
       // GATHERED: every listed writer's feed tried (not merely shown-after-WAIT.hint): what DECIDES on the table waits
       // for it (R5) — 10-13: the spaces list "decided" after 1.5 s while the other device's feed was still being read
@@ -290,7 +305,9 @@ export const start = async ctx => our => {
       // (Also when the WRITERS BAG changes — K8.3: a self-joiner's device names its account there, and its acts must be
       // read before the list names it; before, a bag change only gathered writers known when the table opened.)
       const rewatch = async () => {
-        const fresh = (await ctx.optional("storage: scope.writers", scope.writers(name), () => [])).filter(o => !seen.has(o));
+        const now_ = await ctx.optional("storage: scope.writers", scope.writers(name), () => null);
+        if (now_) writersUnread = false;
+        const fresh = (now_ ?? []).filter(o => !seen.has(o));
         // (Said for the account's tables: a device that writes and is never read is seen where it stopped.)
         if (!sp?.id || sp.kind === "account") {
           const listed = (await directory()).rows().filter(r => r.key.startsWith("node:")).map(r => r.key.slice(5, 13));
@@ -493,7 +510,7 @@ export const start = async ctx => our => {
         get state() {
           const own = me.state ?? { s: "unknown" };
           if (own.s !== "present" && own.s !== "absent") return own;
-          if (!gathered || writersOpening) return { s: "unknown", why: "writers' feeds still being read" };
+          if (!gathered || writersOpening || writersUnread) return { s: "unknown", why: "writers' feeds still being read" };
           // (Every other writer's feed ANSWERED too — not merely opened, shown after WAIT.hint: audit 10-13.)
           if (all.some(f => f !== me && f.state?.s === "unknown")) return { s: "unknown", why: "a writer's feed not answered yet" };
           // (A writer's feed there but SEALED here — a recovery before its keys arrived: never an empty "present", R5.)

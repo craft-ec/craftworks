@@ -355,7 +355,7 @@ export async function start(ctx) {
       // by: a device credentialed before its identity kept one has it from here on.)
       if (!kept.has(d.devices[me].cred)) {
         kept.add(d.devices[me].cred);
-        ctx.background("keys: this device's credential kept", auth.identity.deviceCredKeep(bytes(d.devices[me].cred)));
+        ctx.background("keys: this device's credential kept", auth.identity.deviceCredKeep(bytes(d.devices[me].cred), { later: true }));
       }
       status = { epoch: d.seq, me, members: d.devices.map((x, index) => ({ index, key: x.node, member: x.member, cred: x.cred })), removed: false };
       // THE DATA KEY ROTATED (K8.7: a removal elsewhere): this device stays — its new seed from the account's channel,

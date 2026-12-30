@@ -407,6 +407,9 @@ export async function start(ctx) {
     return named;
   }
   const devicesWhy = did => deviceWhy.get(did) ?? null;
+  // (`devicesLate`: gone on without them, their key log or card slow to come; said as any other "not read", until it is.)
+  const LATE = "not answered yet";
+  const devicesLate = (did, late) => (late ? deviceWhy.has(did) || deviceWhy.set(did, LATE) : deviceWhy.get(did) === LATE && deviceWhy.delete(did));
   // EVERY DEVICE they have had (their devices contract: a grow-only set — `craftworks_account::devices_ever`), current
   // or dropped: what a dropped one wrote before is still theirs (`storage.writersOf`, up to where it stood).
   async function devicesEver(did) {
@@ -478,5 +481,5 @@ export async function start(ctx) {
     return cards.filter(c => c && (!handle || c.handle === handle)).map(c => c.did);
   }
 
-  return { credTable, named, onName, card: ctx.total("directory.card", () => null, card), publish, setContributions, setRiver, levelOf, vouchedOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), devicesEverSoon: ctx.total("directory.devicesEverSoon", () => [], devicesEverSoon), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesSoon: ctx.total("directory.devicesSoon", () => [], devicesSoon), devicesWhy, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
+  return { credTable, named, onName, card: ctx.total("directory.card", () => null, card), publish, setContributions, setRiver, levelOf, vouchedOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), devicesEverSoon: ctx.total("directory.devicesEverSoon", () => [], devicesEverSoon), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesSoon: ctx.total("directory.devicesSoon", () => [], devicesSoon), devicesWhy, devicesLate, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
 }

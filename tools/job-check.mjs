@@ -24,6 +24,7 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
 const SLEEP = /new Promise\(\(?\w*\)?\s*=>\s*setTimeout\(\s*\w+\s*,/g;
 const SLEEP_HOMES = {
   "fault.js": 1, // the POLICY's wait between attempts
+  "identity-keys.js": 2, // keys asked for in the same moment gathered into one message (15 ms), and leave asked for just after them; never a retry
   "node.js": 2, // the door's reconnect; its deadline race (`within`)
   "files.js": 1, // piece rounds (`files::ASK_ROUNDS`, the node's too): pieces are content-addressed, never pushed
   "site-jobs.js": 1, // a publish an earlier page began: left to that page for 3 minutes, which may still be open (its lease; nothing tells when it closed)

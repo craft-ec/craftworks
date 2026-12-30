@@ -457,14 +457,17 @@ export async function start(ctx) {
     // Who may post here (the app's setting in the space): the composer says so when this person may not.
     let mayPostNow = false;
     const gate = () => {
-      const ok = room.mayPost();
+      const ok = room.mayPost() && !conversation.early;
       sendBtn.hidden = !ok;
-      ed.disable(!ok, ok ? placeholder : ({ admins: "Only admins post here", owner: "Only the owner posts here", nobody: "Nobody posts here", key: "The room has a new key. You get it once its owner is online.", left: "They are not in the room any more", nokey: "They can't get direct messages until they open the room in River again", out: "You were removed from this room", gone: "This room was removed from your account", visit: "Join the room to write in it", members: "Only its members write here", looking: "Looking for the room…" }[room.postingRule()] ?? "You may not post here"));
+      ed.disable(!ok, ok ? placeholder : conversation.early ? "One moment…" : ({ admins: "Only admins post here", owner: "Only the owner posts here", nobody: "Nobody posts here", key: "The room has a new key. You get it once its owner is online.", left: "They are not in the room any more", nokey: "They can't get direct messages until they open the room in River again", out: "You were removed from this room", gone: "This room was removed from your account", visit: "Join the room to write in it", members: "Only its members write here", looking: "Looking for the room…" }[room.postingRule()] ?? "You may not post here"));
       mayPostNow = ok;
     };
     gate();
     room.onChange(gate);
     if (mayPostNow) ed.focus();
+    // (A channel opened by its address alone, `chat` `earlyChannel`: written in only once it is known whose it is. One kept
+    // to its admins is another place, and what was written before that would have gone to every member.)
+    conversation.whenKnown?.(() => open && (gate(), mayPostNow && document.activeElement === document.body && ed.focus()));
     // On screen: read as it arrives (`activity`), until closed.
     const activity = await ctx.require("activity");
     activity.showing(conversation);

@@ -7,6 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
+import { part } from "./parts.mjs";
 
 const load = async p => import(p.startsWith("file:") ? p : pathToFileURL(p).href);
 const IDENTITY = process.env.IDENTITY_JS ?? new URL("../packages/identity.js", import.meta.url).href;
@@ -27,7 +28,7 @@ function world(answer) {
   const sent = [];
   let n = 0;
   const core = new Proxy(
-    { identity_key: () => KEY, frames_register_identity: () => [{ call: "frames_register_identity", n: 0 }] },
+    { identity_key: () => KEY, frames_together: frames => frames, frames_register_identity: () => [{ call: "frames_register_identity", n: 0 }] },
     { get: (t, k) => t[k] ?? (String(k).startsWith("frames_") ? (...args) => ((n += 1), [n, [{ call: k, args, n }]]) : undefined) },
   );
   const node = {
@@ -59,6 +60,8 @@ function world(answer) {
     background: (_w, p) => Promise.resolve(p).catch(() => {}),
     optional: (_w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)),
     require: async name => {
+      const made = await part(name, ctx);
+      if (made) return made;
       if (name === "fault") return (mods.fault ??= await (await load(FAULT)).start(ctx));
       asked.push(name);
       return mods[name];
@@ -242,7 +245,7 @@ test("a look that changes nothing keeps the keys held; another generation marked
   await id.decide();
   assert.equal(await asked(ask), 2, "the newest one's, and the one refused");
   await id.grant(["notes"]);
-  assert.equal(await asked(ask), 4, "a grant drops them all");
+  assert.equal(await asked(ask), 1, "a grant only adds: what was refused before it is asked again");
 });
 
 // WHAT THE PAGE WAITS FOR GOES BEFORE UPKEEP's QUESTIONS (12-30, live: a busy node answers this build's questions one at a
@@ -290,4 +293,26 @@ test("the open page's keys go before other spaces' rounds and keys, and a space'
   await id.decide(HERE);
   await id.tableKeyAt("notes", -1, HERE);
   assert.deepEqual(order.filter(x => /table_key|together/.test(x)), [], `the key held through the look (${order})`);
+});
+
+// ONE MESSAGE FOR WHAT IS ASKED TOGETHER (12-30, live v524, Chat: some twenty short questions between login and start, one
+// after another), and a newest key asked for again by its own number is the one held.
+test("questions of the same moment go in one message; the newest key serves its own generation, and one met is asked for the space's other tables", async () => {
+  const HERE = "11".repeat(32);
+  let messages = [];
+  const w = world(() => ({}));
+  const node = await w.ctx.require("node");
+  const answers = f => ({ id: f.n, answer: f.call === "frames_table_key_at" ? { tableKey: "aa", epoch: f.args[1] === -1 ? 7 : f.args[1] } : { refused: "NoSession" } });
+  node.bytes = x => x;
+  node.ask = async frames => (messages.push(frames.map(f => (f.call === "frames_table_key_at" ? `${f.args[0]} ${f.args[1]}` : f.call))), { kind: "identity", answers: frames.map(answers) });
+  const id = await (await load(IDENTITY)).start(w.ctx);
+  messages = [];
+  await Promise.all([id.tableKeyAt("x-a", -1, HERE), id.tableKeyAt("x-b", -1, HERE), id.deviceMember(new Uint8Array(32))]);
+  assert.deepEqual(messages, [["x-a -1", "x-b -1", "frames_device_member"]]);
+  messages = [];
+  assert.equal((await id.tableKeyAt("x-a", 7, HERE)).epoch, 7);
+  await new Promise(r => setTimeout(r, 40));
+  assert.deepEqual(messages, [], "the newest one's own number: held, for its other tables too");
+  await id.tableKeyAt("x-a", 3, HERE);
+  assert.deepEqual(messages, [["x-a 3", "x-b 3"]], "an older one, met in one table");
 });

@@ -11,6 +11,7 @@
 // `writing`, and its members' write path sends `EpochWrite` itself) — the tests must fail.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { part } from "./parts.mjs";
 import { pathToFileURL } from "node:url";
 
 const load = async p => import(p.startsWith("file:") ? p : pathToFileURL(p).href);
@@ -65,7 +66,7 @@ function world(script) {
     optional: (_w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)),
     require: async name => {
       if (name === "fault") return (mods.fault ??= await (await load(FAULT)).start(ctx));
-      return mods[name];
+      return mods[name] ?? (await part(name, ctx));
     },
   };
   return { ctx, sent, reads, node };

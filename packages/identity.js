@@ -18,6 +18,7 @@ export async function start(ctx) {
   // node's writes) in every other place, each key waited out four of them. So those are asked one at a time, and only
   // while nothing else is asked or waits; after LATER_MOST all the same.
   const LATER_MOST = 3000;
+  const SOON = 1000; // (…and what is wanted soon, though nothing shown waits for it)
   const lanes = new Map(); // delegate key → { n, q, later: [], one }
   // (What this build tells unasked — the reads it waits on, `FIRST_ID` — may come in the message of an answer, and a
   // message a question took reaches no listener: heard here, `toldFirst`.)
@@ -52,43 +53,6 @@ export async function start(ctx) {
   };
   const laneAsk = (key, ...args) => laneAsks(key, false, args);
   const laneAsks = (key, later, args) => inLane(key, () => ask(...args).then(said => (key === "this" && toldFirst(said), said)), later);
-  // THE KEYS OF TABLES, ASKED FOR TOGETHER: what waits for a place goes in the next message, up to `MOST_KEYS` of them.
-  // (12-30, 20 spaces and 238 ms an answer: 80 keys, one a message and four messages at a time, held each page's
-  // opening up for 5 s. The node keeps few messages for a busy build, and does not mind how much one asks.)
-  const MOST_KEYS = 16;
-  // (ANOTHER SPACE's tables, while the page open is one space's: they go along with what the open page asks, and by
-  // themselves only when nothing else is asked. 12-30: Chat asked for its messages' key behind four other spaces'.)
-  const keyAsks = []; // { id, frames, what, res, rej }
-  const keysLater = [];
-  // (…and the page's own journal's, `moves-<day>`: nobody waits for it.)
-  const journal = table => /^moves-\d/.test(table);
-  const elsewhere = table => journal(table ?? "") || /^[0-9a-f]{64}$/.test(ctx.space ?? "") && /^x[0-9a-f]{12}-/.test(table ?? "") && !table.startsWith(`x${ctx.space.slice(0, 12)}-`);
-  const isAnswered = id => s => s.kind === "identity" && s.answers.some(a => a.id === id);
-  const askKeys = async (later = false) => {
-    if (!later && !keyAsks.length) return;
-    const some = keyAsks.splice(0, MOST_KEYS);
-    some.push(...keysLater.splice(0, MOST_KEYS - some.length));
-    if (!some.length) return; // (gone with those before)
-    try {
-      const one = some.length === 1;
-      const said = await ask(one ? some[0].frames : core.frames_together(some.flatMap(x => [...x.frames])), isAnswered(some[0].id), one ? some[0].what : `the keys of ${some.length} tables`);
-      toldFirst(said);
-      // (Each its own answer; one without is asked again by itself: `call`'s policy.)
-      for (const x of some) {
-        const a = said.answers.find(a => a.id === x.id);
-        if (a) x.res(a.answer);
-        else x.rej(new fault.Fault("transient", x.what, { message: `${x.what}: not answered with the others` }));
-      }
-    } catch (e) {
-      some.forEach(x => x.rej(e));
-    }
-  };
-  const askKey = ([id, frames], what, table) =>
-    new Promise((res, rej) => {
-      const later = elsewhere(table);
-      (later ? keysLater : keyAsks).push({ id, frames, what, res, rej });
-      inLane("this", () => askKeys(later), later);
-    });
   // Ask an EARLIER build (`<key>:<code hash>`) one of the handover questions: its answer, or null (a build from before
   // the question answers nothing readable; a node that never ran it answers nothing at all).
   async function askPrior(prior, [id, frames], what, as = x => x) {
@@ -173,6 +137,10 @@ export async function start(ctx) {
   // question WAITS longer than one such wait — asked again sooner it takes a second of the 8 places — a refusal is asked
   // again on a pause, for as long as it takes, and the page says so (`busy`) and opens by itself.
   const fault = await ctx.require("fault");
+  // (Its keys, asked for and held: a part of its own.)
+  const our = { inLane, fault, node, toldFirst: said => toldFirst(said) };
+  (await ctx.require("identity-keys"))(our);
+  const { journal, isAnswered, askKey, spaceOf, moved, heldKey, keyAt, afterKeys, handOnce, changing, looking, granting } = our;
   const thisKey = core.identity_key();
   const BUSY = { wait: 80000, said: 8000, again: n => Math.min(2000 * 2 ** n, 10000) };
   let waiting = 0;
@@ -457,89 +425,15 @@ export async function start(ctx) {
     const k = String(what).replace(/“[^”]*”/g, "“…”").slice(0, 48);
     counts.set(k, (counts.get(k) ?? 0) + 1);
   };
-  const call = (make, what, ms, { once = false, key = false, later = false } = {}) =>
+  const call = (make, what, ms, { once = false, key = false, later = false, beside = false } = {}) =>
     (counted(what), (first = null), fault.attempt("identity", what, async () => {
       if (!here) await opened();
       const [id, frames] = typeof make === "function" ? make() : make;
       if (key) return askKey([id, frames], what, key);
+      if (beside) return askKey([id, frames], what, "", later);
       const said = await laneAsks("this", later, [frames, isAnswered(id), what, ms]);
       return said.answers.find(a => a.id === id).answer;
     }, { policy: once ? ONCE : AGAIN }));
-  // THE KEYS THIS PAGE HOLDS (FOUNDATION §2 R2 "a read already asked is not asked twice", for keys): the ONE holder of
-  // a table's key, every caller through it (`tableKey`, `tableKeyAt` — `access.key`/`keyAt`, and through them the
-  // storage's open, `sealNewest`, `rekey`/`epochKeys`, the reopen, `index`, `diagnose`). A key asked once is held and
-  // answered from here — its "no key for that epoch" too — until it CAN change, and only a call through this capability
-  // changes one: a generation held, kept or marked to write with in a space, a handover's (that space's keys dropped:
-  // `moved(space)`), a grant or a revoke (the account's: `moved("")`), a login, a logout, a forget, a rotation, the node
-  // asked to follow now (every key dropped, and what was handed: `moved()`); and what the
-  // node did on its own, said here by its reader (`keysMoved`: upkeep's "history-received", each decision it absorbs).
-  // An ask in flight when its space moves is answered to its asker and never kept. (11-25, v459, the owner's page: 1,136
-  // "the key of …" asks in 65 minutes, ~30 identity requests a minute idle — every `craftworks:keys` walked every open
-  // table, asking the delegate each one's newest key again and every epoch it could not open, with nothing changed;
-  // tools/page-cost-gate's owner-shaped page.)
-  let era = 0; // every key: bumped by `moved()`
-  const spaceEra = new Map(); // space hex ("" the account's) → bumped by `moved(space)`
-  const eraOf = sp => `${era}.${spaceEra.get(sp) ?? 0}`;
-  const keysHeld = new Map(); // `${space}|${table}|${epoch}` → { era, p }
-  const spaceOf = space => (!space?.length ? "" : typeof space === "string" ? space.toLowerCase() : node.hex(space)); // (bytes, or a hex id: `diagnose` names it so)
-  const moved = (sp = null) => {
-    if (sp == null) (era += 1), keysHeld.clear(), handed.clear();
-    else spaceEra.set(sp, (spaceEra.get(sp) ?? 0) + 1);
-  };
-  const heldKey = (sp, table, epoch, ask) => {
-    const k = `${sp}|${table}|${epoch}`;
-    const at = eraOf(sp);
-    const h = keysHeld.get(k);
-    if (h && h.era === at) return h.p;
-    const drop = () => keysHeld.get(k)?.p === p && keysHeld.delete(k);
-    // (Kept only an ANSWER — a key, or the delegate's refusal; no answer, or its space moved meanwhile: asked again.)
-    const p = ask().then(
-      r => ((eraOf(sp) !== at || !(r?.tableKey || r?.refused)) ? drop() : (keysHeld.get(k).r = r), r),
-      e => (drop(), Promise.reject(e)),
-    );
-    keysHeld.set(k, { era: at, p });
-    return p;
-  };
-  // A GENERATION HANDED TO THE IDENTITY ONCE (an earlier build's, at a handover: `keep`): the same secret for the same
-  // epoch of the same space again is not sent again — its answer is the one it had (11-25: a history answered again, a
-  // walk repeated, sent every epoch it carried again). Another secret for it (a fork healed) is sent, and moves its space.
-  const handed = new Map(); // `${how}|${space}|${epoch}` → { secret hex, p }
-  const handOnce = (how, epoch, secret, space, ask) => {
-    const sp = spaceOf(space);
-    const k = `${how}|${sp}|${epoch}`;
-    const s = typeof secret === "string" ? secret : node.hex(secret);
-    const h = handed.get(k);
-    if (h && h.secret === s) return h.p;
-    moved(sp);
-    const p = ask().then(
-      r => (moved(sp), r?.refused && handed.get(k)?.p === p && handed.delete(k), r),
-      e => (moved(sp), handed.get(k)?.p === p && handed.delete(k), Promise.reject(e)),
-    );
-    handed.set(k, { secret: s, p });
-    return p;
-  };
-  // A call that changes keys: `sp` the space it moves (null: every key), before it is sent and once it is answered.
-  const changing = (sp, p) => (moved(sp), p.finally(() => moved(sp)));
-  // THE ACCOUNT's NODE ASKED TO LOOK (`decide`, once a page load, while its first tables open): most often it changes
-  // nothing, and every key just asked was asked again, twice a table. What its answer SHOWS unchanged stays held: a
-  // key of a named generation (its secret never changes), and the newest one's where it is the one the node marks to
-  // write with. The rest, and all of it when it did not answer, is dropped as before. (A data key taken: `adoptData`.)
-  // (A SPACE's node asked to look, the same: 12-30, Chat: each space's round, asked as the page opens, dropped the keys of
-  // the tables just opened there, and each was asked for again, behind everything else.)
-  const looking = (p, of = "") =>
-    p.then(
-      r => {
-        const was = eraOf(of);
-        const still = [...keysHeld].filter(([k, h]) => {
-          const [sp, , epoch] = k.split("|");
-          return sp === of && h.era === was && h.r?.tableKey && (epoch !== "-1" || (r?.decided?.writing != null && String(h.r.epoch) === String(r.decided.writing)));
-        });
-        moved(of);
-        for (const [, h] of still) h.era = eraOf(of);
-        return r;
-      },
-      e => (moved(of), Promise.reject(e)),
-    );
   // ONE READ PATH (FOUNDATION §3 R7): the node reads for itself — this page reads nothing for it, follows nothing for
   // it, and says it no state (the page's word was a second answer to "what is X now", stale on its own clock).
   // THE PAGE CARRIES ITS NODE's WRITES — the one interim relay, freenet #6409 (FOUNDATION §3 "A SOLE HOLDER's WRITES
@@ -610,12 +504,14 @@ export async function start(ctx) {
         if (getting.size) await readsHere();
       }
     })().finally(() => (beating = null)));
-  const firstReads = async (said = []) => {
+  const firstReads = async (said = [], later = false) => {
     askedAt = performance.now();
-    getNow((await call(() => core.frames_first_reads(JSON.stringify(said)), "what the node waits for"))?.firstReads);
+    getNow((await call(() => core.frames_first_reads(JSON.stringify(said)), "what the node waits for", undefined, { later, beside: true }))?.firstReads);
   };
   // Before what makes the delegate read much (a mandate, a decision): it knows a page gets for it.
-  const readsHere = async () => void (performance.now() - askedAt > 600 && (await ctx.optional("identity: reads for the node", firstReads(), () => null)));
+  // (`later`: before a mere look, and on the clock: behind what the page itself asks, which tells the node the same, that
+  // a page is here.)
+  const readsHere = async (later = false) => void (performance.now() - askedAt > 600 && (await ctx.optional("identity: reads for the node", firstReads([], later), () => null)));
   // (Told unasked, the page answers at once, hidden or idle: the delegate asks a silent one so whether it is still there,
   // `first.rs` `tells`, and reads from the network itself, every request waiting behind it, when no answer comes.)
   toldFirst = said => {
@@ -633,8 +529,9 @@ export async function start(ctx) {
   const DECIDE_ROUNDS = 8;
   async function decide(space, why) {
     const sp = spaceOf(space);
-    await readsHere();
-    const ask = () => (why === "look" ? p => looking(p, sp) : p => changing(sp, p))(call(() => core.frames_decide(space, crypto.getRandomValues(new Uint8Array(32)), why), why === "write" ? "the node deciding before a write" : why === "rotate" ? "the node changing this device's key" : "the node deciding", undefined, { later: why === "look" && (sp ? LATER_MOST : 1000) })).then(r => r?.decided ?? null);
+    await readsHere(why === "look" && SOON);
+    // (`again`: a round more, once this page has got what it waited for: behind the rest as any other.)
+    const ask = again => (why === "look" ? p => looking(p, sp) : p => changing(sp, p))(call(() => core.frames_decide(space, crypto.getRandomValues(new Uint8Array(32)), why), why === "write" ? "the node deciding before a write" : why === "rotate" ? "the node changing this device's key" : "the node deciding", undefined, { later: why === "look" && (sp || again ? LATER_MOST : SOON) })).then(r => r?.decided ?? null);
     // (THE NODE's WRITES CARRIED NOW: a round in this request made a contract only this node holds — `Decided.carry`;
     // carried in the request's wake, never only at the carry tick 30 s away — live k93 on bccc310: the node made the
     // space's catalog, the page logged out 1.2 s later, NEW on the same node read it "not there".)
@@ -644,7 +541,7 @@ export async function start(ctx) {
     let d = carry(await ask());
     for (let n = 0; d?.wanted?.length && n < DECIDE_ROUNDS; n++) {
       if ((await node.within(getFor(d.wanted), node.WAIT.show, null)) === null) break;
-      d = carry(await ask());
+      d = carry(await ask(true));
     }
     if (String(d?.why ?? "").startsWith(UNMANDATED)) dispatchEvent(new CustomEvent("craftworks:mandate", { detail: { space: sp } }));
     return d;
@@ -770,7 +667,8 @@ export async function start(ctx) {
     vouchSign: message => call(() => core.frames_vouch_sign(message), "signing a vouch"),
     // Leave to write one of the account's tables. The node may ask the person (its own prompt, which waits up to a
     // minute), so this waits longer than any other call.
-    grant: tables => changing("", call(() => core.frames_grant(tables), `asking for ${tables.map(t => `“${t}”`).join(", ")}`, 90000, { once: true, later: tables.every(journal) })),
+    // (`afterKeys`: behind the keys asked for in the same moment.)
+    grant: tables => granting(afterKeys().then(() => call(() => core.frames_grant(tables), `asking for ${tables.map(t => `“${t}”`).join(", ")}`, 90000, { once: true, later: tables.every(journal) || (tables.length === 1 && tables[0] === "river" && SOON) }))),
     grants: () => call(() => core.frames_grants(), "listing the apps with access"),
     // The key that seals a table (generation 0): only for a site the person allowed that table.
     // (HELD here once asked: `heldKey`.)
@@ -801,7 +699,7 @@ export async function start(ctx) {
     writing: (space = NONE, marked = d => d?.writing != null, wait) => writing(space, marked, wait),
     // A table's key in an MLS epoch (-1: the newest this node holds).
     // (HELD here once asked, its "no key" too: `heldKey` — asked again only once its space's keys can have changed.)
-    tableKeyAt: (table, epoch = -1, space = NONE) => heldKey(spaceOf(space), table, epoch, () => call(() => core.frames_table_key_at(table, epoch, typeof space === "string" ? node.bytes(space) : space), `the key of “${table}”`, undefined, { key: table })),
+    tableKeyAt: (table, epoch = -1, space = NONE) => keyAt(call, table, epoch, space),
     // KEYS MOVED where this page did not move them (the node's upkeep kept a space's history, decided for a group):
     // that space's held keys dropped (`space`: hex; none: every key).
     keysMoved: space => moved(space == null ? null : String(space).toLowerCase()),
@@ -814,9 +712,10 @@ export async function start(ctx) {
     // first time; a device with an account MLS state keeps its signer's).
     // (Asked again when unanswered, as before cc9f3f0: a seed kept by the first ask is what the second returns — 11-01,
     // node check run 4: asked once, a removal's ready() read null while the delegate was busy.)
-    deviceMember: fresh => call(() => core.frames_device_member(fresh), "this device's member in the account's tree"),
+    deviceMember: fresh => call(() => core.frames_device_member(fresh), "this device's member in the account's tree", undefined, { beside: true }),
     // THIS DEVICE's OWN CREDENTIAL kept by its identity (`DeviceCredKeep`: its own only), and read back — hex or null.
-    deviceCredKeep: cred => call(() => core.frames_device_cred_keep(cred), "keeping this device's credential"),
+    // (`later`: kept already most likely, said once a page: nobody waits for it.)
+    deviceCredKeep: (cred, { later = false } = {}) => call(() => core.frames_device_cred_keep(cred), "keeping this device's credential", undefined, { later, beside: true }),
     deviceCred: async () => (await call(() => core.frames_device_cred(), "this device's credential"))?.deviceCred ?? null,
     // A rotation begun here and not finished: `{ data, seq }` (hex seed), or null.
     dataPendingRead: async () => (await call(() => core.frames_data_pending_read(), "a rotation begun here"))?.dataPending ?? null,
@@ -849,7 +748,7 @@ export async function start(ctx) {
     // The node's writes this page carries (interim — `carryForNode`).
     carryForNode,
     // What the delegate waits for this page to get (THE PAGE ASKS THE NETWORK, above): asked while a page is open.
-    firstReads: () => firstReads(),
+    firstReads: () => firstReads([], SOON),
     // WHAT THIS NODE KEEPS BY READING IT, a day apart (`keep.js`): list `name` whole, `ids` (hex) — none: kept no longer.
     // `{ kept, all, most }`. One the node lacks waits on no network while a page is open: this page gets it (above).
     // (`build`: which login build this is — a new one was handed none of the lists.)
@@ -857,7 +756,7 @@ export async function start(ctx) {
     keepOnNode: (name, ids) => call(() => core.frames_keep(name, new Uint8Array(ids.flatMap(i => [...node.bytes(i)]))), "what this node keeps"),
     // THE FOLLOWER NOW: the node runs its round at once (the one place a space's keys follow its member list).
     followNow: () => changing(null, call(() => core.frames_follow_now(Date.now()), "asking the node to follow now")),
-    inboxOpen: items => call(() => core.frames_inbox_open(items), "opening the inbox"),
+    inboxOpen: (items, { later = false } = {}) => call(() => core.frames_inbox_open(items), "opening the inbox", undefined, { later: later && SOON, beside: true }),
     publicOf: seed => glue.CraftworksCore.public_of(seed),
     // A PIN SET ANEW WITH THE WORDS (12-24) cancels the one before in the earlier builds' data too. The account's member on
     // its words (`data`: its seeds), here or in an earlier build — `{ handed }`; null: a build from before the question

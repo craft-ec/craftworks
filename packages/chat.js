@@ -104,25 +104,13 @@ export async function mount(ctx, el) {
   };
 
   let server = null, chs = null, channel = null, shown = null, rs = null, mod = null;
+  let opened = false; // (…by the person, a channel other than the address's)
   const may = what => !!rs?.can(account.id, what);
 
-  // The server's CHANNELS, as settings changes them: `conversation.channels`', and the channel open closed when it goes.
-  const channelOps = {
-    list: () => chs?.list() ?? [],
-    add: name => chs.add(name),
-    rename: (c, name) => chs.rename(c, name),
-    remove: async c => {
-      await chs.remove(c);
-      if (channel?.id === c.id) {
-        channel = null;
-        shown?.close();
-        roomEl.replaceChildren();
-      }
-    },
-  };
   async function openServer(s, want = null) {
     server = s;
     channel = null;
+    opened = false;
     chs = null;
     sideName.textContent = s.name;
     chans.replaceChildren(theme.loading("Loading channels…"));
@@ -133,26 +121,28 @@ export async function mount(ctx, el) {
       // At once: its roles, moderation and channels (each opens what it reads; the keys come with the tables).
       const chsP = conversation.channels(s);
       ctx.background("chat: chsP", chsP);
-      // (THE CHANNEL ASKED FOR by the address, its messages read beside them: its key and its feeds are the same whatever the
-      // space's channels say. 12-30, live: asked for only once the list was here, 9 s into the page.)
-      if (want && s.kind === "server") ctx.background("chat: the channel asked for", ctx.optional("chat: the channel asked for", ctx.require("storage").then(st => st.table(space.channel(s, want, want).messages, s, { lazy: true })).then(t => t.absent || t.page({ lo: "t", limit: 50 })), () => null));
+      // (THE CHANNEL ASKED FOR by the address, its room shown beside them: its key and its feeds are the same whatever the
+      // space says of it, which is taken as it comes, `known`. 12-30, live v524: it waited for the space's roles, for every
+      // member's acts and then for the list.)
+      // (Not one just joined, its keys on their way: that is said there, `sayArriving`.)
+      if (want && s.kind === "server") ctx.background("chat: the channel asked for", space.awaited(s).then(yes => !yes && server === s && !channel && !chs && openChannel(earlyChannel(space, s, want))));
       [rs, mod] = await Promise.all([roles.of(s), moderation.of(s)]);
       if (server !== s) return;
       menu();
       if (rs.left) {
-        const gone = `You were removed from ${s.name}.`;
+        notHere();
         chans.replaceChildren();
         people.replaceChildren();
-        roomEl.replaceChildren(Object.assign(document.createElement("p"), { className: "empty", textContent: gone }));
-        return;
+        return roomEl.replaceChildren(empty(`You were removed from ${s.name}.`));
       }
       // CHAT NOT ON in it (a space has no apps until one is added): said, with where it is added (its Home) — never a
       // channel offered that has nowhere to live.
       await rs.settled;
       if (server !== s) return;
       if (!rs.apps().includes("chat")) {
+        notHere();
         chans.replaceChildren();
-        const p = Object.assign(document.createElement("p"), { className: "empty", textContent: `Chat is not on in ${s.name}. ` });
+        const p = empty(`Chat is not on in ${s.name}. `);
         if (may("apps")) p.append(Object.assign(document.createElement("a"), { href: `#/spaces/${s.id}/capabilities`, textContent: "Turn it on in the space's settings" }));
         else p.append("Its owner or an admin adds it.");
         roomEl.replaceChildren(p);
@@ -171,6 +161,7 @@ export async function mount(ctx, el) {
       c.onChange(() => {
         if (server !== s) return;
         drawChannels();
+        known();
         const c = (want && list().find(x => x.id.endsWith(`/${want}`))) || list()[0];
         if (c && !channel) openChannel(c);
         else noChannel();
@@ -178,13 +169,17 @@ export async function mount(ctx, el) {
       c.settled.finally(() => {
         if (server !== s) return;
         drawChannels();
+        known();
+        if (channel?.early) notHere(); // (no such channel here)
         const c = (want && list().find(x => x.id.endsWith(`/${want}`))) || list()[0];
-        if (c && (!channel || (want && channel.id !== c.id))) openChannel(c);
+        if (c && (!channel || (want && !opened && channel.id !== c.id))) openChannel(c);
         else noChannel();
       });
       drawChannels();
       drawMembers(s);
+      known();
       const first = (want && list().find(x => x.id.endsWith(`/${want}`))) || list()[0];
+      if (channel) return;
       if (first) openChannel(first);
       else noChannel();
     } catch (e) {
@@ -193,6 +188,23 @@ export async function mount(ctx, el) {
   }
 
   const list = () => chs?.list() ?? [];
+  // A CHANNEL OPENED BY ITS ADDRESS before the space's list is here: its name and its own rule (`item`) are filled in from
+  // the list (`known`), so what is judged by it is judged from then on.
+  function known() {
+    const c = channel?.early && list().find(x => x.id === channel.id);
+    if (!c) return;
+    channel.learn(c);
+    // (One with a rule of its own, who reads or who writes: shown again by it.)
+    if (["group", "read", "write"].some(k => c.item?.meta?.[k])) openChannel(c);
+  }
+  // THE ROOM SHOWN EARLY is not one of this space's (or not for this person): closed.
+  function notHere() {
+    if (!channel?.early) return;
+    channel = null;
+    shown?.close();
+    shown = null;
+    roomEl.replaceChildren();
+  }
   // NO CHANNEL TO OPEN YET, said where the person looks (the list of channels is only on a phone: a computer showed a
   // blank page until one came — onlyabrak, 12-27, a new login). Never "none" as a fact: this device may not have the
   // space's keys yet, and what it cannot read looks the same as nothing.
@@ -214,38 +226,20 @@ export async function mount(ctx, el) {
     const add = may("channels") ? theme.h("button", { type: "button", className: "cw-btn primary", onclick: addChannel }, theme.icon("plus"), "Add a channel") : null;
     roomEl.replaceChildren(theme.state("No channels to show yet. If you just joined, or just logged in here, they appear by themselves once another member's device has sent this one the space's keys. That can take a few minutes.", { act: add }));
   }
-  // A rule's `who` in words (a role by its name).
-  const whoName = w =>
-    w?.startsWith("role:")
-      ? `the ${rs?.roles?.().find(x => `role:${x.id}` === w)?.name ?? "role"}'s holders`
-      : w?.startsWith("list:")
-        ? (rs?.lists?.()[w.slice(5)]?.people ?? []).map(d => directory.shown(d)).join(", ") || "chosen people"
-        : ({ admins: "the admins", owner: "the owner" }[w] ?? w);
-
   function drawChannels() {
     if (!chs) return;
     menu();
     // A server's channels come from its members' feeds: none yet is not "none" until every one has been tried.
     if (!list().length && !chs.done) return chans.replaceChildren(theme.loading("Loading channels…"));
     chans.replaceChildren(
-      ...list().map(c => {
-        const row = Object.assign(document.createElement("div"), { className: "ch" });
-        const b = Object.assign(document.createElement("button"), { type: "button" });
-        b.append(theme.icon(c.item?.meta?.group ? "lock" : "hash"), c.name);
-        b.setAttribute("aria-current", String(channel?.id === c.id));
-        b.onclick = () => openChannel(c);
-        const n = activity.unread(c.id);
-        if (n) b.classList.add("unread"), b.append(Object.assign(document.createElement("span"), { className: "cw-badge", textContent: String(n) }));
-        row.append(b);
-        return row;
-      }),
+      ...list().map(c => channelRow(theme, c, { on: channel?.id === c.id, unread: activity.unread(c.id), open: () => ((opened = true), openChannel(c)) })),
       ...(may("channels") ? [theme.h("button", { type: "button", className: "new", onclick: addChannel }, theme.icon("plus"), "Add a channel")] : []),
     );
   }
 
   async function addChannel() {
     const name = await ask("Channel name");
-    if (name) await channelOps.add(name).catch(e => say(`Could not add it: ${ctx.say(e)}`));
+    if (name) await chs.add(name).catch(e => say(`Could not add it: ${ctx.say(e)}`));
   }
 
   // The server's members: the accounts in its group, with their roles. A click: what can be done with that person.
@@ -288,7 +282,7 @@ export async function mount(ctx, el) {
       shown?.close();
       if (!gsp) {
         shown = null;
-        return roomEl.replaceChildren(Object.assign(document.createElement("p"), { className: "empty", textContent: `#${c.name} is read by ${whoName(c.item.meta.read)} only.` }));
+        return roomEl.replaceChildren(empty(`#${c.name} is read by ${whoName(c.item.meta.read, rs, directory)} only.`));
       }
       shown = await roomUI.show(roomEl, space.channel(gsp, c.id.split("/").pop(), c.name), `#${c.name}`, { back });
       return;
@@ -298,7 +292,10 @@ export async function mount(ctx, el) {
     if (location.hash !== to) history.replaceState(null, "", to), dispatchEvent(new CustomEvent("craftworks:address"));
     drawChannels();
     shown?.close();
-    shown = await roomUI.show(roomEl, c, `#${c.name}`, { back });
+    shown = null;
+    const room = await roomUI.show(roomEl, c, c.title ?? `#${c.name}`, { back });
+    if (channel === c) shown = room;
+    else room.close(); // (another opened meanwhile)
   }
 
   // Spaces this person was told of, entered, are `upkeep`'s (every page, every 30 s): asked once now.
@@ -448,7 +445,8 @@ export async function mount(ctx, el) {
     const cid = ctx.sub || null;
     // CHAT's OWN SETTINGS (its channels, who posts and reads each — `app-settings`): the space's settings page has them.
     if (cid === "settings") return void location.replace((await ctx.require("app-settings")).href(s, "chat"));
-    if (server?.id !== s.id) return openServer(s, cid);
+    // (A channel's address: its room is there at once, "Loading messages…", and the page with it.)
+    if (server?.id !== s.id) return cid ? void ctx.background("chat: a space opened", openServer(s, cid)) : openServer(s, cid);
     const c = cid && list().find(x => x.id.endsWith(`/${cid}`));
     if (c && channel?.id !== c.id) openChannel(c);
     else if (c) showOpen(true); // (a phone, back at the list: its address asked for again)
@@ -503,6 +501,33 @@ const riverLines = (ctx, rivers) => {
   return [...rivers.map(room), { label: rivers.length ? "Manage or add rooms" : "Join or make a room", href: "#/chat/river", on: !ctx.space && /^river(\/find)?$/.test(ctx.sub), ...(rivers.length ? { icon: "settings" } : { role: "add" }), section }];
 };
 
+// One channel in the list.
+function channelRow(theme, c, { on, unread, open }) {
+  const row = Object.assign(document.createElement("div"), { className: "ch" });
+  const b = Object.assign(document.createElement("button"), { type: "button" });
+  b.append(theme.icon(c.item?.meta?.group ? "lock" : "hash"), c.name);
+  b.setAttribute("aria-current", String(on));
+  b.onclick = open;
+  if (unread) b.classList.add("unread"), b.append(Object.assign(document.createElement("span"), { className: "cw-badge", textContent: String(unread) }));
+  row.append(b);
+  return row;
+}
+// A line where a room would be.
+const empty = text => Object.assign(document.createElement("p"), { className: "empty", textContent: text });
+// A rule's `who` in words (a role by its name).
+const whoName = (w, rs, directory) =>
+  w?.startsWith("role:")
+    ? `the ${rs?.roles?.().find(x => `role:${x.id}` === w)?.name ?? "role"}'s holders`
+    : w?.startsWith("list:")
+      ? (rs?.lists?.()[w.slice(5)]?.people ?? []).map(d => directory.shown(d)).join(", ") || "chosen people"
+      : ({ admins: "the admins", owner: "the owner" }[w] ?? w);
+// A CHANNEL BY ITS ID ALONE, the space's list not here yet: its name and its own rule (`item`) are filled in from the list.
+function earlyChannel(space, s, cid) {
+  const c = space.channel(s, cid, "");
+  const from = { early: true, item: null, title: document.createElement("span"), told: [] };
+  const learn = listed => ((from.early = false), (from.item = listed.item), (from.title.textContent = `#${listed.name}`), from.told.forEach(f => f()));
+  return Object.freeze(Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(c), item: { get: () => from.item, enumerable: true }, early: { get: () => from.early }, title: { value: from.title }, learn: { value: learn }, whenKnown: { value: f => from.told.push(f) } }));
+}
 // CHAT's FIND SPACES: the page every app has (`find-spaces`), with Chat's own menu.
 async function openSpaces(ctx, el, { conversation }) {
   const [where, talks] = [await ctx.require("where"), await conversation.list()];

@@ -152,8 +152,20 @@ export async function start(ctx) {
   async function find(id, { wait = 60000 } = {}) {
     const end = Date.now() + wait;
     const t = await (await ctx.require("storage")).table(SPACES);
+    // (LISTED HERE ALREADY, by any of their devices: that is its answer. Only "not one of theirs" needs every device's list.
+    // 12-30, live v524: a space's page waited for each of the person's devices, one after another.)
+    const listed = async () => {
+      const acc = await account();
+      const row = acc && t.rows().find(r => r.key === id && r.value);
+      return row ? made(id, JSON.parse(row.value), acc) : null;
+    };
+    const here = await ctx.optional("space: listed here", listed(), () => null);
+    if (here) return here;
+    let told = () => {};
+    const coming = new Promise(r => (told = r));
+    t.onChange(() => ctx.optional("space: listed here", listed(), () => null).then(sp => sp && told(sp)));
     for (;;) {
-      const l = await mine();
+      const l = await Promise.race([mine(), coming.then(sp => [sp])]);
       const sp = l.find(s => s.id === id);
       if (sp || l.complete) return sp ?? null;
       const left = end - Date.now();

@@ -298,8 +298,22 @@ export const start = async ctx => our => {
   addEventListener("craftworks:keys", reopenSoon);
   ctx.background("storage: ctx.require", ctx.require("lifecycle").then(l => l.on("account", (_, to) => to === "MEMBER" && reopenSoon())));
 
+  // THE KEY A GROUPED TABLE IS WRITTEN WITH. The NODE marks its generation, and says it with the key: given, nothing here
+  // waits for the page's own look at the account's devices, which goes on behind; what it moves comes by `craftworks:keys`.
+  // No key given: that look first, a login still being placed. (12-30, live v524: the devices took up to 8 s, and every
+  // table with them.)
+  async function newestKey(app, catalog, spaceId) {
+    const ask = () => access.keyAt(app, -1, { catalog, space: spaceId });
+    const e = await ask();
+    if (spaceId || catalog) return e;
+    const placed = ctx.require("keys").then(k => k.ready());
+    if (e.key) return ctx.background("storage: the account's devices", placed), e;
+    await placed;
+    return ask();
+  }
+
   Object.assign(our, {
     unkeyed, keepAlternates, alternates, problems, problemKinds, spaceKey, problem, solved, lostIn, epochKeys, sealOwn,
-    sealNewest, tails, waiting, mergedNow, reopenSoon,
+    newestKey, sealNewest, tails, waiting, mergedNow, reopenSoon,
   });
 };

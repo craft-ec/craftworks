@@ -258,7 +258,7 @@ export async function start(ctx) {
     // every key handed over, and — while it still has no members — on every change the door pushes (`craftworks:data`:
     // what it reads arrived), never on a clock (R5). A changed group: the acts replayed (their writers known now) and
     // everyone told.
-    const sig = () => `${group.map(m => m.did).sort().join(",")}|${[...writers.keys()].sort().join(",")}`;
+    const sig = () => `${group.map(m => m.did).sort().join(",")}|${[...writers.keys()].sort().join(",")}|${devicesUnread.join(",")}`;
     let relearning = null;
     const relearn = () =>
       (relearning ??= (async () => {
@@ -277,6 +277,8 @@ export async function start(ctx) {
     if (!out) {
       addEventListener("craftworks:keys", () => ctx.background("roles: relearn", relearn()));
       addEventListener("craftworks:data", () => !group.length && ctx.background("roles: relearn", relearn()));
+      // (A member gone on without, `storage.currentWriters`: their devices are here now.)
+      addEventListener("craftworks:roster", e => e.detail?.space === sp.id && devicesUnread.length && ctx.background("roles: relearn", relearn()));
     }
     t.onChange(() => {
       replay();

@@ -4,7 +4,7 @@ export const start = async ctx => our => {
   const {
     HISTORY, daysFor, rootFirst, rowFacts, fault, Fault, auth, space, access, WAIT, core, within, wrote, contract,
     onContract, dataChanged, ask, tailCode, Core, blocks, feed, bytes, filedAfter, enc, CATALOG, CHANNELS, UNGROUPED,
-    progress, settle, pageOf, unkeyed, alternates, spaceKey, problem, solved, epochKeys, sealOwn, tails, waiting,
+    progress, settle, pageOf, unkeyed, alternates, spaceKey, problem, solved, epochKeys, sealOwn, newestKey, tails, waiting,
     reopenSoon, live, spaceOfTail, ownKeys, opening, opensLog, byNameTable, blinded, whenListed,
   } = our;
 
@@ -293,9 +293,8 @@ export const start = async ctx => our => {
         core.tail_group_sealed(id);
         // (A space's: its tree's generations reach the identity as it reconciles — held, `members.keepGenerations` —
         // and writes move onto the one the NODE marks as it moves: `sealNewest`. K8.6: nothing waits on an MLS group.)
-        if (!inSpace?.id && !catalogKey) await (await ctx.require("keys")).ready();
+        const e = await newestKey(app, catalogKey, spaceId);
         mark("group");
-        const e = await access.keyAt(app, -1, { catalog: catalogKey, space: spaceId });
         mark("epoch");
         if (e.key) core.tail_epoch_key(id, e.epoch, bytes(e.key), true);
         else ctx.log("table sealed", { what: `${app}: no generation to write with yet (${e.why}): written once its group's tree is clean` });

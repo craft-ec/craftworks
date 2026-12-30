@@ -216,6 +216,7 @@ export const start = async ctx => our => {
   // (A space's `about` too — each row its description, taken only where its owner and nonce prove the id (`upkeep`):
   // read by an account whose list lost the space, before any list of it is read here — 12-09, the owner's gate-2.)
   const SELF_JUDGED = /-(acts|pub-acts|pub-keyops|about)$/;
+  const lateOnes = new Map(); // people gone on without (DID) → the spaces told once their devices are here
   async function currentWriters(sp, name = "") {
     const directory = await ctx.require("directory");
     let listed = rosters.get(sp.id) ?? [];
@@ -238,7 +239,25 @@ export const start = async ctx => our => {
     // WHOSE DEVICES are read (`account::reading_dids`, the node's too): the listed, the owner.
     const dids = JSON.parse(glue.CraftworksCore.reading_dids(JSON.stringify(listed), sp.governance?.owner ?? undefined));
     // (Never held up by one of them: `devicesSoon`, whose watchers are told when the rest is read.)
-    const sets = await Promise.all(dids.map(d => directory.devicesSoon.strict(d)));
+    // (…NOR BY ONE WHOSE KEY LOG OR CARD IS SLOW: after a moment the list goes on without them, said so (`devicesWhy`: it is
+    // not whole), and the space is told when they come. 12-30: a space's page waited for the slowest of all its people.)
+    const sets = await Promise.all(dids.map(async d => {
+      const { within, WAIT } = nodeDoor;
+      const read = directory.devicesSoon.strict(d);
+      // (Its owner's are waited for: its rules start with them, and a visitor, who knows nobody else, was told "for its
+      // members" of an open space.)
+      if (d === sp.governance?.owner) return read;
+      const now = await within(read, lateOnes.has(d) ? 100 : WAIT.hint, null);
+      if (now) return now;
+      directory.devicesLate(d, true);
+      if (!lateOnes.has(d)) lateOnes.set(d, new Set());
+      const spaces = lateOnes.get(d);
+      if (!spaces.has(sp.id)) {
+        spaces.add(sp.id);
+        ctx.background("storage: a member's devices, read behind", read.finally(() => (spaces.delete(sp.id), spaces.size || lateOnes.delete(d), directory.devicesLate(d, false))).then(() => dispatchEvent(new CustomEvent("craftworks:roster", { detail: { space: sp.id } }))));
+      }
+      return [];
+    }));
     const devices = dids.map((d, i) => [d, sets[i]]);
     return { members: dids.map(did => ({ did })), devices, nodes: [...new Set(sets.flat())] };
   }

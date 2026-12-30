@@ -5,6 +5,7 @@
 // Run with no node and no page:   node --test tools/identity-pin.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
+import { part } from "./parts.mjs";
 
 globalThis.addEventListener = () => {};
 globalThis.dispatchEvent = () => true;
@@ -63,7 +64,7 @@ async function world(said, { provision = null } = {}) {
     failed: () => {},
     background: (_w, p) => Promise.resolve(p).catch(() => {}),
     optional: (_w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)),
-    require: async name => (name === "fault" ? (mods.fault ??= await (await import(FAULT)).start(ctx)) : mods[name]),
+    require: async name => (name === "fault" ? (mods.fault ??= await (await import(FAULT)).start(ctx)) : mods[name] ?? (await part(name, ctx))),
   };
   const id = await (await import(IDENTITY)).start(ctx);
   logs.length = 0;

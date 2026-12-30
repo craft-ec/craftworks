@@ -107,7 +107,7 @@ export async function start(ctx) {
     const sp = await space.account.strict();
     const payloads = await read(Core.inbox_address(sp.idBytes), "the inbox", { show });
     if (!payloads.length) return [];
-    const r = await auth.identity.inboxOpen(payloads);
+    const r = await auth.identity.inboxOpen(payloads, { later: true });
     return (r.opened ?? [])
       .filter(Boolean)
       .map(h => {

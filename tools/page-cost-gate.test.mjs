@@ -639,12 +639,12 @@ test("an account's devices contract is made only through directory.devicesPut", 
 const CONTROLS = [
   // (These two with the identity's key holder out too: since 11-26 it answers a key asked again — the page's repeat no
   // longer reaches the delegate — so either rule alone out costs nothing the node sees. Both out: the 11-05/11-25 cost.)
-  ["one ask twice", "storage: a page already asked joins the one in flight (and identity's key holder)", { storage: () => mutant("storage", "if (pagesAsked.has(k)) return pagesAsked.get(k);", ""), identity: () => mutant("identity", "if (h && h.era === at) return h.p;", "") }],
+  ["one ask twice", "storage: a page already asked joins the one in flight (and identity's key holder)", { storage: () => mutant("storage", "if (pagesAsked.has(k)) return pagesAsked.get(k);", ""), "identity-keys": () => mutant("identity-keys", "if (h && h.era === at) return h.p;", "") }],
   ["no read in case", "directory: the devices contract read without the card's mark", { directory: () => mutant("directory", "const marked = !!c?.hasDevices || made > 0;", "const marked = true;") }],
   ["no read in case", "directory: a marked contract answered NOT THERE asked again under the same card", { directory: () => mutant("directory", "devicesAbsent.get(k) !== under && ", "") }],
   ["once per change", "storage: a read answering the same tells its readers", { "storage-tail": () => mutant("storage-tail", "if (same) return;", "") }],
   ["once per change", "lifecycle: a step repeated with the same reason journaled again", { lifecycle: () => mutant("lifecycle", 'if (steps.get(event) === String(why ?? "")) return true;', "") }],
-  ["idle costs nothing", "storage: a page's epoch key not kept by the core (and identity's key holder)", { "storage-keys": () => mutant("storage-keys", "core.tail_epoch_key(bytes(idHex), e, k.key ? bytes(k.key) : new Uint8Array(0), false);", ""), identity: () => mutant("identity", "if (h && h.era === at) return h.p;", "") }],
+  ["idle costs nothing", "storage: a page's epoch key not kept by the core (and identity's key holder)", { "storage-keys": () => mutant("storage-keys", "core.tail_epoch_key(bytes(idHex), e, k.key ? bytes(k.key) : new Uint8Array(0), false);", ""), "identity-keys": () => mutant("identity-keys", "if (h && h.era === at) return h.p;", "") }],
 ];
 for (const [check, what, mods] of CONTROLS)
   test(`control — ${what}: "${check}" fires`, async () => {
@@ -686,8 +686,8 @@ test("the OWNER-shaped page: a new generation held is written with (held, not st
   assert.equal(x.n, 0, "every space's tables write with its newest generation");
 });
 const OWNER_CONTROLS = [
-  [OWNER_IDLE, "identity: the held key asked again every time", { identity: () => mutant("identity", "if (h && h.era === at) return h.p;", "") }],
-  [OWNER_FRESH, "identity: a held key never let go when its space moves", { identity: () => mutant("identity", "if (h && h.era === at) return h.p;", "if (h) return h.p;") }, { newGeneration: true }],
+  [OWNER_IDLE, "identity: the held key asked again every time", { "identity-keys": () => mutant("identity-keys", "if (h && h.era === at) return h.p;", "") }],
+  [OWNER_FRESH, "identity: a held key never let go when its space moves", { "identity-keys": () => mutant("identity-keys", "if (h && h.era === at) return h.p;", "if (h) return h.p;") }, { newGeneration: true }],
 ];
 for (const [check, what, mods, opts = {}] of OWNER_CONTROLS)
   test(`control — ${what}: fires`, async () => {
