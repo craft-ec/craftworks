@@ -57,20 +57,21 @@ export async function start(ctx) {
     }
     .sd .main { padding: 20px; display: grid; gap: 12px; align-content: start; justify-items: center; overflow: auto; }
     .sd .stage { width: min(960px, 100%); aspect-ratio: 16 / 9; position: relative; box-shadow: 0 2px 8px rgba(0,0,0,.18); overflow: hidden; container-type: inline-size; }
-    .sd .sl { position: relative; width: 100%; height: 100%; box-sizing: border-box; padding: 6% 8%; display: grid; align-content: center; gap: 4%; font-family: inherit; }
-    .sd .sl.content { align-content: start; }
-    .sd .sl .t { font-size: 5.2cqi; font-weight: 700; line-height: 1.15; outline: none; min-height: 1.2em; }
-    .sd .sl.title .t, .sd .sl.section .t { text-align: center; font-size: 6.4cqi; }
-    .sd .sl.section .t { border-bottom: .4cqi solid var(--accent); padding-bottom: 2%; }
-    .sd .sl .b { font-size: 2.8cqi; line-height: 1.45; outline: none; white-space: pre-wrap; min-height: 1.4em; }
-    .sd .sl.title .b { text-align: center; color: var(--muted); }
-    .sd .sl.content .b { padding-left: 1.2em; }
-    .sd .sl .b ul { margin: 0; padding-left: 1em; }
-    .sd .sl [data-empty]:empty::before { content: attr(data-empty); opacity: .45; }
+    /* A SLIDE, the same in the editor and in the show (which is drawn on the page itself, outside .sd). */
+    :is(.sd, .sd-show) .sl { position: relative; width: 100%; height: 100%; box-sizing: border-box; padding: 6% 8%; display: grid; align-content: center; gap: 4%; font-family: inherit; }
+    :is(.sd, .sd-show) .sl.content { align-content: start; }
+    :is(.sd, .sd-show) .sl .t { font-size: 5.2cqi; font-weight: 700; line-height: 1.15; outline: none; min-height: 1.2em; }
+    :is(.sd, .sd-show) .sl.title .t, :is(.sd, .sd-show) .sl.section .t { text-align: center; font-size: 6.4cqi; }
+    :is(.sd, .sd-show) .sl.section .t { border-bottom: .4cqi solid var(--accent); padding-bottom: 2%; }
+    :is(.sd, .sd-show) .sl .b { font-size: 2.8cqi; line-height: 1.45; outline: none; white-space: pre-wrap; min-height: 1.4em; }
+    :is(.sd, .sd-show) .sl.title .b { text-align: center; color: var(--muted); }
+    :is(.sd, .sd-show) .sl.content .b { padding-left: 1.2em; }
+    :is(.sd, .sd-show) .sl .b ul { margin: 0; padding-left: 1em; }
+    :is(.sd, .sd-show) .sl [data-empty]:empty::before { content: attr(data-empty); opacity: .45; }
     .sd .notes { width: min(960px, 100%); box-sizing: border-box; min-height: 70px; padding: 10px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); color: var(--cw-fg); font: inherit; resize: vertical; }
     .sd .none { color: var(--cw-muted); }
     .sd-show { position: fixed; inset: 0; z-index: 1000; background: #000; display: grid; place-items: center; }
-    .sd-show .stage { width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9; container-type: inline-size; }
+    .sd-show .stage { width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9; container-type: inline-size; overflow: hidden; }
     .sd-show .hint { position: fixed; bottom: 10px; right: 14px; color: #888; font-size: 12px; }
   }`;
   document.head.append(css);
@@ -217,7 +218,8 @@ export async function start(ctx) {
       draw();
     }
 
-    // PRESENT: the slides full screen, one at a time — arrows, space, a click; Escape ends.
+    // PRESENT: the slides full screen, one at a time — arrows, space, a click; Escape ends. By touch: a tap goes on, one on
+    // the left third goes back.
     function present() {
       const ss = ordered();
       if (!ss.length) return;
@@ -229,19 +231,20 @@ export async function start(ctx) {
       const go = n => {
         i = Math.max(0, Math.min(ss.length - 1, n));
         st.replaceChildren(slideEl(ss[i], false));
-        hint.textContent = `${i + 1} / ${ss.length} · ← → · Esc`;
+        hint.textContent = `${i + 1} / ${ss.length}${matchMedia("(hover: none)").matches ? "" : " · ← → · Esc"}`;
       };
       // (Full screen asked and left: refused or not, the show goes on in the page — said once, never fatal.)
-      const end = () => (document.fullscreenElement && ctx.background("slides: leaving full screen", document.exitFullscreen()), show.remove(), removeEventListener("keydown", keys, true));
+      const left = () => document.fullscreenElement || end(); // (Escape or a phone's Back in full screen: the browser's own, no key told)
+      const end = () => (document.removeEventListener("fullscreenchange", left), document.fullscreenElement && ctx.background("slides: leaving full screen", document.exitFullscreen()), show.remove(), removeEventListener("keydown", keys, true));
       const keys = e => {
         if (["ArrowRight", "ArrowDown", " ", "PageDown", "Enter"].includes(e.key)) (e.preventDefault(), go(i + 1));
         else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(e.key)) (e.preventDefault(), go(i - 1));
         else if (e.key === "Escape") (e.preventDefault(), end());
       };
-      show.onclick = () => (i === ss.length - 1 ? end() : go(i + 1));
+      show.onclick = e => (e.pointerType === "touch" && e.clientX < innerWidth / 3 ? go(i - 1) : i === ss.length - 1 ? end() : go(i + 1));
       document.body.append(show);
       addEventListener("keydown", keys, true);
-      document.addEventListener("fullscreenchange", () => !document.fullscreenElement && show.isConnected && end(), { once: true });
+      document.addEventListener("fullscreenchange", left);
       if (show.requestFullscreen) ctx.background("slides: full screen", show.requestFullscreen());
       show.focus();
       go(i);

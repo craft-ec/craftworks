@@ -19,8 +19,8 @@ export async function open(ctx, el, spec) {
   el.innerHTML = `
     <style>@layer apps {
       .oa { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--cw-space-5); padding: var(--cw-space-5) var(--cw-gutter); max-width: 1120px; margin-inline: auto; box-sizing: border-box; }
-      /* AN ITEM OPEN: its editor has the whole app. */
-      .cw-fill > .oa { padding: 0; max-width: none; width: 100%; gap: 0; align-content: stretch; grid-template-rows: auto minmax(0, 1fr); }
+      /* AN ITEM OPEN: its editor has the whole app, and no more: the page in it scrolls, its name and tools stay. */
+      .cw-fill > .oa { height: 100%; padding: 0; max-width: none; width: 100%; gap: 0; align-content: stretch; grid-template-rows: auto minmax(0, 1fr); }
       .oa .os { grid-row: 2; min-height: 0; }
       .oa .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(168px, 42vw), 1fr)); gap: var(--cw-space-5) var(--cw-space-4); }
       .oa .list a { display: grid; gap: 2px; align-content: start; color: var(--cw-fg); text-decoration: none; min-width: 0; }
