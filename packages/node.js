@@ -71,7 +71,9 @@ export async function start(ctx) {
       // (The first: the one the loader opened while this was still coming, `ctx.earlySocket`; one from before has none.)
       const s = (!side && ctx.earlySocket?.(url)) || new WebSocket(url);
       s.binaryType = "arraybuffer";
-      s.onmessage = heard(side);
+      if (side) side.ws = s;
+      const take = heard(side);
+      s.onmessage = side ? ev => ((side.heard = performance.now()), take(ev)) : take;
       s.onopen = () => resolve(s);
       s.onerror = () => reject(new Error(`could not connect to ${url}`));
       if (s.readyState === 1) resolve(s);
@@ -141,19 +143,41 @@ export async function start(ctx) {
   // for: held back there behind four stuck ones it would be given up before the node began it.)
   const TRIALS = 24;
   let trials = 0;
-  const atOnce = urgent => (stuck() ? main.busy + SIDES * RUNS : !urgent && trials < TRIALS ? 2 * RUNS : RUNS);
+  // (WHAT WAITS ON THE SIDE ONES TAKES NONE OF THE MAIN ONE'S PLACES (12-30, live, 0.2.160 behind a tunnel): the main one free again, four on a
+  // side one that was dead filled the four allowed in all, and nothing was sent for 90 s, again and again: a website of 11 pictures took over an hour.)
   const sides = [];
+  const aside = () => sides.reduce((n, s) => n + s.busy, 0);
+  const atOnce = urgent => (stuck() ? main.busy + SIDES * RUNS : aside() + (!urgent && trials < TRIALS ? 2 * RUNS : RUNS));
   const leave = side => {
     const i = sides.indexOf(side);
     if (i < 0) return;
     sides.splice(i, 1);
     clearTimeout(side.idle);
+    clearTimeout(side.opening);
+    // (Its writes are the main one's from now on, sent there now.)
+    for (const it of side.sent.splice(0)) (it.on = main), (it.at = performance.now()), (it.more = false), (main.busy += 1), main.sent.push(it);
     for (const w of waiters) if (w.side === side) (w.side = null), sendOn(w);
-    if (side.ws) side.ws.close();
+    side.ws?.close();
+    largeSlot.look();
+  };
+  // A SIDE ONE THAT IS DEAD (12-30, the same hour): not open after OPEN_MS, or nothing at all heard on it since a write was sent there that
+  // this node, asked over the main one, does not have (`goneOn`); has it, the side one is asked for the same: no answer, and it is dead too, its
+  // answers lost. Kept, each next stop gave it four more. Its writes go over the main one.
+  const OPEN_MS = 5000;
+  const alive = async (side, since, here) => {
+    if (!side || !sides.includes(side) || side.heard > since) return;
+    if (here) await ctx.optional("node: a side connection", asked(plainGet(here), isIt(here), "is a side connection alive", OWN_ASK_MS, null, side), () => null);
+    dead(side, since);
+  };
+  const dead = (side, since) => {
+    if (!side || !sides.includes(side) || side.heard > since) return;
+    ctx.log("node", { what: `a side connection does not answer: its ${side.busy} write(s) go over the main one` });
+    leave(side);
   };
   function openSide() {
-    const side = { busy: 0, sent: [], ws: null, up: null, idle: null };
-    side.up = open(side).then(s => ((side.ws = s), (s.onclose = () => leave(side)), s));
+    const side = { busy: 0, sent: [], ws: null, up: null, idle: null, opening: null, heard: 0 };
+    side.opening = setTimeout(() => dead(side, 0), OPEN_MS);
+    side.up = open(side).then(s => (clearTimeout(side.opening), (s.onclose = () => leave(side)), s));
     ctx.background("node: a side connection", ctx.optional("node: a side connection", side.up, () => leave(side)));
     sides.push(side);
     return side;
@@ -168,7 +192,7 @@ export async function start(ctx) {
   // (`block`: the same again changes nothing, so it may be the one `tryIt` sends.)
   // (`trial`: `tryIt`'s, no large write's place taken for it, so not counted as one: `atOnce` would let one more go for it, and one more for that.)
   async function onLeastBusy(f, block = false, at = leastBusy(), trial = false) {
-    const it = { at: performance.now(), more: at === main && at.busy >= RUNS };
+    const it = { at: performance.now(), more: at === main && at.busy >= RUNS, on: at };
     if (!trial) at.busy += 1;
     at.sent.push(it);
     if (bounded && at === main && at.busy >= RUNS) for (const [f, ms] of [[() => largeSlot.look(), SLOW], [tryIt, STUCK]]) setTimeout(f, Math.max(0, ms + 50 - (it.at - main.sent[0].at)));
@@ -178,14 +202,15 @@ export async function start(ctx) {
       if (it.more) trials += 1;
       if (block && said.kind === "put" && performance.now() - it.at < SLOW) {
         goods.push(f), goods.length > 3 && goods.shift();
-        if (at !== main && stuck() && !proving) (proving = true), sendAgain(f).then(() => (proving = false));
+        if (it.on !== main && stuck() && !proving) (proving = true), sendAgain(f).then(() => (proving = false));
       }
       if (bounded && at === main && said.kind === "put" && !said.late) overtook(main.sent.filter(x => it.at - x.at >= AHEAD));
       return said;
     } finally {
-      if (!trial) at.busy -= 1;
-      at.sent.splice(at.sent.indexOf(it), 1);
-      if (sides.includes(at) && !at.busy) at.idle = setTimeout(() => leave(at), 60000);
+      const on = it.on; // (`leave` may have moved it)
+      if (!trial) on.busy -= 1;
+      on.sent.splice(on.sent.indexOf(it), 1);
+      if (sides.includes(on) && !on.busy) on.idle = setTimeout(() => leave(on), 60000);
     }
   }
   const overtook = older => older.length >= RUNS && setTimeout(() => {
@@ -392,10 +417,12 @@ export async function start(ctx) {
   const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false, last = false, own = null, quiet = false, moved = null, block = false } = {}) => {
     let sent = null;
     const out = new Promise(r => (sent = r));
-    const send = side => (sent(), asked(frames, match, what, ms, signal, side));
+    let on = null; // (the side connection it went over, and when)
+    let since = 0;
+    const send = side => ((on = side), (since = performance.now()), sent(), asked(frames, match, what, ms, signal, side));
     let free = null; // (gone on with, on a node without the bound: its place is given back, the node keeps no place for it)
     const freed = new Promise(r => (free = r));
-    const goOn = answer => (own ? goneOn(own, what, out, answer, () => (bounded || free(), !quiet)) : answer);
+    const goOn = answer => (own ? goneOn(own, what, out, answer, () => (bounded || free(), !quiet), found => alive(on, since, found && own)) : answer);
     if (frames.reduce((n, f) => n + (f.byteLength ?? 0), 0) <= LARGE) return goOn(send());
     large += 1;
     const answer = new Promise(give => {
@@ -419,12 +446,16 @@ export async function start(ctx) {
   const onWay = [];
   // (The answer to a GET of it, whatever read takes it in: a table open here answers with its view, a block with its table's.)
   const isIt = id => x => x.kind !== "changed" && (x.id === id || x.block === id);
-  const goneOn = (own, what, out, answer, free) => {
+  const goneOn = (own, what, out, answer, free, alive) => {
     const over = Promise.allSettled([answer]);
     const here = out.then(async () => {
       while ((await within(over, WAIT.own, "late")) === "late") {
         const a = await ctx.optional("node: is it here", asked(plainGet(own), isIt(own), "looking for a write on this node", OWN_ASK_MS), () => null);
-        if (!a || a.kind === "get-failed") continue;
+        if (!a || a.kind === "get-failed") {
+          alive(false);
+          continue;
+        }
+        alive(true);
         letGo(own);
         if ((await within(over, 0, "late")) !== "late") break;
         ctx.log("write on its way", { what: `${what}: on this node, no other has said so yet: gone on with` });

@@ -30,12 +30,16 @@ const order = [];
 const silent = new Set(); // written, and never answered
 // (Each connection its own 4 and its own queue, as the node counts them.)
 const socks = [];
+const here = new Set(); // (what this node has, asked with a GET)
+const deaths = []; // (what the next ones opened are)
 globalThis.WebSocket = class {
   constructor() {
     this.running = 0;
     this.queue = [];
+    this.dead = deaths.shift() ?? null; // ("opening": never opens; "open": opens, and takes everything without a word; "mute": all it is sent arrives, its answers do not)
+    this.got = [];
     socks.push(this);
-    setTimeout(() => this.onopen?.(), 0);
+    if (this.dead !== "opening") setTimeout(() => this.onopen?.(), 0);
   }
   say(o) {
     this.onmessage?.({ data: new TextEncoder().encode(JSON.stringify(o)).buffer });
@@ -52,6 +56,14 @@ globalThis.WebSocket = class {
   }
   send(f) {
     const id = f.id;
+    this.got.push(id);
+    if (this.dead === "mute") for (const k of f.byteLength ? [id] : []) here.add(k);
+    if (this.dead) return;
+    if (typeof f === "string") {
+      const name = Buffer.from(f, "hex").toString();
+      return void (here.has(name) && setTimeout(() => this.say({ kind: "state", id: name }), 0));
+    }
+    here.add(id);
     if (f.byteLength <= LARGE) return void setTimeout(() => (order.push(id), this.say({ kind: "put", key: id })), 0);
     if (this.running < RUN) this.run(id);
     else if (this.queue.length < QUEUE) this.queue.push(id);
@@ -304,5 +316,56 @@ test("...and at once by a page's first writes, nothing stuck; with the bound, no
     if (!found) assert.equal(socks.length, from + 1);
     await Promise.all([...four, ...all]);
   }
+});
+// 12-30, live (0.2.160 behind a tunnel): one side connection was dead, each stop of the main one gave it four more writes, each waited out its
+// 90 s, and the four filled all the places there were: nothing went over the main one meanwhile. Control: 4dabdb5a's node.js fails both.
+test("a side connection that is dead, opened, never open or its answers lost: its writes go over the main one, which is not held by them, and it is not used again", async () => {
+  for (const how of ["opening", "open", "mute"]) {
+    RUN = 4;
+    const from = socks.length;
+    const other = await nodeMod.start(ctx);
+    const send = (id, ms = 30000) => other.ask([{ id, byteLength: 90000 }], x => x.kind === "put" && x.key === id, id, ms, null, { block: true, own: id }).then(x => x.kind, e => e.kind);
+    const main = socks[from];
+    const n = x => `${how}-${x}`;
+    const four = Array.from({ length: 4 }, (_, i) => (silent.add(n(`m${i}`)), send(n(`m${i}`))));
+    await new Promise(r => setTimeout(r, 3100));
+    deaths.push(how);
+    const t0 = performance.now();
+    const lost = Array.from({ length: 4 }, (_, i) => send(n(`l${i}`)));
+    await new Promise(r => setTimeout(r, 50));
+    const gone = socks[from + 1];
+    if (how !== "opening") assert.equal(gone.got.length, 4);
+    // The main one is free again: what comes now goes there at once.
+    main.running = 0;
+    for (let i = 0; i < 4; i++) main.say({ kind: "put", key: n(`m${i}`) });
+    await Promise.all(four);
+    const t1 = performance.now();
+    assert.deepEqual([...new Set(await Promise.all(Array.from({ length: 12 }, (_, i) => send(n(`f${i}`)))))], ["put"]);
+    assert.ok(performance.now() - t1 < 1000, "the main one's places are its own");
+    assert.deepEqual([...new Set(await Promise.all(lost))], ["put"]);
+    const took = performance.now() - t0;
+    assert.ok(took < (how === "opening" ? 6000 : 17500), `${took | 0} ms until they were sent again`);
+    assert.ok(gone.closed, "closed");
+    // The next stop: a new one, not that.
+    const again = Array.from({ length: 4 }, (_, i) => (silent.add(n(`s${i}`)), send(n(`s${i}`), 6000)));
+    await new Promise(r => setTimeout(r, 3100));
+    assert.equal(await send(n("through")), "put");
+    await Promise.all(again);
+  }
+});
+test("a side connection answering, one write of it silent: it stays", async () => {
+  RUN = 4;
+  const from = socks.length;
+  const other = await nodeMod.start(ctx);
+  const send = (id, ms) => other.ask([{ id, byteLength: 90000 }], x => x.kind === "put" && x.key === id, id, ms, null, { block: true, own: id }).then(x => x.kind, e => e.kind);
+  const four = Array.from({ length: 4 }, (_, i) => (silent.add(`st${i}`), send(`st${i}`, 18000)));
+  await new Promise(r => setTimeout(r, 3100));
+  silent.add("slow");
+  const slow = send("slow", 14000);
+  await new Promise(r => setTimeout(r, 100));
+  assert.equal(await send("quick", 5000), "put");
+  await slow;
+  assert.ok(!socks[from + 1].closed);
+  await Promise.all(four);
 });
 after(() => socks.slice(1).forEach(s => s.close()));
