@@ -91,7 +91,9 @@ try {
       const vouch = await app.require("vouch");
       await new Promise(r => setTimeout(r, 3000));
       const { faults } = await app.pageHealth();
-      return { bugs: faults.bug ?? 0, mine: (await vouch.mine()).length, has: vouch.has("nobody"), set: await vouch.set("nobody", true).then(() => "done", e => e.kind ?? e.message) };
+      const bad = [];
+      if (faults.bug) app.on(e => e.bad && bad.push(`${e.t} ${e.step}: ${e.what}`)); // (what it was, from the page's own trace)
+      return { bugs: faults.bug ?? 0, ...(faults.bug ? { bad } : {}), mine: (await vouch.mine()).length, has: vouch.has("nobody"), set: await vouch.set("nobody", true).then(() => "done", e => e.kind ?? e.message) };
     });
     check(`${app_}: no fault of the page's own`, v.bugs === 0, v);
     check(`${app_}: a visitor vouches for nobody, and is asked to log in to`, v.mine === 0 && !v.has && v.set === "login-needed", v);

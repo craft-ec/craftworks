@@ -175,8 +175,12 @@ await shot(A.p, "5-delete");
 await w.locator(".cw-ask button[type=submit]").click();
 check("gone from Everyone", await until("gone", async () => !(await mine()).length, 60000).catch(() => false));
 check("the other address is taken down, the copy is there", (await reads(test.at, "taken down by its owner")) && (await reads(copy.at, "First words")));
-const left = await A.page().evaluate(async n => { const t = await (await app.require("storage")).table("sites"); return (await t.rows()).filter(r => r.value?.includes(n)).length; }, NAME);
-check("nothing of it is left in the account", left === 0, left);
+// (Its rows go last, after its addresses are taken down: waited for. Then once more, 20 s on: nothing puts one back.)
+const count = () => A.page().evaluate(async n => { const t = await (await app.require("storage")).table("sites"); return (await t.rows()).filter(r => r.value?.includes(n)).length; }, NAME);
+check("nothing of it is left in the account", await until("its rows gone", async () => !(await count()), 30000).then(() => true, () => false));
+await pause(20000);
+const left = await count();
+check("…and nothing puts it back", left === 0, left);
 await b.close();
 say("RESULT", fails.length ? `FAIL ${fails.length}: ${fails.join("; ")}` : "PASS");
 process.exit(fails.length ? 1 : 0);
