@@ -101,6 +101,7 @@ export const start = async ctx => {
       insert: () => our.insert(), insertpic: () => our.insertPicture(), newest: () => our.newest(), fresh: () => our.freshen(),
       picfile: () => $("#pf").click(), fontfile: () => $("#ff").click(),
       newcolor: () => change(() => our.site.colors.push({ id: "x" + count.next++, name: `Colour ${our.site.colors.length + 1}`, v: "#7a5cff" })),
+      sitefile: () => our.pickFile(), sitefilenow: () => our.changeWithFile(),
       agent: () => our.agentIntro(), agentlet: () => our.agentLet(), agentstop: () => our.agentOut(), agentundo: () => our.agentUndo(), agentbox: () => our.agentBox(), agentrun: () => our.agentRun(), agentfile: b => our.agentFile(b),
       agentcode: async b => (await ctx.copy(our.agentIn), (b.textContent = "Copied")),
     };

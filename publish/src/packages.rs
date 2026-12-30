@@ -297,6 +297,7 @@ fn builder(app: &Path, built: &Path, contracts: &Path) -> Vec<(&'static str, &'s
         ("builder-do", "service", app.join("packages/builder-do.js")),
         ("builder-publish", "service", app.join("packages/builder-publish.js")),
         ("builder-versions", "service", app.join("packages/builder-versions.js")),
+        ("builder-file", "service", app.join("packages/builder-file.js")),
         ("builder-agent", "service", app.join("packages/builder-agent.js")),
         ("builder-templates", "service", app.join("packages/builder-templates.js")),
         // …a site, a layout or a section kept for others to begin from, how one looks, and using one.

@@ -158,6 +158,6 @@ export const start = async ctx => {
       const rows = await from.cellsOf(our.itemOver(n).item.ref, text);
       change(() => Object.assign(find(n.id).n, { range: text.trim(), rows }));
     });
-    Object.assign(our, { keepAs, arrive, pictureFile, fontFile, insert, insertPicture, newest, lookAgain, freshen, showAs, refreshNewest, range, busy });
+    Object.assign(our, { keepAs, face, arrive, pictureFile, fontFile, insert, insertPicture, newest, lookAgain, freshen, showAs, refreshNewest, range, busy });
   };
 };

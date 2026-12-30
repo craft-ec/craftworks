@@ -9,6 +9,7 @@
 //   builder-insert    pictures, fonts, and what is in Craftworks        builder-do   the buttons
 //   builder-publish   publishing: where to, and what it weighs           builder-versions   what was published from it
 //   builder-agent     an AI agent let into this draft       builder-templates   what is open kept as a template, and one put in
+//   builder-file      all of it changed with a file
 //
 //   const editor = await (await ctx.require("builder-editor")).open(host, id)     // host: an element that fills the app
 //   await editor.close()                                                          // (what is not saved yet is, first)
@@ -99,11 +100,11 @@ export async function start(ctx) {
     // ── EVERY CHANGE goes through here: one step of undo (changes of one thing, one after another, are one step) ──
     const kept = () => JSON.stringify({ ...our.site, media: undefined });
     let [lastKey, lastAt] = ["", 0];
-    function change(fn, key = "", panels = true) {
+    function change(fn, key = "", panels = true, whole = false) {
       const before = kept();
       const shared = JSON.stringify([our.site.master, our.site.layouts]);
       fn();
-      if (JSON.stringify([our.site.master, our.site.layouts]) !== shared) our.M.follow(our.site, JSON.parse(before)); // (what changed on the master or a layout, on every page that starts from it)
+      if (!whole && JSON.stringify([our.site.master, our.site.layouts]) !== shared) our.M.follow(our.site, JSON.parse(before)); // (what changed on the master or a layout, on every page that starts from it; `whole`: a site put in the place of this one is right already)
       if (!key || key !== lastKey || performance.now() - lastAt > 900) our.past.push(before);
       if (our.past.length > 150) our.past.shift();
       [lastKey, lastAt, our.future] = [key, performance.now(), []];
@@ -137,8 +138,8 @@ export async function start(ctx) {
       our.left(), our.right(), our.over();
       $(".lp [data-layer][aria-current=true]")?.scrollIntoView({ block: "nearest" });
     }
-    Object.assign(our, { M, nextNumber: () => B.count.next++, partsOf, page, isRoot, find, node, design, styled, partOf, nameOf, own, val, free, change, step, setStyle, at, select, viewing });
-    const parts = await Promise.all(["builder-save", "builder-draw", "builder-tree", "builder-canvas", "builder-left", "builder-right", "builder-insert", "builder-master", "builder-do", "builder-publish", "builder-versions", "builder-agent", "builder-templates"].map(n => ctx.require(n)));
+    Object.assign(our, { M, numbered, nextNumber: () => B.count.next++, partsOf, page, isRoot, find, node, design, styled, partOf, nameOf, own, val, free, change, step, setStyle, at, select, viewing });
+    const parts = await Promise.all(["builder-save", "builder-draw", "builder-tree", "builder-canvas", "builder-left", "builder-right", "builder-insert", "builder-master", "builder-do", "builder-publish", "builder-versions", "builder-agent", "builder-templates", "builder-file"].map(n => ctx.require(n)));
     for (const part of parts) part(our);
     host.replaceChildren(root);
     let absent = saved.missing.length; // (said once it is on the screen: a dialog cannot open before)
