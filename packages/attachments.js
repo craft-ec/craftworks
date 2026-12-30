@@ -18,6 +18,26 @@ const goesPublic = names => {
   const all = names.length === 1 ? one : names.length === 2 ? `${one} and ${two}` : `${one}, ${two} and ${names.length - 2} more`;
   return `${all} ${names.length === 1 ? "is" : "are"} private now. Anyone will be able to open ${names.length === 1 ? "it" : "them"}.`;
 };
+// WHAT ONE ROW HOLDS (pure): an item with its files is one row of at most 65,536 bytes, its words and its seal in it too.
+// `ROOM`: characters its small files and its pictures' previews take of it together; `SMALL`: of those, the small files.
+// Sealed mail and a form's answers are written at twice their length: `SEALED_ROOM` for a mail; none for an answer, whose
+// fields each have files of their own.
+export const ROOM = 40 * 1024;
+export const SEALED_ROOM = 26 * 1024;
+const SMALL = 24 * 1024;
+const textOf = size => Math.ceil(size / 3) * 4;
+// Whether one more of `size` bytes may ride in the row with those there (`held`: their sizes); else it is stored by itself.
+export const rides = (held, size, room = ROOM) => held.reduce((n, s) => n + textOf(s), 0) + textOf(size) <= Math.min(SMALL, room);
+// The files with as many PREVIEWS as there is room for, in their order: a picture without one is read whole as it comes
+// into view. (12-30: four photos in one message were over the limit by their previews alone.)
+export function light(refs, room = ROOM) {
+  let left = room - refs.reduce((n, r) => n + (r.inline?.length ?? 0), 0);
+  return refs.map(r => {
+    if (!r.preview || r.preview.length <= left) return (left -= r.preview?.length ?? 0), r;
+    const { preview: _, ...rest } = r;
+    return rest;
+  });
+}
 export async function start(ctx) {
   const [files, drive, kinds] = await Promise.all(["files", "drive-store", "kinds"].map(n => ctx.require(n)));
   const style = document.createElement("style");
@@ -89,7 +109,20 @@ export async function start(ctx) {
   }
   // A placed menu follows nothing: closed when the page scrolls under it.
   addEventListener("scroll", e => document.querySelectorAll(".cw-att-menu, .cw-reacts .pick").forEach(m => m.style.position === "fixed" && !m.hidden && !m.contains(e.target) && (m.hidden = true)), true);
-  function picker({ space = null, public: pub = false, audience = null, open: willOpen = null, from = null, media = false, publish = false } = {}) {
+  // SMALL FILES IN THE ROW, as many as fit (`rides`), of one picker's `items`: `holds` is what each takes, counted as it is
+  // added, so that several at once are counted together. `fitted`: one that came whole (its own item's, one in Drive)
+  // past that is stored by itself.
+  const inRow = (items, room, app) => {
+    const fits = (size, but = null) => rides(items.filter(i => i !== but).map(i => i.holds ?? 0), size, room);
+    const claim = (it, size) => ((it.holds = fits(size, it) ? size : 0), fits(size, it));
+    async function fitted(it, ref, at) {
+      if (!ref.inline || claim(it, ref.size)) return ref;
+      const { inline: _, ...rest } = ref;
+      return { ...rest, ...(await files.put(new File([await files.get(ref)], ref.name, { type: ref.type }), { space: at.space, public: at.public, app, inline: false })) };
+    }
+    return { claim, fitted };
+  };
+  function picker({ space = null, public: pub = false, audience = null, open: willOpen = null, from = null, media = false, publish = false, room = ROOM } = {}) {
     // WHERE AN UPLOAD GOES: the item's audience given (`audience()`, the picker's value) — where the item will live, the
     // one rule (`items.uploadPlace`: a whole space's item in it, a narrower one your own first); else as named.
     const uploadAt = async () => (audience ? (await ctx.require("items")).uploadPlace({ board: space && space.kind !== "account" ? space.id : null, audience: audience() }) : { space, public: typeof pub === "function" ? !!pub() : pub });
@@ -113,6 +146,7 @@ export async function start(ctx) {
     // (Where there is a text it goes into it, and its chip is done with; else it stays below, by its chip.)
     const told = (it, file, attached) => (readied.forEach(f => f(it.ref, file, attached)), below(it, !inText || (!!it.was && !!it.below)));
     const below = (it, on) => ((it.below = on), it.chip.remove(), on && chips.append(it.chip), tell());
+    const row = inRow(items, room, from?.app ?? null);
     const kept = () => items.filter(i => i.ref && (i.below || !inText || inText(i.ref)));
     const chipOf = (it, name, end) => h("span", { className: "cw-att-chip" }, h("span", { className: "n", textContent: name, title: name }), end, h("button", { type: "button", title: "Remove", textContent: "✕", onclick: () => (it.busy || it.error || !inText ? items.splice(items.indexOf(it), 1) : null, (it.was = false), below(it, false)) }));
     // WHETHER ANYONE READS what this goes in, as it is chosen now (`open()`: once published, where a draft is kept private).
@@ -141,14 +175,14 @@ export async function start(ctx) {
     // a narrower audience — `submit` puts it where the item goes): who reads it is who reads the item.
     function take(ref, asked = false, attached = false) {
       uploadAt()
-        .then(at => files.adopt(ref, at.space, { app: from?.app ?? null, pub: at.public }))
+        .then(async at => row.fitted({}, await files.adopt(ref, at.space, { app: from?.app ?? null, pub: at.public }), at))
         .then(r => ready(r, { asked, attached }), e => ctx.failed("attachments", e, `${ref.name}: ${e.message ?? e}`));
     }
     function ready(ref, { quiet = false, asked = false, attached = false } = {}) {
       // (On it already: put in the text again, attached once.)
       const had = items.find(i => i.ref && (i.ref.root ?? i.ref.inline) === (ref.root ?? ref.inline));
       if (had) return (had.asked ||= asked), void (quiet || told(had, null, attached));
-      const it = { file: null, ref, busy: false, error: null, asked, was: quiet };
+      const it = { file: null, ref, busy: false, error: null, asked, was: quiet, holds: ref.inline ? ref.size : 0 };
       it.chip = chipOf(it, ref.name, h("span", { className: "p", textContent: sizeOf(ref.size) }));
       items.push(it);
       if (quiet) below(it, true);
@@ -173,7 +207,8 @@ export async function start(ctx) {
         // the same as its app's); anything else as it is.
         const m = kinds.mediaOf(file.type);
         const at = await uploadAt();
-        const opts = { space: at.space, app: from?.app, public: at.public, onProgress: e => (pct.textContent = e.stage === "uploading" ? `${Math.round((e.p || 0) * 100)}%` : `${e.stage} ${Math.round((e.p || 0) * 100)}%`) };
+        const inline = row.claim(it, file.size);
+        const opts = { space: at.space, app: from?.app, public: at.public, inline, onProgress: e => (pct.textContent = e.stage === "uploading" ? `${Math.round((e.p || 0) * 100)}%` : `${e.stage} ${Math.round((e.p || 0) * 100)}%`) };
         // PUBLISHED: the one upload form over the editor (`publisher.dialog`: kind, title, fields, who sees it — for whom
         // the item being written is, to start) — cancelled, nothing is sent and the file leaves the editor.
         if (m?.maker && publish) {
@@ -184,7 +219,7 @@ export async function start(ctx) {
             it.chip.remove();
             return;
           }
-          it.ref = { ...done.ref, name: file.name };
+          it.ref = { ...(await row.fitted(it, done.ref, at)), name: file.name };
           // (Its own item may be for fewer than what it is put in.)
           if (it.asked && done.item) it.asked = !!(await ctx.optional("attachments: placeOf", (await ctx.require("items")).placeOf(done.item), () => null))?.public;
           pct.textContent = sizeOf(file.size);
@@ -193,8 +228,9 @@ export async function start(ctx) {
         }
         const ref = m?.maker
           ? await (await ctx.require(m.maker)).make(file, opts)
-          : await drive.upload(file, { space: at.space, from, public: opts.public, onProgress: e => (pct.textContent = e.phase === "reading" ? "reading…" : `${Math.round((100 * e.done) / e.size)}%`) });
+          : await drive.upload(file, { space: at.space, from, public: opts.public, inline, onProgress: e => (pct.textContent = e.phase === "reading" ? "reading…" : `${Math.round((100 * e.done) / e.size)}%`) });
         it.ref = { ...ref, name: file.name };
+        if (!ref.inline) it.holds = 0;
         sent.push(it.ref);
         pct.textContent = sizeOf(file.size);
         arrived();
@@ -213,7 +249,7 @@ export async function start(ctx) {
     }
     return {
       el,
-      files: () => kept().map(i => i.ref),
+      files: () => light(kept().map(i => i.ref), room),
       // (…and those taken out of the text since: an undo puts one back.)
       all: () => items.filter(i => i.ref).map(i => i.ref),
       chips,
@@ -295,5 +331,5 @@ export async function start(ctx) {
     );
   }
 
-  return { picker, goesPublic, fileButton, fitMenu, show, open: (ref, note = document.createElement("span"), item = null) => openFull(ref, note, item), sizeOf, isImage };
+  return { picker, SEALED_ROOM, goesPublic, fileButton, fitMenu, show, open: (ref, note = document.createElement("span"), item = null) => openFull(ref, note, item), sizeOf, isImage };
 }

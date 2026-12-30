@@ -190,7 +190,7 @@ export async function mount(ctx, el) {
         // THE ONE FILES PATH (`attachments`: sealed, coded, listed in Drive): uploaded into the RESPONDENT's own space
         // (never the form's: a space's Drive lists its files to every member), its reference — with its key — riding
         // in the sealed answers, so who opens the response reads the file, nobody else.
-        const pick = (await ctx.require("attachments")).picker({ space: null, public: false });
+        const pick = (await ctx.require("attachments")).picker({ space: null, public: false, room: 0 });
         if (Array.isArray(value) && value.length) pick.preset(value);
         box.append(pick.el);
         read = () => pick.files();

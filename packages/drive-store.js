@@ -161,12 +161,13 @@ export async function start(ctx) {
     return id;
   }
 
+  // `inline`: whether a small one may ride in its item's row (`files.put`; not where that row has no room left).
   // `audience`: who sees it (`audience`'s choice: public, a space's members or fewer — a role, the admins, chosen
   // people —, your followers or friends, only you); none given: public or not, by `public`.
-  async function upload(file, { space: sp = null, public: pub = false, audience = null, from = null, folder = null, write = null, onProgress = () => {} } = {}) {
+  async function upload(file, { space: sp = null, public: pub = false, audience = null, from = null, folder = null, write = null, inline = true, onProgress = () => {} } = {}) {
     // Uploaded where its entry will live (`items.uploadPlace`: a narrower audience your own first, adopted where it goes).
     const up = audience ? await items.uploadPlace({ board: shared(sp) ? sp.id : null, audience }) : { space: sp, public: pub };
-    const ref = await files.put(file, { space: up.space, public: up.public, app: from?.app ?? "drive", onProgress });
+    const ref = await files.put(file, { space: up.space, public: up.public, app: from?.app ?? "drive", inline, onProgress });
     // (Uploaded IN Drive its entry is all there is of it: not listed is not uploaded, and is said. Elsewhere — in a
     // message, a post — the file is there without it.)
     await add(ref, { space: sp, from, folder, public: pub, audience, write }).catch(e => {

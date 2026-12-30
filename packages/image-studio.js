@@ -21,8 +21,10 @@ export async function start(ctx) {
       const s = Math.min(1, 320 / Math.max(bmp.width, bmp.height));
       const c = Object.assign(document.createElement("canvas"), { width: Math.max(1, Math.round(bmp.width * s)), height: Math.max(1, Math.round(bmp.height * s)) });
       c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
-      const blob = await new Promise(r => c.toBlob(r, "image/webp", 0.75));
-      if (!blob || blob.size > 48 * 1024) return { ...size, preview: null };
+      // (At most 20 KB, a picture full of detail a little coarser for it: it shares its item's row, `attachments.light`.)
+      let blob = null;
+      for (const q of [0.75, 0.5, 0.25]) if (!blob || blob.size > 20 * 1024) blob = await new Promise(r => c.toBlob(r, "image/webp", q));
+      if (!blob || blob.size > 30 * 1024) return { ...size, preview: null };
       const preview = await new Promise(r => {
         const fr = new FileReader();
         fr.onload = () => r(fr.result);
@@ -47,11 +49,11 @@ export async function start(ctx) {
     return p?.naturalWidth ? { width: p.naturalWidth, height: p.naturalHeight } : null;
   }
 
-  async function make(file, { space = null, public: pub = false, app = "images", draft = null, onProgress = () => {} } = {}) {
+  async function make(file, { space = null, public: pub = false, app = "images", draft = null, inline = true, onProgress = () => {} } = {}) {
     const { preview, ...size } = await look(file);
     // (WHOLE IN ITS ROW only when tiny: an item is one row of at most 64 KiB, and a picture has its preview to show at
     // once — two of 45 KB in one article were refused, 12-24; one of 50 KB alone would be.)
-    const up = await files.put(file, { space, public: !!pub, app, inline: file.size <= 8 * 1024, draft, onProgress: p => p.phase !== "reading" && onProgress({ stage: "uploading", slow: !!p.slow, p: p.done / Math.max(1, p.size) }) });
+    const up = await files.put(file, { space, public: !!pub, app, inline: inline && file.size <= 8 * 1024, draft, onProgress: p => p.phase !== "reading" && onProgress({ stage: "uploading", slow: !!p.slow, p: p.done / Math.max(1, p.size) }) });
     return { ...up, name: file.name, ...size, ...(preview ? { preview } : {}) };
   }
   return { make, thumbnail, shapeOf, ready };

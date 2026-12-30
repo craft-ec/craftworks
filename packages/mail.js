@@ -208,7 +208,7 @@ export async function mount(ctx, el) {
     dlg.onclose = null;
     // THE ONE EDITOR (`md-editor`): its media inline, any item inserted, files attached — sent as picked (sealed; the
     // mail's recipients read them).
-    const pick = attachments.picker({ from: { app: "mail" }, media: true });
+    const pick = attachments.picker({ from: { app: "mail" }, media: true, room: attachments.SEALED_ROOM });
     const ed = mdEditor.create({ pick, placeholder: "Message", label: "Message" });
     f.querySelector(".message").replaceChildren(ed.el);
     // SENT ONCE (`theme.action`): the button locked and saying "Sending…" from the first press.

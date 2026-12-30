@@ -161,7 +161,7 @@ export async function start(ctx) {
       ctx.failed("video-studio", err, `${file.name}: not encoded here (${err?.message ?? err}): the file as it is`);
       const isVideo = /^video\//.test(file.type);
       const m = isVideo ? await ctx.optional("video-studio: meta", (await ctx.require("video-player")).meta(file), () => ({})) : {};
-      const up = await files.put(file, { space: opts.space ?? null, public: !!opts.public, app: opts.app ?? "video", draft: opts.draft ?? null, onProgress: sent((stage, p, slow) => opts.onProgress?.({ stage, p, slow }), "uploading") });
+      const up = await files.put(file, { space: opts.space ?? null, public: !!opts.public, app: opts.app ?? "video", inline: opts.inline ?? true, draft: opts.draft ?? null, onProgress: sent((stage, p, slow) => opts.onProgress?.({ stage, p, slow }), "uploading") });
       return { ...up, name: file.name, ...(m.poster ? { preview: m.poster } : {}), ...(m.duration ? { duration: m.duration } : {}) };
     }
   }
@@ -216,7 +216,7 @@ export async function start(ctx) {
       renditions.push(made);
     }
     const pending = plan.filter(r => !now || r !== first).map(({ codec, height, bitrate, audio }) => ({ codec, height, bitrate, audio }));
-    const stripRef = sp ? await files.put(new File([sp.blob], `${file.name}.strip.jpg`, { type: "image/jpeg" }), { space, public: pub, app: "video", made: true }) : null;
+    const stripRef = sp ? await files.put(new File([sp.blob], `${file.name}.strip.jpg`, { type: "image/jpeg" }), { space, public: pub, app: "video", made: true, inline: 64 * 1024 }) : null; // (in the manifest, never in a row)
     // (Captions are data of their own — `caption-store` — attached to the item once it is posted.)
     say("manifest");
     const manifest = {
@@ -312,7 +312,7 @@ export async function start(ctx) {
     });
     if (!out) return null;
     say(`storing ${label}`);
-    const ref = await files.put(new File([out.bytes], `${name}.${r.codec}.${r.height}p.mp4`, { type: "video/mp4" }), { space, public: pub, app: "video", made: true, draft, onProgress: sent(say, `storing ${label}`) });
+    const ref = await files.put(new File([out.bytes], `${name}.${r.codec}.${r.height}p.mp4`, { type: "video/mp4" }), { space, public: pub, app: "video", made: true, inline: 64 * 1024, draft, onProgress: sent(say, `storing ${label}`) });
     return { codec: r.codec, mime: out.mime, width, height: r.height, bitrate: r.bitrate, size: out.bytes.byteLength, ref, index: out.index };
   }
   // A video's OWN PACKETS stored (`video-copy`): its manifest entry. `as`: the stage said, by what else there is to do.

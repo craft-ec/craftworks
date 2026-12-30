@@ -6,7 +6,7 @@
 //
 // RACED both ways: an upload sends a generation's fragments at once and replaces one not stored by a freshly minted
 // fragment; a read asks a generation's listed fragments at once and decodes on the first 16 valid, independent ones.
-// Files up to 64 KiB are not coded: they ride inline in the reference.
+// Files up to 16,000 bytes are not coded: they ride inline in the reference (`IN_ROW`).
 //
 // THE KEY'S ONE OWNER: a coded file's current key and root live in ONE row of its space's table `files`, `k/<id>` →
 // { key, root, h, pub, app, n } (n: the salt it is keyed under; -1: public; -2: adopted from another space). A reference
@@ -29,6 +29,10 @@ export async function start(ctx) {
   core.set_piece_code(await ctx.require("piece-wasm"));
   // (The files constants: the `files` crate's.)
   const { inlineMax: INLINE_MAX, gen: GEN, extra: EXTRA } = JSON.parse(glue.file_constants());
+  // THE MOST A FILE HAS TO RIDE IN A ROW: as text it is a third longer, sealed a little more, and it shares its row (at most
+  // 65,536 bytes) with the item's words, previews and other files. (12-30: at 64 KiB, every file of 48 to 64 KiB was
+  // refused with its item, "over the tail's limit for one row".) `inline: n` says another for what is in no row.
+  const IN_ROW = 16000;
   const GENS_IN_FLIGHT = 6;
   const SLICE = 4 * 1024 * 1024;
   const hex = (await ctx.require("node")).hex;
@@ -306,7 +310,7 @@ export async function start(ctx) {
     const name = file.name ?? "file";
     const type = file.type || "application/octet-stream";
     // `inline: false`: coded even when small (what must not ride in a row: a video's manifest, which grows).
-    if (inline && size <= INLINE_MAX) return { inline: b64(new Uint8Array(await file.arrayBuffer())), size, name, type };
+    if (inline && size <= Math.min(INLINE_MAX, inline === true ? IN_ROW : inline)) return { inline: b64(new Uint8Array(await file.arrayBuffer())), size, name, type };
     // The content's hash, a slice at a time.
     const h = new glue.FileHasher();
     for (let at = 0; at < size; at += SLICE) {

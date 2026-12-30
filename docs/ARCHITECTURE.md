@@ -317,8 +317,8 @@ RLNC (random linear network coding) over GF(2⁸), in GENERATIONS of 16 chunks. 
 its chunks as they are (systematic: a healthy file reads with no decoding, and ONE chunk reads alone — a seek fetches
 just the chunk it needs); further fragments are random combinations, and any 16 independent ones rebuild it. Rateless:
 more are minted whenever one is slow or refused. Each fragment carries its coefficients, so fragments a keeper mints
-later, from the ciphertext it holds (no key), need no format change. Files up to 64 KiB are not coded at all: they
-ride INLINE in the item (tables already keep values that size with parity).
+later, from the ciphertext it holds (no key), need no format change. Files up to 16,000 bytes are not coded at all: they
+ride INLINE in the item (tables already keep values larger than that with parity; one row holds at most 64 KiB, words and seal included, so several count together: `attachments.rides`).
 
 **Addresses and the index.** Every fragment lives in a `sealed` contract at an ADDRESS only the key gives (a keyed hash
 of the key, the generation and the fragment's number): nobody without the key can name a file's pieces or count them.
