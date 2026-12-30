@@ -304,18 +304,23 @@ export const start = async ctx => async our => {
   };
   const profileOpened = (did, listed) =>
     opened(did, async () => {
+      const acc = await space.account.strict();
+      // YOUR PRIVATE posts (`journal`) asked for BESIDE the public ones, never after them (12-30, 238 ms an answer: someone
+      // whose notes are all private waited 1.3 s for a public list with none of them in it).
+      const mine = !!acc && did === acc.id;
+      const privAsked = mine ? content.in({ kind: "journal", messages: JOURNAL, scope: acc }) : null;
+      if (mine) ctx.optional("items: your private posts", privAsked, () => null);
       const pub = await content.in({ kind: "public", did, name: TAIL }, { paged: true, listed });
       // (Read whole once, when first asked for: never beside the first page, whose blocks would wait among its. One that
       // did not load is not kept: the next ask opens it again.)
       let whole = null;
       pub.whole = () => (whole ??= ctx.optional("items: a profile's newest posts", pub.settled, () => null).then(() => pub.loadAll()).catch(e => (rooms.delete(did), Promise.reject(e))));
-      const acc = await space.account.strict();
       // Another's (or anyone's, for a guest): its public posts.
-      if (!acc || did !== acc.id) return pub;
+      if (!mine) return pub;
       // Its PRIVATE posts (`journal`) opened in the background: the public ones never wait on them; what needs them
       // (a private post, an item of theirs) waits for them.
       let priv = null;
-      const privReady = content.in({ kind: "journal", messages: JOURNAL, scope: acc }).then(r => (priv = r));
+      const privReady = privAsked.then(r => (priv = r));
       const changedHere = [];
       ctx.background("items: privReady.then", privReady.then(r => (r.onChange(() => changedHere.forEach(f => f())), changedHere.forEach(f => f()))));
       const isPrivate = id => !!priv?.list().some(x => x.id === id);
