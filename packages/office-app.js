@@ -77,8 +77,9 @@ export async function open(ctx, el, spec) {
 
   // AN ITEM OPEN: its editor in the shell; every edit sent in order; others' changes drawn when this page is quiet.
   async function edit(box, ref) {
-    // (Strict: waited for, a failure said — a total read gives its fallback while it is still arriving.)
-    const it = await items.get.strict(ref).catch(e => (fail(e), null));
+    // (Strict: waited for, a failure said — a total read gives its fallback while it is still arriving. Not answered yet:
+    // the view says so and reads again, 12-30.)
+    const it = await items.get.strict(ref).catch(e => (["not-yet", "transient"].includes(e?.kind) ? Promise.reject(e) : (fail(e), null)));
     if (!it) return box.replaceChildren(state(`This ${noun} is not there, or not yours to read.`, { act: h("a", { className: "cw-btn", href: at.base, textContent: `Back to ${nouns}` }) }), said);
     const first = await codoc.state(ref).catch(e => (fail(e), null));
     let v = first?.v ?? 0;

@@ -81,7 +81,7 @@ export async function mount(ctx, el) {
 
   // ONE ITEM read where it is: a space this person is in, or from outside (a person's).
   async function getItem(ref) {
-    const it = await items.get(ref);
+    const it = await items.get.strict(ref); // (not answered yet: the view says so and reads again)
     return it && ["poll", "proposal"].includes(it.kind) ? it : null;
   }
 

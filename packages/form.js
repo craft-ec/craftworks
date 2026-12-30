@@ -85,7 +85,11 @@ export async function mount(ctx, el) {
     const sid = items.spaceIdOf(ref);
     const inside = !sid || (await space.mine()).some(s => s.id === sid);
     const outside = inside ? null : await items.outsideOf(ref);
-    const it = await items.get.strict(ref, { outside }).catch(e => (ctx.failed("form", e, `reading ${ref.slice(0, 40)}… failed: ${e?.message ?? e}`), null));
+    const it = await items.get.strict(ref, { outside }).catch(e => {
+      if (["not-yet", "transient"].includes(e?.kind)) throw e; // (not answered yet is not "not there": looked for again, 12-30)
+      ctx.failed("form", e, `reading ${ref.slice(0, 40)}… failed: ${e?.message ?? e}`);
+      return null;
+    });
     return it && it.kind === "form" ? { ...it, outside } : null;
   }
   // ITS PLACE: the space it is in (this person's, or the public one read from outside), or null (a person's own).
@@ -466,7 +470,9 @@ export async function mount(ctx, el) {
     );
   }
 
+  let drawing = 0; // which draw is the last (another address opened meanwhile: the one before draws nothing)
   async function draw() {
+    const was = ++drawing;
     let at;
     try {
       at = await (await ctx.require("where")).of({ kind: "form", app: "form" });
@@ -481,7 +487,20 @@ export async function mount(ctx, el) {
     view = null;
     // A FORM BEING ANSWERED or BUILT: drawn once — never again under its writer.
     const once = s.startsWith("p/") ? () => openForm(refIn(s), at) : s.startsWith("e/") ? () => builder(at, refIn(s)) : s === "new" && mayMake ? () => builder(at) : null;
-    if (once) return void ((root = outer), await once().catch(e => outer.replaceChildren(h("p", { className: "said", textContent: ctx.say(e) }))));
+    const drawOnce = into => ((root = into), once().catch(e => into.replaceChildren(h("p", { className: "said", textContent: ctx.say(e) }))));
+    if (s === "new" && once) return void (await drawOnce(outer));
+    if (once) {
+      // (By its address: still looking until every place it may be in has answered, `where.opening`; then drawn as it is read.)
+      outer.replaceChildren(theme.loading("Opening the form…"));
+      const page = await (await ctx.require("where")).opening(async () => {
+        if (!(await getForm(refIn(s)))) return (await ctx.require("where")).missing("This form is not there, or not yours to see.");
+        const box = h("div", { style: "display:contents" });
+        if (was === drawing) ctx.background("form: opened", drawOnce(box));
+        return box;
+      }).catch(e => h("p", { className: "said", textContent: ctx.say(e) }));
+      if (was === drawing) outer.replaceChildren(page);
+      return;
+    }
     // THE RESULTS, SENT and the LISTS: a VIEW (`ctx.view`, render form) — built again when a response (mail) or a form
     // changes, put in place only when it differs.
     view = ctx.view(outer, {

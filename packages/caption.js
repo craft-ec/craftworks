@@ -131,8 +131,10 @@ export async function mount(ctx, el) {
   const howMany = (n, it) => (nameFor(it) === "Lyrics" ? (n === 1 ? "Lyrics" : `${n} sets of lyrics`) : plural(n, nameFor(it).replace(/s$/, "").toLowerCase()));
   const addOf = it => `Add ${nameFor(it) === "Transcript" ? "a " : ""}${nameFor(it).toLowerCase()}`;
   const nameFor = it => kinds.attachLabel("caption", it?.kind ?? "video");
-  // An item this person may read, wherever it is; null: gone, or not theirs to read.
-  const itemOf = ref => ctx.optional("caption: its video", async () => items.get(ref, { outside: await items.outsideOf(ref) }), () => null);
+  // An item this person may read, wherever it is; null: gone, or not theirs to read. Not answered yet: `not-yet`, for the
+  // page to look again (`where.opening`), or a list to say so (`isLate`).
+  const itemOf = async ref => items.get.strict(ref, { outside: await items.outsideOf(ref) });
+  const isLate = e => ["not-yet", "transient"].includes(e?.kind);
   const fileOf = (it, key) => (key ? (it?.files ?? []).find(f => markdown.keyOf(f) === key) : (it?.files ?? []).find(f => ["video", "audio"].includes(kinds.mediaOf(f)?.domain))) ?? null;
   const download = (text, name, type) => ctx.save(name, new Blob([text], { type }));
   const saveAs = (parsed, name, kind) => (kind === "srt" ? download(subs.toSrt(parsed), `${name}.srt`, "application/x-subrip") : download(subs.write(parsed), `${name}.vtt`, "text/vtt"));
@@ -197,7 +199,7 @@ export async function mount(ctx, el) {
   // languages, whose, when one last changed, who can see this person's.
   const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
   const seenBy = t => (t.open ? "everyone" : t.place ? `members of ${t.place.name ?? "its space"}` : "only you");
-  function titled({ ref, it, tracks, all }) {
+  function titled({ ref, it, late, tracks, all }) {
     const mine = all.filter(t => t.by === me);
     const theirs = all.length - mine.length;
     const names = [...new Set(all.map(t => subs.languageName(t.lang) || t.name))];
@@ -213,7 +215,7 @@ export async function mount(ctx, el) {
     ];
     const waiting = all.some(t => ["e", "c", "t"].some(mode => unsaved?.slot.startsWith(`${mode}|${t.ref}|`))) || unsaved?.slot.startsWith(`n|${ref}|`);
     return h("a", { className: "of title", href: link("for", ref) }, mark, h("div", {},
-      h("h2", { textContent: it ? it.title || "Untitled" : "What it was for is no longer here" }),
+      h("h2", { textContent: it ? it.title || "Untitled" : late ? "Still arriving…" : "What it was for is no longer here" }),
       h("p", { className: "s" }, h("b", { textContent: howMany(all.length, it) }), ` · ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`),
       h("p", { className: "s facts" }, ...facts.map(f => h("span", { textContent: f }))),
       waiting ? h("p", { className: "s waiting", textContent: "Changes not saved yet" }) : null));
@@ -231,17 +233,18 @@ export async function mount(ctx, el) {
         const groups = new Map();
         for (const t of ts) (groups.get(t.in) ?? groups.set(t.in, []).get(t.in)).push(t);
         const out = await Promise.all([...groups].map(async ([ref, tracks]) => {
-          const it = await itemOf(ref);
+          let late = false;
+          const it = await ctx.optional("caption: its video", itemOf(ref).catch(e => (isLate(e) ? ((late = true), null) : Promise.reject(e))), () => null);
           // (Everyone's on it, not only those listed here; one of theirs on another file of a post is not among them.)
           const on = it ? await subs.tracksFor(ref, undefined, { outside: await items.outsideOf(ref) }) : [];
-          return { ref, it, tracks, all: [...on, ...tracks.filter(t => !on.some(x => x.ref === t.ref))] };
+          return { ref, it, late, tracks, all: [...on, ...tracks.filter(t => !on.some(x => x.ref === t.ref))] };
         }));
-        return ctx.stated(out, ts.state);
+        return ctx.stated(out, out.some(g => g.late) ? { ...ts.state, s: "unknown", why: "what some are for not read yet" } : ts.state);
       },
       draw: groups =>
         // (Another person's, its video gone: there is no page of it to open, so it stands here itself.)
         h("div", {}, h("div", { className: "titles" }, ...groups.map(g =>
-          g.it || g.tracks.every(t => t.by === me) ? titled(g) : h("section", { className: "group" }, of(null), h("div", { className: "cw-rows" }, ...g.tracks.map(t => row(t)))),
+          g.it || g.late || g.tracks.every(t => t.by === me) ? titled(g) : h("section", { className: "group" }, of(null), h("div", { className: "cw-rows" }, ...g.tracks.map(t => row(t)))),
         )), at.saved ? null : bar.older("Older", groups.length)),
       looks: { empty: () => h("div", {}, theme.state(at.saved ? "Nothing saved yet." : person || via ? `No captions ${bar.span()}.` : `You made no captions ${bar.span()}. Open a video, a song or a podcast and add them there.`, { icon: "caption" }), at.saved ? null : bar.older("Older", 0)) },
     });
@@ -296,21 +299,37 @@ export async function mount(ctx, el) {
     return { sel, value: () => (sel.value === "with" ? {} : { place: sel.value === "own" ? null : spaces.find(s => s.id === sel.value) }) };
   }
 
-  // ONE VIDEO's or AUDIO's captions, and adding one.
+  // ONE VIDEO's or AUDIO's captions, and adding one. Drawn as soon as IT is read; its captions are a view of their own under
+  // it, which goes on as the rest answers. (12-30: this person's whole list was waited for first, and one not answered yet,
+  // as on most pages just opened, stood as a failure in the page's place, with nothing looking again.)
   async function forItem(ref, key) {
     const it = await itemOf(ref);
     // THIS PERSON's on it, wherever each is kept and whichever file of a post it is for — its video here or gone.
-    const mine = me && !key ? (await subs.mine({ sort: "new", window: "all" })).filter(t => t.in === ref) : [];
+    const own = async () => {
+      if (!me || key) return [];
+      const all = await subs.mine({ sort: "new", window: "all" }).catch(e => (isLate(e) ? ctx.stated([], { s: "unknown", why: "your own not read yet" }) : Promise.reject(e)));
+      return ctx.stated(all.filter(t => t.in === ref), all.state);
+    };
+    const mine = it ? [] : await own();
     if (!it)
       return mine.length
         ? h("div", {}, theme.back("#/caption", "Your captions"), h("div", { className: "group" }, of(null, { title: "h1", sub: "Move them to another video or audio, or download them." })), h("div", { className: "cw-rows" }, ...mine.map(t => row(t))))
-        : theme.state("That video or audio is not here any more.");
+        : where.missing("That video or audio is not here any more.");
     const file = key ? fileOf(it, key) : undefined;
     if (key && !file) return theme.state("That file is not in this post any more.");
     const outside = await items.outsideOf(it.ref);
-    const on = await subs.tracksFor(it.ref, file, { outside });
-    const tracks = [...on, ...mine.filter(t => !on.some(x => x.ref === t.ref))];
     const NAME = nameFor(it);
+    const adding = h("h2", { textContent: addOf(it) });
+    const host = h("div");
+    listView = ctx.view(host, {
+      read: async () => {
+        const [on, mine] = await Promise.all([subs.tracksFor(it.ref, file, { outside }), own()]);
+        return ctx.stated([...on, ...mine.filter(t => !on.some(x => x.ref === t.ref))], mine.state?.s === "unknown" ? mine.state : null);
+      },
+      draw: tracks => ((adding.textContent = "Add another language"), h("div", { className: "cw-rows" }, ...tracks.map(t => row(t, { it })))),
+      hold: () => !!host.querySelector(".more[open]"),
+      looks: { empty: () => ((adding.textContent = addOf(it)), theme.state(`No ${NAME.toLowerCase()} yet.`)) },
+    });
     const said = h("p", { className: "said", role: "alert" });
     const lang = language();
     const kept = me ? await keeps(it) : null;
@@ -349,9 +368,9 @@ export async function mount(ctx, el) {
     return h("div", {},
       theme.back(pageOf(it), "Back"),
       h("div", { className: "group" }, of(it, { title: "h1", sub: file ? `${NAME} for ${file.name}` : NAME })),
-      tracks.length ? h("div", { className: "cw-rows" }, ...tracks.map(t => row(t, { it }))) : theme.state(`No ${NAME.toLowerCase()} yet.`),
+      host,
       me
-        ? h("section", { className: "adds", style: "margin-top:var(--cw-space-5)" }, h("h2", { textContent: tracks.length ? "Add another language" : addOf(it) }),
+        ? h("section", { className: "adds", style: "margin-top:var(--cw-space-5)" }, adding,
             h("div", { className: "ways" }, drop, h("a", { className: "way", href: newHref }, icon("edit"), h("b", { textContent: isUnsaved("n", it.ref, key) ? "Go on writing" : "Write them here" }), h("span", { textContent: isUnsaved("n", it.ref, key) ? "What you wrote is not saved yet" : "Type or paste while it plays" }))),
             input, said, picked)
         : null,
@@ -363,7 +382,7 @@ export async function mount(ctx, el) {
     const t = await subs.one(ref);
     if (!t || t.by !== me) return theme.state("Only its author moves a caption.");
     const said = h("p", { className: "said", role: "alert" });
-    const vs = (await items.feed({ yours: true }, { kinds: MEDIA, sort: "new", window: "all" })).filter(v => v.ref !== t.in);
+    const vs = (await items.feed.strict({ yours: true }, { kinds: MEDIA, sort: "new", window: "all" })).filter(v => v.ref !== t.in);
     return h("div", {}, theme.back("#/caption", "Your captions"), head(`Move ${t.name}`, { sub: "Choose the video or audio it goes with. Its lines and times stay the same." }), said,
       vs.length
         ? h("div", {}, ...vs.map(v => {
@@ -378,11 +397,11 @@ export async function mount(ctx, el) {
   // THE EDITOR. `mode`: e (one of yours), n (new, for an item), c (your version of another's), t (a translation of one).
   async function editor(mode, ref, key = null) {
     const from = mode === "n" ? null : await subs.one(ref, { outside: await items.outsideOf(ref) });
-    if (mode !== "n" && !from) return theme.state("That caption is not here any more.");
+    if (mode !== "n" && !from) return where.missing("That caption is not here any more.");
     if (!me) return theme.state("Log in to write captions.");
     if (mode === "e" && from.by !== me) return theme.state("Only its author edits a caption.", { act: h("a", { className: "cw-btn", href: link("c", ref), textContent: "Make my version" }) });
     const it = await itemOf(from ? (mode !== "e" && key ? decodeURIComponent(key) : from.in) : ref);
-    if (!it && mode !== "e") return theme.state("That video or audio is not here any more.");
+    if (!it && mode !== "e") return where.missing("That video or audio is not here any more.");
     const others = it ? await subs.tracksFor(it.ref, undefined, { outside: await items.outsideOf(it.ref) }) : [];
     // (The file it is for: the one named, else the item's own; in a post, the one whose captions hold this one.)
     let file = it ? fileOf(it, mode === "n" ? key : null) : null;
@@ -700,8 +719,9 @@ export async function mount(ctx, el) {
     // THE TABS (`where`'s, in every app's order): Your captions · Discover.
     at.tabs([], { yoursOn: w.page === "list" && !w.via && !w.person });
     root.replaceChildren(theme.loading("Reading…"));
-    const PAGES = { media: () => media(w.space), list: () => list(w), for: () => forItem(w.ref, w.file), m: () => move(w.ref) };
-    const body = await (PAGES[w.page] ?? (() => editor(w.page, w.ref, w.file)))().catch(e => theme.state(ctx.say(e), { failed: true, act: h("button", { type: "button", className: "cw-btn", textContent: "Try again", onclick: () => draw() }) }));
+    // (One video's, one caption's: opened by its address, `where.opening` — still looking until every place answered.)
+    const one = { for: () => forItem(w.ref, w.file), m: () => move(w.ref) }[w.page] ?? (() => editor(w.page, w.ref, w.file));
+    const body = await ({ media: () => media(w.space), list: () => list(w) }[w.page] ?? (() => where.opening(one)))().catch(e => theme.state(ctx.say(e), { failed: true, act: h("button", { type: "button", className: "cw-btn", textContent: "Try again", onclick: () => draw() }) }));
     if (drawn === where.key()) root.replaceChildren(body);
   }
   await draw();

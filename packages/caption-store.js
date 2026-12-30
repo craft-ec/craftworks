@@ -264,9 +264,9 @@ export async function start(ctx) {
     const ref = await store(place === undefined ? at.place : place, open, parsed);
     return items.attach(item.ref, KIND, label || languageName(lang) || "Captions", { meta: { lang, label, ...(id ? { for: id } : {}) }, files: [ref], ...(place !== undefined ? { place } : {}) });
   }
-  // ONE, by its reference (anyone's this person may read), or null.
+  // ONE, by its reference (anyone's this person may read), or null. (Not answered yet: said so, `not-yet` — never null.)
   async function one(ref, { outside = null } = {}) {
-    const x = await items.get(ref, outside ? { outside } : {});
+    const x = await items.get.strict(ref, outside ? { outside } : {});
     return x?.kind === KIND ? shape(x) : null;
   }
   const spaceOf = async t => (t.place ? ((await space.mine.strict()).find(s => s.id === t.place.id) ?? null) : null);
@@ -315,7 +315,8 @@ export async function start(ctx) {
   // (`items.feed` options: a feed bar's), newest first.
   // (`person`, never `by`: a feed bar's options carry a `by` of their own — what Top counts.)
   async function mine({ sort = "new", person = null, ...options } = { window: "all" }) {
-    return (await items.feed.strict(person ? { person } : { yours: true }, { kinds: KIND, sort, ...options })).map(shape);
+    const read = await items.feed.strict(person ? { person } : { yours: true }, { kinds: KIND, sort, ...options });
+    return ctx.stated(read.map(shape), read.state); // (its read state with it: some of it still arriving is not all of it)
   }
   return {
     tracksFor, pick, prefs, setPrefs, draft, keepDraft, add, one, update, remove, moveTo, carry, carried, mine, heard, asHeard, KIND, shape,
