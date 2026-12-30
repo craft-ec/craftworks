@@ -267,6 +267,26 @@ test("handed over together, begun in another order: no sign of it either", async
   assert.ok(main.running + main.queue.length <= 9, `${main.running + main.queue.length} on the main one`);
   await Promise.all([...eight, ...all]);
 });
+test("asked again after its deadline, the answer to the first asking: no sign of it", async () => {
+  RUN = 4;
+  const from = socks.length;
+  const other = await nodeMod.start(ctx);
+  const send = (id, ms) => other.ask([{ id, byteLength: 90000 }], x => x.kind === "put" && x.key === id, id, ms, null, { bulk: true }).then(x => x.kind, e => e.kind);
+  const main = socks[from];
+  const four = Array.from({ length: 4 }, (_, i) => (silent.add(`k${i}`), send(`k${i}`, 7000)));
+  silent.add("twice");
+  assert.equal(await send("twice", 500), "transient");
+  await new Promise(r => setTimeout(r, 1000));
+  const second = send("twice", 7000);
+  await new Promise(r => setTimeout(r, 200));
+  main.say({ kind: "put", key: "twice" });
+  assert.equal(await second, "put");
+  await new Promise(r => setTimeout(r, 2100));
+  const all = Array.from({ length: 20 }, (_, i) => (silent.add(`j${i}`), send(`j${i}`, 1000)));
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(main.running + main.queue.length <= 9, `${main.running + main.queue.length} on the main one`);
+  await Promise.all([...four, ...all]);
+});
 test("...and at once by a page's first writes, nothing stuck; with the bound, no more than it runs once that is known", async () => {
   for (const [run, found] of [[4, false], [1000, true]]) {
     RUN = run;

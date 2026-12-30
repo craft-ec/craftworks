@@ -30,6 +30,7 @@ export async function start(ctx) {
   // (below) follows each contract again, read once; the page stays.
   const waiters = [];
   const listeners = [];
+  const late = []; // (what the main connection was asked and nobody waits for any more: its answer may still come)
   let ws = null;
   let up = null; // a promise: the socket open now
   // (An answer is one of what was asked on ITS connection, `side`: a refusal names nobody.)
@@ -37,6 +38,9 @@ export async function start(ctx) {
     const said = JSON.parse(core.take(new Uint8Array(ev.data)));
     if (said.kind === "partial") return;
     const i = waiters.findIndex(w => w.side === side && w.match(said));
+    // (THE ANSWER TO AN EARLIER ASKING of the same: no sign of how soon the later one was begun, `overtook`.)
+    const gone = side ? -1 : late.findIndex(match => said.kind === "put" && match(said));
+    if (gone >= 0) late.splice(gone, 1), (said.late = true);
     if (said.kind === "refused") noteRefused(said.said, i >= 0 ? waiters[i].what : "(no question waiting for it)");
     if (i >= 0) waiters.splice(i, 1)[0].resolve(said);
     else if (listeners.length) for (const f of listeners) f(said);
@@ -62,7 +66,7 @@ export async function start(ctx) {
           try {
             ws = await open();
             bounded = true; // (another freenet version, maybe)
-            tries = 0;
+            tries = late.length = 0;
             watch(ws);
             ctx.log("connected", { what: `${url} (again)` });
             // What was asked on the lost socket, asked AGAIN on this one (its answer would never come on the old one —
@@ -154,7 +158,7 @@ export async function start(ctx) {
         goods.push(f), goods.length > 3 && goods.shift();
         if (at !== main && stuck() && !proving) (proving = true), sendAgain(f).then(() => (proving = false));
       }
-      if (bounded && at === main && said.kind === "put") overtook(main.sent.filter(x => it.at - x.at >= AHEAD));
+      if (bounded && at === main && said.kind === "put" && !said.late) overtook(main.sent.filter(x => it.at - x.at >= AHEAD));
       return said;
     } finally {
       if (!trial) at.busy -= 1;
@@ -175,7 +179,13 @@ export async function start(ctx) {
     trying += 1;
     sendAgain(goods[tries++ % goods.length]).then(() => (trying -= 1));
   }
-  const sendAgain = f => ctx.background("node: is it without a bound", ctx.optional("node: is it without a bound", () => onLeastBusy(f, false, main, true), () => null));
+  // (Never the same one twice at a time: the answer to the first would be taken for the second's.)
+  const resent = new Set();
+  const sendAgain = f => {
+    if (resent.has(f)) return Promise.resolve();
+    resent.add(f);
+    return ctx.background("node: is it without a bound", ctx.optional("node: is it without a bound", () => onLeastBusy(f, false, main, true), () => null)).then(() => void resent.delete(f));
+  };
   // (A question's frames, on its connection as it is when it opens: moved to the main one meanwhile, `leave` sent them there.)
   const sendOn = w => {
     const side = w.side;
@@ -263,6 +273,7 @@ export async function start(ctx) {
       const t = setTimeout(() => {
         const i = waiters.indexOf(w);
         if (i >= 0) waiters.splice(i, 1);
+        if (!w.side) late.push(match), late.length > 200 && late.shift();
         unanswered += 1;
         note(what, ms, true);
         reject(new Fault("transient", what, { message: `${what}: no answer from the node in ${ms / 1000} s${lost ? " (reconnecting to it)" : ""}`, d: { ms, reconnecting: lost } }));
