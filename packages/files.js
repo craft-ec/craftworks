@@ -569,14 +569,20 @@ export async function start(ctx) {
     const said = JSON.stringify(lists);
     return ctx.cache(u.indexes, said, async () => {
       const idx = core.file_index(u.key, u.size, said, u.burn);
-      // (THREE TIMES, one refused sooner than a wait takes counted a quarter: a refusal names nobody. Beside a silent node freenet
-      // refuses, minutes later, writes this page has given up: three of those met by one index ended its upload, 12-30.)
-      const put = async p => {
-        for (let n = 0, at; n < 3; n += performance.now() - at < 60000 ? 0.25 : 1) {
-          at = performance.now();
-          if (await putOne([0, ...p], `${u.name}: its index`, { bulk: false })) return true;
-        }
-        return false;
+      // (THREE WAITS. A refusal names nobody, so one sooner than a wait takes says nothing of THIS write: beside a silent node
+      // freenet refuses, up to minutes later, dozens of writes this page has given up, and a photo's index that counted them
+      // gave up in 41 s, 12-30. Asked again a moment later, and for two minutes and more before it counts as an answer.)
+      const put = p => {
+        let waits = 0;
+        const once = async () => {
+          for (; waits < 3; waits++) {
+            const at = performance.now();
+            if (await putOne([0, ...p], `${u.name}: its index`, { bulk: false })) return true;
+            if (performance.now() - at < 60000) throw new Fault("not-yet", "storing a file's index", { message: "refused, this write or another" });
+          }
+          return false;
+        };
+        return ctx.optional("files: its index", attempt("files", "storing a file's index", once, { policy: { "not-yet": { tries: 150, wait: () => 1000, report: "never" } } }), () => false);
       };
       if ((await Promise.all(Array.from(idx.puts).map(put))).includes(false)) throw new Error(`${u.name}: its index could not be stored (the upload resumes)`);
       return idx.root;

@@ -11,6 +11,15 @@ const hex = b => Buffer.from(b).toString("hex");
 const bytes = h => new Uint8Array(Buffer.from(h, "hex"));
 const ZERO = "0".repeat(64);
 
+// (`fault.attempt`, what is "not yet" asked again without the wait between.)
+const again = async (_s, _w, f, { policy = {} } = {}) => {
+  for (let n = 1; ; n++)
+    try {
+      return await f(n - 1);
+    } catch (e) {
+      if (n >= (policy["not-yet"]?.tries ?? 1)) throw e;
+    }
+};
 const table = init => {
   const m = new Map(init);
   return { m, settled: Promise.resolve(), rows: () => [...m].map(([key, value]) => ({ key, value })), put: async (k, v) => void m.set(k, v), remove: async k => void m.delete(k), putRows: async l => l.forEach(([k, v]) => (v === null ? m.delete(k) : m.set(k, v))), onChange: () => {} };
@@ -47,7 +56,7 @@ async function page(space) {
     node: { core, glue, WAIT: { save: 90000 }, idle: () => new Promise(() => {}), hex, bytes, get: async () => ({ kind: "none" }), ask: async (_f, _m, what) => ({ kind: w.refuse || (what.endsWith("its index") && w.others-- > 0) ? "refused" : "put" }) },
     storage: { table: async (n, s) => (s ? space : n === "uploads" ? uploads : own) },
     space: { shared: x => !!x, tableOf: (_s, n) => n, mine: async () => [sp] },
-    fault: { Fault: Error, attempt: async (_s, _w, f) => f(0), say: x => x.kind },
+    fault: { Fault: Error, attempt: again, say: x => x.kind },
     auth: { identity: { decide: async () => true } },
   };
   const ctx = {
@@ -86,7 +95,7 @@ test("an upload that resumes, and the same content again: the same secret", asyn
 
 test("refusals of other writes, met by its index: stored all the same", async () => {
   const w = await page(table([salt("bb")]));
-  w.others = 6;
+  w.others = 40; // (more than a wave of 12-30's: each a moment after the one before)
   assert.ok((await w.put("the picture")).id);
 });
 
