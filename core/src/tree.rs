@@ -60,9 +60,8 @@ impl Core {
         after: Option<Vec<u8>>,
         limit: usize,
     ) -> Value {
-        match self.read(id, |o| {
-            o.page(lo.clone(), hi.clone(), reverse, after.clone(), limit)
-        }) {
+        let span = data::Span { lo, hi, reverse, after, limit };
+        match self.read(id, |o| o.page_ahead(&span)) {
             Ok(Err(blocks)) => json!({ "kind": "tail-need", "id": hex(id), "blocks": blocks }),
             Ok(Ok(data::Step::Need(_))) => unreachable!(),
             Ok(Ok(data::Step::Ready(p))) => json!({
@@ -81,7 +80,7 @@ impl Core {
         if !self.tails.contains_key(id) {
             return json!({ "kind": "error", "said": "that tail is not open" });
         }
-        match self.read(id, |o| o.rows()) {
+        match self.read(id, |o| o.rows_ahead()) {
             Ok(Ok(data::Step::Ready(rows))) => {
                 json!({ "kind": "tail", "id": hex(id), "tail": rows })
             }

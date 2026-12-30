@@ -2216,6 +2216,10 @@ mod tests {
 mod history;
 #[cfg(feature = "history")]
 pub use history::{Found, HistoryAsset, Old, OldTree, ROOT_FOUND, ROOT_LOG};
+#[cfg(feature = "history")]
+mod ahead;
+#[cfg(feature = "history")]
+pub use ahead::Span;
 
 /// THE JOURNAL's WRITE COST (10-20, live: "putting journal's tree" ×2607, 4 h of waits): a 500-row rolling window
 /// (each move a row put and the oldest removed) against appends alone — flushes, blocks and bytes for 400 moves, each
