@@ -28,7 +28,7 @@ const SLEEP_HOMES = {
   "files.js": 1, // piece rounds (`files::ASK_ROUNDS`, the node's too): pieces are content-addressed, never pushed
   "site-jobs.js": 1, // a publish an earlier page began: left to that page for 3 minutes, which may still be open (its lease; nothing tells when it closed)
   "sites.js": 1, // pictures being saved are in the header's list once it takes 3 s (what is shown, never a retry)
-  "loader.js": 3, // the busy mark's cap (the machinery); how long a pack is waited for alone (a deadline, never a retry); how long a report waits on what may hang (the same)
+  "loader.js": 4, // the busy mark's cap (the machinery); how long a pack is waited for alone (a deadline, never a retry); how long a report waits on what may hang (the same); how long the spare pieces of a pack are held back (a head start)
   "storage-tail.js": 1, // A WRITE IS SPACED: a step held to freenet's 100 ms gap (a deadline, never a retry — FOUNDATION)
 };
 const SLEEP_NOT_YET = {
