@@ -25,6 +25,8 @@
 export async function start(ctx) {
   const { core, glue, ask, idle, get: nodeGet, WAIT } = await ctx.require("node");
   const [storage, space] = await Promise.all(["storage", "space"].map(n => ctx.require(n)));
+  // (Its part: how one piece is read, by all who need it.)
+  const { fetchState, livePiece, asker, lateAfter, once, silent } = (await ctx.require("files-pieces"))({ core, nodeGet });
   core.set_sealed_code(await ctx.require("sealed-wasm"));
   core.set_piece_code(await ctx.require("piece-wasm"));
   // (The files constants: the `files` crate's.)
@@ -659,29 +661,8 @@ export async function start(ctx) {
     return true;
   }
 
-  // One GET: the state, taken (a file's pieces are read once, never kept in the core), or null. A piece's state is
-  // `LIVE ‖ burn hash ‖ piece` (its piece given back), or burned (none: as good as missing); `raw`: as stored.
-  // `root`: the file it is a piece of — its bytes reported (`craftworks:bytes`: `usage` counts the data used).
-  const fetched = (root, st) => root && st && dispatchEvent(new CustomEvent("craftworks:bytes", { detail: { root, bytes: st.length } }));
-  async function fetchState(idHex, what, { raw = false, urgent = false, root = null } = {}) {
-    // An answer that came LATE (after an earlier ask gave up) is kept by the core: taken now, not asked again.
-    // Measured 2026-10-06: a 4K play logged hundreds of pieces arriving after their ask's deadline, each then asked again.
-    const late = core.take_got(idHex);
-    if (late) return fetched(root, late), raw ? late : livePiece(late);
-    // Through the node's one door for an immutable read (`node.get`: one request per piece, its one cap on gets).
-    // (NOT THERE three times — a read's rounds — it is not asked for again for 30 s, then 1, 2 … 10 min.)
-    const said = await nodeGet(idHex, what, { urgent, forget: n => (n < 3 ? 0 : Math.min(30e3 * 2 ** (n - 3), 600e3)) });
-    const st = said.kind === "got" ? core.take_got(idHex) : null;
-    said.waited ? silent.add(idHex) : silent.delete(idHex);
-    fetched(root, st);
-    return !st || raw ? st : livePiece(st);
-  }
-  // A piece's state `LIVE ‖ burn hash ‖ piece`: the piece (burned, or another shape: none).
-  const livePiece = st => (st[0] === 2 && st.length > 33 ? st.subarray(33) : null);
-
   // WHAT A READ THAT CANNOT GO ON IS (12-28: public media is the network's to hold, so one nobody opened fades): GONE — its
   // piece looked for and not there — or, where a piece had no answer at all, not known yet.
-  const silent = new Set(); // the pieces whose last ask had no answer
   const unread = (message, ids) => {
     ctx.log("files", { what: message });
     const kind = ids.some(i => silent.has(i)) ? "transient" : "gone";
@@ -698,7 +679,7 @@ export async function start(ctx) {
           // Each index piece fetched by its hash (the reference's for the root).
           const rootId = core.file_root_id(key, ref.root);
           // As stored: a live piece's body, or — when not — which: not on the node at all, or there but not live.
-          const raw = await fetchState(rootId, `${ref.name}: its root`, { raw: true });
+          const raw = await fetchState(rootId, `${ref.name}: its root`, { raw: true, urgent: true });
           const state = raw && livePiece(raw);
           if (!state) {
             const how = raw ? `there but not live (first byte ${raw[0]}, ${raw.length} B)` : "not on the node";
@@ -718,7 +699,7 @@ export async function start(ctx) {
             const got = await ctx.cache(inner, k, async () => {
               const h = await indexHash(pl, pn);
               const id = core.file_index_id(key, h);
-              const st = await fetchState(id, `${ref.name}: its index`);
+              const st = await fetchState(id, `${ref.name}: its index`, { urgent: true });
               if (!st) throw unread(`${ref.name}: part of its index is missing`, [id]);
               return glue.file_inner(key, h, st);
             });
@@ -732,7 +713,7 @@ export async function start(ctx) {
             const got = await ctx.cache(leaves, n, async () => {
               const h = await indexHash(0, n);
               const id = core.file_index_id(key, h);
-              const st = await fetchState(id, `${ref.name}: its index`);
+              const st = await fetchState(id, `${ref.name}: its index`, { urgent: true });
               if (!st) throw unread(`${ref.name}: part of its index is missing`, [id]);
               return JSON.parse(glue.file_leaf(key, root.plan.size, n, h, st));
             });
@@ -742,8 +723,11 @@ export async function start(ctx) {
     });
   }
 
-  // A GENERATION, RACED: every listed fragment asked at once, decoded on the first k valid, independent ones.
-  async function generation(ref, f, g, { urgent = false } = {}) {
+  // A GENERATION: as many of its listed fragments as rebuild it (k) asked at once, and a SPARE for each that is not there, or
+  // late (`lateAfter` it was sent). Decoded on the first k valid, independent ones; what is not sent by then, never is.
+  // (12-30: all 24 were asked from the start, half as much again as the film itself, over the same line.) One needed NOW (after
+  // a jump, at the start: nothing is ahead) asks three spares from the start.
+  async function generation(ref, f, g, how = {}) {
     const listed = await f.listed(g);
     const d = new glue.FileDecoder(f.key, f.plan.size, g, JSON.stringify(listed));
     // ROUNDS (`files::ASK_ROUNDS` and `Decoder::missing`, the node's too): what did not come back is asked again, with
@@ -752,23 +736,40 @@ export async function start(ctx) {
     const ROUNDS = glue.FileDecoder.rounds();
     const PAUSE = [0, 2000, 5000];
     const kOf = d.k();
+    const piece = asker(ref, how, () => !d.done());
     for (let round = 0; round < ROUNDS && !d.done(); round++) {
       if (round) await new Promise(r => setTimeout(r, PAUSE[round] ?? PAUSE.at(-1)));
-      const missing = Array.from(d.missing());
+      const line = Array.from(d.missing());
       await new Promise(resolve => {
-        let left = missing.length;
-        if (!left) return resolve();
-        for (const j of missing)
-          fetchState(core.file_fragment_id(f.key, g, j), `${ref.name}: part ${g + 1} of ${f.plan.gens}`, { urgent, root: ref.root }).then(state => {
-            if (!d.done() && !state) d.none(j);
-            else if (!d.done())
-              try {
-                d.add(j, state);
-              } catch (e) {
-                ctx.failed("files", e, `${ref.name}: a fragment refused (${e.message ?? e})`);
+        let out = 0; // asked, no answer yet
+        const more = n => {
+          for (const j of line.splice(0, n)) {
+            let timer = 0;
+            let here = false;
+            out++;
+            const sent = () => here || (timer = setTimeout(() => d.done() || more(1), lateAfter()));
+            piece(core.file_fragment_id(f.key, g, j), `${ref.name}: part ${g + 1} of ${f.plan.gens}`, sent).then(state => {
+              here = true;
+              clearTimeout(timer);
+              out--;
+              if (!d.done()) {
+                let good = !!state;
+                if (!state) d.none(j);
+                else
+                  try {
+                    d.add(j, state);
+                  } catch (e) {
+                    good = false;
+                    ctx.failed("files", e, `${ref.name}: a fragment refused (${e.message ?? e})`);
+                  }
+                if (!good) more(1);
               }
-            if (d.done() || --left === 0) resolve();
-          });
+              if (d.done() || !(out || line.length)) resolve();
+            });
+          }
+        };
+        if (!line.length) return resolve();
+        more(round ? line.length : kOf + (how.urgent ? 3 : 0));
       });
       if (!d.done() && round < ROUNDS - 1) ctx.log("files", { what: `${ref.name}: part ${g + 1}: ${d.rank()} of ${kOf} after round ${round + 1}; asking ${d.missing().length} again` });
     }
@@ -824,12 +825,11 @@ export async function start(ctx) {
     throw failed;
   }
 
-  // ONE CHUNK alone (a seek, a range's few chunks in a generation): its systematic fragment — HEDGED: not back in
-  // HEDGE (or not there), its generation is raced as well (`genOnce`: every fragment asked, decoded on the first 16),
-  // and the first to arrive is taken. Measured 2026-10-06: a 4K fragment's lone chunk waited a get's whole deadline
-  // (30 s) while the rest of it took 0.1 s.
-  const HEDGE = 2000;
-  async function chunk(ref, i, { urgent = false } = {}) {
+  // ONE CHUNK alone (a seek, a range's few chunks in a generation): its systematic fragment — HEDGED: late (`lateAfter` it was
+  // sent) or not there, its generation is read as well (`genOnce`: decoded on the first 16), and the first to arrive is taken.
+  // Measured 2026-10-06: a 4K fragment's lone chunk waited a get's whole deadline (30 s) while the rest of it took 0.1 s.
+  // (12-30: counted from when it was asked, it was "late" in the queue already, and 16 pieces were read for one.)
+  async function chunk(ref, i, how = {}) {
     if (ref.inline) return unb64(ref.inline);
     const place = await reach(ref);
     ref = place.ref;
@@ -837,25 +837,29 @@ export async function start(ctx) {
     const g = Math.floor(i / GEN);
     const listed = await f.listed(g);
     const at = (i % GEN) * f.plan.chunk;
-    const alone = fetchState(core.file_fragment_id(f.key, g, i % GEN), `${ref.name}: a part`, { urgent, root: ref.root }).then(state => {
-      if (!state) throw new Error(`${ref.name}: a part is not there`);
-      return glue.file_read_chunk(f.key, f.plan.size, JSON.stringify(listed), i, state);
-    });
     return new Promise((resolve, reject) => {
       let raced = false;
+      let over = false;
       let fails = 0;
+      let timer = 0;
+      const got = c => ((over = true), clearTimeout(timer), resolve(c));
       const fail = e => ++fails === 2 && reject(e);
+      const whole = () => genOnce(ref, f, g, { urgent: how.urgent });
       const race = () => {
-        if (raced) return;
+        if (raced || over) return;
         raced = true;
         clearTimeout(timer);
-        genOnce(ref, f, g, { urgent }).then(all => resolve(all.slice(at, at + f.plan.chunk)), fail);
+        whole().then(all => got(all.slice(at, at + f.plan.chunk)), fail);
       };
-      const timer = setTimeout(race, HEDGE);
-      alone.then(
-        c => (clearTimeout(timer), resolve(c)),
-        e => (fail(e), race()),
-      );
+      const piece = asker(ref, how, () => !over, true);
+      const up = how.hurry;
+      how.hurry = () => (up(), raced && !over && ctx.optional("files: hurried", whole(), () => null)); // (its failure is `race`'s to tell)
+      piece(core.file_fragment_id(f.key, g, i % GEN), `${ref.name}: a part`, () => raced || (timer = setTimeout(race, lateAfter())))
+        .then(state => {
+          if (!state) throw new Error(`${ref.name}: a part is not there`);
+          return glue.file_read_chunk(f.key, f.plan.size, JSON.stringify(listed), i, state);
+        })
+        .then(got, e => (fail(e), race()));
     });
   }
 
@@ -864,28 +868,12 @@ export async function start(ctx) {
 
   // A BYTE RANGE of a file (a video played by range): the chunks it covers, each read alone (a seek reads only what it
   // lands in), the last few kept.
-  // Each kept with whether it was asked URGENT: an urgent ask of one first asked in the background (a prefetch, waiting
-  // its turn) asks again, urgently, and takes whichever comes first.
-  const once = (map, cap, k, make, urgent) => {
-    const had = map.get(k);
-    if (!had || (urgent && !had.urgent)) {
-      const p = make();
-      const entry = { urgent };
-      // Dropped only when every ask of it failed; the error is the last one's (not Promise.any's AggregateError).
-      entry.p = (had ? Promise.any([had.p, p]) : p).catch(e => {
-        if (map.get(k) === entry) map.delete(k);
-        throw e?.errors?.at(-1) ?? e;
-      });
-      map.set(k, entry);
-      while (map.size > cap) map.delete(map.keys().next().value);
-    }
-    return map.get(k).p;
-  };
-  const chunks = new Map(); // `${root}/${i}` → { urgent, p: Promise<bytes> }, the latest 96
-  const chunkOnce = (ref, i, { urgent = false } = {}) => once(chunks, 96, `${ref.root}/${i}`, () => chunk(ref, i, { urgent }), urgent);
-  // A GENERATION whole, raced (`generation`), the latest 8 kept (a 4K fragment's neighbours share them).
+  const chunks = new Map(); // `${root}/${i}` → { how, p: Promise<bytes> }, the latest 96
+  const chunkOnce = (ref, i, { urgent = false } = {}) => once(chunks, 96, `${ref.root}/${i}`, how => chunk(ref, i, how), urgent);
+  // A GENERATION whole (`generation`), the latest 16 kept: a fragment's neighbours share them, and the four a player reads at
+  // once touch ten in 4K, with a smaller size's beside them where one is late.
   const gens = new Map();
-  const genOnce = (ref, f, g, { urgent = false } = {}) => once(gens, 8, `${ref.root}/g${g}`, () => generation(ref, f, g, { urgent }), urgent);
+  const genOnce = (ref, f, g, { urgent = false } = {}) => once(gens, 16, `${ref.root}/g${g}`, how => generation(ref, f, g, how), urgent);
   // `urgent`: what the page needs NOW (the fragment playback reaches next) — first in the node's queue of gets.
   async function range(ref, start, len, { urgent = false } = {}) {
     if (ref.inline) return unb64(ref.inline).subarray(start, start + len);
@@ -896,13 +884,13 @@ export async function start(ctx) {
     const end = Math.min(ref.size, start + len);
     const out = new Uint8Array(Math.max(0, end - start));
     // ALL the range's chunks asked AT ONCE: one after another ran at a get's round trip per chunk, not the link. Where
-    // the range needs half a generation or more (a 4K fragment: most of one), the generation is read RACED — every
-    // fragment asked, decoded on the first 16 — so no one slow piece holds it; a few chunks are read alone.
+    // the range needs half a generation or more (a 4K fragment: most of one), the generation is read whole — decoded on
+    // the first 16 — so no one slow piece holds it; a few chunks are read alone, unless their generation is here already.
     const at = [];
     for (let i = Math.floor(start / size); i * size < end; i++) at.push(i);
     const perGen = new Map();
     for (const i of at) perGen.set(Math.floor(i / GEN), (perGen.get(Math.floor(i / GEN)) ?? 0) + 1);
-    const raced = g => perGen.get(g) * 2 >= Math.min(GEN, f.plan.chunks - g * GEN);
+    const raced = g => gens.has(`${ref.root}/g${g}`) || perGen.get(g) * 2 >= Math.min(GEN, f.plan.chunks - g * GEN);
     const got = await Promise.all(
       at.map(i => {
         const g = Math.floor(i / GEN);

@@ -24,7 +24,7 @@ const ONE = [
     "a GET built outside the door (`node.contract`)",
   ],
   // (node: `changed`, and `letGo` — a GET made for the delegate, of a contract this page does not read.)
-  [/\bcore\.take_got\(/g, { "node.js": 2, "blocks.js": 1, "files.js": 2 }, "a held copy TAKEN (`held_state` reads it; only immutable reads are freed)"],
+  [/\bcore\.take_got\(/g, { "node.js": 2, "blocks.js": 1, "files-pieces.js": 2 }, "a held copy TAKEN (`held_state` reads it; only immutable reads are freed)"],
 ];
 const BANNED = [
   [/\bbackoff\(/g, "a retry loop of its own: the door asks an absent contract again (`node.onContract`)"],

@@ -660,8 +660,9 @@ export async function start(ctx) {
   // (nothing looked up twice that is known not to be there — a wait that ran out is not remembered; put from here, it is there). `match`: which answer is its (default: its id's).
   // `wanted()`: still needed as its turn comes (a tree block's race may be won by then); needed by none who asked, it is
   // not sent, and answers as one not answered. Asked URGENT while it waits its turn, it goes among the urgent ones.
+  // `begun()`: told as it is SENT (at once where it is on its way already): a wait for the answer starts there, not in the queue.
   const oneGets = new Map(); // id → { p, asks: [wanted], up, dropped }
-  function get(idHex, what, { match = null, forget = 0, urgent = false, wanted = () => true } = {}) {
+  function get(idHex, what, { match = null, forget = 0, urgent = false, wanted = () => true, begun = null } = {}) {
     const no = notThere.get(idHex);
     if (no && lately(no.at, typeof forget === "function" ? forget(no.n) : forget)) return Promise.resolve({ kind: "get-failed", id: idHex });
     const had = oneGets.get(idHex);
@@ -669,10 +670,12 @@ export async function start(ctx) {
     if (had && !had.dropped) {
       had.asks.push(wanted);
       if (urgent) had.up?.();
+      had.sent ? begun?.() : begun && had.begun.push(begun);
       return had.p;
     }
-    const e = { asks: [wanted], up: null, dropped: false, p: null };
-    const send = () => ask(plainGet(idHex), match ?? (x => (x.kind === "got" || x.kind === "get-failed") && x.id === idHex), what, WAIT.ask);
+    const e = { asks: [wanted], begun: begun ? [begun] : [], sent: false, up: null, dropped: false, p: null };
+    const toldSent = () => ((e.sent = true), e.begun.forEach(f => f()));
+    const send = () => (toldSent(), ask)(plainGet(idHex), match ?? (x => (x.kind === "got" || x.kind === "get-failed") && x.id === idHex), what, WAIT.ask);
     const still = () => e.asks.some(w => w()) || ((e.dropped = true), false);
     e.p = ctx
       .optional("node: get", slot(send, { urgent, of: what, wanted: still, moved: up => (e.up = up) }), () => null)

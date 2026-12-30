@@ -3,6 +3,7 @@
 // Run with no node and no page:   node --test tools/files-places.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
+import { part } from "./parts.mjs";
 import { createHash } from "node:crypto";
 
 globalThis.addEventListener ??= () => {};
@@ -70,7 +71,7 @@ async function world({ merged = [], each = merged, shared = true } = {}) {
     fault: { Fault, say: x => x.kind },
   };
   const ctx = {
-    require: async n => mods[n] ?? {}, optional: async (_w, p, fb) => { try { return await p; } catch { return fb(); } },
+    require: async n => mods[n] ?? (await part(n, ctx)) ?? {}, optional: async (_w, p, fb) => { try { return await p; } catch { return fb(); } },
     background: () => {}, log: () => {}, failed: () => {}, total: (_n, _f, f) => f,
     cache: (m, k, f) => (m.has(k) || m.set(k, f().catch(e => (m.delete(k), Promise.reject(e)))), m.get(k)),
   };

@@ -3,6 +3,7 @@
 // Run with no node and no page:   node --test tools/files-same-root.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
+import { part } from "./parts.mjs";
 import { createHash } from "node:crypto";
 
 globalThis.addEventListener ??= () => {};
@@ -65,7 +66,7 @@ async function upload(text, refuse = () => false, { kept = null, opts = {}, cut 
     fault: { Fault: class extends Error { constructor(kind, _w, o = {}) { super(o.message ?? kind); } }, say: String, attempt: async (_s, _w, f) => { for (let n = 0; ; n++) try { return await f(n); } catch (e) { if (n > 3) throw e; } } },
   };
   const ctx = {
-    require: async n => parts[n],
+    require: async n => parts[n] ?? (await part(n, ctx)),
     cache: (m, k, make) => (m.has(k) || m.set(k, Promise.resolve().then(make).catch(e => (m.delete(k), Promise.reject(e)))), m.get(k)),
     optional: (_w, p, f) => (typeof p === "function" ? p() : p).catch(f), background: (_w, p) => p, total: (_w, _e, f) => f, log() {}, failed(_w, e) { throw e; },
   };

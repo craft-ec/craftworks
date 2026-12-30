@@ -293,6 +293,6 @@ test("a removal in a space: the page writes no salt and re-keys no row of it (G2
     "sealed-wasm": null,
     "piece-wasm": null,
   };
-  const files = await filesMod.start({ require: async n => fmods[n] ?? {}, optional: fctx.optional, background: () => {}, log: () => {}, failed: () => {}, total: (_n, _fb, f) => f });
+  const files = await filesMod.start({ require: async n => fmods[n] ?? (await part(n, fctx)) ?? {}, optional: fctx.optional, background: () => {}, log: () => {}, failed: () => {}, total: (_n, _fb, f) => f });
   assert.equal(files.rotate, undefined, "files has no rotate: a new salt is its node's");
 });

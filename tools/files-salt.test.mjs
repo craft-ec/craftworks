@@ -10,6 +10,7 @@
 // 63b5e9c's — it draws the account's own).
 import test from "node:test";
 import assert from "node:assert/strict";
+import { part } from "./parts.mjs";
 import { pathToFileURL } from "node:url";
 
 const FILES = process.env.FILES_JS ?? new URL("../packages/files.js", import.meta.url).href;
@@ -46,7 +47,7 @@ async function filesWith(state, { shared = true, node = () => {}, rows = [] } = 
     "sealed-wasm": null,
     "piece-wasm": null,
   };
-  const ctx = { require: async n => mods[n] ?? {}, optional: async (_w, p, fb) => { try { return await p; } catch { return fb(); } }, background: () => {}, log: () => {}, failed: () => {}, total: (_n, _fb, f) => f };
+  const ctx = { require: async n => mods[n] ?? (await part(n, ctx)) ?? {}, optional: async (_w, p, fb) => { try { return await p; } catch { return fb(); } }, background: () => {}, log: () => {}, failed: () => {}, total: (_n, _fb, f) => f };
   return { files: await (await load(FILES)).start(ctx), puts, asked };
 }
 const SALT = JSON.stringify({ s: "11".repeat(32), n: 0, removals: 0 });

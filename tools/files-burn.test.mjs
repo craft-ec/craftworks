@@ -2,6 +2,7 @@
 // Run with no node and no page:   node --test tools/files-burn.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
+import { part } from "./parts.mjs";
 import { createHash } from "node:crypto";
 
 globalThis.addEventListener ??= () => {};
@@ -60,7 +61,7 @@ async function page(space) {
     auth: { identity: { decide: async () => true } },
   };
   const ctx = {
-    require: async n => mods[n] ?? {}, optional: async (_w, p, fb) => { try { return await p; } catch { return fb(); } },
+    require: async n => mods[n] ?? (await part(n, ctx)) ?? {}, optional: async (_w, p, fb) => { try { return await p; } catch { return fb(); } },
     background: (_w, p) => p, log: () => {}, failed: () => {}, total: (_n, _f, f) => f, cache: (m, k, f) => (m.has(k) || m.set(k, f()), m.get(k)),
   };
   w.files = await (await import("../packages/files.js")).start(ctx);

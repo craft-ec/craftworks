@@ -181,6 +181,7 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         // FIND SPACES: an app's page of the public spaces that have it.
         ("find-spaces", "service", app.join("packages/find-spaces.js")),
         ("files", "service", app.join("packages/files.js")),
+        ("files-pieces", "service", app.join("packages/files-pieces.js")),
         ("file-keys", "service", app.join("packages/file-keys.js")),
         ("keep", "service", app.join("packages/keep.js")),
         ("copies", "service", app.join("packages/copies.js")),
