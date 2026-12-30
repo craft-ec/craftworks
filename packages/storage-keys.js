@@ -89,6 +89,8 @@ export const start = async ctx => our => {
   const solved = (sp, prefix) => problems.get(spaceKey(sp))?.forEach((_, w, m) => w.startsWith(prefix) && m.delete(w));
   async function epochKeys(idHex, epochs, app) {
     const spaceId = our.spaceOfTail.get(idHex) ?? null;
+    // (All asked for at once: they go in one question.)
+    for (const e of epochs) ctx.optional("storage: an epoch's key", access.keyAt(app, e, { catalog: app === CATALOG, space: spaceId }), () => null);
     for (const e of epochs) {
       const k = await access.keyAt(app, e, { catalog: app === CATALOG, space: spaceId });
       core.tail_epoch_key(bytes(idHex), e, k.key ? bytes(k.key) : new Uint8Array(0), false);

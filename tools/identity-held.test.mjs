@@ -244,3 +244,50 @@ test("a look that changes nothing keeps the keys held; another generation marked
   await id.grant(["notes"]);
   assert.equal(await asked(ask), 4, "a grant drops them all");
 });
+
+// WHAT THE PAGE WAITS FOR GOES BEFORE UPKEEP's QUESTIONS (12-30, live: a busy node answers this build's questions one at a
+// time, 0.3 s each, and Chat's chain of keys waited out every other space's round, the inbox and the journal's keys).
+// (NEGATIVE CONTROL: 6bb1b6eb's identity.js — the spaces' rounds and the journal's key go first.)
+test("the open page's keys go before other spaces' rounds and keys, and a space's look keeps its keys", async () => {
+  const HERE = "11".repeat(32), THERE = "22".repeat(32);
+  const w = world(f => {
+    const is = answer => ({ kind: "identity", answers: [{ id: f.n, answer }] });
+    if (f.call === "frames_table_key_at") return is({ tableKey: "aa", epoch: 7 });
+    if (f.call === "frames_decide") return is({ decided: { writing: 7, placed: true } });
+    return is({ refused: "NoSession" });
+  });
+  w.ctx.space = HERE;
+  w.ctx.require = (req => async n => {
+    if (n !== "node") return req(n);
+    const node = await req(n);
+    node.core.frames_together = frames => [{ call: "together", all: frames.map(f => f.args[0]), n: frames[0].n }];
+    // One message at a time, as a busy build answers; each question of one that carries several is answered.
+    let last = Promise.resolve();
+    const ask = (frames, match, what) => {
+      const f = frames[0];
+      const said = last.then(() => new Promise(r => setTimeout(r, 5))).then(() => {
+        order.push(f.call === "together" ? f.all.join("+") : `${f.call.replace("frames_", "")} ${f.args?.[0] ?? ""}`.slice(0, 40));
+        if (f.call !== "together") return node.ask(frames, match, what);
+        return { kind: "identity", answers: f.all.map((_, i) => ({ id: f.n + i, answer: { tableKey: "aa", epoch: 7 } })) };
+      });
+      last = said.catch(() => {});
+      return said;
+    };
+    return { ...node, bytes: x => x, ask };
+  })(w.ctx.require);
+  const order = [];
+  const id = await (await load(IDENTITY)).start(w.ctx);
+  order.length = 0;
+  const upkeep = [THERE, "33".repeat(32), "44".repeat(32), "55".repeat(32), "66".repeat(32)].map(s => id.decide(s));
+  const journal = id.tableKeyAt("moves-20817");
+  await new Promise(r => setTimeout(r, 2));
+  const mine = id.tableKeyAt("notes", -1, HERE);
+  await mine;
+  assert.ok(order.filter(x => x.startsWith("decide")).length <= 1, `the page's key at most behind the one already asked (${order})`);
+  await Promise.all([...upkeep, journal]);
+  assert.equal(order.filter(x => x.startsWith("decide")).length, 5, "and upkeep's all asked after it");
+  order.length = 0;
+  await id.decide(HERE);
+  await id.tableKeyAt("notes", -1, HERE);
+  assert.deepEqual(order.filter(x => /table_key|together/.test(x)), [], `the key held through the look (${order})`);
+});

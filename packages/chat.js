@@ -132,6 +132,9 @@ export async function mount(ctx, el) {
       // At once: its roles, moderation and channels (each opens what it reads; the keys come with the tables).
       const chsP = conversation.channels(s);
       ctx.background("chat: chsP", chsP);
+      // (THE CHANNEL ASKED FOR by the address, its messages read beside them: its key and its feeds are the same whatever the
+      // space's channels say. 12-30, live: asked for only once the list was here, 9 s into the page.)
+      if (want && s.kind === "server") ctx.background("chat: the channel asked for", ctx.optional("chat: the channel asked for", ctx.require("storage").then(st => st.table(space.channel(s, want, want).messages, s, { lazy: true })).then(t => t.absent || t.page({ lo: "t", limit: 50 })), () => null));
       [rs, mod] = await Promise.all([roles.of(s), moderation.of(s)]);
       if (server !== s) return;
       menu();

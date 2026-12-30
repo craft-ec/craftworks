@@ -13,12 +13,26 @@ export async function start(ctx) {
   // v455 login (a new identity build: the handover, the sweep, every space's keys held again) sent hundreds at once,
   // 72 were refused, the page did not load. Waiting here, nothing is refused.
   const LANE_LIMIT = 4;
-  const lanes = new Map(); // delegate key → { n, q }
+  // WHAT A PAGE WAITS FOR GOES FIRST (12-30, live v522: Chat 19 s, Drive 11). A build answers ONE question at a time, 0.3 s
+  // each on a busy node, and a page's keys come one table after another: with upkeep's own questions (each space's round, the
+  // node's writes) in every other place, each key waited out four of them. So those are asked one at a time, and only
+  // while nothing else is asked or waits; after LATER_MOST all the same.
+  const LATER_MOST = 3000;
+  const lanes = new Map(); // delegate key → { n, q, later: [], one }
   // (What this build tells unasked — the reads it waits on, `FIRST_ID` — may come in the message of an answer, and a
   // message a question took reaches no listener: heard here, `toldFirst`.)
   let toldFirst = () => {};
-  const inLane = (key, f) => {
-    const l = lanes.get(key) ?? (lanes.set(key, { n: 0, q: [] }), lanes.get(key));
+  const inLane = (key, f, later = false) => {
+    const l = lanes.get(key) ?? (lanes.set(key, { n: 0, q: [], later: [], one: false }), lanes.get(key));
+    const next = () => {
+      while (l.n < LANE_LIMIT && l.q.length) l.q.shift()();
+      const due = l.later[0];
+      if (!due || l.one || l.n >= LANE_LIMIT || (l.n && performance.now() < due.by)) return;
+      l.later.shift();
+      l.one = true;
+      due.run();
+    };
+    const most = later === true ? LATER_MOST : later;
     return new Promise((res, rej) => {
       const run = () => {
         l.n += 1;
@@ -27,22 +41,33 @@ export async function start(ctx) {
           .then(res, rej)
           .finally(() => {
             l.n -= 1;
-            l.q.shift()?.();
+            if (later) l.one = false;
+            next();
           });
       };
-      if (l.n < LANE_LIMIT) run();
+      if (later) l.later.push({ run, by: performance.now() + most }), l.later.sort((a, b) => a.by - b.by), setTimeout(next, most + 10);
       else l.q.push(run);
+      next();
     });
   };
-  const laneAsk = (key, ...args) => inLane(key, () => ask(...args).then(said => (key === "this" && toldFirst(said), said)));
+  const laneAsk = (key, ...args) => laneAsks(key, false, args);
+  const laneAsks = (key, later, args) => inLane(key, () => ask(...args).then(said => (key === "this" && toldFirst(said), said)), later);
   // THE KEYS OF TABLES, ASKED FOR TOGETHER: what waits for a place goes in the next message, up to `MOST_KEYS` of them.
   // (12-30, 20 spaces and 238 ms an answer: 80 keys, one a message and four messages at a time, held each page's
   // opening up for 5 s. The node keeps few messages for a busy build, and does not mind how much one asks.)
   const MOST_KEYS = 16;
+  // (ANOTHER SPACE's tables, while the page open is one space's: they go along with what the open page asks, and by
+  // themselves only when nothing else is asked. 12-30: Chat asked for its messages' key behind four other spaces'.)
   const keyAsks = []; // { id, frames, what, res, rej }
+  const keysLater = [];
+  // (…and the page's own journal's, `moves-<day>`: nobody waits for it.)
+  const journal = table => /^moves-\d/.test(table);
+  const elsewhere = table => journal(table ?? "") || /^[0-9a-f]{64}$/.test(ctx.space ?? "") && /^x[0-9a-f]{12}-/.test(table ?? "") && !table.startsWith(`x${ctx.space.slice(0, 12)}-`);
   const isAnswered = id => s => s.kind === "identity" && s.answers.some(a => a.id === id);
-  const askKeys = async () => {
+  const askKeys = async (later = false) => {
+    if (!later && !keyAsks.length) return;
     const some = keyAsks.splice(0, MOST_KEYS);
+    some.push(...keysLater.splice(0, MOST_KEYS - some.length));
     if (!some.length) return; // (gone with those before)
     try {
       const one = some.length === 1;
@@ -58,10 +83,11 @@ export async function start(ctx) {
       some.forEach(x => x.rej(e));
     }
   };
-  const askKey = ([id, frames], what) =>
+  const askKey = ([id, frames], what, table) =>
     new Promise((res, rej) => {
-      keyAsks.push({ id, frames, what, res, rej });
-      inLane("this", askKeys);
+      const later = elsewhere(table);
+      (later ? keysLater : keyAsks).push({ id, frames, what, res, rej });
+      inLane("this", () => askKeys(later), later);
     });
   // Ask an EARLIER build (`<key>:<code hash>`) one of the handover questions: its answer, or null (a build from before
   // the question answers nothing readable; a node that never ran it answers nothing at all).
@@ -431,12 +457,12 @@ export async function start(ctx) {
     const k = String(what).replace(/“[^”]*”/g, "“…”").slice(0, 48);
     counts.set(k, (counts.get(k) ?? 0) + 1);
   };
-  const call = (make, what, ms, { once = false, key = false } = {}) =>
+  const call = (make, what, ms, { once = false, key = false, later = false } = {}) =>
     (counted(what), (first = null), fault.attempt("identity", what, async () => {
       if (!here) await opened();
       const [id, frames] = typeof make === "function" ? make() : make;
-      if (key) return askKey([id, frames], what);
-      const said = await laneAsk("this", frames, isAnswered(id), what, ms);
+      if (key) return askKey([id, frames], what, key);
+      const said = await laneAsks("this", later, [frames, isAnswered(id), what, ms]);
       return said.answers.find(a => a.id === id).answer;
     }, { policy: once ? ONCE : AGAIN }));
   // THE KEYS THIS PAGE HOLDS (FOUNDATION §2 R2 "a read already asked is not asked twice", for keys): the ONE holder of
@@ -498,19 +524,21 @@ export async function start(ctx) {
   // nothing, and every key just asked was asked again, twice a table. What its answer SHOWS unchanged stays held: a
   // key of a named generation (its secret never changes), and the newest one's where it is the one the node marks to
   // write with. The rest, and all of it when it did not answer, is dropped as before. (A data key taken: `adoptData`.)
-  const looking = p =>
+  // (A SPACE's node asked to look, the same: 12-30, Chat: each space's round, asked as the page opens, dropped the keys of
+  // the tables just opened there, and each was asked for again, behind everything else.)
+  const looking = (p, of = "") =>
     p.then(
       r => {
-        const was = eraOf("");
+        const was = eraOf(of);
         const still = [...keysHeld].filter(([k, h]) => {
           const [sp, , epoch] = k.split("|");
-          return sp === "" && h.era === was && h.r?.tableKey && (epoch !== "-1" || (r?.decided?.writing != null && String(h.r.epoch) === String(r.decided.writing)));
+          return sp === of && h.era === was && h.r?.tableKey && (epoch !== "-1" || (r?.decided?.writing != null && String(h.r.epoch) === String(r.decided.writing)));
         });
-        moved("");
-        for (const [, h] of still) h.era = eraOf("");
+        moved(of);
+        for (const [, h] of still) h.era = eraOf(of);
         return r;
       },
-      e => (moved(""), Promise.reject(e)),
+      e => (moved(of), Promise.reject(e)),
     );
   // ONE READ PATH (FOUNDATION §3 R7): the node reads for itself — this page reads nothing for it, follows nothing for
   // it, and says it no state (the page's word was a second answer to "what is X now", stale on its own clock).
@@ -531,7 +559,7 @@ export async function start(ctx) {
       core.set_bag_code(await ctx.require("bag-wasm"));
       let done = [];
       for (let n = 0; n < 64; n++) {
-        const puts = (await call(() => core.frames_carried(JSON.stringify(done)), "the node's writes to carry"))?.carry ?? [];
+        const puts = (await call(() => core.frames_carried(JSON.stringify(done)), "the node's writes to carry", undefined, { later: true }))?.carry ?? [];
         if (!puts.length) return;
         const put = await Promise.all(puts.map(async c => {
           const [id, frames] = core.frames_carry(c.kind, c.params, c.state);
@@ -606,7 +634,7 @@ export async function start(ctx) {
   async function decide(space, why) {
     const sp = spaceOf(space);
     await readsHere();
-    const ask = () => (sp === "" && why === "look" ? looking : p => changing(sp, p))(call(() => core.frames_decide(space, crypto.getRandomValues(new Uint8Array(32)), why), why === "write" ? "the node deciding before a write" : why === "rotate" ? "the node changing this device's key" : "the node deciding")).then(r => r?.decided ?? null);
+    const ask = () => (why === "look" ? p => looking(p, sp) : p => changing(sp, p))(call(() => core.frames_decide(space, crypto.getRandomValues(new Uint8Array(32)), why), why === "write" ? "the node deciding before a write" : why === "rotate" ? "the node changing this device's key" : "the node deciding", undefined, { later: why === "look" && (sp ? LATER_MOST : 1000) })).then(r => r?.decided ?? null);
     // (THE NODE's WRITES CARRIED NOW: a round in this request made a contract only this node holds — `Decided.carry`;
     // carried in the request's wake, never only at the carry tick 30 s away — live k93 on bccc310: the node made the
     // space's catalog, the page logged out 1.2 s later, NEW on the same node read it "not there".)
@@ -742,11 +770,11 @@ export async function start(ctx) {
     vouchSign: message => call(() => core.frames_vouch_sign(message), "signing a vouch"),
     // Leave to write one of the account's tables. The node may ask the person (its own prompt, which waits up to a
     // minute), so this waits longer than any other call.
-    grant: tables => changing("", call(() => core.frames_grant(tables), `asking for ${tables.map(t => `“${t}”`).join(", ")}`, 90000, { once: true })),
+    grant: tables => changing("", call(() => core.frames_grant(tables), `asking for ${tables.map(t => `“${t}”`).join(", ")}`, 90000, { once: true, later: tables.every(journal) })),
     grants: () => call(() => core.frames_grants(), "listing the apps with access"),
     // The key that seals a table (generation 0): only for a site the person allowed that table.
     // (HELD here once asked: `heldKey`.)
-    tableKey: table => heldKey("", table, "g0", () => call(() => core.frames_table_key(table, 0), `the key of “${table}”`, undefined, { key: true })),
+    tableKey: table => heldKey("", table, "g0", () => call(() => core.frames_table_key(table, 0), `the key of “${table}”`, undefined, { key: table })),
     // The account's SAVED MLS STATE on this node (its pre-tree history, home only — K8.6 6c: nothing writes one any
     // more but the hand-over below): a device from before the tree reads its credential from it (`keys.ready`).
     // `space`: a space's id (bytes) — its own group — or none: the account's.
@@ -773,7 +801,7 @@ export async function start(ctx) {
     writing: (space = NONE, marked = d => d?.writing != null, wait) => writing(space, marked, wait),
     // A table's key in an MLS epoch (-1: the newest this node holds).
     // (HELD here once asked, its "no key" too: `heldKey` — asked again only once its space's keys can have changed.)
-    tableKeyAt: (table, epoch = -1, space = NONE) => heldKey(spaceOf(space), table, epoch, () => call(() => core.frames_table_key_at(table, epoch, space), `the key of “${table}”`, undefined, { key: true })),
+    tableKeyAt: (table, epoch = -1, space = NONE) => heldKey(spaceOf(space), table, epoch, () => call(() => core.frames_table_key_at(table, epoch, space), `the key of “${table}”`, undefined, { key: table })),
     // KEYS MOVED where this page did not move them (the node's upkeep kept a space's history, decided for a group):
     // that space's held keys dropped (`space`: hex; none: every key).
     keysMoved: space => moved(space == null ? null : String(space).toLowerCase()),
@@ -794,8 +822,8 @@ export async function start(ctx) {
     dataPendingRead: async () => (await call(() => core.frames_data_pending_read(), "a rotation begun here"))?.dataPending ?? null,
     // UPKEEP with no page open: the inbox the delegate watches at each wake-up, and what it has done.
     // With it, the page's randomness and time: the delegate has neither of its own.
-    upkeepWatch: inbox => call(() => core.frames_upkeep_watch(inbox, crypto.getRandomValues(new Uint8Array(32)), Date.now()), "handing upkeep the inbox"),
-    upkeepStatus: () => call(() => core.frames_upkeep_status(), "upkeep's status"),
+    upkeepWatch: inbox => call(() => core.frames_upkeep_watch(inbox, crypto.getRandomValues(new Uint8Array(32)), Date.now()), "handing upkeep the inbox", undefined, { later: true }),
+    upkeepStatus: () => call(() => core.frames_upkeep_status(), "upkeep's status", undefined, { later: true }),
     // THE NODE's DEBUG TRACE: every request its rounds sent, every answer, every decision (the last 3000 lines).
     upkeepTrace: () => call(() => core.frames_upkeep_trace(), "the node's debug trace"),
     // THE ACCOUNTS a build holds (no PIN): this one's, and an earlier build's (null: a build from before the question).

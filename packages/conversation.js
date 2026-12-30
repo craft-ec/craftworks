@@ -588,18 +588,18 @@ export async function start(ctx) {
     // (`ctx.cache`: one failed to read is not kept.)
     return ctx.cache(channelSets, server.id, async () => {
           const [roles, items] = await Promise.all(["roles", "items"].map(n => ctx.require(n)));
-          // Its acts and its channel items read AT ONCE: who may make channels is checked as the list is drawn.
-          const r = await roles.of.strict(server);
           const changed = [];
           const fire = () => changed.forEach(f => f());
-          const meant = meantIn(server, items, fire);
           let its = [];
           let reading = null;
           const read = () =>
             (reading ??= ctx.background("conversation: items.inPlaces", items
               .inPlaces({ spaces: [server] }, "channel", { withVotes: false }).then(x => ((its = x), fire())))
               .finally(() => (reading = null)));
+          // Its channel items and its acts read AT ONCE: who may make channels is checked as the list is drawn.
           const first = read();
+          const r = await roles.of.strict(server);
+          const meant = meantIn(server, items, fire);
           items.onChange(() => read());
           r.onChange(fire);
           const list = () => {
