@@ -23,7 +23,7 @@ const base58 = hex => {
   return out;
 };
 export async function start(ctx) {
-  const { Fault } = await ctx.require("fault");
+  const { Fault, attempt } = await ctx.require("fault");
   const { core, glue, hex, ask, get: nodeGet, WAIT } = await ctx.require("node");
   const bytes = (await ctx.require("node")).bytes;
 
@@ -193,9 +193,14 @@ export async function start(ctx) {
 
   // PUT a flush's blocks: every one accepted, or the first refusal thrown. (`last`: behind every other write; `bulk`: behind what a person waits for, until `moved` is asked; `own: false`: waited for, never gone on with; `quiet`: only this node need hold it — `node.ask`.)
   async function put(puts, what, { last = false, quiet = false, own = true, bulk = false, moved = null } = {}) {
-    const said = await Promise.all(
-      puts.map(([key, frames]) => ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", `putting ${what}'s tree`, WAIT.save, null, { last, quiet, bulk, moved, block: true, own: !own ? null : hex(glue.CraftworksCore.id_bytes(key)) })),
-    );
+    // (REFUSED with no reason, "operation_error", it is sent again, twice: the same block again changes nothing, and the refusal names
+    // nobody, so it may be another request's. 12-30, live: two flushes of a table given up so, `node.js` lostRead.)
+    const one = async (key, frames, n) => {
+      const said = await ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", `putting ${what}'s tree`, WAIT.save, null, { last, quiet, bulk, moved, block: true, own: !own ? null : hex(glue.CraftworksCore.id_bytes(key)) });
+      if (n < 2 && said.kind === "refused" && /operation_error/.test(said.said)) throw new Fault("not-yet", "putting a tree block", { message: said.said });
+      return said;
+    };
+    const said = await Promise.all(puts.map(([key, frames]) => attempt("blocks", "putting a tree block", n => one(key, frames, n), { policy: { transient: { tries: 1 }, "not-yet": { tries: 3, wait: n => 300 * 3 ** n } } })));
     const refused = said.find(s => s.kind === "refused");
     if (refused) throw new Fault("refused", "putting a tree block", { message: `a tree block was refused: ${refused.said}`, d: { said: String(refused.said).slice(0, 80) } });
   }

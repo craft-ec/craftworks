@@ -130,7 +130,7 @@ try {
     window.__k165 = () => Object.assign(copies, { look, has });
   }, { doc: made.doc.id, talk: made.talk.id });
   const texts = new Set();
-  const watch = setInterval(() => said.innerText().then(t => texts.add(t), () => {}), 500);
+  const watch = setInterval(() => said.innerText().then(t => texts.add(t), () => {}), 50);
   const third = await press();
   clearInterval(watch);
   await u.ev(() => window.__k165());

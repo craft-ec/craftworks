@@ -16,11 +16,11 @@ const lineOf = (src, i) => src.slice(0, i).split("\n").length;
 const ONE = [
   [
     /\bcore\.(frames_get|frames_follow|tail_get)\(/g,
-    // node: the door's own two — `contract` (a contract that can change: followed) and `get` (a content-addressed one —
+    // node: the door's own three — `contract` (a contract that can change: followed) and `get` (a content-addressed one —
     // a tree block, a file piece: never changes, read once per page; blocks and files read through it, the sweep's
-    // batch 4, 10-17); index, storage, upkeep: the frames each
+    // batch 4, 10-17), and `holding`, what is followed a moment for its copy; index, storage, upkeep: the frames each
     // hands the door. (The loader's newest version: through the door.)
-    { "node.js": 2, "bags.js": 1, "storage-tail.js": 1, "upkeep.js": 1 },
+    { "node.js": 3, "bags.js": 1, "storage-tail.js": 1, "upkeep.js": 1 },
     "a GET built outside the door (`node.contract`)",
   ],
   // (node: `changed`, and `letGo` — a GET made for the delegate, of a contract this page does not read.)
@@ -53,7 +53,7 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
 const CLOCK = /Date\.now\(\)\s*-\s*[\w$.?]+\s*[<>]=?|Date\.now\(\)\s*\+\s*\d|Date\.now\(\)\s*<\s*[\w$.]+/g;
 const CLOCK_HOMES = {
   "node.js": 3, // the door: a HELD copy's freshness, an ABSENT contract's one backoff, a failed GET's (R6)
-  "keep.js": 2, // its schedule: a table kept again a DAY on, a person's websites too; and a keeping given up once nothing moved for two minutes
+  "keep.js": 3, // its schedule: a run's records written once a minute; a table kept again a DAY on, a person's websites too; and a keeping given up once nothing moved for two minutes
   "blog-press.js": 1, // scheduled posts: due by their time (checked at most once a minute)
   "storage-keys.js": 1, // the reopen event, at most every 30 s (a redraw's pace, not a read)
   "doc-editor.js": 2, "sheet-grid.js": 1, "slide-deck.js": 1, // typing in progress; an undo step's grouping

@@ -19,7 +19,7 @@ function node(lists = {}, { silentAfter = Infinity } = {}) {
   return { on, asked, keep: (name, l) => (asked.push(name), asked.length > silentAfter ? null : (l.length ? on.set(name, l) : on.delete(name), { kept: l.length > 0 })) };
 }
 async function page(n, { files = [], played = [], records = {}, build = "b1", self = "me", keysGone = false, others = [], siblings = [], mine = [], left = [], more = [], room = 4096, listed = {} } = {}) {
-  const table = rows => ({ settled: Promise.resolve(), rows: () => [...rows].map(([key, value]) => ({ key, value })), put: async (k, v) => void rows.set(k, v), remove: async k => void rows.delete(k), removed: () => [] });
+  const table = rows => ({ settled: Promise.resolve(), rows: () => [...rows].map(([key, value]) => ({ key, value })), put: async (k, v) => void rows.set(k, v), putRows: async l => (n.writes?.push(l.length), l.forEach(([k, v]) => rows.set(k, v))), remove: async k => void rows.delete(k), removed: () => [] });
   const strict = f => Object.assign(f, { strict: f });
   const read = [];
   let run = null;
@@ -31,7 +31,7 @@ async function page(n, { files = [], played = [], records = {}, build = "b1", se
     storage: { table: async t => (t === "mls" ? (keysGone ? assert.fail("its tree is lost") : (tables.mls = mls)) : tables[t]), own: async () => [tables.mls, ...(n.open ? more : [])].filter(Boolean), ownAnswered: async () => ({ tables: [tables.mls, ...(n.open ? more : [])].filter(Boolean), missing: listed.missing ?? [] }), others: async () => others, namedByOthers: async () => [], siblings: async () => siblings, describe: async o => ((n.open = !!o?.all), listed.mine ?? []), has: async () => false, describeSpaces: async o => (o?.all ? listed.spaces ?? [] : []) },
     space: { tables: { channel: "mls" }, account: strict(async () => ({ idBytes: "me", self })), mine: strict(async () => mine), left: async () => new Set(left) },
     files: { rows: async () => files, keep: async (_sp, row) => (read.push(row.id), { id: row.id, at: Date.now(), gens: 1, whole: 1, ids: ids(row.id, 26) }) },
-    node: { within: p => p, hex: x => x, didBytes: x => x, glue: { CraftworksCore: { id_bytes: a => a } } },
+    node: { within: p => p, HOLD: 400, holding: async (l, _w, f) => (n.holding?.(l, true), await f(l.length), n.holding?.(l, false)), hex: x => x, didBytes: x => x, glue: { CraftworksCore: { id_bytes: a => a } } },
     identity: { build, keepOnNode: async (name, l) => n.keep(name, l), contractsOf: async () => [], contractsPut: () => [] },
     index: { inboxId: async () => "inbox", spaceBags: async () => [], pointersId: async r => r, bag: {} },
     bags: { found: () => false, wrote: () => [] },
@@ -233,6 +233,26 @@ test("a piece the node did not hold at the delegate's look: its table is read an
   const out = await (await page(n, { more })).now();
   assert.equal(times(), first + 1);
   assert.deepEqual([out.copies.copies, out.copies.of, out.copies.not], [7, 7, []]);
+});
+// A FULL NODE (12-30): it deletes what nobody follows as it comes, so only what is HELD while the delegate looks is copied. NEGATIVE CONTROL: daa473be.
+test("a piece the node never holds long enough is held for its copy, the missing ones alone", async () => {
+  const more = [doc("doc-1", "1", 3)];
+  const n = Object.assign(node(), { held_: [], now: new Set() });
+  const has = new Set(["10"]);
+  n.holding = (l, on) => (on && n.held_.push([...l]), (n.now = new Set(on ? l : [])));
+  n.look = () => (n.now.forEach(id => has.add(id)), { known: 7, copies: 4 + has.size, missing: 3 - has.size });
+  n.held = id => (id[0] === "1" ? new Set(has) : new Set(["b1", "b2"]));
+  const out = await (await page(n, { more })).now();
+  assert.deepEqual(n.held_, [["11", "12"]]);
+  assert.deepEqual([out.copies.copies, out.copies.not], [7, []]);
+});
+test("the run's records go in one write, not one a table", async () => {
+  const more = ["1", "2", "3", "4"].map(k => doc(`doc-${k}`, k, 3));
+  const n = Object.assign(node(), { lists: new Map(), look: () => ({ known: 7, copies: 7, bytes: 1 }), writes: [] });
+  const p = await page(n, { more });
+  await p.now();
+  assert.deepEqual(n.writes, [5], "the account's channel and the four");
+  for (const t of more) assert.equal(JSON.parse(p.keep.get(t.id)).tree, 3);
 });
 test("pressed again within the day: the current pieces alone are asked for, and the daily keeping stays due", async () => {
   const more = [doc("doc-1", "1", 3)];

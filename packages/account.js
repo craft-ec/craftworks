@@ -234,7 +234,7 @@ export async function mount(ctx, el) {
       const sto = document.createElement("section");
       sto.innerHTML = `<p>Your data lives on the network. This node puts it back there about once a week while a page is open, and makes missing pieces again. Files are not put back. ${FADES}</p>
         <p class="note">What can be lost, and who can read what: <span class="rely"></span></p>
-        <p><button type="button" class="keep-now cw-btn primary">Keep everything now</button> <span class="note kept-said"></span></p>
+        <p><button type="button" class="keep-now cw-btn primary" disabled>Keep everything now</button> <span class="note kept-said"></span></p>
         <details><summary>Details, table by table</summary><p class="note">Health: whole (all its pieces are there), degraded (enough to rebuild it) or damaged.</p>
         <div style="overflow-x:auto"><table class="tables"><thead><tr><th>Table</th><th>Rows</th><th>Sealed</th><th>Where</th><th>Kept</th><th>Health</th><th>Address</th></tr></thead>
         <tbody><tr><td colspan="7">Reading…</td></tr></tbody></table></div><p class="note blocks"></p></details>`;
@@ -317,6 +317,7 @@ export async function mount(ctx, el) {
         if (r.end && ended !== r.end) (ended = r.end), (all = true), draw();
       });
       button.onclick = () => ctx.background("account: keep everything", keep.now());
+      button.disabled = !!now && !now.end; // (Not before: pressed as the page came up, it did nothing and said nothing.)
       ctx.background("account: how far keeping is", keep.goOn().then(r => r && sayRun((now ??= r))));
     },
 

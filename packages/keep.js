@@ -229,6 +229,44 @@ export async function start(ctx) {
     rootAt.set(id, root);
     return true;
   }
+  // WHAT IS NOT COPIED OF IT, HELD HERE WHILE IT IS (12-30, live): the delegate copies what this node HAS as it looks, and a 1.0.0 node
+  // with 8,192 contracts nobody follows deletes a new one within milliseconds, a page's own write too: 23 pieces stood uncopied for
+  // ten minutes, read and written again and again. A followed one stays: `node.holding`. true: all of it is copied.
+  const filling = new Map(); // (the button's run and the minute's own at one table: one goes, both have its answer)
+  const fill = (t, rank) => ctx.cache(filling, idOf(t), () => fillOne(t, rank).finally(() => filling.delete(idOf(t))));
+  async function fillOne(t, rank) {
+    const ids = t.blocksNow();
+    if (!ids) return false;
+    const lacks = async () => {
+      const has = await copies.held(idOf(t));
+      return has ? ids.filter(id => !has.has(id)) : [idOf(t), ...ids];
+    };
+    const not = await lacks();
+    if (!not.length) return true;
+    for (let k = 0; k < not.length; k += node.HOLD)
+      await node.holding(not.slice(k, k + node.HOLD), "a piece, for its copy", async n => {
+        if ((await copyTree(t, rank, true)) !== true) return;
+        // (A look takes 512 of all it knows, and copies 64.)
+        for (let c, i = 0; i < 1 + Math.ceil((c?.known ?? 0) / 512) + Math.ceil(n / 64); i++) {
+          c = await copies.look();
+          if (!c || c.copies >= c.known) break;
+        }
+      });
+    const left = await lacks();
+    ctx.log("copies", { what: `${t.app}: ${not.length} piece(s) without a copy held here for it, ${not.length - left.length} copied` });
+    return !left.length;
+  }
+  // (By the minute's turn: a table once for each tree it had, a few a turn.)
+  const filled = new Map(); // a table's id → the root it was done for
+  async function fillSome() {
+    let n = 3;
+    for (const t of await storage.own()) {
+      const [id, root] = [idOf(t), t.rootNow()];
+      if (isJournal(t.app) || out.has(id) || !rootAt.has(id) || filled.get(id) === root || n-- <= 0) continue;
+      filled.set(id, root);
+      await fill(t, rankOf(t));
+    }
+  }
   const rankOf = t => (isCatalog(t.app) ? RANK.heads : RANK.blocks);
   async function copyMoved() {
     for (const t of await storage.own()) await copyTree(t, rankOf(t));
@@ -289,7 +327,7 @@ export async function start(ctx) {
   // (`quick`, the button's: only its CURRENT tree asked, which is all that is copied. The old versions' pieces, looked for on the
   // network seconds each, made most of a run: 12-29, 30 to 45 a minute, a table of 1,252 pieces over 4 minutes. They stay the
   // daily keeping's: `full`, when that last was, 0 never.)
-  async function keepOne(t, { quick = false, on = () => {} } = {}) {
+  async function keepOne(t, { quick = false, on = () => {}, note = async (id, r) => (await records()).put(id, JSON.stringify(r)) } = {}) {
     const last = quick && read((await records()).rows().find(r => r.key === idOf(t) && r.value) ?? { value: "null" });
     const had = last && !last.error && last.onNode !== undefined && last.by === identity.build ? last : null; // (what this node was handed with it stays)
     const full = had ? (had.full ?? had.at) : 0;
@@ -304,7 +342,7 @@ export async function start(ctx) {
         // (Copied all the same, as far as it is open here: a long table on a slow node is never asked whole within LIMIT.)
         await ctx.optional("keep: copied", copyTree(t, rankOf(t)), () => false);
         // Its own table: this node holds it, so never lost — asked again within the hour.
-        await ctx.background("keep: put", (await records()).put(idOf(t), JSON.stringify({ name: t.app, at: Date.now(), error: e?.message ?? String(e) })));
+        await ctx.background("keep: put", note(idOf(t), { name: t.app, at: Date.now(), error: e?.message ?? String(e) }));
         throw e;
       })
       .finally(() => stop());
@@ -313,7 +351,7 @@ export async function start(ctx) {
     const rec = had ? { ...asked, full, onNode: had.onNode, by: had.by } : { ...(await onNode(`t/${idOf(t)}`, out)), ...(quick ? { full } : {}) };
     const c = await copyTree(t, rankOf(t), true);
     Object.assign(rec, { copied: c ? copies.build : undefined, tree: c === NEVER ? 0 : t.blocksNow()?.length ?? 0, ...(c === NONE ? { room: false } : {}) });
-    await (await records()).put(idOf(t), JSON.stringify(rec));
+    await note(idOf(t), rec);
     return rec;
   }
   // CATALOGS first: what every other reader needs to find the rest (a space's `x…-tables`, the account's directory).
@@ -417,6 +455,7 @@ export async function start(ctx) {
       const c = await ctx.optional("keep: the copies", copies.look(), () => null);
       if (c && JSON.stringify(c) !== lastCopies) ctx.log("copies", { what: `${c.copies} of ${c.known} copied, ${Math.round(c.bytes / 1024)} KB; ${c.missing} not on this node now; ${c.back} put back so far${c.full ? `; no room or not yet for ${c.full}` : ""}` });
       lastCopies = JSON.stringify(c);
+      if (c && c.copies < c.known) await fillSome().catch(e => ctx.failed("keep", e, `what is not copied not held here for it: ${e?.message ?? e}`));
       // Its records unreadable here (no grant for them on this site yet, say): said once, and tried next time.
       const d = await due().catch(e => {
         if (!said) ctx.failed("keep", e, `not keeping yet: ${e?.message ?? e}`);
@@ -471,14 +510,15 @@ export async function start(ctx) {
         }
       return { no, out };
     };
-    // READ AND HANDED AGAIN, twice (12-29: 0.2.160 lost an answer; 1.0.0 did not hold 6 of a table's 95 at the delegate's
-    // look, and it looks again only in 5 minutes, or at once when handed). Not where there is no room.
+    // HELD HERE, READ AND HANDED AGAIN, twice (12-29: 0.2.160 lost an answer; 1.0.0 did not hold 6 of a table's 95 at the delegate's
+    // look, and it looks again only in 5 minutes, or at once when handed). First what is on the network, no more (`fill`); then
+    // the whole table asked for, and what is nowhere put again. Not where there is no room.
     let { no, out: not } = await lacking();
     for (let i = 0; i < 2 && not.length && c.known < copies.room; i++) {
       for (const { t, rank, name } of not) {
         onProgress({ name, again: true });
-        await ctx.optional("keep: read again", node.within(Promise.resolve(t.keep?.({ history: false })), LIMIT), () => null);
-        await copyTree(t, rank, true);
+        if (i || !t.blocksNow()) await ctx.optional("keep: read again", node.within(Promise.resolve(t.keep?.({ history: false })), LIMIT), () => null);
+        if (!(await ctx.optional("keep: held for its copy", fill(t, rank), () => false))) await copyTree(t, rank, true);
       }
       await keepHeads();
       if (copies.short("siblings").size) siblingHeads = "";
@@ -524,6 +564,7 @@ export async function start(ctx) {
   // pages, and says how far it is to whoever looks (`state`, `onRun`). NOTED for this node (`now/<its key>`) as it begins and
   // as it ends: a page closed or reloaded in between left nothing to see (owner 12-29: "i'm not sure if it is still in
   // progress"), so the next one goes on (`goOn`) with the tables not kept since it began.
+  const NOTED = 60000;
   const nowKey = async () => `now/${(await space.account.strict()).self}`;
   const watching = new Set();
   // { at, from: gone on with, done, of, name, blocks: { done, of } of that table, again: a second try, moved: when it last did,
@@ -544,6 +585,17 @@ export async function start(ctx) {
   async function everyTable(at, from = 0) {
     state = null;
     said_({ at, from });
+    // THE RECORDS TOGETHER, once a minute and at the end (12-30, live: one a table, and the table `keep`, a table kept and copied like
+    // the rest, was filed anew 18 times in a run, 23 pieces each, as slow as they are on a full node).
+    const owed = new Map();
+    let paid = Date.now();
+    const pay = async () => {
+      if (!owed.size) return;
+      const rows = [...owed];
+      (owed.clear(), (paid = Date.now()));
+      await (await records()).putRows(rows);
+    };
+    const note = async (id, r) => (owed.set(id, JSON.stringify(r)), Date.now() - paid >= NOTED && (await pay()));
     try {
       await (await records()).put(await nowKey(), JSON.stringify({ at }));
       // (Every table opened first: pressed on a page just up, `storage.own` knew of none, and "0 of 0 kept" said nothing.
@@ -568,9 +620,10 @@ export async function start(ctx) {
           const had = from && !round ? read((await records()).rows().find(r => r.key === idOf(t) && r.value) ?? { value: "null" }) : null;
           // (Gone on with: one kept since it began is not read again; its tree is handed all the same.)
           if (had && !had.error && had.at >= at) await copyTree(t, rankOf(t)), kept_.set(idOf(t), had);
-          else kept_.set(idOf(t), await keepOne(t, { quick: true, on: blocks => said_({ blocks }) }).catch(e => ({ name: t.app, error: e?.message ?? String(e) })));
+          else kept_.set(idOf(t), await keepOne(t, { quick: true, note, on: blocks => said_({ blocks }) }).catch(e => ({ name: t.app, error: e?.message ?? String(e) })));
         }
       }
+      await pay();
       const kept = [...[...kept_.values()].filter(Boolean), ...closed.map(name => ({ name, error: "not opened" })), ...missing.map(name => ({ name, error: "not found" }))];
       said_({ done: tables.length, name: null, blocks: null, again: false });
       kept.copies = await ctx.optional("keep: the copies made", copiesMade(said_), () => null);
@@ -579,6 +632,7 @@ export async function start(ctx) {
       await (await records()).put(await nowKey(), JSON.stringify({ at, ...end }));
       return kept;
     } catch (e) {
+      await ctx.optional("keep: the records", pay(), () => null);
       said_({ end: Date.now(), error: e?.message ?? String(e) });
       throw e;
     }

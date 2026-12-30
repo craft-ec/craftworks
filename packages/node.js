@@ -34,9 +34,29 @@ export async function start(ctx) {
   let ws = null;
   let up = null; // a promise: the socket open now
   // (An answer is one of what was asked on ITS connection, `side`: a refusal names nobody.)
+  // A READ THE NODE LOST AS IT CAME (12-30, live, a full 1.0.0 node): what it fetched it deleted within milliseconds, and says so
+  // without a key, the contract named in its words alone, which the core drops. It went to the first question waiting: a save read as refused
+  // (`keep`'s tree, twice in one run), and the read itself waited its whole time out. So the contract is read out of the words,
+  // and that read, whoever's it is, asked again at once, `LOST_TRIES` times: another node had it a moment ago. Never anybody else's answer.
+  const LOST_READ = /local store lookup failed for ([1-9A-HJ-NP-Za-km-z]{40,44})/;
+  const LOST_TRIES = 4;
+  const lostRead = ev => {
+    const name = ev.data.byteLength < 2048 && LOST_READ.exec(new TextDecoder("latin1").decode(ev.data))?.[1];
+    if (!name) return null;
+    let n = 0n;
+    for (const c of name) n = n * 58n + BigInt("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".indexOf(c));
+    return n.toString(16).padStart(64, "0");
+  };
   const heard = (side = null) => ev => {
     const said = JSON.parse(core.take(new Uint8Array(ev.data)));
     if (said.kind === "partial") return;
+    const lostId = said.kind === "refused" ? lostRead(ev) : null;
+    if (lostId) {
+      const w = waiters.find(w => w.side === side && w.frames && w.match({ kind: "get-failed", id: lostId }));
+      noteRefused("a read the node lost as it came", w ? w.what : "(no question waiting for it)");
+      if (!w || (w.lost = (w.lost ?? 0) + 1) > LOST_TRIES) return;
+      return void setTimeout(() => waiters.includes(w) && sendOn(w), 100 * 2 ** w.lost);
+    }
     const i = waiters.findIndex(w => w.side === side && w.match(said));
     // (THE ANSWER TO AN EARLIER ASKING of the same: no sign of how soon the later one was begun, `overtook`.)
     const gone = side ? -1 : late.findIndex(match => said.kind === "put" && match(said));
@@ -416,6 +436,24 @@ export async function start(ctx) {
     return Promise.race([answer, here]);
   };
 
+  // HELD WHILE `f` RUNS (12-30): contracts `ids` (hex, HOLD at most) read and FOLLOWED over a connection of their own, closed as `f` ends. A 1.0.0 node
+  // with 8,192 contracts nobody follows deletes the next one as it comes, within milliseconds: what must be on this node a moment
+  // longer, for its copy, is followed that long. (It has no unfollowing but the connection's end, and takes 500 a connection.)
+  // → how many came. The rest: not found, or no answer.
+  const HOLD = 400;
+  async function holding(ids, what, f) {
+    const side = { ws: null, up: null };
+    side.up = open(side).then(s => (side.ws = s));
+    try {
+      const came = await Promise.all(ids.map(id => ctx.optional("node: held a moment", slot(() => asked(core.frames_follow(bytes(id))[1], isIt(id), what, WAIT.ask, null, side)), () => null).then(a => (letGo(id), !!a && a.kind !== "get-failed"))));
+      const n = came.filter(Boolean).length;
+      if (n) await f(n);
+      return n;
+    } finally {
+      side.ws?.close();
+    }
+  }
+
   // IDLE: nothing asked of the node for WAIT.hint (the one wait policy's) — what BACKGROUND work waits for before each
   // step (unread counts, upkeep, keeping), so a page's own reads never queue behind it.
   // At most `cap` (10-07, measured on Wren's page on B: never 1.5 s with nothing asked — upkeep never started, so its node
@@ -762,5 +800,5 @@ export async function start(ctx) {
   // `drop()`: close the connection as a sleep or a network change does (to see the recovery work).
   // WHAT IS IN FLIGHT now — each request's label and how long it has waited (ms): to see what a page waits on.
   const inFlight = () => waiters.map(w => ({ what: w.what, ms: Math.round(performance.now() - w.at) })).sort((a, b) => b.ms - a.ms);
-  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, whole, letGo, read, versioned, versionedElement, setCopies, contract, onContract, onItsWay: f => onWay.push(f), changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits, answers };
+  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, whole, holding, HOLD, letGo, read, versioned, versionedElement, setCopies, contract, onContract, onItsWay: f => onWay.push(f), changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits, answers };
 }
