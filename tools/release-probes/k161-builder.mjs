@@ -79,7 +79,8 @@ await a.locator(".dlg [data-do=agentlet]").click();
 await a.locator("[data-do=agentbox]").click({ timeout: 30000 });
 const ask = async q => (await a.locator("#cmd").fill(JSON.stringify(q)), await a.locator("[data-do=agentrun]").click(), await pause(800), JSON.parse(await a.locator("#ans").inputValue()));
 const site = await ask({ do: "read" });
-site.master.kids.splice(1, 0, { type: "text", tag: "p", text: "Open every day" });
+const copied = `http://127.0.0.1:17691${CREDIT}?__sandbox=1`; // (another site's address, as one copies it from the address bar)
+site.master.kids.splice(1, 0, { type: "text", tag: "p", text: `Open every day, [the guide](${copied})` }, { type: "button", text: "To the guide", href: copied });
 const did = await ask({ do: "change", site: JSON.stringify(site) });
 check("an agent's change is taken", /^Changed/.test(did.done ?? ""), did);
 const no = await ask({ do: "change", edits: [{ old: "nowhere to be found", new: "x" }] });
@@ -150,6 +151,15 @@ if (at) {
   const front = await visit(at, "", true);
   // (That website is on the live network only, so here its address is checked, not what it shows.)
   check("the foot line opens the Builder website, on the visitor's own node", front.opens === "http://127.0.0.1:17692" + CREDIT, front.opens);
+  // ── A LINK TO ANOTHER SITE ON FREENET, in a text and of a button: on the visitor's own node, in a tab of its own ──
+  const l = await (await b.newContext()).newPage();
+  await l.goto(at.replace("17691", "17692") + "prices.html"), await pause(2500);
+  for (const name of ["the guide", "To the guide"]) {
+    const [to] = await Promise.all([l.context().waitForEvent("page", { timeout: 15000 }), l.frames().at(-1).getByRole("link", { name, exact: true }).click({ timeout: 10000 })]).catch(() => [null]);
+    const opened = to && await until("an address", () => /^http/.test(to.url()) && to.url(), 15000).catch(() => to.url());
+    check(`“${name}” opens it on the visitor's own node`, opened === "http://127.0.0.1:17692" + CREDIT, opened);
+  }
+  await l.context().close();
   check("the large picture is read by link, whole", front.linked === 1500, front.linked);
   check("nothing is asked from outside", seen?.outside.length === 0, seen?.outside);
   // ── IN DRIVE: what was added from this device, once; not the sample's pictures, nor the copy made at Publish ──

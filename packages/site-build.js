@@ -12,7 +12,7 @@
 //   b.css(site, page, "@media")         // { vars, page, text }: the page's styles ("@container" on the canvas)
 //   b.files(site, { base })             // the published site: { "index.html": text, "pictures/a.webp": picture, … }
 //
-// NOTHING OF A SITE RUNS: text is escaped, an address is only http(s), mailto, tel or a page of the site, own CSS loads
+// NOTHING OF A SITE RUNS: text is escaped, an address is only http(s), mailto, tel, another site on Freenet or a page of the site, own CSS loads
 // nothing. The one script is Builder's reader of media by link (`site-reader`), the same for every site.
 
 // THE NODES' OWN NUMBERS, unique in the site open here.
@@ -25,13 +25,26 @@ const ID = /^[\w-]{1,60}$/;
 // ── ADDRESSES ──
 // `cw:#/…` is a place in Craftworks (an inserted item's own page), `page:<id>` a page of the site.
 export const where = { base: "/" }; // (Craftworks' own address on this node, set by whoever builds)
+// ANOTHER SITE ON FREENET, or a page below it: kept without the node it was copied from (as `links` does), so it opens on
+// the visitor's own.
+const SITE = /^\/v[12]\/contract\/web\/[1-9A-HJ-NP-Za-km-z]{40,50}\/[^\s"'<>\\]*$/;
+const freenet = u => {
+  const path = /^(?:https?:\/\/[^\s/?#@]+)?(\/v[12]\/contract\/web\/\S+)$/i.exec(u)?.[1];
+  if (!path) return "";
+  const at = new URL(path, "http://x/");
+  for (const k of ["__sandbox", "auth_state"]) if (at.searchParams.has(k)) at.searchParams.delete(k);
+  const to = `${at.pathname}${/^(\/[^/]+){4}$/.test(at.pathname) ? "/" : ""}${at.search}${at.hash}`;
+  return SITE.test(to) ? to : "";
+};
 export const href = (u, site, out) => {
   u = String(u ?? "").trim();
   if (/^cw:#\/[\w:\/-]*$/.test(u)) return where.base + u.slice(3);
   const p = everyPage(site).find(p => "page:" + p.id === u);
   if (p) return out ? fileOf(site, p) : "#" + p.id;
-  return /^(https?:\/\/|mailto:|tel:)/i.test(u) ? u : "";
+  return freenet(u) || (/^(https?:\/\/|mailto:|tel:)/i.test(u) ? u : "");
 };
+// (Out of the site, by its `href`: in a tab of its own. A page of the site is a file beside this one.)
+const away = h => (/^(https?:|\/)/i.test(h) ? ' target="_blank" rel="noopener"' : "");
 const slug = t => String(t).normalize("NFKD").toLowerCase().replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
 
 // ── PAGES IN LEVELS, and what they are about ──
@@ -109,7 +122,7 @@ const words = (t, site, out) =>
   esc(t)
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, a, u) => {
       const h = href(u.replace(/&#38;/g, "&"), site, out);
-      return h ? `<a href="${esc(h)}">${a}</a>` : a;
+      return h ? `<a href="${esc(h)}"${away(h)}>${a}</a>` : a;
     })
     .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
     .replace(/\*([^*]+)\*/g, "<i>$1</i>")
@@ -129,8 +142,7 @@ const DRAW = {
   },
   button(n, { a, site, out }) {
     const h = href(n.href, site, out);
-    const away = h && (/^https?:/i.test(h) || String(n.href).startsWith("cw:")) ? ' target="_blank" rel="noopener"' : "";
-    return `<a ${a}${h ? ` href="${esc(h)}"${away}` : ""}>${esc(n.text)}</a>`;
+    return `<a ${a}${h ? ` href="${esc(h)}"${away(h)}` : ""}>${esc(n.text)}</a>`;
   },
   // MEDIA BY LINK: only its small picture is in the site; the site's one reader brings the rest when asked.
   player(n, { a, site, out }) {

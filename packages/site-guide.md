@@ -100,7 +100,7 @@ Each has a `type`. Any of them may have `s`, `t`, `p`, `h`, `css`, `name` (shown
 | `player` | video or song from Craftworks. Never make one by hand; the person inserts it |
 
 In `text`, `question` and `table`: `**bold**`, `*italic*`, `[words](address)`, and a new line as `\n`.
-An address is `page:<id>`, `https://…`, `mailto:…` or `tel:…`.
+An address is `page:<id>`, `https://…`, `mailto:…` or `tel:…`. Another site on Freenet is `/v1/contract/web/<its address>/`, without `http://` and a node before it, so that it opens on each visitor's own node.
 
 ## Styles
 

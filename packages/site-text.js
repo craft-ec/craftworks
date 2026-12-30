@@ -394,7 +394,7 @@ export async function start(ctx) {
     Object.assign(site, { media: { ...now.media }, files: now.files, names: now.names ?? {} });
     const { wrong, notes } = x.said;
     for (const k of x.pics) if (!Object.hasOwn(site.media, k)) notes.push(`There is no picture "${k}": its place is empty until the person chooses one`);
-    if (!wrong.length) for (const [u, at] of x.goes) if (!href(u, site, true)) x.bad(at, /^page:/.test(u) ? `there is no page "${u.slice(5)}"` : `"${u.slice(0, 60)}" isn't an address. Use page:<id>, https://, mailto: or tel:`);
+    if (!wrong.length) for (const [u, at] of x.goes) if (!href(u, site, true)) x.bad(at, /^page:/.test(u) ? `there is no page "${u.slice(5)}"` : `"${u.slice(0, 60)}" isn't an address. Use page:<id>, https://, /v1/contract/web/<site>/, mailto: or tel:`);
     if (text.length > MOST.bytes) x.bad("site", "more than 3 MB");
     return { site, wrong, notes };
   }
