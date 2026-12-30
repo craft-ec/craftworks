@@ -18,7 +18,7 @@
 //   await river.known(start)          // one of them, by the start of its owner's key; null once it is sure there is none
 //   river.onChange(fn)
 //   await river.places()               // each room, and each member's direct messages, with what is said there: the bell's
-//   river.markRead(place, at)         // read up to `at`, on every device
+//   river.markRead(place, at, pressed)   // read up to `at`, on every device
 //   await river.notify(owner, mode)   // what the browser tells of it: "all", "mentions" (as it starts), "none"
 //   river.isInvite(text)     // (a promise) an invite, rather than an identity
 //   await river.join(text, name)   // by an invite, under a new key only this account holds: the room's owner
@@ -71,12 +71,31 @@ export async function start(ctx) {
       return null;
     }
   };
-  const all = async () => (await table()).rows().map(read).filter(Boolean).sort((a, b) => a.at - b.at);
+  // READ UP TO WHERE, in the account's `reads` (`river:<owner>`, a member's direct messages `river:<owner>:<member>`: the
+  // bell's own names for them): a room's row holds its KEY, and is not written again for each message seen (12-30).
+  const marks = new Map(); // a mark's key → up to when: not written yet
+  const readsTable = async () => {
+    const t = await storage.table("reads");
+    await t.settled;
+    return t;
+  };
+  const all = async () => {
+    const [t, m] = await Promise.all([table(), readsTable()]);
+    const at = new Map(marks);
+    for (const { key, value } of m.rows()) if (value && key.startsWith("river:")) at.set(key, Math.max(at.get(key) ?? 0, Number(/"at":(\d+)/.exec(value)?.[1]) || 0));
+    // (What was read before then is in its row still.)
+    const marked = r => {
+      const id = `river:${r.owner}`;
+      const reads = { ...r.reads };
+      for (const [k, v] of at) if (k.startsWith(`${id}:`)) reads[k.slice(id.length + 1)] = Math.max(reads[k.slice(id.length + 1)] ?? 0, v);
+      return { ...r, read: Math.max(r.read ?? r.at, at.get(id) ?? 0), reads };
+    };
+    return t.rows().map(read).filter(Boolean).map(marked).sort((a, b) => a.at - b.at);
+  };
   const save = async ({ owner, ...v }) => (await table()).put(owner, JSON.stringify(v));
   // (Some of a row changed, the rest as it is NOW: what another device, or this page meanwhile, wrote stays.)
   const patch = async (owner, some) => {
     const now = (await all()).find(r => r.owner === owner);
-    if (typeof some === "function") some = now ? some(now) : {};
     if (now && Object.entries(some).some(([k, v]) => JSON.stringify(now[k]) !== JSON.stringify(v))) await save({ ...now, ...some });
   };
 
@@ -281,12 +300,8 @@ export async function start(ctx) {
     try {
       if (state && g) {
         info = JSON.parse(g.look(r.token, state));
-        // (New since it was last read here, or since it was added.)
         const said = JSON.parse(g.read(r.token, state));
         const list = directs(r, state, g);
-        const muted = r.notify === "none";
-        info.unread = muted ? 0 : said.messages.filter(m => ["message", "sealed"].includes(m.kind) && m.by !== said.me && m.at > (r.read ?? r.at) && m.at <= soon()).length;
-        info.directs = threads(r, list);
         inside.set(r.owner, { me: said.me, people: said.people, messages: said.messages, directs: list });
       }
     } catch (e) {
@@ -327,6 +342,13 @@ export async function start(ctx) {
       else there.push({ id: s.id, to_room: s.to_room, with: s.to, name: s.name, mine: true, at: s.at, body: s.body });
     }
     return there.sort((a, b) => a.at - b.at);
+  }
+  // (NEW since it was last read, on any device, or since it was added: counted as it is shown.)
+  function fresh(r) {
+    const it = inside.get(r.owner);
+    if (!it) return {};
+    const said = it.messages.filter(m => ["message", "sealed"].includes(m.kind) && m.by !== it.me && m.at > r.read && m.at <= soon());
+    return { unread: r.notify === "none" ? 0 : said.length, directs: threads(r, it.directs) };
   }
   // (Whom they were with, the newest first, and what is new from each.)
   function threads(r, list) {
@@ -386,23 +408,31 @@ export async function start(ctx) {
       ];
     });
   }
-  // READ up to `at`, on every device of theirs: said once it has been on screen a moment, a room and its direct messages in one.
-  const toRead = new Map(); // owner → { read, reads }
-  function markRead({ owner, member }, at) {
-    const first = !toRead.has(owner);
-    const w = toRead.get(owner) ?? { read: 0, reads: {} };
-    toRead.set(owner, w);
-    if (member) w.reads[member] = Math.max(w.reads[member] ?? 0, at);
-    else w.read = Math.max(w.read, at);
-    if (first) setTimeout(() => ctx.background("river: read", (async () => {
-      toRead.delete(owner);
-      await patch(owner, r => {
-        const reads = Object.entries(w.reads).filter(([id, t]) => t > (r.reads?.[id] ?? 0));
-        return { ...(w.read > (r.read ?? 0) ? { read: w.read } : {}), ...(reads.length ? { reads: { ...r.reads, ...Object.fromEntries(reads) } } : {}) };
-      });
-      await heard(owner);
-    })()), 1000);
+  // READ up to `at`: here within a moment, on their other devices once written: a second after, and while more comes once
+  // in ten seconds, all rooms in one write; at once when the page is left.
+  let [markT, tellT, wroteAt] = [null, null, 0];
+  // (`pressed`: "Mark all as read", written at once.) Said to be read once it is written, or a moment after while it waits.
+  function markRead({ owner, member }, at, pressed = false) {
+    const key = `river:${owner}${member ? `:${member}` : ""}`;
+    marks.set(key, Math.max(marks.get(key) ?? 0, at));
+    const wait = pressed ? 0 : Math.max(1000, wroteAt + 10000 - Date.now());
+    if (pressed) markT = clearTimeout(markT);
+    markT ??= setTimeout(writeMarks, wait);
+    if (wait > 1000) tellT ??= setTimeout(() => ((tellT = null), changed()), 1000);
   }
+  function writeMarks() {
+    clearTimeout(markT);
+    markT = null;
+    const now = [...marks];
+    if (!now.length) return;
+    wroteAt = Date.now();
+    ctx.background("river: read marks", (async () => {
+      await (await readsTable()).putRows(now.map(([k, at]) => [k, JSON.stringify({ at })]), false);
+      for (const [k, at] of now) if (marks.get(k) === at) marks.delete(k);
+      changed();
+    })());
+  }
+  document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && writeMarks());
   async function notify(owner, mode) {
     await patch(owner, { notify: NOTIFY.includes(mode) ? mode : undefined });
     await heard(owner);
@@ -508,7 +538,8 @@ export async function start(ctx) {
   async function rooms() {
     const list = await all();
     const links = list.length ? await mine() : {};
-    return list.map(({ token, code, v, was, read: _, reads, ...r }) => ({ linked: !!links[r.owner], ...r, state: "looking", ...seen.get(r.owner), copied: !!code && seen.get(r.owner)?.copied === code, name: seen.get(r.owner)?.name ?? r.name, nick: seen.get(r.owner)?.nick ?? r.nick }));
+    const news = new Map(list.map(r => [r.owner, fresh(r)]));
+    return list.map(({ token, code, v, was, read: _, reads, ...r }) => ({ linked: !!links[r.owner], ...r, state: "looking", ...seen.get(r.owner), ...news.get(r.owner), copied: !!code && seen.get(r.owner)?.copied === code, name: seen.get(r.owner)?.name ?? r.name, nick: seen.get(r.owner)?.nick ?? r.nick }));
   }
   // ONE ROOM of this person's, by its owner's key or the start of it. Not there (null) only once their list is whole: right
   // after a page opens, another device's part of it may still be on its way (a wait for its change, never a read on a clock);
@@ -949,6 +980,11 @@ export async function start(ctx) {
     // (Taken off their card first: nothing here could say it later.)
     if ((await mine())[owner]) await link(owner, false);
     await (await table()).remove(owner);
+    const ofIt = k => k === `river:${owner}` || k.startsWith(`river:${owner}:`);
+    for (const k of [...marks.keys()].filter(ofIt)) marks.delete(k);
+    const m = await readsTable();
+    const gone = m.rows().filter(r => r.value && ofIt(r.key)).map(r => [r.key, null]);
+    if (gone.length) await m.putRows(gone, false);
     const mineSent = await sent();
     for (const s of mineSent.rows().map(sentRow)) if (s?.owner === owner) await mineSent.remove(s.id);
     seen.delete(owner);

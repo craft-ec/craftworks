@@ -63,7 +63,7 @@ export async function start(ctx) {
   };
   const news = (w, m) => !m.mine && !w.place?.muted && m.by !== me?.id && !QUIET.has(m.kind) && (w.kind !== "board" || m.kind === "comment" || !!kinds.of(m.kind));
   const now = () => (held ??= work());
-  // (A River room's is River's own row of this account, `river`.)
+  // (A River room's: `river` keeps it, in `reads` too.)
   const readAt = id => watched.get(id)?.place?.readAt ?? (Number(now().rows.get(id)?.at) || 0);
   // Unread: newer than the read mark (a board's post or comment: nor opened by itself, `openedAt`), by someone else.
   const openedAt = key => { const r = now().rows.get(`n/${key}`); return r?.r ? r.at : 0; };
@@ -423,7 +423,7 @@ export async function start(ctx) {
     const at = (id, t) => t > Math.max(readAt(id), last.get(id) ?? 0) && last.set(id, t);
     if (of === "mentions") for (const e of mentions) at(MENTIONS, e.at);
     else for (const e of recent) if (!e.read) for (const id of e.marks ?? []) at(id, e.at);
-    for (const [id, t] of last) if (watched.get(id)?.place) last.delete(id), river.markRead(watched.get(id).place, t);
+    for (const [id, t] of last) if (watched.get(id)?.place) last.delete(id), river.markRead(watched.get(id).place, t, true);
     if (last.size) await reads.putRows([...last].map(([id, t]) => [id, JSON.stringify({ at: t })]), false);
   }
   // THE VERY ITEM, opened: a post (a comment: its post's page, at it), or a message in its room. Where it cannot be, a
