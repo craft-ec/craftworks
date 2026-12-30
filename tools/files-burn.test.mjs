@@ -19,7 +19,7 @@ const salt = c => ["salt", JSON.stringify({ s: c.repeat(32), n: 0 })];
 // One member's page on the shared `space` table. `sent`: the burn hash each piece it put names; `refuse`: no put is stored.
 async function page(space) {
   const [own, uploads] = [table([salt("aa")]), table([])];
-  const w = { own, uploads, sent: new Set(), refuse: false };
+  const w = { own, uploads, sent: new Set(), refuse: false, others: 0 };
   const piece = (what, burn) => (w.sent.add(hex(burn)), [what, "frames"]);
   const core = {
     set_sealed_code() {}, set_piece_code() {},
@@ -44,7 +44,7 @@ async function page(space) {
   };
   const sp = { id: "s1" };
   const mods = {
-    node: { core, glue, WAIT: { save: 90000 }, idle: () => new Promise(() => {}), hex, bytes, get: async () => ({ kind: "none" }), ask: async () => ({ kind: w.refuse ? "refused" : "put" }) },
+    node: { core, glue, WAIT: { save: 90000 }, idle: () => new Promise(() => {}), hex, bytes, get: async () => ({ kind: "none" }), ask: async (_f, _m, what) => ({ kind: w.refuse || (what.endsWith("its index") && w.others-- > 0) ? "refused" : "put" }) },
     storage: { table: async (n, s) => (s ? space : n === "uploads" ? uploads : own) },
     space: { shared: x => !!x, tableOf: (_s, n) => n, mine: async () => [sp] },
     fault: { Fault: Error, attempt: async (_s, _w, f) => f(0), say: x => x.kind },
@@ -82,6 +82,12 @@ test("an upload that resumes, and the same content again: the same secret", asyn
   await w.put("the picture");
   await w.put("the picture");
   assert.equal(only(w.sent), hex(sha(bytes(w.record().x))));
+});
+
+test("refusals of other writes, met by its index: stored all the same", async () => {
+  const w = await page(table([salt("bb")]));
+  w.others = 6;
+  assert.ok((await w.put("the picture")).id);
 });
 
 test("content another member stored there: named as theirs, no secret here", async () => {

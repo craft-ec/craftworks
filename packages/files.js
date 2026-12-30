@@ -568,8 +568,13 @@ export async function start(ctx) {
     const said = JSON.stringify(lists);
     return ctx.cache(u.indexes, said, async () => {
       const idx = core.file_index(u.key, u.size, said, u.burn);
+      // (THREE TIMES, one refused sooner than a wait takes counted a quarter: a refusal names nobody. Beside a silent node freenet
+      // refuses, minutes later, writes this page has given up: three of those met by one index ended its upload, 12-30.)
       const put = async p => {
-        for (let n = 0; n < 3; n++) if (await putOne([0, ...p], `${u.name}: its index`, { bulk: false })) return true;
+        for (let n = 0, at; n < 3; n += performance.now() - at < 60000 ? 0.25 : 1) {
+          at = performance.now();
+          if (await putOne([0, ...p], `${u.name}: its index`, { bulk: false })) return true;
+        }
         return false;
       };
       if ((await Promise.all(Array.from(idx.puts).map(put))).includes(false)) throw new Error(`${u.name}: its index could not be stored (the upload resumes)`);
