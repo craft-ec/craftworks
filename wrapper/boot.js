@@ -36,7 +36,10 @@ const hex = buf => [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2, 
 // names the hash is in the same site, so the two always arrive together; the loader's site arrives apart from it. (12-25, v470: a node held the new app beside the loader's site of v469, whose runtime.js was another, and no
 // page opened there.) BOTH ARE ASKED EACH TIME: a loader's site that stays behind never has it, so an own copy that failed
 // to come at first (the node just started, say) must be asked for again. A body at `url` hashing otherwise is "not yet" too: the version before (11-03, v454).
+// NO ANSWER AT ALL (the connection failed or broke off) is "not yet" too, and so is a public gateway that is busy: a page got from
+// one through a poor line failed for good on one lost file (12-30, live v522: five at one moment, a visitor's).
 const LOADING_LIMIT = 120_000;
+const NOT_YET = new Set([0, 429, 502, 503, 504]);
 const sha256 = async bytes => hex(await crypto.subtle.digest("SHA-256", bytes));
 async function get(url, what, want = null) {
   const t = performance.now();
@@ -45,24 +48,28 @@ async function get(url, what, want = null) {
   // reused the manifest by heuristic for a tenth of its age and ran the version before after a release; 10-30, k86-mls:
   // the node served the build just published, the page ran the one before for 5 min.)
   const ask = async from => {
-    const r = await fetch(from, { cache: "no-cache" });
-    return { status: r.status, bytes: r.ok ? new Uint8Array(await r.arrayBuffer()) : null };
+    try {
+      const r = await fetch(from, { cache: "no-cache" });
+      return { status: r.status, bytes: r.ok ? new Uint8Array(await r.arrayBuffer()) : null };
+    } catch (e) {
+      return { status: 0, bytes: null, why: e.message };
+    }
   };
   for (let tries = 1; ; tries++) {
     if (want) {
-      const own = await ask(new URL(`runtime/${want}.js`, location.href)).catch(e => ({ status: e.message, bytes: null }));
+      const own = await ask(new URL(`runtime/${want}.js`, location.href));
       if (own.bytes && (await sha256(own.bytes)) === want) return { bytes: own.bytes, ms: took() };
-      if (tries === 1) log("waiting", { what: `${what}: not in the app's own site (${own.bytes ? "not with the hash its manifest names" : own.status})`, ms: took() });
+      if (tries === 1) log("waiting", { what: `${what}: not in the app's own site (${own.bytes ? "not with the hash its manifest names" : own.why ?? own.status})`, ms: took() });
     }
-    const { status, bytes } = await ask(url);
+    const { status, bytes, why } = await ask(url);
     const got = bytes && want ? await sha256(bytes) : null;
     if (bytes && (!want || got === want)) return { bytes, ms: took() };
     const waited = took();
     if (bytes && waited > LOADING_LIMIT) throw new Error(`${what}: the node serves ${got.slice(0, 12)}…, not ${want.slice(0, 12)}… after ${waited} ms`);
-    if (!bytes && (status !== 503 || waited > LOADING_LIMIT)) throw new Error(`${what}: HTTP ${status} from ${url.pathname} after ${waited} ms`);
-    log("waiting", { what: `${what}: ${bytes ? "the node serves the version before" : "the node is still fetching it"} (try ${tries})`, ms: waited });
-    say(`${bytes ? "Your node still has an older copy of part of Craftworks and is getting the new one" : "Your node is still getting Craftworks from the network"} (${Math.round(waited / 1000)} s)…`);
-    await new Promise(res => setTimeout(res, 1000));
+    if (!bytes && (!NOT_YET.has(status) || waited > LOADING_LIMIT)) throw new Error(`${what}: ${why ? `no answer (${why})` : `HTTP ${status}`} from ${url.pathname} after ${waited} ms`);
+    log("waiting", { what: `${what}: ${bytes ? "the node serves the version before" : why ? `no answer (${why})` : status === 503 ? "the node is still fetching it" : `HTTP ${status}`} (try ${tries})`, ms: waited });
+    say(`${bytes ? "Your node still has an older copy of part of Craftworks and is getting the new one" : why ? "The connection broke off. Trying again" : "Your node is still getting Craftworks from the network"} (${Math.round(waited / 1000)} s)…`);
+    await new Promise(res => setTimeout(res, status === 503 ? 1000 : Math.min(500 * 2 ** (tries - 1), 5000)));
   }
 }
 
