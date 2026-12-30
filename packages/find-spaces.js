@@ -5,11 +5,14 @@
 //
 //   const find = await ctx.require("find-spaces");
 //   find.page(host, "audio")      // draws it in the app's place (its menu is `where`'s)
+//   find.all(host, { first })     // EVERY public space, whatever apps it has (the Spaces app: onlyabrak 12-30); `first`: the
+//                                 // page's first heading. Its views: `stop()`
 export async function start(ctx) {
   const [theme, where, space, items, kinds] = await Promise.all(["theme", "where", "space", "items", "kinds"].map(n => ctx.require(n)));
   const { h, icon } = theme;
   document.head.append(h("style", { textContent: `@layer components {
     .cw-find { padding: var(--cw-space-3) var(--cw-gutter) var(--cw-space-5); display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--cw-space-5); }
+    .cw-find.part { padding: 0; } /* a part of a page that has its own margins */
     .cw-find .seek { position: relative; flex: 0 1 280px; min-width: 0; }
     .cw-find .seek .cw-i { position: absolute; left: 13px; top: 50%; translate: 0 -50%; color: var(--cw-muted); pointer-events: none; }
     .cw-find .seek input { width: 100%; box-sizing: border-box; padding: 9px 14px 9px 38px; border-radius: var(--cw-radius-pill); }
@@ -47,11 +50,20 @@ export async function start(ctx) {
 
   function page(host, app) {
     const name = ctx.apps.find(a => a.route === `/${app}`)?.name ?? app;
+    return draw(host, app, { head: box => theme.head("Find spaces", { sub: `Public spaces with ${name}`, acts: [box] }), empty: `No public space has ${name} yet.` });
+  }
+  function all(host, { first = false } = {}) {
+    const title = "Public spaces", sub = "Every space anyone can see.";
+    const head = box => (first ? theme.head(title, { sub, acts: [box] }) : h("header", { className: "cw-head" }, h("div", {}, h("h2", { textContent: title }), h("p", { textContent: sub })), box));
+    return draw(host, null, { head, empty: "There is no public space yet." });
+  }
+  // (`app` null: every public space, none read for what is newest in it.)
+  function draw(host, app, { head, empty }) {
     const seek = h("input", { type: "search", placeholder: "Find a space by name", ariaLabel: "Find a space by name", oninput: () => narrow() });
     const box = h("label", { className: "seek", hidden: true }, icon("search"), seek);
     const body = h("div", {});
     const behind = h("div", { hidden: true });
-    host.replaceChildren(h("div", { className: "cw-find" }, theme.head("Find spaces", { sub: `Public spaces with ${name}`, acts: [box] }), body), behind);
+    host.replaceChildren(h("div", { className: `cw-find${app ? "" : " part"}` }, head(box), body), behind);
     // (By name, among those shown; nothing is asked again.)
     const none = h("div", { hidden: true }, theme.state("No space here has that name."));
     const narrow = () => {
@@ -67,13 +79,13 @@ export async function start(ctx) {
       for (const [id, { art, line }] of parts) {
         const its = fresh.get(id) ?? [];
         const covers = its.map(coverOf).filter(Boolean).slice(0, 3);
-        art.replaceChildren(...(covers.length ? covers.map(src => h("img", { src, alt: "", loading: "lazy" })) : [icon(app)]));
+        art.replaceChildren(...(covers.length ? covers.map(src => h("img", { src, alt: "", loading: "lazy" })) : [icon(app ?? "spaces")]));
         line.hidden = !its.length;
         if (its.length) line.replaceChildren(h("span", { textContent: "Newest:" }), h("a", { href: `#/discover/${app}/p/${its[0].ref}`, textContent: its[0].title || "untitled" }), h("span", {}, "· ", theme.time(its[0].at)));
       }
     };
     // (A view of its own, drawn into the cards: they never wait for it, and it is read again while it arrives.)
-    ctx.view(behind, {
+    const news = app && ctx.view(behind, {
       read: () => newest(app),
       draw: its => {
         fresh = new Map();
@@ -86,13 +98,15 @@ export async function start(ctx) {
     async function card({ d, pr, inIt, n }) {
       const shown = space.shown(d);
       const policy = await pr.policy("", "join");
-      const href = app === "chat" && !inIt ? `#/spaces/${d.id}` : `#/s/${d.id}/${app}`;
+      // (Not in it: where the app shows it to anyone, else its own page — what it is, what opens from outside, Join.)
+      const there = app ? `#/s/${d.id}/${app}` : `#/s/${d.id}`;
+      const href = !inIt && (!app || app === "chat") ? `#/spaces/${d.id}` : there;
       const about = String((await pr.config("space", "about", "")) ?? "").trim();
       const pic = theme.face(shown, d.id, { size: 56, square: true });
       const art = h("a", { className: "art", href, tabIndex: -1, ariaHidden: "true" });
       const line = h("p", { className: "new", hidden: true });
       parts.set(d.id, { art, line });
-      const join = await (await ctx.require("join-button")).control(d, { open: `#/s/${d.id}/${app}`, policy });
+      const join = await (await ctx.require("join-button")).control(d, { open: there, policy });
       const el = h("article", { className: "space" }, art,
         h("div", { className: "what" }, pic, h("a", { className: "name", href }, ...theme.named(shown)), h("p", { textContent: [n ? `${n} member${n === 1 ? "" : "s"}` : null, inIt ? "you are in it" : (JOIN[policy] ?? "by invite")].filter(Boolean).join(" · ") }), about ? h("p", { className: "about", textContent: about }) : null, line),
         h("div", { className: "do" }, join));
@@ -100,7 +114,7 @@ export async function start(ctx) {
       el.dataset.name = shown.toLowerCase();
       return el;
     }
-    ctx.view(body, {
+    const list = ctx.view(body, {
       // (Whether this person is in each, and how many are, read with it: one just joined is drawn so.)
       read: async () => {
         const [list, mine] = await Promise.all([where.spacesFor(app), space.mine()]);
@@ -116,8 +130,9 @@ export async function start(ctx) {
         fill();
         return h("div", {}, h("div", { className: "grid" }, ...cards), none);
       },
-      looks: { empty: () => theme.state(`No public space has ${name} yet.`) },
+      looks: { empty: () => theme.state(empty) },
     });
+    return { stop: () => [news, list].forEach(v => v?.stop()) };
   }
-  return { page };
+  return { page, all };
 }

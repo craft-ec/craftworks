@@ -182,6 +182,7 @@ export async function start(ctx) {
   // THE PUBLIC SPACES AN APP OPENS IN (the one list — Discover's page and any panel listing them draw it: 10-22, Board's
   // panel and Discover each kept a list of their own): `[{ d, pr }]`.
   // (Held per app — `ctx.held`, as `items.publicSpaces` is: given at once, made again behind it when what it reads changed.)
+  // (No app: EVERY public space — the Spaces app's own list, 12-30.)
   const spacesHeld = new Map(); // app → ask
   const spacesFor = app => (spacesHeld.has(app) || spacesHeld.set(app, ctx.held(() => spacesNow(app))), spacesHeld.get(app)());
   // (CHAT is never read from outside — what is said is its members': found are the spaces with it that one can join.)
@@ -201,6 +202,7 @@ export async function start(ctx) {
   };
   async function spacesNow(app) {
     const all = await items.publicSpaces();
+    if (!app) return ctx.stated(await Promise.all(all.map(async d => ({ d, pr: await roles.ofPublic(d) }))), all.state);
     const got = await Promise.all(all.map(d => ctx.optional("where: opens from outside", spaceAnswer(d, app), () => ({ ok: false, pr: null }))));
     const out = all.map((d, i) => got[i].ok && { d, pr: got[i].pr }).filter(Boolean);
     // (Its read state as the list it is drawn from is: unknown while some spaces are not decided yet.)

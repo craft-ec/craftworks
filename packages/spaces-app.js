@@ -1,6 +1,7 @@
 // SPACE, an app (ARCHITECTURE §1, "The desktop"): where spaces are made, joined and KEPT — their settings and config,
 // never their content (owner 10-13: a space's content is each app's). `#/spaces`: the shared spaces this person is in,
-// those asked to join, Make one, Join with a code. `#/spaces/<id>[/<tab>]`: one space's settings (`server-settings`:
+// those asked to join, Make one, Join with a code, then EVERY PUBLIC SPACE (`find-spaces`, a visitor's whole page: onlyabrak
+// 12-30). `#/spaces/<id>[/<tab>]`: one space's settings (`server-settings`:
 // overview, capabilities and their rules, members and roles, invites, the moderation log) — or, for a space this person
 // is not in, what joining needs. UI only: spaces are `space`'s, joining `conversation`'s, the rules `roles`'.
 export async function mount(ctx, el) {
@@ -77,9 +78,11 @@ export async function mount(ctx, el) {
     // REQUESTED: the spaces asked to join, each with where it stands.
     const requested = h("div");
     const STATUS = { asked: "Asked: a member lets you in or says no", code: "Asked with a code: a member lets you in or says no" };
-    root.replaceChildren(h("div", { className: "narrow" }, head("Your spaces"), mineEl), h("div", { className: "narrow" }, requested), h("div", { className: "two narrow" }, make, join), said);
-    const person = await ctx.require("person");
+    const everyone = h("div");
+    root.replaceChildren(h("div", { className: "narrow" }, head("Your spaces"), mineEl), h("div", { className: "narrow" }, requested), h("div", { className: "two narrow" }, make, join), said, everyone);
+    const [person, find] = await Promise.all(["person", "find-spaces"].map(n => ctx.require(n)));
     views = [
+      find.all(everyone),
       ctx.view(mineEl, {
         read: async () => {
           const mine = await space.mine();
@@ -96,6 +99,13 @@ export async function mount(ctx, el) {
         looks: { empty: () => document.createTextNode(""), loading: () => document.createTextNode(""), failed: () => document.createTextNode("") },
       }),
     ];
+  }
+
+  // A VISITOR has none of their own: every public space, and the way in.
+  async function visitor() {
+    const everyone = h("div");
+    root.replaceChildren(everyone, theme.state("Log in to see your spaces, or to make or join one.", { act: login.buttons() }));
+    views = [(await ctx.require("find-spaces")).all(everyone, { first: true })];
   }
 
   // ONE SPACE: its SETTINGS AND CONFIG only (owner 10-13: its content is each app's) — for a member the one settings
@@ -159,7 +169,7 @@ export async function mount(ctx, el) {
   }
   async function outside(id) {
     const desc = await (await ctx.require("items")).publicSpace(id, { wait: 10000 });
-    const yours = me ? back("#/spaces", "Your spaces") : null;
+    const yours = back("#/spaces", me ? "Your spaces" : "Public spaces");
     if (!desc) return root.replaceChildren(...[yours, theme.state(await where.notListed(), { act: me ? null : login.buttons() })].filter(Boolean));
     const pr = await roles.ofPublic(desc);
     await pr.settled;
@@ -195,8 +205,7 @@ export async function mount(ctx, el) {
     const [id, tab, focus] = (ctx.sub ?? "").split("/");
     menu([], !id);
     root.replaceChildren(theme.loading?.("Opening…") ?? "");
-    // (A VISITOR has no spaces to list: said, with the way in.)
-    if (!me && !id) return root.replaceChildren(theme.state("Log in to see your spaces, or to make or join one.", { act: login.buttons() }));
+    if (!me && !id) return visitor().catch(fail);
     return (id ? one(id, tab, focus) : list()).catch(fail);
   };
   where.onMove(el, () => draw());
