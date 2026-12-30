@@ -27,6 +27,7 @@
 //   where.onMove(el, draw)   // the app drawn again for each new address of its own, while `el` is on the page
 //   where.missing(text)  // an item that is not there, said (a visitor: that it may be private, and Log in)
 //   where.opening(build) // an item opened by its address: its page, or "still looking" until every place it may be in answered
+//   where.notListed() // a space that is not on the public list, said (its page looks on by itself)
 //   where.placeKey()  // the PLACE as a key (yours, a space, a person, Discover): another place, the app opened afresh
 export async function start(ctx) {
   const { Fault } = await ctx.require("fault");
@@ -42,12 +43,12 @@ export async function start(ctx) {
     // app — its public description, its public acts' rules (the app on, its kind's `read` policy "anyone"); else said.
     let sp = mineSp;
     if (ctx.space && !discover && !sp) {
-      const desc = await items.publicSpace(ctx.space, { wait: 30000 });
+      const desc = await items.publicSpace(ctx.space, { wait: 10000 });
       const pr = desc ? await roles.ofPublic.strict(desc) : null;
       if (pr) await pr.settled;
       const domain = (await ctx.require("kinds")).policyDomain(kind);
       // (Both refusals are ANSWERS, not failures: `expected` — the loader says them, never as a fault.)
-      if (!desc) throw new Fault("refused-expected", "not in that space", { message: !me ? "This space is for its members only, or it was not found. If you are in it, log in to open it." : "You are not in this space, or this device has not received it yet. To join with an invite code, choose “Join or make a space”." });
+      if (!desc) throw new Fault("refused-expected", "not in that space", { message: await notListed() });
       // Why not, said (its public rules: the app not on there, or who reads it) — the one rule (`opensFromOutside`).
       const { on, reads } = await outsideRule(pr, app, domain);
       if (!on || reads !== "anyone") throw new Fault("refused-expected", "members only", { message: !me ? `${app_?.name ?? app} in ${space.shown(desc)} is for its members. If you are one, log in to open it.` : `${space.shown(desc)}'s ${app} is for its members (${on ? `read by: ${reads ?? "members"}` : "not public there"}): join it to open it` });
@@ -151,6 +152,15 @@ export async function start(ctx) {
     // THE PLACE's NAME, for a page's head: the space's, the person's, or what this list is.
     const title = sp ? space.shown(sp) : person ? await (await ctx.require("directory")).shown(person) : who === "discover" ? "Everyone" : saved ? "Saved" : shared ? "Shared" : following ? "Following" : friends ? "Friends" : yours;
     return { title, settings, who, saved, shared, following, friends, outside: !!sp?.outside, others: who === "person" || who === "discover" || saved || following || friends || !!sp?.outside, discover: who === "discover", guest: !me, space: sp, person, me, sub, base, href: s => (s ? `${base}/${s}` : base), read, tabs };
+  }
+  // A SPACE NOT ON THE PUBLIC LIST, said: whether the list has answered whole, and that this page opens by itself should the
+  // space come to be listed (`items.publicSpace` looks on).
+  async function notListed() {
+    const me = await space.me();
+    const list = await ctx.optional("where: publicSpaces", items.publicSpaces(), () => null);
+    if (!["present", "absent"].includes(list?.state?.s)) return `Still looking for this space. This page opens by itself when it is found.${me ? " If you have an invite code, choose “Join or make a space”." : " If you are in it, log in to open it."}`;
+    const soon = " A space made public just now can take a minute to be found: this page then opens by itself.";
+    return (me ? "You are not in this space, or this device has not received it yet. To join with an invite code, choose “Join or make a space”." : "This space is for its members only, or it was not found. If you are in it, log in to open it.") + soon;
   }
   // A SPACE OPENED FROM OUTSIDE in an app (the one rule — opening it here, and Discover listing it): the app on there
   // and its domain read by anyone (10-22: Board's panel listed spaces by their posts' reading, Discover by the app — each
@@ -256,5 +266,5 @@ export async function start(ctx) {
     addEventListener("craftworks:route", moved);
     return () => removeEventListener("craftworks:route", moved); // (stop: an app mounted again in the same element)
   }
-  return { of, menu, missing, opening, spacesPage, spacesFor, opensFromOutside, personOf, onMove, key, placeKey: () => `${ctx.space ?? ""}|${personOf() ?? ""}` };
+  return { of, menu, missing, notListed, opening, spacesPage, spacesFor, opensFromOutside, personOf, onMove, key, placeKey: () => `${ctx.space ?? ""}|${personOf() ?? ""}` };
 }

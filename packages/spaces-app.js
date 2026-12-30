@@ -158,9 +158,9 @@ export async function mount(ctx, el) {
       h("p", {}, h("a", { href: `#/spaces/${sp.id}`, textContent: "Choose its apps and rules" }))));
   }
   async function outside(id) {
-    const desc = await (await ctx.require("items")).publicSpace(id, { wait: 30000 });
+    const desc = await (await ctx.require("items")).publicSpace(id, { wait: 10000 });
     const yours = me ? back("#/spaces", "Your spaces") : null;
-    if (!desc) return root.replaceChildren(...[yours, theme.state(me ? "This space is not listed. Join it with an invite code." : "This space is for its members only, or it was not found. If you are in it, log in to open it.", { act: me ? null : login.buttons() })].filter(Boolean));
+    if (!desc) return root.replaceChildren(...[yours, theme.state(await where.notListed(), { act: me ? null : login.buttons() })].filter(Boolean));
     const pr = await roles.ofPublic(desc);
     await pr.settled;
     const about = pr.config?.("space", "about", "") ?? "";

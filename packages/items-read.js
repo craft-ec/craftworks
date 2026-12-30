@@ -200,10 +200,33 @@ export const start = async ctx => async our => {
       const list = await ctx.optional("items: publicSpaces", publicSpaces(), () => []);
       const found = list.find(d => d.id === id);
       if (!found && n * 500 < wait && !["present", "absent"].includes(list.state?.s)) throw new fault.Fault("not-yet", "the public spaces");
+      if (!found && wait) seek(id, { decided: ["present", "absent"].includes(list.state?.s) });
       return found ?? null;
     };
     return fault.attempt("items", "the public spaces", read, { policy: { "not-yet": { tries: 1 + Math.ceil(wait / 500), wait: () => 500, report: "never" } } });
   };
+  // NOT LISTED (YET), and the page open is that space's: looked for on, less and less often, while the page stays there and
+  // this person is not in it. Listed, or the list answered whole where it had not: the page is shown again
+  // (`craftworks:reopen`). (A new public space is listed by its owner's node, half a minute after it is made; a visitor
+  // there before was told "for its members only" until they reloaded: 12-30.)
+  let sought = null; // the space looked for
+  function seek(id, { decided }) {
+    const here = () => location.hash.includes(id);
+    if (sought === id || !here()) return;
+    sought = id;
+    const look = async fault => {
+      if (!here() || (await boardOf(id))) return false;
+      const list = await ctx.optional("items: publicSpaces", publicSpaces(), () => []);
+      // (Not under someone logging in: their dialog first.)
+      const busy = document.querySelector(".auth-dialog, dialog[open]");
+      if (!busy && (list.some(d => d.id === id) || (!decided && ["present", "absent"].includes(list.state?.s)))) return here();
+      throw new fault.Fault("not-yet", "a space not listed yet");
+    };
+    ctx.background("items: a space not listed yet", ctx.require("fault")
+      .then(fault => fault.attempt("items", "a space not listed yet", () => look(fault), { policy: { "not-yet": { tries: 1000, wait: n => Math.min(3000 * 1.2 ** n, 30000), report: "never" } } }))
+      .finally(() => sought === id && (sought = null)) // (shown again, it may be looked for again)
+      .then(found => found && dispatchEvent(new CustomEvent("craftworks:reopen"))));
+  }
   // An item SEEN FROM OUTSIDE: its space's public description when this person is not in it (listed, else followed),
   // null when they are (or it is a person's) — what `get`, `list`, votes and comments are given as `outside`.
   async function outsideOf(ref) {
