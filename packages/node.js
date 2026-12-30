@@ -530,8 +530,9 @@ export async function start(ctx) {
   const reads = new Map(); // hexId → { s, p, said, n, at, fns, timer, frames, match, what, followed }
   const AGAIN = n => Math.min(5000 * 3 ** n, 900000);
   // (`seldom`: read again and again by whoever shows it, and most likely never made — asked again after 10 min, then twice that, to 2 h.)
-  // (NO ANSWER is not "not there": 5 s doubling to 5 min.)
-  const askAgainAfter = r => (r.silent ? RARELY(r.n, 5000, 300e3) : r.seldom ? RARELY(r.n, 600e3, 2 * 3600e3) : AGAIN(r.n));
+  // (NO ANSWER is not "not there", nor is it for what is KNOWN TO EXIST (`made`: the key log and the card of a person whose id is
+  // held) — the node has not found it yet, and a name waits for it: 5 s doubling to 5 min, and for that to 30 min.)
+  const askAgainAfter = r => (r.made && !r.silent ? RARELY(r.n, 5000) : r.silent ? RARELY(r.n, 5000, 300e3) : r.seldom ? RARELY(r.n, 600e3, 2 * 3600e3) : AGAIN(r.n));
   // THE FOLLOW BUDGET (10-24): the node lets one connection follow at most 500 contracts, and has no unsubscribe — past
   // it every subscription is refused, the page's own included (fx, measured: 150–635 refused a minute). Followed BY
   // INTENT: what a member reads (its account's, its spaces') is followed; what is read from OUTSIDE (Discover, a public
@@ -542,10 +543,10 @@ export async function start(ctx) {
   const FRESH = 60e3;
   let following = 0;
   const isAbsent = said => said.kind === "get-failed";
-  function contract(hexId, what, { frames, match, ms = WAIT.ask, follow: wanted = true, seldom = false }) {
+  function contract(hexId, what, { frames, match, ms = WAIT.ask, follow: wanted = true, seldom = false, made = false }) {
     let r = reads.get(hexId);
     if (!r) reads.set(hexId, (r = { s: "UNKNOWN", n: 0, fns: new Set() }));
-    Object.assign(r, { frames, match, what, seldom });
+    Object.assign(r, { frames, match, what, seldom, made });
     if (r.s === "HELD") return Promise.resolve({ held: true });
     // (READ, not followed: fresh enough answers from the copy — unless a reader now wants it FOLLOWED and the budget
     // allows: then read again, following.)
@@ -843,9 +844,9 @@ export async function start(ctx) {
     copyRead(`${idHex}|${element}`, element, `${element.slice(0, 8)} ${why}`, `${idHex.slice(0, 8)} element ${element.slice(0, 8)}`, copy, () => core.versioned_take_element(code, kind, params, copy, bytes(element)));
   }
 
-  async function read(id, what, { absent = false, ms = 30000 } = {}) {
+  async function read(id, what, { absent = false, ms = 30000, made = false } = {}) {
     const hexId = hex(id);
-    const said = await contract(hexId, what, { frames: () => core.frames_follow(id)[1], match: s => (s.kind === "got" || s.kind === "get-failed") && s.id === hexId, ms });
+    const said = await contract(hexId, what, { frames: () => core.frames_follow(id)[1], match: s => (s.kind === "got" || s.kind === "get-failed") && s.id === hexId, ms, made });
     if (said.held) return true;
     if (said.kind !== "got" && absent) core.not_there(id);
     return said.kind === "got";

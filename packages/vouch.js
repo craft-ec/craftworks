@@ -58,7 +58,7 @@ export async function start(ctx) {
     for (let round = 0; round < 4; round++) {
       const r = core.vouch_item(idlogCode, me.didBytes, toBytes, at, on, bytes(me.member), creds, bytes(a.signed));
       if (r.item) return r.item;
-      await Promise.all((r.want ?? []).map(id => node.read(bytes(id), "reading a key log", { absent: true })));
+      await Promise.all((r.want ?? []).map(id => node.read(bytes(id), "reading a key log", { absent: true, made: true })));
     }
     throw new Error("the account's key log could not be read");
   }

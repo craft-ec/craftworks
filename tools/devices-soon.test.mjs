@@ -8,7 +8,7 @@ const { start } = await import(new URL("../packages/directory.js", import.meta.u
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 // `contract`: what the devices contract holds when `answer()` is called (null: not there; an Error: never answered).
-async function made({ card = ["d1"], marked = true } = {}) {
+async function made({ card = ["d1"], marked = true, change = () => {} } = {}) {
   let held = null, answer;
   const asked = [];
   const rows = [{ key: "nodes", value: JSON.stringify(card) }, ...(marked ? [{ key: "devices", value: "1" }] : [])];
@@ -32,6 +32,7 @@ async function made({ card = ["d1"], marked = true } = {}) {
     },
     fault: { Fault: class extends Error {} },
   };
+  change(mods);
   const ctx = {
     require: async n => mods[n] ?? {},
     log: (_s, x) => log.add(x?.what),
@@ -97,4 +98,31 @@ test("every device they had: a moment waited at most, those who watch told when 
   await wait(20);
   assert.equal(told, 1);
   assert.deepEqual(await d.devicesEverSoon("a"), ["d0", "d1"]);
+});
+
+// A PERSON NOT FOUND AT THE FIRST ASK is looked for until found, and those who show their name are told (12-30, k156: someone
+// met just now was shown by their code for good). NEGATIVE CONTROL: 2bb4f6b8's directory.js follows nothing.
+test("a name not known yet: their key log is followed, and it is told once when it is there", async () => {
+  let there = false, arrived = null, data = 0;
+  const { d } = await made({
+    card: [],
+    change: mods => {
+      mods.auth.identity.readKeyLog = async () => there;
+      mods.storage.publicTail = async () => ({ rows: () => [{ key: "handle", value: "Bob" }], answer: async () => {}, state: { s: "present" }, tailNext: () => 1, onChange: () => {} });
+      mods.node.onContract = (_id, f) => ((arrived = f), () => {});
+      mods.node.dataChanged = () => (data += 1);
+    },
+  });
+  assert.match(await d.name("did:craftec:bobbob99"), /^#/);
+  let told = 0;
+  d.onName("did:craftec:bobbob99", () => (told += 1));
+  await wait(20);
+  assert.ok(arrived, "their key log followed");
+  there = true;
+  arrived();
+  await wait(20);
+  assert.deepEqual([told, data], [1, 1]);
+  assert.match(await d.name("did:craftec:bobbob99"), /^Bob#/);
+  d.onName("did:craftec:bobbob99", () => (told += 1));
+  assert.equal(told, 2, "known already: at once");
 });

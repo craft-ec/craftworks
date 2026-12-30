@@ -87,3 +87,31 @@ test("CONTROL: a read nobody follows is not asked again", async () => {
   await new Promise(r => setTimeout(r, 300));
   assert.equal(sent.get(OTHER), 1, "asked once");
 });
+
+// WHAT IS KNOWN TO EXIST IS LOOKED FOR SOONER (12-30, k156 on mixed nodes: a person's key log "not there" three times was asked
+// again only after 135 s, and their name was a code until then). NEGATIVE CONTROL: 2bb4f6b8's node.js — both the same.
+test("a key log or card not there yet is asked again after 5, 10, 20, 40 s; what may never have been made after 5, 15, 45, 135", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const turn = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+  const times = async (id, made) => {
+    const at = [];
+    let clock = 0;
+    node.onContract(id, () => {});
+    const ask = node.contract(id, "a read", { frames: () => [id], match: x => x.id === id, ms: 30000, made });
+    await turn();
+    sock.onmessage({ data: new TextEncoder().encode(JSON.stringify({ kind: "get-failed", id })).buffer });
+    await ask;
+    for (let had = sent.get(id); clock < 210; clock++) {
+      t.mock.timers.tick(1000);
+      await turn();
+      if (sent.get(id) === had) continue;
+      had = sent.get(id);
+      at.push(clock + 1);
+      sock.onmessage({ data: new TextEncoder().encode(JSON.stringify({ kind: "get-failed", id })).buffer });
+      await turn();
+    }
+    return at;
+  };
+  assert.deepEqual(await times("e1".repeat(32), true), [5, 15, 35, 75, 155]);
+  assert.deepEqual(await times("e2".repeat(32), false), [5, 20, 65, 200]);
+});

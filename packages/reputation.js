@@ -53,7 +53,7 @@ export async function start(ctx) {
     let groups = null;
     for (let round = 0; round < 6 && !groups; round++) {
       const r = core.vouch_groups(idlogCode, raw.map(([it]) => it), ROOTS, latest());
-      if (r.want) await Promise.all(r.want.map(id => ctx.optional("reputation: node.read", node.read(bytes(id), "reading a voucher's key log", { absent: true }), () => false)));
+      if (r.want) await Promise.all(r.want.map(id => ctx.optional("reputation: node.read", node.read(bytes(id), "reading a voucher's key log", { absent: true, made: true }), () => false)));
       else groups = r.groups;
     }
     if (!groups) throw new Error("the vouchers' key logs could not be read");

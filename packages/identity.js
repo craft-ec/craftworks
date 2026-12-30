@@ -306,8 +306,8 @@ export async function start(ctx) {
   // What this page put of an account's contracts, and what it found (`keep`: each is one contract, handed to the node).
   const wrote = new Set();
   const there = new Set();
-  const get = async (id, what, ms) => {
-    const got = await node.read(id, what, { ms });
+  const get = async (id, what, ms, made = false) => {
+    const got = await node.read(id, what, { ms, made });
     if (got) there.add(node.hex(id));
     return got;
   };
@@ -316,7 +316,7 @@ export async function start(ctx) {
 
   // The account's key log, read so the core holds it: true if the network has it.
   // (`ms`: how long its answer is waited for — `node.WAIT.answer` where "not there" is what a person is told.)
-  const readKeyLog = async (did, { ms } = {}) => get(await logOf(did), "reading the account's key log", ms);
+  const readKeyLog = async (did, { ms } = {}) => get(await logOf(did), "reading the account's key log", ms, true);
 
   // `{ events, changes }` of the account's key log (read now).
   async function keyLogInfo(did) {

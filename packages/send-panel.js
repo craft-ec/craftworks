@@ -130,8 +130,14 @@ function chooser(ctx, { h, need }, { talks, spaces, peopleLike, personEntry }, o
   const list = h("div", { className: "list" });
   const line = t => h("button", { type: "button", className: "to", onclick: () => onPick(t) }, t.face(), h("span", { textContent: t.name }));
   let asked = 0;
-  const [had, places] = [talks(), spaces()];
-  const [hadOr, placesOr] = [ctx.optional("send-panel: conversations", had, () => []), ctx.optional("send-panel: spaces", places, () => [])];
+  const talksNow = () => ctx.optional("send-panel: conversations", talks(), () => []);
+  let hadOr = talksNow();
+  const placesOr = ctx.optional("send-panel: spaces", spaces(), () => []);
+  // (Someone's name not known yet: drawn again once it is.)
+  const late = async l => {
+    const directory = await ctx.require("directory");
+    for (const t of l) if (t.did && t.name.startsWith("#")) directory.onName(t.did, () => list.isConnected && ((hadOr = talksNow()), ctx.background("send-panel: list", draw())));
+  };
   async function draw() {
     const n = ++asked;
     const q = input.value.trim().toLowerCase();
@@ -164,7 +170,16 @@ function chooser(ctx, { h, need }, { talks, spaces, peopleLike, personEntry }, o
   input.oninput = () => (clearTimeout(soon), (soon = setTimeout(() => ctx.background("send-panel: list", draw()), 120)));
   input.onkeydown = e => e.key === "Enter" && (e.preventDefault(), enter().catch(fail));
   ctx.background("send-panel: list", draw());
+  ctx.background("send-panel: names", hadOr.then(late));
   return { el: h("div", {}, input, list), focus: () => input.focus() };
+}
+
+// WHOSE NAME IT IS, on `el`; not known yet, said again once it is.
+function showing(ctx, to, el, text) {
+  el.textContent = text(to.name);
+  if (to.did && to.name.startsWith("#"))
+    ctx.background("send-panel: a name", ctx.require("directory").then(d => d.onName(to.did, () => ctx.background("send-panel: a name", d.name(to.did).then(n => (el.textContent = text((to.name = n))))))));
+  return el;
 }
 
 // THE ONE CHOSEN, with what is said about it: its channel (a space's), who could not open it, the words, and Send.
@@ -208,7 +223,7 @@ async function chosen(our, ref, to, { back, sent, fail }) {
   };
   const where = to.type === "space" ? await channelPick(our, to, () => check().catch(fail)) : null;
   if (!where || to.channel) check().catch(fail);
-  const who = h("div", { className: "chosen" }, to.face(), h("b", { textContent: to.name }), h("button", { type: "button", className: "cw-btn icon", title: "Choose someone else", ariaLabel: "Choose someone else", onclick: back }, icon("close")));
+  const who = h("div", { className: "chosen" }, to.face(), showing(ctx, to, h("b"), n => n), h("button", { type: "button", className: "cw-btn icon", title: "Choose someone else", ariaLabel: "Choose someone else", onclick: back }, icon("close")));
   return { run, words, els: [who, where, warn, words, h("div", { className: "row" }, go)] };
 }
 async function channelPick({ h, places }, to, changed) {
@@ -239,7 +254,7 @@ export async function start(ctx) {
     const sent = (href, to) => {
       done = true;
       now = null;
-      body.replaceChildren(h("p", { role: "status", textContent: `Sent to ${bare(to.name)}${to.channel ? `, #${to.channel.name}` : ""}.` }), h("div", { className: "row" }, h("button", { type: "button", className: "cw-btn", textContent: "Open the conversation", onclick: () => (d.close(), (location.hash = href)) }), h("button", { type: "button", className: "cw-btn primary", textContent: "Done", onclick: () => d.close() })));
+      body.replaceChildren(showing(ctx, to, h("p", { role: "status" }), n => `Sent to ${bare(n)}${to.channel ? `, #${to.channel.name}` : ""}.`), h("div", { className: "row" }, h("button", { type: "button", className: "cw-btn", textContent: "Open the conversation", onclick: () => (d.close(), (location.hash = href)) }), h("button", { type: "button", className: "cw-btn primary", textContent: "Done", onclick: () => d.close() })));
     };
     const choose = () => {
       now = null;

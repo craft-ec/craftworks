@@ -404,7 +404,7 @@ export const start = async ctx => our => {
     // reset): read from the node.
     const fromCopy = () => ctx.optional("storage: a lost table's copy", ctx.require("copies").then(c => c.back(idHex)), () => false);
     function askTable(ms) {
-      return contract(idHex, `reading ${app}`, { follow: follows, frames: () => core.tail_get(id)[1], match: x => (x.kind === "tail" || x.kind === "tail-need" || x.kind === "tail-keys" || x.kind === "tail-unreadable" || x.kind === "get-failed") && x.id === idHex, ms });
+      return contract(idHex, `reading ${app}`, { follow: follows, made: app === "card", frames: () => core.tail_get(id)[1], match: x => (x.kind === "tail" || x.kind === "tail-need" || x.kind === "tail-keys" || x.kind === "tail-unreadable" || x.kind === "get-failed") && x.id === idHex, ms });
     }
     async function read(ms = wait, { again = false, afresh = false, putBack = false } = {}) {
       if (again) wrote(idHex);

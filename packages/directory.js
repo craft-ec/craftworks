@@ -20,6 +20,7 @@
 //   await directory.dataKey(did)              // their account's data key (hex) as their key log names it, or null
 //   await directory.devices(did, fresh?)      // their devices' keys (hex), each credential checked against their key log
 //   directory.devicesWhy(did)                 // why their devices read empty here (null: they did not)
+//   directory.onName(did, fn)                 // `fn()` once their name is known (it was not when it was asked for)
 //   directory.onDevices(did, fn)              // their devices changed (their card moved)
 //   await directory.listMe(on)   directory.isListed()   // shown in DISCOVER (Contacts' public view), or not
 //   await directory.listed()                  // the people shown in Discover: [did] (each one's card says so)
@@ -34,10 +35,11 @@ const BADGE = { pro: " ⭐ PRO", vip: " 💎 VIP" };
 // And their VOUCHED mark (docs/REPUTATION.md §8), when it is read: after the name, which never waits on it.
 const VOUCHED = { vouched: ["vouched", "Vouched for: connected to others here by people who vouch for them"], wide: ["vouchedwide", "Vouched for by people from several separate groups"] };
 const nameElOf =
-  (ctx, { name, levelOf, vouchedOf, known = () => null }) =>
+  (ctx, { name, levelOf, vouchedOf, known = () => null, onName = () => {} }) =>
   (did, tag = "span", props = {}) => {
     const e = Object.assign(document.createElement(tag), props, { textContent: shown(did, known(did)) });
-    ctx.background("directory: Promise.all", Promise.all([name(did), ctx.optional("directory: levelOf", levelOf(did), () => null), ctx.require("theme")]).then(([t, lv, theme]) => {
+    const draw = e => ctx.background("directory: Promise.all", Promise.all([name(did), ctx.optional("directory: levelOf", levelOf(did), () => null), ctx.require("theme")]).then(([t, lv, theme]) => {
+      if (t.startsWith("#")) onName(did, (x => () => x.deref()?.isConnected && draw(x.deref()))(new WeakRef(e))); // (not known yet: drawn again once it is)
       e.replaceChildren(...theme.named(t), BADGE[lv?.id] ?? "");
       return ctx.optional("directory: vouchedOf", vouchedOf(did), () => null).then(v => {
         if (!VOUCHED[v]) return;
@@ -45,6 +47,7 @@ const nameElOf =
         e.append(theme.h("span", { className: `cw-vouched${v === "wide" ? " wide" : ""}`, title, role: "img", ariaLabel: title }, theme.icon(icon)));
       });
     }));
+    draw(e);
     return e;
   };
 // A person's MARK (`theme.face`: their name's first letter on their own colour), `size` px, filled once their name is read.
@@ -67,7 +70,7 @@ export async function start(ctx) {
   const auth = await ctx.require("auth");
   const storage = await ctx.require("storage");
   const space = await ctx.require("space");
-  const { core, glue, bytes } = await ctx.require("node");
+  const { core, glue, bytes, dataChanged } = await ctx.require("node");
   const { Fault } = await ctx.require("fault");
   const idlogCode = await ctx.require("idlog-wasm");
   const CARD = "card";
@@ -235,15 +238,25 @@ export async function start(ctx) {
   const handles = new Map();
   const knownHandles = new Map(); // did → the handle last read (shown at once on the next draw)
   const watchedCards = new Set();
+  // NOT KNOWN when it was asked for (their key log or card not found yet: someone met just now), and known since: told once.
+  // Both are followed (`onDevices`), so asked for again until found. (12-30, k156: a person whose key log was not there at
+  // the first ask was shown by their code for good: nothing asked again until something was pressed.)
+  const unnamed = new Map(); // did → [fn]
+  const onName = (did, fn) => (knownHandles.has(did) ? fn() : unnamed.has(did) ? unnamed.get(did).push(fn) : unnamed.set(did, [fn]));
   function handle(did) {
     if (!handles.has(did)) {
       const p = ctx.optional("directory: card", card(did).then(c => c?.handle ?? null), () => null);
-      p.then(h => h != null && knownHandles.set(did, h));
+      p.then(h => {
+        if (h == null) return;
+        knownHandles.set(did, h);
+        const told = unnamed.get(did);
+        if (told && unnamed.delete(did)) told.forEach(f => f()), dataChanged();
+      });
       handles.set(did, p);
       p.then(h => h == null && handles.get(did) === p && handles.delete(did));
       if (!watchedCards.has(did)) {
         watchedCards.add(did);
-        ctx.background("directory: publicOf", publicOf(did, CARD).then(t => t?.onChange(() => handles.delete(did))));
+        onDevices(did, () => (handles.delete(did), unnamed.has(did) && handle(did)));
       }
     }
     return handles.get(did);
@@ -252,7 +265,7 @@ export async function start(ctx) {
   // (Asked for when a name is drawn, not at the start: `reputation` reads through this one.)
   const vouchedOf = async did => (await ctx.require("reputation")).level(did);
   const name = async did => shown(did, await handle(did));
-  const nameEl = nameElOf(ctx, { name, levelOf, vouchedOf, known: did => knownHandles.get(did) });
+  const nameEl = nameElOf(ctx, { name, levelOf, vouchedOf, known: did => knownHandles.get(did), onName });
   const faceEl = faceElOf(ctx, { name, known: did => knownHandles.get(did) });
 
   // A person's DATA key, from their key log (once per page): what signs their member's credential in a space.
@@ -465,5 +478,5 @@ export async function start(ctx) {
     return cards.filter(c => c && (!handle || c.handle === handle)).map(c => c.did);
   }
 
-  return { credTable, named, card: ctx.total("directory.card", () => null, card), publish, setContributions, setRiver, levelOf, vouchedOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), devicesEverSoon: ctx.total("directory.devicesEverSoon", () => [], devicesEverSoon), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesSoon: ctx.total("directory.devicesSoon", () => [], devicesSoon), devicesWhy, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
+  return { credTable, named, onName, card: ctx.total("directory.card", () => null, card), publish, setContributions, setRiver, levelOf, vouchedOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), devicesEverSoon: ctx.total("directory.devicesEverSoon", () => [], devicesEverSoon), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesSoon: ctx.total("directory.devicesSoon", () => [], devicesSoon), devicesWhy, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
 }
