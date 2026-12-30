@@ -400,11 +400,26 @@ export const start = async ctx => async our => {
   const profilesSoon = async (dids, how = {}) =>
     (await Promise.all([...new Set(dids)].map(d => ctx.optional("items: profileRoom", profileSoon(d, how).then(async r => (await our.within(r.settled, our.WAIT.hint), r)), () => null)))).filter(Boolean);
   const pointersTo = async ref => (await index.about(ref)).from;
+  // WHAT OTHERS SAID OF WHAT IS SHOWN NEVER HOLDS IT UP: an item's list (`index.about`), and each person who answered, waited
+  // for a moment; one slower is gone on without, and what asked is read again once it is here. (12-30, live v523, Video: one
+  // film's list of who answered it took 50 s, and every film waited for it.)
+  const slow = new Set(); // (gone on without already: hardly waited for a second time)
+  const inTime = (key, p, most, none, any) =>
+    our.within(p, slow.has(key) ? 100 : most, null).then(x => {
+      if (x) return x;
+      if (!slow.has(key)) slow.add(key), ctx.background("items: what others said, slow to come", p.then(x => any(x) && our.nodeDoor.dataChanged()).finally(() => slow.delete(key)));
+      return none;
+    });
+  const aboutSoon = (ref, how) => inTime(ref, index.about(ref, how), our.WAIT.hint, { from: [], tally: [], more: false }, x => x.from.length || x.tally.length);
+  const profilesInTime = async dids => {
+    const got = await Promise.all([...new Set(dids)].map(d => inTime(d, profiles([d]), 2 * our.WAIT.hint, [], ([r]) => r && (r.list().length || r.reactions().length))));
+    return got.flat();
+  };
   const idOf = ref => ref.slice(ref.lastIndexOf("/") + 1);
   const whereOf = ref => ref.slice(0, ref.lastIndexOf("/"));
 
   Object.assign(our, {
     roomNow, roomOf, roles, boards, boardOf, notInBoard, domainReads, publicIn, boardRoom, discovered, pointersIn, pointersSoon,
-    outsideRoom, timeOf, profileSoon, profileRoom, profiles, profilesSoon, pointersTo, idOf, whereOf,
+    outsideRoom, timeOf, profileSoon, profileRoom, profiles, profilesSoon, profilesInTime, aboutSoon, pointersTo, idOf, whereOf,
   });
 };

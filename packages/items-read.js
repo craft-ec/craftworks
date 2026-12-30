@@ -3,7 +3,7 @@
 export const start = async ctx => async our => {
   const {
     spaceIdOf, itemRef, index, edge, space, TOP, me, following, circle, roles, boardOf, boardRoom, discovered, pointersSoon,
-    outsideRoom, timeOf, profiles, profilesSoon, idOf, whereOf, tally, tallyIn, scored, signalPasses, postOf, shape,
+    outsideRoom, timeOf, profiles, profilesSoon, profilesInTime, aboutSoon, idOf, whereOf, tally, tallyIn, scored, signalPasses, postOf, shape,
   } = our;
 
   // A BOARD's posts: everything is in its one room (reactions keyed by the item's id).
@@ -153,16 +153,26 @@ export const start = async ctx => async our => {
       );
     }
     // Every profile opened ONCE (each bounded): the authors' among them — never a second wait on a slow one.
-    let rs = await profiles(withVotes ? [...authors, self, ...(await following()), ...readers] : authors, { listed: listed ? authors : [] });
+    // (…and the answers never hold up the items: `profilesInTime`, `aboutSoon`. One slow author no other's: said so.)
     const authorSet = new Set(authors);
+    const slowOnes = new Set();
+    const theirs = async d => {
+      const p = profiles([d], { listed: listed ? [d] : [] });
+      const x = only ? await p : await within(p, 2 * WAIT.hint, null);
+      if (!x) slowOnes.add(d), ctx.background("items: a profile opened late", p.then(([r]) => r && nodeDoor.dataChanged()));
+      return x?.[0] ?? null;
+    };
+    const others = withVotes ? profilesInTime([self, ...(await following()), ...readers].filter(d => d && !authorSet.has(d))) : [];
+    const written = (await Promise.all([...authorSet].map(theirs))).filter(Boolean);
+    let rs = [...written, ...(await others)];
     const abouts = new Map(); // a post's ref → what its list says (`index.about`)
     // EVERYONE WHO ANSWERED the posts listed (their comments, votes and replies live in their own profiles, pointed in
     // each post's bag — as its thread reads them): opened too, so a count is the thread's, not only the followed's.
     if (withVotes) {
       const listed = rs.flatMap(r => r.list().filter(it => kinds.includes(it.kind) && authorSet.has(it.by) && !it.meta?.space && it.at >= since).map(it => itemRef(it.by, it.id))).filter(ref => !only || ref === only);
       const held = new Set([...authors, self, ...(await following()), ...readers]);
-      const more = [...new Set((await Promise.all([...new Set(listed)].map(async ref => (abouts.set(ref, await index.about(ref, { bags })), abouts.get(ref).from)))).flat())].filter(d => !held.has(d));
-      if (more.length) rs = [...rs, ...(await profiles(more))];
+      const more = [...new Set((await Promise.all([...new Set(listed)].map(async ref => (abouts.set(ref, await aboutSoon(ref, { bags })), abouts.get(ref).from)))).flat())].filter(d => !held.has(d));
+      if (more.length) rs = [...rs, ...(await profilesInTime(more))];
     }
     const known = await circle();
     const votes = new Map();
@@ -187,7 +197,7 @@ export const start = async ctx => async our => {
         out.push({ ...shape(it, ref, null), comments: counts.get(ref) ?? 0, ...scored(ref, votes, self, known), mayRemove: it.by === self, mayEdit: it.by === self });
       }
     // (Whether each author's profile has answered: `ctx.stated`, as a space's items say it.)
-    return ctx.stated(out, ctx.least(rs.slice(0, authorSet.size).map(r => r.state)));
+    return ctx.stated(out, slowOnes.size ? { s: "unknown", why: "one of its people is slow to answer" } : ctx.least(written.map(r => r.state)));
   }
 
   // ONE public space's description (as Discover lists it), or null.

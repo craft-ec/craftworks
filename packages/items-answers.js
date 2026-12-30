@@ -3,7 +3,7 @@
 export const start = async ctx => our => {
   const {
     spaceIdOf, itemRef, index, space, signals, kinds, me, following, circle, roles, boardOf, notInBoard, boardRoom,
-    outsideRoom, profileRoom, profiles, pointersTo, idOf, whereOf, tally, scored, signalPasses, postOf, shape,
+    outsideRoom, profileRoom, profiles, profilesInTime, aboutSoon, pointersTo, idOf, whereOf, tally, scored, signalPasses, postOf, shape,
     spaceBag, pointToSpace, outsideOf, get, placeOf, placeFiles,
   } = our;
 
@@ -33,7 +33,9 @@ export const start = async ctx => our => {
         if (it.kind === "comment" && postOf(it) === post)
           all.push({ ...it, ref: `space:${sp.id}/${it.id}`, parent: it.re === post ? ref : `space:${sp.id}/${it.re}`, ...scored(it.id, votes, self, known), followed: known.has(it.by), mayRemove: r.mayRemove(it), replies: [] });
     } else {
-      const rs = await profiles([whereOf(ref), self, ...(await following()), ...(await pointersTo(ref))]);
+      // (Its maker's posts, then those who may have answered: each of them a moment at most, `profilesInTime`.)
+      const [maker, others] = await Promise.all([profiles([whereOf(ref)]), Promise.all([following(), aboutSoon(ref)]).then(([f, a]) => profilesInTime([self, ...f, ...a.from].filter(d => d && d !== whereOf(ref))))]);
+      const rs = [...maker, ...others];
       // The post's rule (`roles.mayWrite`): who may comment and vote on it, as it was when each was written (a rule made
       // later never takes back what it allowed) — what does not pass, not counted.
       const post = rs.flatMap(r => r.list()).find(it => itemRef(it.by, it.id) === ref) ?? null;
