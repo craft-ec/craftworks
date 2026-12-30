@@ -48,11 +48,13 @@ export async function start(ctx) {
   };
   const open = (side = null) =>
     new Promise((resolve, reject) => {
-      const s = new WebSocket(url);
+      // (The first: the one the loader opened while this was still coming, `ctx.earlySocket`; one from before has none.)
+      const s = (!side && ctx.earlySocket?.(url)) || new WebSocket(url);
       s.binaryType = "arraybuffer";
       s.onmessage = heard(side);
       s.onopen = () => resolve(s);
       s.onerror = () => reject(new Error(`could not connect to ${url}`));
+      if (s.readyState === 1) resolve(s);
     });
   let lost = false;
   function watch(s) {

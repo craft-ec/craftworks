@@ -7,7 +7,7 @@
 // edited by publishing the app, never the loader. Only the current page's packages are fetched; everything else
 // loads the first time something asks for it (`ctx.require(name)`), once. The node's code is loaded after the first
 // page is up even where the page needs none: to FOLLOW the app's and the loader's sites (below).
-const VERSION = "33";
+const VERSION = "34";
 
 // THE APPS, as a phone lists them: by NAME (A–Z), each with its CATEGORY (the manifest's) — every list of apps (Home,
 // the header's menus, the spaces panel) in this one order.
@@ -141,6 +141,21 @@ export async function run(boot) {
 
   const ctx = { params: boot.params, log: boot.log, on: boot.on, require, route: "/", app: "", apps: [], uses: [], identityPrior: [], actions: {} };
   globalThis.app = ctx;
+  // THE NODE's CONNECTION OPENED NOW, while the packages come (12-30: it takes two round trips, and began only once `node` had
+  // started: half a second at 238 ms). Only opened here: `node` takes it (`ctx.earlySocket`, once, for the address it
+  // would open itself) and is all that ever speaks on it. An app from before opens its own: this one is closed, never taken.
+  let early = null;
+  if (!boot.params.get("node"))
+    try {
+      const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1/contract/command?encodingProtocol=native`;
+      early = { url, ws: Object.assign(new WebSocket(url), { binaryType: "arraybuffer" }) };
+      setTimeout(() => (early?.ws.close(), (early = null)), 60000);
+    } catch {}
+  ctx.earlySocket = url => {
+    const s = early?.url === url ? early.ws : null;
+    if (s) early = null;
+    return s && s.readyState <= 1 ? s : null;
+  };
 
   // TELEMETRY, ONE FOR EVERY PACKAGE AND APP (owner 10-11: "one implementation where it collects telemetry, as the one
   // foundation under all apps"): what fails anywhere in the page goes into the day's health bag (`health`, sealed
