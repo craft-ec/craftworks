@@ -9,6 +9,7 @@
 //   await desk.isSupport()     // does this account hold support's key?   await desk.setKey(hex)  // it does from now on
 //   await desk.all()           // support: the problems [{ g, s, reports, notes, fix, at }], what needs work first
 //   await desk.parts(id)       // support: { details, picture, got } (null: none, or not all of it here yet)
+//   await desk.looked([[g, n]])   // support: the problems on screen, and how many reports of each: the bell lets them go
 //   await desk.act(g, { s, note, say, fix, into })   // support: progress; `say` told to every reporter of it, with `s`
 //   desk.onChange(fn)
 //
@@ -239,6 +240,19 @@ export async function start(ctx) {
     // (A picture is a stranger's bytes: shown as a JPEG and nothing else.)
     return { details: details && dec.decode(details), picture: picture?.[0] === 0xff && picture[1] === 0xd8 ? `data:image/jpeg;base64,${btoa(Array.from(picture, c => String.fromCharCode(c)).join(""))}` : null, got: got.length };
   }
+  // LOOKED AT (row `looked` of `support`: problem → how many of its reports were there): the bell tells of a problem until
+  // it was on screen, not until somebody works on it, and again once it is reported again (owner 12-30: "Reports has 1
+  // notification that never goes away": one new report that needs no answer).
+  const lookedIn = t => json(t?.rows().find(r => r.key === "looked")?.value ?? "null") ?? {};
+  async function looked(shown) {
+    const t = await settled("support");
+    if (!t) return;
+    const was = lookedIn(t);
+    const more = shown.filter(([g, n]) => n > (was[g] ?? 0));
+    if (!more.length) return;
+    await t.put("looked", JSON.stringify({ ...was, ...Object.fromEntries(more) }));
+    fire();
+  }
   async function act(g, { s, note, say, fix, into } = {}) {
     const seed = await seedOf();
     if (!seed) throw new Error("This account does not hold the support key.");
@@ -256,13 +270,22 @@ export async function start(ctx) {
         await bags.drop(await bags.refAddress(refOfReport(r.id)), Core.seal_to(bytes(r.back), enc.encode(JSON.stringify({ k: "answer", re: r.id, at: e.at, s: s ?? (x.s === "again" ? "looking" : x.s), say: say ?? null })), random(32)), "answering a report");
   }
 
-  // TOLD IN THE BELL (`activity`): an answer not read; for support, the problems nobody looked at yet.
+  // TOLD IN THE BELL (`activity`): an answer not read; for support, the new problems not looked at yet (`looked`), here
+  // or on another of their devices.
+  const heard = new WeakSet();
   let bell = [];
   const ring = async tell => {
     const t = await opens("reports");
     const out = (t ? listOf(t) : []).filter(r => r.unread).map(r => ({ id: `report/${r.id}`, where: "Your report", count: 1, at: r.saidAt, by: null, text: r.say ? `${STATES[r.s]}: ${r.say}` : `${STATES[r.s]}: ${r.what ?? r.text ?? "see Your reports"}`, route: `#/reports/${r.id}` }));
     if ((await opens("support")) && (await isSupport())) {
-      const fresh = (await all()).filter(x => x.s === "new" || x.s === "again");
+      const t = await settled("support");
+      if (!heard.has(t)) {
+        heard.add(t);
+        let was = JSON.stringify(lookedIn(t));
+        t.onChange(() => was !== (was = JSON.stringify(lookedIn(t))) && fire());
+      }
+      const seen = lookedIn(t);
+      const fresh = (await all()).filter(x => (x.s === "new" || x.s === "again") && x.reports.length > (seen[x.g] ?? 0));
       if (fresh.length) out.push({ id: "reports", where: "Reports", count: fresh.length, at: fresh[0].at, by: null, text: fresh[0].reports[0].text || fresh[0].reports[0].what || "", route: "#/reports/all" });
     }
     bell = out;
@@ -275,5 +298,5 @@ export async function start(ctx) {
   }));
   ctx.background("report-desk: answers", answers());
   addEventListener("craftworks:auth", () => ((known = null), (gathering = null), (bell = []), ctx.background("report-desk: answers", answers().then(fire))));
-  return { keep, follow: () => answers(true), mine, seen, isSupport, setKey, all, parts, act, onChange: f => changed.push(f), STATES };
+  return { keep, follow: () => answers(true), mine, seen, isSupport, setKey, all, parts, looked, act, onChange: f => changed.push(f), STATES };
 }

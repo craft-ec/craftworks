@@ -191,7 +191,10 @@ export function mount(ctx, el) {
         const badge = n => (n ? h("span", { className: "cw-badge", textContent: String(n) }) : null);
         const directory = await ctx.require("directory");
         const list = () => activity[of]();
-        const drawBtn = () => btn.replaceChildren(...[icon(of === "recent" ? "bell" : "at"), badge(list().reduce((n, x) => n + x.count, 0))].filter(Boolean));
+        // (A channel, a conversation or a River room counts ONE, however much is unread in it — owner 12-30; how many
+        // messages is said on its own line here, and beside it in Chat. A post's comments count each.)
+        const counts = x => (x.ref || x.apart ? x.count : Math.min(1, x.count));
+        const drawBtn = () => btn.replaceChildren(...[icon(of === "recent" ? "bell" : "at"), badge(list().reduce((n, x) => n + counts(x), 0))].filter(Boolean));
         let refused = null; // { key, why }: one that could not be opened, said on it
         let drawn = null; // what the list shows, so the same list is never drawn again under a finger
         let pressed = false;
