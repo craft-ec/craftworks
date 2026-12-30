@@ -149,6 +149,7 @@ export async function run(boot) {
     try {
       const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1/contract/command?encodingProtocol=native`;
       early = { url, ws: Object.assign(new WebSocket(url), { binaryType: "arraybuffer" }) };
+      early.ws.addEventListener("open", () => (visit.steps.socket ??= sinceStart()));
       setTimeout(() => (early?.ws.close(), (early = null)), 60000);
     } catch {}
   ctx.earlySocket = url => {
@@ -209,6 +210,10 @@ export async function run(boot) {
   // did not answer at once. (`logged in` holds the time a PIN took to type; `asked` says when it was asked for.)
   const STEPS = { "loader started": "loader", "manifest read": "manifest", connected: "connected", "identity ready": "identity", "logged in": "login", "page ready": "page" };
   boot.on(e => STEPS[e.step] && (visit.steps[STEPS[e.step]] ??= e.t));
+  // (…and what came between "manifest" and "connected": the decoder, our own code, the compiled code, and `socket`, the connection
+  // open — "connected" waits for all four. 12-30: 63 s went there on a first visit, and the report did not say on what.)
+  const CAME = { "racing ": "decoder", "pack-code": "code", "pack-wasm": "core" };
+  boot.on(e => e.step === "loaded" && Object.keys(CAME).forEach(k => e.what.startsWith(k) && (visit.steps[CAME[k]] ??= e.t)));
   // WHEN THE PAGE STARTED, by the clock (a line's `t` is counted from then): the trace is read beside a node's own log.
   let startedAt = Date.now();
   const sinceStart = () => Date.now() - startedAt;
