@@ -222,12 +222,23 @@ export const start = async ctx => our => {
     if (SELF_JUDGED.test(name)) {
       const b = await ctx.optional("storage: writersBag", writersBag(sp), () => null);
       const named = [...new Set(b?.dids?.values() ?? [])].filter(d => !listed.includes(d));
-      const ok = await Promise.all(named.map(async d => (await directory.devices(d)).some(w => b.dids.get(w) === d)));
+      // (One whose card does not name the device: their whole list a moment at most, and the space's watchers told if it does
+      // later. Someone who left names no device, and their list was waited for as long as nobody answered.)
+      const { within, WAIT } = nodeDoor;
+      const ok = await Promise.all(named.map(async d => {
+        const holds = ws => ws.some(w => b.dids.get(w) === d);
+        if (holds(await directory.devicesSoon(d))) return true;
+        const whole = directory.devices(d).then(holds);
+        const now = await within(whole, WAIT.hint, null);
+        if (now === null) ctx.background("storage: a named writer, read behind", whole.then(it => it && dispatchEvent(new CustomEvent("craftworks:roster", { detail: { space: sp.id } }))));
+        return !!now;
+      }));
       listed = [...listed, ...named.filter((_, i) => ok[i])];
     }
     // WHOSE DEVICES are read (`account::reading_dids`, the node's too): the listed, the owner.
     const dids = JSON.parse(glue.CraftworksCore.reading_dids(JSON.stringify(listed), sp.governance?.owner ?? undefined));
-    const sets = await Promise.all(dids.map(d => directory.devices.strict(d)));
+    // (Never held up by one of them: `devicesSoon`, whose watchers are told when the rest is read.)
+    const sets = await Promise.all(dids.map(d => directory.devicesSoon.strict(d)));
     const devices = dids.map((d, i) => [d, sets[i]]);
     return { members: dids.map(did => ({ did })), devices, nodes: [...new Set(sets.flat())] };
   }
@@ -239,7 +250,7 @@ export const start = async ctx => our => {
   // `name`: a table's — a self-judged one (the acts) maps the writers bag's named devices too (K8.3).
   async function writersOf(sp, { roster = null, departedRows = null, name = "" } = {}) {
     const directory = await ctx.require("directory");
-    const cur = roster ? { members: [], devices: await Promise.all(roster.map(async d => [d, await directory.devices(d)])) } : await currentWriters(sp, name);
+    const cur = roster ? { members: [], devices: await Promise.all(roster.map(async d => [d, await directory.devicesSoon(d)])) } : await currentWriters(sp, name);
     const rows = departedRows ?? (await (async () => {
       const t = await our.merged(space.tableOf(sp, "departed"), sp);
       await t.settled;
@@ -248,7 +259,7 @@ export const start = async ctx => our => {
     // (WHOSE a departed device was: every device its account has had, asked only of the accounts these rows name whose
     // devices are known here. Not read: the row says it alone, as before.)
     const named = new Set(rows.filter(r => r.value).map(r => (/"did":"(did:[^"]+)"/.exec(r.value) ?? [])[1]));
-    const ever = await Promise.all(cur.devices.filter(([d]) => named.has(d)).map(async ([d]) => [d, await ctx.optional("storage: every device they had", directory.devicesEver(d), () => [])]));
+    const ever = await Promise.all(cur.devices.filter(([d]) => named.has(d)).map(async ([d]) => [d, await ctx.optional("storage: every device they had", directory.devicesEverSoon(d), () => [])]));
     const departed = rows.filter(r => r.value).map(r => [r.key, r.value, r.id?.slice(0, 64) ?? null]);
     const list = JSON.parse(glue.CraftworksCore.space_writers(JSON.stringify(cur.devices), JSON.stringify(departed), JSON.stringify(ever)));
     return { members: cur.members, byNode: new Map(list.map(w => [w.node, { did: w.did, caps: w.caps }])) };

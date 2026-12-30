@@ -82,7 +82,7 @@ const ctx = {
     if (name === "index") return index;
     if (name === "access") return { key: async () => ({}), keyAt: async () => ({}) };
     if (name === "space") return { tables: { catalog: "catalog", members: "members", channel: "channel" }, tableOf: (_sp, n) => n, shared: s => !!s?.id, account: Object.assign(async () => null, { strict: async () => null }) };
-    if (name === "directory") return { devices: Object.assign(async () => [], { strict: async () => [] }), onDevices: () => {}, rows: () => [] };
+    if (name === "directory") return { devices: Object.assign(async () => [], { strict: async () => [] }), devicesSoon: Object.assign(async () => [], { strict: async () => [] }), devicesEverSoon: async () => [], onDevices: () => {}, rows: () => [] };
     if (name === "blocks") return { fetch: async () => {} };
     if (name === "feed-glue") return { default: async () => {}, named_behind_feeds: () => [], merge_feeds: () => [] };
     if (name === "lifecycle") return { on: () => {}, transition: () => {} };

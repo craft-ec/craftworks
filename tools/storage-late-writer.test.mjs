@@ -47,9 +47,15 @@ const silentFirst = new Set();
 const answering = new Set();
 const asks = new Map();
 let Fault;
-const contract = async id => {
+// (One GET for all who ask while it is under way, as the door's.)
+const under = new Map();
+const contract = id => under.get(id) ?? (under.set(id, oneAsk(id).finally(() => under.delete(id))), under.get(id));
+const oneAsk = async id => {
   asks.set(id, (asks.get(id) ?? 0) + 1);
-  if (id.endsWith(CATALOG) && silentFirst.has(id) && asks.get(id) === 1) throw new Fault("transient", "reading", { message: `${id}: no answer from the node` });
+  if (id.endsWith(CATALOG) && silentFirst.has(id) && asks.get(id) === 1) {
+    await new Promise(r => setTimeout(r, 30));
+    throw new Fault("transient", "reading", { message: `${id}: no answer from the node` });
+  }
   if (id.endsWith(CATALOG)) answering.add(id);
   return { held: true };
 };
@@ -66,7 +72,7 @@ const index = {
 };
 const devices = new Map([["did:a", []]]);
 const onDevices = [];
-const directory = { devices: Object.assign(async d => devices.get(d) ?? [], { strict: async d => devices.get(d) ?? [] }), onDevices: (_d, fn) => onDevices.push(fn), rows: () => [] };
+const directory = { devices: Object.assign(async d => devices.get(d) ?? [], { strict: async d => devices.get(d) ?? [] }), devicesSoon: Object.assign(async d => devices.get(d) ?? [], { strict: async d => devices.get(d) ?? [] }), devicesEverSoon: async () => [], onDevices: (_d, fn) => onDevices.push(fn), rows: () => [] };
 const node = {
   core,
   glue: {

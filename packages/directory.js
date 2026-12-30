@@ -291,6 +291,7 @@ export async function start(ctx) {
       ctx.background("directory: their card followed", follow());
     }
     deviceWatch.get(did).push(fn);
+    if (soonWrong.has(did)) fn(did); // (`devicesSoon` had answered short before this one watched)
   }
   // WHY a person's devices read EMPTY (`devicesWhy`): an empty list is not "no devices" — their key log, devices contract
   // or card may not have been read here — and what shows it (a member's key state) must say which.
@@ -361,6 +362,37 @@ export async function start(ctx) {
     if (deviceSets.get(did) === p) deviceSets.delete(did);
     if (!deviceWatch.has(did)) onDevices(did, () => {});
   }
+  // THEIR DEVICES WITH NO WAIT ON THE DEVICES CONTRACT: as read, where that is done; else those their CARD names (the
+  // core's own answer where the contract holds none: signed on the key log's current key), the contract still being read
+  // behind. It says another set: the watchers are told (`onDevices`), as when their card moved. 12-30, live: one member's
+  // devices contract unanswered held every table of the space for 30 s, and one not there for 4 to 5 s on every load.
+  // (For who MAY write in a space, read again on each telling. What is written down once, a removal's devices, waits.)
+  const soonWrong = new Set(); // DIDs whose card said fewer or others than their devices contract
+  const soonFor = new WeakSet(); // reads (`deviceSets`) already compared with what the card said
+  async function devicesSoon(did) {
+    const { within } = await ctx.require("node");
+    const p = devices(did);
+    const read = async ms => {
+      const d = await within(p, ms, null);
+      return d && (d.length || !deviceWhy.has(did)) ? d : null;
+    };
+    const now = await read(0);
+    if (now) return now;
+    const c = (await auth.identity.readKeyLog(didBytes(did))) ? await card(did) : null;
+    const named = c ? JSON.parse(core.account_devices_step(await ctx.require("devices-wasm"), idlogCode, didBytes(did), c.nodes.map(bytes), false, false)).devices ?? [] : [];
+    const met = await read(0);
+    if (met || !named.length) return met ?? p;
+    if (!soonFor.has(p)) {
+      soonFor.add(p);
+      const sorted = l => l.slice().sort().join();
+      ctx.background("directory: their devices, read behind their card", p.then(d => {
+        if (!d.length || sorted(d) === sorted(named)) return;
+        soonWrong.add(did);
+        for (const f of deviceWatch.get(did) ?? []) f(did);
+      }));
+    }
+    return named;
+  }
   const devicesWhy = did => deviceWhy.get(did) ?? null;
   // EVERY DEVICE they have had (their devices contract: a grow-only set — `craftworks_account::devices_ever`), current
   // or dropped: what a dropped one wrote before is still theirs (`storage.writersOf`, up to where it stood).
@@ -378,6 +410,24 @@ export async function start(ctx) {
     if (!r.marked) return [];
     const devicesCode = await ctx.require("devices-wasm");
     return Array.from(core.account_devices_ever(devicesCode, idlogCode, didBytes(did)));
+  }
+  // …AND WITH A MOMENT's WAIT AT MOST (`WAIT.hint`, once while one read goes on): what was read of them last, or none (a
+  // departed row then says it alone). Read later, and another set: the watchers are told, as by `devicesSoon`.
+  const everRead = new Map(); // DID → the last read whole
+  const everLate = new Set(); // DIDs whose read is past its moment
+  async function devicesEverSoon(did) {
+    const { within, WAIT } = await ctx.require("node");
+    const p = devicesEver(did).then(d => (everRead.set(did, d), d));
+    const d = await within(p, everLate.has(did) ? 0 : WAIT.hint, null);
+    if (d) return d;
+    const given = everRead.get(did) ?? [];
+    if (!everLate.has(did)) {
+      everLate.add(did);
+      ctx.background("directory: every device they had, read behind", p.finally(() => everLate.delete(did)).then(d => {
+        if (d.slice().sort().join() !== given.slice().sort().join()) for (const f of deviceWatch.get(did) ?? []) f(did);
+      }));
+    }
+    return given;
   }
 
   // DISCOVER's people: whoever chose to be shown. A pointer in one public bag says where to look; their own CARD says
@@ -415,5 +465,5 @@ export async function start(ctx) {
     return cards.filter(c => c && (!handle || c.handle === handle)).map(c => c.did);
   }
 
-  return { credTable, named, card: ctx.total("directory.card", () => null, card), publish, setContributions, setRiver, levelOf, vouchedOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesWhy, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
+  return { credTable, named, card: ctx.total("directory.card", () => null, card), publish, setContributions, setRiver, levelOf, vouchedOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), devicesEverSoon: ctx.total("directory.devicesEverSoon", () => [], devicesEverSoon), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesSoon: ctx.total("directory.devicesSoon", () => [], devicesSoon), devicesWhy, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
 }
