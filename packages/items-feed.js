@@ -43,6 +43,13 @@ export const start = async ctx => our => {
     if (!spaceIdOf(ref)) return (await profileRoom(whereOf(ref))).state?.s === "unknown";
     return !(await boardOf(ref)) && (await publicSpaces()).state?.s === "unknown";
   }
+  const lateOnes = new Set(); // places given up waiting for, each told of once it is read
+  const lateTold = (id, p) => {
+    if (lateOnes.has(id)) return;
+    lateOnes.add(id);
+    // (Told only when it answered: one that failed is read again as any other, never in a loop from here.)
+    ctx.background("items: a slow place read", p.then(x => (lateOnes.delete(id), x.state?.s !== "unknown" && nodeDoor.dataChanged())));
+  };
   // (`soon`: what is here first is given while the rest arrives — `profilePosts`; a rank waits for its votes.)
   async function fromSource(src, kinds, since, { soon = false, known = soon, tag = null, withVotes = true } = {}) {
     // (A board read within the feed's window: what a list shows is that span of the place, never all of it.)
@@ -50,7 +57,14 @@ export const start = async ctx => our => {
     // (A place whose read FAILED keeps its state — `ctx.total`: a not-yet one unknown, still arriving, never an answered
     // none; 10-24, fx: a newcomer's first read of a space drew "no posts", the fault swallowed into a plain empty list.)
     const placeItems = ctx.total("items: a space's items", () => [], sp => roomItems(sp, kinds, since));
-    const boardsOf = sps => Promise.all(sps.map(sp => placeItems(sp))).then(parts => ctx.stated(parts.flat(), ctx.least(parts.map(x => x.state))));
+    // (ONE SLOW PLACE HOLDS UP NO OTHER: after a while the rest is given without it, still arriving, and read again when it
+    // comes. 12-30, live: three lost pieces of one space's public list, and Drive was "Opening…" for two minutes.)
+    const inTime = sp => {
+      const p = placeItems(sp);
+      // (Known to be slow already: not waited for a second time.)
+      return within(p, lateOnes.has(sp.id) ? 100 : WAIT.show, null).then(x => x ?? (lateTold(sp.id, p), ctx.stated([], { s: "unknown", why: "one of its places is slow to answer" })));
+    };
+    const boardsOf = sps => Promise.all(sps.map(sps.length > 1 ? inTime : placeItems)).then(parts => ctx.stated(parts.flat(), ctx.least(parts.map(x => x.state))));
     if (src.refs) return namedPosts(src.refs, kinds);
     if (src.yours) {
       const listed = await our.yoursListed(kinds, since);
