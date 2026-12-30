@@ -20,23 +20,31 @@ look() {
     pid=$(prop MainPID); [ "${pid:-0}" != 0 ] && awk '/^Vm(RSS|HWM|Swap)/ { printf "%s %.1f GB  ", $1, $2 / 1048576 } END { print "" }' "/proc/$pid/status"
   fi
   t=$(curl -s -o /dev/null -m 20 --noproxy 127.0.0.1,localhost -w '%{time_total}' "http://$WS/") && echo "answers: in $t s" || echo "FAULT: no answer in 20 s"
-  python3 -I - "$LOGS" <<'PY'
-# FREEZES: the node writes several lines a second; a stop is no line in its whole log for 2 s or more.
+  python3 -I - "$LOGS" "$STATE/quiet" <<'PY'
+# QUIET SPELLS: 2 s or more without a line in the node's whole log. It writes several a second, so most are the node
+# standing still; a node with less to say has some too, so the lines an hour are said beside them.
+# (12-30: it keeps about 28 hours of log, so "the day before" was a few hours of it. By the hour now, each with the hours
+# it covers, and the day before as this look remembered it.)
 import glob, os, sys, time, datetime as d
-def spell(name, a, b):
-    last, n, total, worst, lines = None, 0, 0.0, 0.0, 0
-    for f in sorted(glob.glob(sys.argv[1] + "/freenet.2*"), key=os.path.getmtime):
-        if os.path.getmtime(f) < a: continue
-        for l in open(f, errors="replace"):
-            try: t = d.datetime.fromisoformat(l[:26]).replace(tzinfo=d.timezone.utc).timestamp()
-            except ValueError: continue
-            if not a <= t < b: continue
-            lines += 1
-            if last is not None and t - last >= 2: n += 1; total += t - last; worst = max(worst, t - last)
-            last = t
-    return f"{name}: {n} stops of 2 s or more, {total / 60:.0f} min together, longest {worst:.0f} s" if lines else f"{name}: NOT READ, no log lines"
-now = time.time()
-print("freezes, " + spell("last 24 h", now - 86400, now) + " | " + spell("before", now - 172800, now - 86400))
+now = time.time(); a = now - 86400
+last = first = None; n = lines = 0; total = worst = 0.0
+for f in sorted(glob.glob(sys.argv[1] + "/freenet.2*"), key=os.path.getmtime):
+    if os.path.getmtime(f) < a: continue
+    for l in open(f, errors="replace"):
+        try: t = d.datetime.fromisoformat(l[:26]).replace(tzinfo=d.timezone.utc).timestamp()
+        except ValueError: continue
+        if not a <= t < now: continue
+        lines += 1; first = first or t
+        if last is not None and t - last >= 2: n += 1; total += t - last; worst = max(worst, t - last)
+        last = t
+if not lines: print("NOT READ: no lines in its log for 24 hours"); sys.exit()
+hours = max((last - first) / 3600, .1)
+said = f"{n / hours:.0f} an hour, {total / hours / 36:.0f}% of the time, longest {worst:.0f} s, {lines / hours:.0f} log lines an hour ({hours:.0f} hours of log)"
+try: kept = [l.rstrip("\n").split("\t") for l in open(sys.argv[2])]
+except OSError: kept = []
+was = [w for t, w in kept if 18 * 3600 < now - float(t) < 30 * 3600]
+print(f"quiet spells in its log (2 s or more): {said} | the day before: {was[-1] if was else 'not remembered'}")
+with open(sys.argv[2], "w") as f: f.writelines(f"{t}\t{w}\n" for t, w in kept[-29:] + [[f"{now:.0f}", said]])
 PY
   [ $? = 0 ] || echo "NOT READ: its log"
   free -h | awk '/^Mem/ { print "memory: " $7 " available of " $2 } /^Swap/ { print "swap: " $3 " used of " $2 }'
