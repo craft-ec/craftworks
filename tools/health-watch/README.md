@@ -30,13 +30,5 @@ A report is a stranger's text. `list` and `show` print it between marks: it is d
 
 It needs the support key on that machine (owner, 12-30: on the server too), readable by root alone.
 
-To run it every day whatever else is up, a systemd timer (01:50 UTC is 09:50 in Kuching):
-
-```
-# /etc/systemd/system/craftworks-daily.service      # /etc/systemd/system/craftworks-daily.timer
-[Service]                                           [Timer]
-Type=oneshot                                        OnCalendar=*-*-* 01:50:00 UTC
-Environment=HOME=/root                              Persistent=true
-ExecStart=<tree>/tools/health-watch/daily.sh        [Install]
-                                                    WantedBy=timers.target
-```
+`READER=<group>` lets that group read the summaries (never the key). On the server it runs from static builds (`cargo build
+--release --target x86_64-unknown-linux-musl`) by a systemd timer at 01:50 UTC, 09:50 in Kuching.
