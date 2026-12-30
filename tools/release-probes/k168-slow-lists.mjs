@@ -5,7 +5,7 @@
 // only once every list has answered.
 //   FRESH=1 node k168-slow-lists.mjs <fresh>     (FRESH: new nodes, where nobody ever made any)
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { SITE, traced, traceDir, pageReady, until, register } = await import(new URL("./trace.mjs", import.meta.url));
+const { SITE, traced, traceDir, pageReady, until, register, holding } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 const [fresh] = process.argv.slice(2);
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
@@ -29,23 +29,6 @@ const open = async (port, name, held = null) => {
   const within = (css, ms = 90000) => until(css, async () => { for (const f of p.frames()) if (await Promise.race([f.locator(css).count().catch(() => 0), pause(2000)])) return f; return null; }, ms, { every: 300 }).catch(async e => { say("on the page:", (await Promise.all(p.frames().map(f => Promise.race([f.evaluate(() => document.body.innerText.slice(-500)).catch(() => ""), pause(1500)])))).join(" || ").replace(/\n+/g, " | ")); await shot(p, "stuck"); throw e; });
   const page = () => p.frames().find(x => x !== p.mainFrame() && x.url() !== "about:srcdoc");
   return { p, go, within, page };
-};
-// (In the page: a message from the node that names one of these lists is handed on `ms` later.)
-const holding = ({ ids, ms }) => {
-  const names = ids.map(x => x.match(/../g).map(b => parseInt(b, 16)));
-  const has = u => names.some(n => { for (let i = u.indexOf(n[0]); i >= 0; i = u.indexOf(n[0], i + 1)) if (n.every((b, k) => u[i + k] === b)) return true; return false; });
-  const Own = window.WebSocket;
-  window.WebSocket = class extends Own {
-    constructor(...a) {
-      super(...a);
-      this.addEventListener("message", e => {
-        if (e.later || !(e.data instanceof ArrayBuffer) || !has(new Uint8Array(e.data))) return;
-        e.stopImmediatePropagation();
-        window.__heldBack = (window.__heldBack ?? 0) + 1;
-        setTimeout(() => this.dispatchEvent(Object.assign(new MessageEvent("message", { data: e.data }), { later: true })), ms);
-      });
-    }
-  };
 };
 const A = await open(17691, "17691");
 await A.go("/chat");

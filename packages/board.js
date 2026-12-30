@@ -212,19 +212,21 @@ export async function mount(ctx, el) {
 
   // A public space's description (Discover): `items.publicSpace`.
   const descOf = posts.publicSpace;
-  async function postPage(ref) {
+  // (Opened by its link: said to be not there only once every place it may be in has answered, `where.opening`.)
+  const postPage = async ref => [await whereCap.opening(() => postRead(ref))];
+  async function postRead(ref) {
     const w = route();
     // (A space's own link opened by someone not in it: from outside too — it said "not there" to every visitor, 12-27.)
     const outside = w.pub ? await descOf(w.pub, { wait: 30000 }) : await posts.outsideOf(ref);
-    const p = await posts.get(ref, { outside });
-    if (!p) return [await whereCap.missing("This post is not there (removed, or not found yet).")];
+    const p = await posts.get.strict(ref, { outside });
+    if (!p) return whereCap.missing("This post is not there: removed, or not found.");
     // ITS PAGE: the one item page (`item-page`) — the post whole, its votes, its comments — framed here, the board it is
     // on over it (from outside, how to join it).
     const on = p.board ?? outside;
     const mine = on && (await space.mine()).some(s => s.id === on.id);
     const place = on ? h("div", { className: "place" }, h("a", { className: "in", href: mine || !outside ? `#/s/${on.id}/board` : `#/discover/board/b/${on.id}` }, theme.face(space.shown(on), on.id, { size: 28, square: true }), h("span", { textContent: space.shown(on) })),
       outside && !mine ? await (await ctx.require("join-button")).control(outside, { open: `#/s/${on.id}/board`, policy: await (await roles.ofPublic(outside)).policy("", "join") }) : null) : null;
-    return [h("div", { className: "read" }, on ? null : theme.back(base(), discovering() ? "All posts" : at.title), place, await (await ctx.require("item-page")).show(ref, { item: p, outside, app: "board", back: base(), discover: discovering() }))];
+    return h("div", { className: "read" }, on ? null : theme.back(base(), discovering() ? "All posts" : at.title), place, await (await ctx.require("item-page")).show(ref, { item: p, outside, app: "board", back: base(), discover: discovering() }));
   }
 
   // CREATE: the one composer (`publisher.form`, the text domain's) — in this space, or from outside a public board.

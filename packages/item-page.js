@@ -109,13 +109,31 @@ export async function start(ctx) {
     return [b];
   }
 
+  // ITS COMMENTS: the one thread. (Who may comment is its author's card's word: one slow to come holds up the comments, not
+  // the page — 12-29, a post stood unread behind it for 20 s.)
+  function threadOf(it, { outside, app, bar }) {
+    const head = h("h3", { textContent: "Comments" });
+    const label = n => `${n} Comment${n === 1 ? "" : "s"}`;
+    const wait = h("p", { className: "s", textContent: "Reading the comments…" });
+    const el = h("div", { className: "thread" }, head, wait);
+    const read = ctx.require("comments").then(c => c.create({ item: it, outside, app: app ?? items.appOf(it.kind) })).then(thread => {
+      // Its COUNT, from the very comments drawn (replies included) — the same rule as a list's count.
+      // The row's count is the thread's. Its votes and reactions are read again with them (they come from the same people,
+      // often after the page is drawn).
+      thread.onCount?.(n => ((head.textContent = n ? label(n) : "Comments"), bar.again(n)));
+      wait.replaceWith(thread.el);
+    });
+    read.catch(e => (ctx.failed("item page", e, "its comments not shown"), wait.replaceWith(h("p", { className: "said", textContent: ctx.say(e) }))));
+    return el;
+  }
+
   // What one below an item's level is told: levels are not offered yet.
   const toGive = () => h("p", { className: "note", textContent: "PRO and VIP are not available yet." });
 
   async function show(ref, { outside = null, app = null, back = null, discover = false, item = null, shown = false, list = null } = {}) {
     outside ??= await items.outsideOf(ref); // (its space's public side, where this person is not in it)
     const it = item ?? (await items.get.strict(ref, { outside }));
-    if (!it) return (await ctx.require("where")).missing("This is not here: removed, or not found yet.");
+    if (!it) return (await ctx.require("where")).missing("This is not here: removed, or not found.");
     // ADULT CONTENT (tagged NSFW) for someone who did not choose to see it: said, and shown only on asking.
     if (!shown && items.isNsfw(it) && !(await items.nsfwShown())) {
       const space = await ctx.require("space");
@@ -248,21 +266,7 @@ export async function start(ctx) {
       host = h("div", {}, written(it));
       page.append(cards.card(it, { href: null, body: host, actions: [bar], by: true }));
     }
-    // ITS COMMENTS: the one thread.
-    if (parts.comments) {
-      const thread = await (await ctx.require("comments")).create({ item: it, outside, app: app ?? items.appOf(it.kind) });
-      // Its COUNT, from the very comments drawn (replies included) — the same rule as a list's count.
-      const head = h("h3", { textContent: "Comments" });
-      const label = n => `${n} Comment${n === 1 ? "" : "s"}`;
-      thread.onCount?.(n => {
-        head.textContent = n ? label(n) : "Comments";
-        // The row's count is the thread's: the very comments drawn. Its votes and reactions are read again with them (they
-        // come from the same people, often after the page is drawn).
-        bar.again(n);
-      });
-      threadAt = h("div", { className: "thread" }, head, thread.el);
-      page.append(threadAt);
-    }
+    if (parts.comments) page.append((threadAt = threadOf(it, { outside, app, bar })));
     return page;
   }
 
@@ -303,5 +307,7 @@ export async function start(ctx) {
       ctx.failed("item page", e, "add to a bundle not offered");
     }
   }
-  return { show: withBundles };
+  // (Read here, `item` not given: opened as `where.opening` says.)
+  const opened = async (ref, o = {}) => (o.item ? withBundles(ref, o) : (await ctx.require("where")).opening(() => withBundles(ref, o)));
+  return { show: opened };
 }

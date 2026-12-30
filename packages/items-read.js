@@ -153,7 +153,7 @@ export const start = async ctx => async our => {
       );
     }
     // Every profile opened ONCE (each bounded): the authors' among them — never a second wait on a slow one.
-    let rs = await profiles(withVotes ? [...authors, self, ...(await following()), ...readers] : authors);
+    let rs = await profiles(withVotes ? [...authors, self, ...(await following()), ...readers] : authors, { listed: listed ? authors : [] });
     const authorSet = new Set(authors);
     const abouts = new Map(); // a post's ref → what its list says (`index.about`)
     // EVERYONE WHO ANSWERED the posts listed (their comments, votes and replies live in their own profiles, pointed in

@@ -224,3 +224,20 @@ export async function loginForm(u, pin, choose = () => undefined, { ms = 600000,
   const said = did ? null : await form.locator(".said").innerText().catch(() => "?");
   return { did, preset, listed: listed.length, picked, said };
 }
+// (In the page: a message from the node that names one of these contracts is handed on `ms` later: `addInitScript(holding, { ids, ms })`.)
+export const holding = ({ ids, ms }) => {
+  const names = ids.map(x => x.match(/../g).map(b => parseInt(b, 16)));
+  const has = u => names.some(n => { for (let i = u.indexOf(n[0]); i >= 0; i = u.indexOf(n[0], i + 1)) if (n.every((b, k) => u[i + k] === b)) return true; return false; });
+  const Own = window.WebSocket;
+  window.WebSocket = class extends Own {
+    constructor(...a) {
+      super(...a);
+      this.addEventListener("message", e => {
+        if (e.later || !(e.data instanceof ArrayBuffer) || !has(new Uint8Array(e.data))) return;
+        e.stopImmediatePropagation();
+        window.__heldBack = (window.__heldBack ?? 0) + 1;
+        setTimeout(() => this.dispatchEvent(Object.assign(new MessageEvent("message", { data: e.data }), { later: true })), ms);
+      });
+    }
+  };
+};

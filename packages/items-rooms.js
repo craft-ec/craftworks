@@ -296,7 +296,13 @@ export const start = async ctx => async our => {
   // they show. `whole`: every row of it here. Anything that looks for something in it, or counts, asks `profileRoom`,
   // which waits for that (at most WAIT.hint, as every first read: then as held, its state said).
   // (`listed`: a public list names a post of theirs — `storage.publicTail`.)
-  const profileSoon = (did, { listed = false } = {}) =>
+  // (Opened before without that, by a card that names no posts of theirs: asked for now.)
+  const profileSoon = async (did, { listed = false } = {}) => {
+    const r = await profileOpened(did, listed);
+    if (listed && r.state.s === "absent") await (await ctx.require("directory")).publicOf(did, TAIL, { lazy: true, listed });
+    return r;
+  };
+  const profileOpened = (did, listed) =>
     opened(did, async () => {
       const pub = await content.in({ kind: "public", did, name: TAIL }, { paged: true, listed });
       // (Read whole once, when first asked for: never beside the first page, whose blocks would wait among its. One that
@@ -377,14 +383,15 @@ export const start = async ctx => async our => {
         },
       };
     });
-  const profileRoom = async did => {
-    const r = await profileSoon(did);
+  const profileRoom = async (did, how = {}) => {
+    const r = await profileSoon(did, how);
     await our.within(r.whole(), our.WAIT.hint);
     return r;
   };
   // Each read bounded: a silent profile shows as held, never waited on.
-  const profiles = async dids =>
-    (await Promise.all([...new Set(dids)].map(d => ctx.optional("items: profileRoom", profileRoom(d), () => null)))).filter(Boolean);
+  // (`listed`: those of them a list, or an item's reference, names a post of.)
+  const profiles = async (dids, { listed = [] } = {}) =>
+    (await Promise.all([...new Set(dids)].map(d => ctx.optional("items: profileRoom", profileRoom(d, { listed: listed.includes(d) }), () => null)))).filter(Boolean);
   const profilesSoon = async (dids, how = {}) =>
     (await Promise.all([...new Set(dids)].map(d => ctx.optional("items: profileRoom", profileSoon(d, how).then(async r => (await our.within(r.settled, our.WAIT.hint), r)), () => null)))).filter(Boolean);
   const pointersTo = async ref => (await index.about(ref)).from;

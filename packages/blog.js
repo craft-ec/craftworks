@@ -319,12 +319,15 @@ export async function mount(ctx, el) {
   // AN ARTICLE whole.
   async function article(ref) {
     outer.replaceChildren(theme.loading("Opening the article…"));
+    outer.replaceChildren(await whereCap.opening(() => articleRead(ref)));
+  }
+  async function articleRead(ref) {
     const outside = await items.outsideOf(ref);
-    const it = await items.get(ref, { outside });
-    if (!it) return outer.replaceChildren(none("This article is not there (removed, or not found yet)."));
+    const it = await items.get.strict(ref, { outside });
+    if (!it) return whereCap.missing("This article is not there: removed, or not found.");
     // GATED (adult content not chosen, a level's item): the one item page decides what shows.
     if (it.meta?.gate || it.meta?.level || (items.isNsfw(it) && it.by !== me && !(await items.nsfwShown())))
-      return outer.replaceChildren(await (await ctx.require("item-page")).show(ref, { outside, app: "blog", back: at.base, discover: at.who === "discover" }));
+      return (await ctx.require("item-page")).show(ref, { outside, app: "blog", back: at.base, discover: at.who === "discover", item: it });
     const b = blogOf(it);
     const home = placeBase(it);
     const front = await press.front(it.board ? { space: at.space?.id === it.board.id ? at.space : outside ? { ...outside, outside: true } : it.board } : { person: it.by });
@@ -403,9 +406,9 @@ export async function mount(ctx, el) {
     // (Its blog's top, small: read from Discover too, it says whose it is and leads there.)
     const top = at.who === "discover" ? h("div", { className: "head" }, link("Back to public articles", at.base), link("Open this blog", home)) : mast(front, null, { slim: true });
     const page = h("div", { className: "art" }, col, nav);
-    outer.replaceChildren(h("div", { className: "pg" }, top, page));
     // ITS TIME read (`usage`), as every item page counts it.
     ctx.background("blog: ctx.require", ctx.require("usage").then(u => (u.opened(it.ref, { kind: it.kind, title: it.title ?? null }), u.reading(page, it.ref, { kind: it.kind, title: it.title ?? null }))));
+    return h("div", { className: "pg" }, top, page);
   }
 
   // WRITE: a new article (here: your blog, or the space open), a draft (`write/<ref>`), or a published one changed

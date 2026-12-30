@@ -26,6 +26,7 @@
 //   where.key()       // the address as a key (an app redraws when it changes)
 //   where.onMove(el, draw)   // the app drawn again for each new address of its own, while `el` is on the page
 //   where.missing(text)  // an item that is not there, said (a visitor: that it may be private, and Log in)
+//   where.opening(build) // an item opened by its address: its page, or "still looking" until every place it may be in answered
 //   where.placeKey()  // the PLACE as a key (yours, a space, a person, Discover): another place, the app opened afresh
 export async function start(ctx) {
   const { Fault } = await ctx.require("fault");
@@ -212,8 +213,26 @@ export async function start(ctx) {
   // AN ITEM NOT FOUND, said: to a visitor, also that it may be private — with the way to log in.
   async function missing(text) {
     const theme = await ctx.require("theme");
-    if (await space.me()) return theme.state(text);
-    return theme.state(`${text} If it is private and yours to see, log in to open it.`, { act: theme.h("button", { type: "button", className: "cw-btn", textContent: "Log in", onclick: () => void space.loginNeeded() }) });
+    const gone = el => Object.assign(el, { notHere: true });
+    if (await space.me()) return gone(theme.state(text));
+    return gone(theme.state(`${text} If it is private and yours to see, log in to open it.`, { act: theme.h("button", { type: "button", className: "cw-btn", textContent: "Log in", onclick: () => void space.loginNeeded() }) }));
+  }
+  // AN ITEM OPENED BY ITS ADDRESS: `build()` makes its page (its reads strict). While a place it may be in has not answered
+  // it says that it is still looking, and looks again as they do (`ctx.view`); one said to be not there is drawn if it comes.
+  // Once drawn it is left alone: a comment being written or a film playing is never built again.
+  async function opening(build) {
+    const late = e => (["not-yet", "transient"].includes(e?.kind) ? null : Promise.reject(e));
+    let first = await build().catch(late);
+    if (first && !first.notHere) return first;
+    const theme = await ctx.require("theme");
+    const host = theme.h("div", { style: "display:contents" });
+    const read = async () => {
+      const had = first;
+      first = null;
+      return had ?? build();
+    };
+    const v = ctx.view(host, { read, empty: () => false, draw: page => (page.notHere || v.stop(), page), looks: { loading: () => theme.loading("Still looking for it…"), notRead: () => theme.loading("Still looking for it…") } });
+    return host;
   }
   // A MENU of an OS page's own (Settings' sections, Mail's folders, the token pages): the ONE door for an app's entries
   // besides `tabs` — each its ROLE (`you`, or `create` for an ending action), told to the header and the side panel.
@@ -237,5 +256,5 @@ export async function start(ctx) {
     addEventListener("craftworks:route", moved);
     return () => removeEventListener("craftworks:route", moved); // (stop: an app mounted again in the same element)
   }
-  return { of, menu, missing, spacesPage, spacesFor, opensFromOutside, personOf, onMove, key, placeKey: () => `${ctx.space ?? ""}|${personOf() ?? ""}` };
+  return { of, menu, missing, opening, spacesPage, spacesFor, opensFromOutside, personOf, onMove, key, placeKey: () => `${ctx.space ?? ""}|${personOf() ?? ""}` };
 }

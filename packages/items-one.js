@@ -3,7 +3,7 @@
 export const start = async ctx => our => {
   const {
     homeIdOf, space, Fault, kinds, TOP, ANY, listPublic, me, boardOf, notInBoard, publicIn, boardRoom, outsideRoom,
-    profileRoom, idOf, whereOf, roomItems, profilePosts, outsideOf,
+    profileSoon, profileRoom, timeOf, idOf, whereOf, roomItems, profilePosts, publicSpaces, outsideOf,
   } = our;
 
   // AN ITEM MOVED to another place (`share.relocate`: into a group, a circle) left a POINTER where it was
@@ -19,6 +19,8 @@ export const start = async ctx => our => {
       // read yet on a page just opened), or from outside.
       const sid = ref.slice(6, ref.indexOf("/"));
       const sp = outside ?? (await space.mine.strict()).find(s => s.id === sid) ?? null;
+      // (Not theirs, and not among the public spaces: said so once that list has answered.)
+      if (!sp && (await publicSpaces()).state?.s === "unknown") throw new Fault("not-yet", "still arriving", { message: "the public spaces are still arriving" });
       if (!sp) return null;
       // ONE item: through the one read (`roomItems`) — what its room holds at once, its place read from the item's own
       // time on (it, its votes and comments; never the place whole).
@@ -39,8 +41,19 @@ export const start = async ctx => our => {
       return null;
     }
     // One of THIS person's own: their private items read first (a private note, a post "only you" is among them).
-    if (whereOf(ref) === (await me())) await (await profileRoom(whereOf(ref))).whenPrivate?.();
-    return (await profilePosts([whereOf(ref)], [], ANY, 0, { bags: 64, only: ref })).find(p => p.ref === ref) ?? null;
+    // (Its reference NAMES what is in that person's posts, as a public list's entry does: their card is not asked first.)
+    const did = whereOf(ref);
+    if (did === (await me())) await (await profileRoom(did)).whenPrivate?.();
+    const read = async () => (await profilePosts([did], [], ANY, 0, { bags: 64, only: ref, listed: true })).find(p => p.ref === ref) ?? null;
+    const it = await read();
+    if (it) return it;
+    // NOT FOUND YET is not "not there", here too (12-29, live: a post opened by its link was "not there" 1.5 s after its
+    // writer's posts were asked for): their posts read back to its own time, then said gone only where they answered.
+    const r = await profileSoon(did, { listed: true });
+    await r.since(timeOf(idOf(ref)));
+    if (r.list().some(x => x.id === idOf(ref))) return read();
+    if (ctx.least(r.states?.() ?? [r.state]).s === "unknown") throw new Fault("not-yet", "still arriving", { message: "that person's posts are still arriving" });
+    return null;
   }
 
   // WHERE AN ITEM GOES for who is to see it (the one routing: `submit`, and an item moved — `share.relocate`): the

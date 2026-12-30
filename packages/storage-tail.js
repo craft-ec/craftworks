@@ -97,7 +97,7 @@ export const start = async ctx => our => {
       const had = tails.get(idHex);
       // OPENED AS NEVER MADE (`known: false`, an assumption) and now asked for as unknown: READ (R4 — an assumption
       // never outlives the next open that does not make it).
-      if (known !== false) ctx.background("storage: had.then", had.then(t => t.assumed && ((t.assumed = false), t.reread())));
+      if (known !== false) ctx.background("storage: had.then", had.then(t => t.assumed && t.askNow()));
       return lazy ? had : had.then(t => (t.lazy ? t.whole().then(() => t) : t));
     }
     const id = bytes(idHex);
@@ -149,6 +149,8 @@ export const start = async ctx => our => {
       tailNext: () => core.tail_next(id),
       // Ask again (a tail that was not there: its writer may have made it since).
       reread: () => read(),
+      // Taken for never made, and asked for after all: UNKNOWN until its answer.
+      askNow: () => ((t.assumed = false), (st = { s: "unknown" }), (answer = read())),
       // Its tree did not open (`e`): asked again until it does (`openAgain`, below).
       openAgain: e => openAgain(e),
       // LAZY (phase 3, Reads): its tree read only by PAGES — the blocks on a page's path, never the whole tree.
