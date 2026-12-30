@@ -219,6 +219,8 @@ check("a website from a file", await until("its text", async () => (await a.loca
 // (Its pictures are kept behind the editor: said until they are, and then there on a page opened afresh.)
 check("its pictures are kept", await until("all kept", async () => (await a.locator(".kept").innerText()) === "Saved", 240000).catch(() => false), await a.locator(".kept").innerText());
 const madeAt = await page().evaluate(() => location.hash.slice(1));
+// (Listed in Drive behind that, a moment after "Saved": the browser asks before a page is left meanwhile, this one would just go.)
+await pause(3000);
 await go("/");
 await go(madeAt);
 a = await within(".bd .right h2");
