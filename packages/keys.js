@@ -65,7 +65,7 @@ export async function start(ctx) {
   auth.onJoined(({ entropy, did, node, fresh }) =>
     (busy = busy.then(async () => {
       // Only the home site keeps this device's member: anywhere else, nothing to do.
-      const home = await auth.identity.deviceMember(joinSeed ?? crypto.getRandomValues(new Uint8Array(32))).catch(e => ({ refused: e?.message ?? String(e) }));
+      const home = await auth.identity.deviceMember(joinSeed ?? crypto.getRandomValues(new Uint8Array(32)), { now: true }).catch(e => ({ refused: e?.message ?? String(e) }));
       if (!home?.deviceMember) return;
       life.transition("account", ME, "login", { fresh: !!fresh });
       try {
@@ -91,12 +91,12 @@ export async function start(ctx) {
     const seed = (joinSeed = crypto.getRandomValues(new Uint8Array(32))), enc = fresh ? null : glue.CraftworksCore.account_words_enc(entropy);
     const { cred } = await credentialOf({ entropy, did, node, seed });
     const id = auth.identity;
-    return () => ctx.background("keys: kept with the login", Promise.all([id.deviceMember(seed), id.deviceCredKeep(cred), enc && id.accountEscrowsOpen(enc, [])]));
+    return () => ctx.background("keys: kept with the login", Promise.all([id.deviceMember(seed, { now: true }), id.deviceCredKeep(cred, { now: true }), enc && id.accountEscrowsOpen(enc, [])]));
   });
   async function enroll({ entropy, did, node, fresh, seed }) {
     // (KEPT AGAIN FIRST, before anything is read: what went with the login itself — `onJoining` — may have been refused.)
     const { cred, member } = await credentialOf({ entropy, did, node, seed });
-    await auth.identity.deviceCredKeep(cred);
+    await auth.identity.deviceCredKeep(cred, { now: true });
     // THE CHANNEL's TREE LOST (blocks found nowhere; 12-27, live): this device is ENROLLED ALL THE SAME, without the keys
     // kept there. Its credential is what another device of the account places it by, once the channel is back (`copies`);
     // ended here instead, it had none, and nothing could ever finish it. The person is told (`login`, `account-keys`).

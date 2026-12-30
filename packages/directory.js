@@ -224,7 +224,7 @@ export async function start(ctx) {
   async function devicesPut(didB, what, { mine = null } = {}) {
     if (Array.isArray(what)) await auth.identity.addDevices(didB, what);
     else await auth.identity.putDevices(didB, what);
-    if (mine) await auth.identity.deviceCredKeep(mine);
+    if (mine) await auth.identity.deviceCredKeep(mine, { now: true });
     const sp = await space.account.strict();
     if (sp && sp.id !== glue.did_of(didB)) return; // (another account's: not this card's to mark)
     if (!sp?.shared) throw new Error("the card's devices mark not written: this node does not hold the account's data key");

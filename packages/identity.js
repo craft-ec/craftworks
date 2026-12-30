@@ -712,10 +712,12 @@ export async function start(ctx) {
     // first time; a device with an account MLS state keeps its signer's).
     // (Asked again when unanswered, as before cc9f3f0: a seed kept by the first ask is what the second returns — 11-01,
     // node check run 4: asked once, a removal's ready() read null while the delegate was busy.)
-    deviceMember: fresh => call(() => core.frames_device_member(fresh), "this device's member in the account's tree", undefined, { beside: true }),
+    // (`now`: it goes with a login, in a message of its own at once — waiting a moment for others to go along, it was lost
+    // with a page closed then: 12-31, k161-cut-login REG.)
+    deviceMember: (fresh, { now = false } = {}) => call(() => core.frames_device_member(fresh), "this device's member in the account's tree", undefined, { beside: !now }),
     // THIS DEVICE's OWN CREDENTIAL kept by its identity (`DeviceCredKeep`: its own only), and read back — hex or null.
     // (`later`: kept already most likely, said once a page: nobody waits for it.)
-    deviceCredKeep: (cred, { later = false } = {}) => call(() => core.frames_device_cred_keep(cred), "keeping this device's credential", undefined, { later, beside: true }),
+    deviceCredKeep: (cred, { later = false, now = false } = {}) => call(() => core.frames_device_cred_keep(cred), "keeping this device's credential", undefined, { later, beside: !now }),
     deviceCred: async () => (await call(() => core.frames_device_cred(), "this device's credential"))?.deviceCred ?? null,
     // A rotation begun here and not finished: `{ data, seq }` (hex seed), or null.
     dataPendingRead: async () => (await call(() => core.frames_data_pending_read(), "a rotation begun here"))?.dataPending ?? null,
