@@ -219,9 +219,14 @@ export const start = async ctx => our => {
       },
       // The first read to its end (the node's answer, or its silence past the read's wait): what a DECISION waits for.
       answer: () => ctx.background("storage: answer", answer ?? Promise.resolve()),
-      // A MEMBER opened it too: followed from its next read (the door's budget allowing).
+      // A MEMBER opened it too: followed from now on (the door's budget allowing), so read once more — the door follows
+      // only with a read. (12-30: someone who had seen a public space and then joined it, in one page: nothing read its
+      // acts again, and a role, a removal reached them only with a reload.)
       follow: () => {
+        if (follows) return;
         follows = true;
+        const again = () => read();
+        ctx.optional("storage: followed from now on", t.answer().then(again, again), () => null);
       },
       // ITS READ STATE (FOUNDATION.md §2, the read machine): `{ s: "unknown" }` (not asked, silent, or shown before
       // its answer), `{ s: "absent" }` (the node ANSWERED not found, or the catalog that would list it says none),
