@@ -55,7 +55,7 @@ export async function start(ctx) {
       const refuse = listed.complete === false && me ? () => new Fault("not-yet", "still arriving", { message: "your list of spaces is still arriving on this device" }) : said => said;
       if (!desc) throw refuse(new Fault("refused-expected", "not in that space", { message: await notListed() }));
       // Why not, said (its public rules: the app not on there, or who reads it) — the one rule (`opensFromOutside`).
-      const { on, reads } = await outsideRule(pr, app, domain);
+      const { on, reads } = await outsideRule(pr, app, domain, { look: true });
       if (!on || reads !== "anyone") throw refuse(new Fault("refused-expected", "members only", { message: !me ? `${app_?.name ?? app} in ${space.shown(desc)} is for its members. If you are one, log in to open it.` : `${space.shown(desc)}'s ${app} is for its members (${on ? `read by: ${reads ?? "members"}` : "not public there"}): join it to open it` }));
       sp = { ...desc, outside: true };
     }
@@ -170,9 +170,12 @@ export async function start(ctx) {
   // A SPACE OPENED FROM OUTSIDE in an app (the one rule — opening it here, and Discover listing it): the app on there
   // and its domain read by anyone (10-22: Board's panel listed spaces by their posts' reading, Discover by the app — each
   // showed one the other refused).
-  async function outsideRule(pr, app, domain) {
+  // (`look`: a page is refused by it — looked at again, and shown again by itself once the space is opened to all.)
+  async function outsideRule(pr, app, domain, { look = false } = {}) {
     await pr.settled;
-    return { on: (await pr.apps()).includes(app), reads: await pr.policyIn(domain, "read") };
+    const said = { on: (await pr.apps()).includes(app), reads: await pr.policyIn(domain, "read") };
+    if (look && !(said.on && said.reads === "anyone")) await pr.openLater(app, domain);
+    return said;
   }
   async function opensFromOutside(desc, app) {
     const pr = await roles.ofPublic.strict(desc);

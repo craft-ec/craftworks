@@ -444,7 +444,9 @@ export async function start(ctx) {
     await pr?.settled;
     // (NONE OF ITS ACTS READ YET, by a page that opened seconds ago, is not "by invite": waited for, 20 s at most. 12-30: a
     // stranger pressing Join at once was told an open space lets people in only by an invite.)
-    if (pr && !pr.acts().length) await new Promise(r => (setTimeout(r, 20000), pr.onChange(() => pr.acts().length && r())));
+    // (And FOLLOWED while they are: a space made a minute ago, its acts read once and too early, was refused until a reload.)
+    const lets = () => ["anyone", "ask"].includes(pr.policy("", "join"));
+    if (pr && !lets()) await new Promise(r => (setTimeout(r, 20000), pr.onChange(() => lets() && r()), pr.followed().then(() => lets() && r())));
     if (pr && !pr.acts().length) throw new Error("this space's rules have not arrived yet. Try again in a moment");
     const how = pr?.policy("", "join");
     const d = { id: desc.id, kind: desc.kind ?? "server", name: desc.name ?? null, owner: desc.governance?.owner ?? desc.owner, nonce: desc.governance?.nonce ?? desc.nonce };

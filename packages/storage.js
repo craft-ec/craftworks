@@ -474,12 +474,16 @@ export async function start(ctx) {
                   all.push(typeof cap === "number" ? { owner: t.owner, get absent() { return t.absent; }, get state() { return t.state; }, raw: () => (t.raw() ?? []).filter(([, v]) => withinCap(v, cap)) } : t);
                   t.onChange(remerge);
                   remerge();
+                  if (followed) t.follow?.();
                   // (FAILED: not kept as taken in — R4: given again, asked again.)
                 }).catch(e => (seen.delete(o), Promise.reject(e))).finally(() => opening.delete(o)));
             }),
         ),
         name,
       );
+    // FOLLOWED from now on, each writer's feed and those added later: read once more, then as they change (`roles` `openLater`).
+    let followed = false;
+    const follow = () => ((followed = true), all.forEach(x => x.follow?.()));
     const settled = add(owners);
     // (Its read state: the least decided of the feeds it is built on — `ctx.least`, the one combination — and unknown
     // while a writer's feed is still opening.)
@@ -489,6 +493,7 @@ export async function start(ctx) {
       onChange: f => changed.push(f),
       settled,
       add,
+      follow,
       get state() {
         if (opening.size) return { s: "unknown", why: "writers' feeds still being read" };
         return ctx.least(all.length ? all.map(f => f.state ?? { s: "unknown" }) : [{ s: "absent" }]);

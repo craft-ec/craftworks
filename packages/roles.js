@@ -101,6 +101,37 @@ export async function start(ctx) {
     return ctx.cache(spaces, sp.id, () => open(sp));
   }
 
+  // A SPACE REFUSED TO SOMEONE OUTSIDE (`openLater`, from `where`): what they read of its rules was read once, and a space
+  // being opened to all has its acts written one after another. (12-30, k179: Notes opened in the second a space was made
+  // public said "for its members" until a reload.) So its public acts are followed from then on, and the page is shown again
+  // (`craftworks:reopen`) once they open the app, while it is still that space's.
+  function lookOn(id, { opens, onChange, follow }) {
+    const wanted = new Map(); // app → domain
+    let followed = null, shows = false;
+    const shownAgain = async () => {
+      const fault = await ctx.require("fault");
+      const look = () => {
+        if (![...wanted].some(([app, domain]) => opens(app, domain))) return false;
+        // (Not under someone logging in: their dialog first.)
+        if (document.querySelector(".auth-dialog, dialog[open]")) throw new fault.Fault("not-yet", "a dialog is open");
+        wanted.clear();
+        return location.hash.includes(id);
+      };
+      if (await fault.attempt("roles", "a space opened to all", look, { policy: { "not-yet": { tries: 200, wait: () => 3000, report: "never" } } })) dispatchEvent(new CustomEvent("craftworks:reopen"));
+    };
+    const followedNow = () => (followed ??= ctx.background("roles: a space looked at again", follow()));
+    const check = () => wanted.size && ctx.background("roles: a space opened to all", shownAgain());
+    return {
+      look: (app, domain) => {
+        wanted.set(app, domain);
+        if (!shows) onChange(check);
+        shows = true;
+        return void followedNow().then(check);
+      },
+      followedNow,
+    };
+  }
+
   async function open(sp, { outside: out = false } = {}) {
     // THE ACTS: the sealed ones, then the PUBLIC ones, EACH WRITER's OWN rows (`each`): an act is its writer's word, and
     // another's row under its key is another act (the same act in both — a copy — counts once: the replay's rule, the
@@ -345,6 +376,18 @@ export async function start(ctx) {
       policyAt(domain, action, at) ||
       policyAt("", action, at) ||
       (S.parentOf(action) ? policyInOf(domain, S.parentOf(action), at) : fallback(action === "read" ? null : policyInOf(domain, "read", at), action, at));
+    const later = out && lookOn(sp.id, {
+      opens: (app, domain) => r.apps().includes(app) && r.readsAnyone(domain),
+      onChange: f => changed.push(f),
+      follow: () => {
+        pubActs.follow();
+        const again = async () => {
+          const news = writersOf(await index.pointers(ACTS)).filter(w => !actWriters.includes(w));
+          if (news.length) actWriters.push(...news), await authors();
+        };
+        return index.watch(ACTS, () => ctx.background("roles: a public act's writer", again())).then(again);
+      },
+    });
     const r = {
       space: sp,
       get owner() {
@@ -360,6 +403,8 @@ export async function start(ctx) {
       isAdmin: (did, at = Infinity) => ["owner", "admin"].includes(at === Infinity ? role(did) : gv.role_at(did, at)),
       author,
       acts: kind => (kind ? counted.filter(a => a.act === kind) : [...counted]),
+      openLater: (app, domain) => out && later.look(app, domain),
+      followed: () => out && later.followedNow(),
       missing: () => (out ? [] : missingOf(t.rows().map(x => x.key))),
       invites: () => JSON.parse(gv.invites(Date.now())),
       enabled: () => [...new Set([...BASE, ...gv.apps().filter(x => CAPABILITIES.includes(x)), ...legacyCaps(gv.apps())])],

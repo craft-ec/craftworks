@@ -370,7 +370,9 @@ t.onState(fn)
   spaces') is followed, up to 400 a connection; what is read from OUTSIDE (Discover, a public space one is not in —
   `storage.readOnly`) is `READ` — fetched without following, kept, read again on the next ask after 60 s — and never
   spends the budget (fx: Discover had spent it, and a newcomer's join was never pushed to the space's owner). A tail
-  opened from outside and then by a member is followed from the member's open on. A new connection starts a new
+  opened from outside and then by a member is followed from the member's open on. So is one whose rules refused
+  someone outside, a page or a Join (`roles`: `openLater`, `followed`): its public acts and the bag that names their
+  writers were read once, perhaps while the space was still being opened to all. A new connection starts a new
   budget, what was followed followed again first.
 
 Callers: `const st = await t.decided(); if (st.s === "absent") create…; else if (st.s !== "present") wait`.

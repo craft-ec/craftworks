@@ -32,7 +32,10 @@ try {
     const r = await (await app.require("roles")).of(s);
     await r.settled;
     if (pub) await r.act({ act: "policy", path: "", action: "read", who: "anyone" });
+    // (Its LAST act turns Notes on: a page opened before it has to see it come. Until 12-30 it was never turned on: Notes
+    // was refused rightly, and passed only when looked at between two pages.)
     await r.enable("text", true);
+    await r.enable("note", true);
     return s.id;
   }, [name, pub]), 180000, { every: 3000 });
   const shut = await space(`Shut ${RUN}`, false), openS = await space(`Open ${RUN}`, true);
