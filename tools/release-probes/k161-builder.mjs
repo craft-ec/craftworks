@@ -7,6 +7,7 @@
 //   node k161-builder.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, traced, traceDir, pageReady, until, register } = await import(new URL("./trace.mjs", import.meta.url));
+const { CREDIT } = await import(new URL("../../packages/site-build.js", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 const [fresh] = process.argv.slice(2);
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
@@ -122,7 +123,7 @@ const publish = async () => {
   await a.locator(".dlg [data-do=close]").first().click();
   return at;
 };
-const visit = async (at, file) => {
+const visit = async (at, file, press = false) => {
   const v = await (await b.newContext({ viewport: { width: 1200, height: 900 } })).newPage();
   const outside = [];
   v.on("request", r => /^https?:\/\/(?!127\.0\.0\.1)/.test(r.url()) && outside.push(r.url()));
@@ -131,15 +132,24 @@ const visit = async (at, file) => {
   // (The foot line is in a closed root, so a site's own CSS can't reach it: its text is read from the page's source.)
   const linked = await until("the whole picture", () => v.frames().at(-1).evaluate(() => { const i = document.querySelector("img[data-link]"); return i ? i.dataset.state === "whole" && i.naturalWidth : 0; }), file ? 1 : 15000).catch(() => null);
   const { said, foot } = await v.frames().at(-1).evaluate(async () => ({ said: document.body.innerText, foot: document.querySelector("body > footer")?.offsetHeight > 10 && /Built with <b>Craftworks<\/b>/.test(await (await fetch(location.href)).text().catch(() => "")) })).catch(() => ({ said: "", foot: false }));
+  let opens = null;
+  if (press) {
+    // (Its shadow root is closed: pressed where it stands on the page, as a person does.)
+    const at = await v.frames().at(-1).evaluate(() => { const f = document.querySelector("body > footer"); f.scrollIntoView({ block: "end" }); const r = f.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+    const [to] = await Promise.all([v.context().waitForEvent("page", { timeout: 15000 }), v.mouse.click(...at)]).catch(() => [null]);
+    opens = to && await until("an address", () => /^http/.test(to.url()) && to.url(), 15000).catch(() => to.url());
+  }
   await v.context().close();
-  return { said, foot, outside, linked };
+  return { said, foot, outside, linked, opens };
 };
 const at = await publish();
 if (at) {
   const seen = await until("the site on the other node", async () => { const x = await visit(at, "prices.html"); return x.said.includes("Only here") ? x : null; }, 120000, { every: 3000 }).catch(() => null);
   check("a visitor on the other node reads it", !!seen, seen);
   check("the foot line is on it", seen?.foot === true, seen);
-  const front = await visit(at, "");
+  const front = await visit(at, "", true);
+  // (That website is on the live network only, so here its address is checked, not what it shows.)
+  check("the foot line opens the Builder website, on the visitor's own node", front.opens === "http://127.0.0.1:17692" + CREDIT, front.opens);
   check("the large picture is read by link, whole", front.linked === 1500, front.linked);
   check("nothing is asked from outside", seen?.outside.length === 0, seen?.outside);
   // ── IN DRIVE: what was added from this device, once; not the sample's pictures, nor the copy made at Publish ──
@@ -149,7 +159,7 @@ if (at) {
   const song = await until("the song", async () => (await inDrive()).filter(r => r[0] === "song.mp3").length, 30000).catch(() => 0);
   check("a song from this device too", song === 1, song);
   await page().evaluate(async id => (await app.require("drive-store")).forget(id), rows[0]?.[2]);
-  check("taken off Drive's list", !(await inDrive()).some(r => r[0] === "noise.webp"));
+  check("taken off Drive's list", !(await inDrive()).some(r => r[2] === rows[0]?.[2]));
   await to("prices");
   await write("Only here", "Second time");
   check("the same address again", (await publish()) === at);

@@ -287,7 +287,7 @@ export function css(site, page, at) {
 // us"): in the site's own colours, but not the site's to remove. It is no node, so nothing in the editor or in the text an
 // agent changes holds it; and it stands in a closed shadow tree whose own rules are all `!important`, which there win over
 // any rule of the page. A colour pair too close to read is black on white instead.
-export const CREDIT = "https://github.com/craft-ec/craftworks";
+export const CREDIT = "/v1/contract/web/FDoZfSQC3XiwxiEEtJ7EDyCMMAUFWjMoqiArYvVT658/"; // (the Builder website, with the guide: by its path, so it opens on the visitor's own node)
 const rgb = v => {
   const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(v).trim())?.[1];
   return m ? (m.length === 3 ? [...m].map(x => x + x) : m.match(/../g)).map(x => parseInt(x, 16)) : null;
