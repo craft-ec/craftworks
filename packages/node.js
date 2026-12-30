@@ -86,17 +86,31 @@ export async function start(ctx) {
   const SIDES = 2;
   const RUNS = 4;
   // A NODE WITHOUT THAT BOUND (0.2.160) IS KNOWN BY ITS ANSWERS, no page being told a version: one of the main connection's
-  // large writes answered while RUNS sent before it still wait. So one more than it may run is sent there; from the first such
-  // answer on all go over the main one, as many as the page ever sends.
-  // (TRIED ON PURPOSE, 12-29: the page's own filing gone behind an upload, thirteen were hardly ever on their way at once, and with a
-  // silent node 0.2.160 was found out after 5.5 minutes. So a write nobody waits for goes to the main one as its fifth, once
-  // one of the four there has waited STUCK; after 15 s the next, each time twice as long: a node with the bound holds that one back.)
+  // large writes answered while RUNS sent before it still wait, and go on waiting for SURE. So one more than it may run is sent
+  // there; from the first such answer on all go over the main one, as many as the page ever sends. (SURE, 12-30: 1.0.0 gives up on
+  // the four of a silent node in one moment, and the next one's answer came before theirs: 32 at once behind stuck ones
+  // from then on. And those handed over together it begins in any order: so only ones sent AHEAD of it, by as long, count.)
+  // TRIED ON PURPOSE (12-29, 12-30): with a silent node the four wait for minutes and nothing may come after them. So once one has waited
+  // STUCK, `good` is sent there again, the last block of a table answered: known to be answered, and the same again changes nothing.
+  // After 15 s once more, each time twice as long: a node with the bound holds it back.
   let bounded = true;
   const STUCK = 5000;
+  const SURE = 2000;
+  const AHEAD = 1000;
+  let good = null;
   let tries = 0;
   let tried = 0;
-  const toTry = now => bounded && main.busy === RUNS && now - main.sent[0].at >= STUCK && (!tries || now - tried >= 7500 * 2 ** tries) && ((tried = now), (tries += 1));
   const main = { busy: 0, sent: [] };
+  // (12-30) A SIDE CONNECTION ONLY WHILE THE MAIN ONE'S WRITES ARE STUCK: with nobody silent the node answers in well under a second,
+  // and more at once only slow each other: 1.0.0 counts a write's time as the piece's cost, and deleted new pieces for it.
+  const SLOW = 3000;
+  const stuck = () => main.busy >= RUNS && performance.now() - main.sent[0].at >= SLOW;
+  // (…and nothing stuck, twice what it runs is handed to it of what nobody waits for (`urgent` false), until one is answered ahead of
+  // four older ones or TRIALS of them were not: a node with the bound, which gets no more than it runs from then on. Never what somebody waits
+  // for: held back there behind four stuck ones it would be given up before the node began it.)
+  const TRIALS = 24;
+  let trials = 0;
+  const atOnce = urgent => (stuck() ? main.busy + SIDES * RUNS : !urgent && trials < TRIALS ? 2 * RUNS : RUNS);
   const sides = [];
   const leave = side => {
     const i = sides.indexOf(side);
@@ -113,28 +127,46 @@ export async function start(ctx) {
     sides.push(side);
     return side;
   }
-  const leastBusy = spare => {
-    if (!bounded || main.busy < RUNS || (spare && toTry(performance.now()))) return main;
+  const leastBusy = () => {
+    if (!bounded || !stuck()) return main;
     const best = sides.reduce((a, b) => (!a || b.busy < a.busy ? b : a), null);
     if (best && best.busy < RUNS) return best;
     return sides.length < SIDES ? openSide() : main;
   };
-  // A large write sent where there is room: `f(side)`, null the main connection. `spare`: nobody waits for it.
-  async function onLeastBusy(f, spare = false) {
-    const at = leastBusy(spare);
-    const it = { at: performance.now() };
-    at.busy += 1;
+  // A large write sent where there is room: `f(side)`, null the main connection.
+  // (`block`: the same again changes nothing, so it may be the one `tryIt` sends.)
+  // (`trial`: `tryIt`'s, no large write's place taken for it, so not counted as one: `atOnce` would let one more go for it, and one more for that.)
+  async function onLeastBusy(f, block = false, at = leastBusy(), trial = false) {
+    const it = { at: performance.now(), more: at === main && at.busy >= RUNS };
+    if (!trial) at.busy += 1;
     at.sent.push(it);
+    if (bounded && at === main && at.busy >= RUNS) for (const [f, ms] of [[() => largeSlot.look(), SLOW], [tryIt, STUCK]]) setTimeout(f, Math.max(0, ms + 50 - (it.at - main.sent[0].at)));
     clearTimeout(at.idle);
     try {
       const said = await f(at === main ? null : at);
-      if (bounded && said.kind === "put" && at.sent.indexOf(it) >= RUNS) (bounded = false), ctx.log("node", { what: "it takes large writes without a bound: all over the one connection" });
+      if (it.more) trials += 1;
+      if (block && said.kind === "put") good = f;
+      if (bounded && at === main && said.kind === "put") overtook(main.sent.filter(x => it.at - x.at >= AHEAD));
       return said;
     } finally {
-      at.busy -= 1;
+      if (!trial) at.busy -= 1;
       at.sent.splice(at.sent.indexOf(it), 1);
       if (sides.includes(at) && !at.busy) at.idle = setTimeout(() => leave(at), 60000);
     }
+  }
+  const overtook = older => older.length >= RUNS && setTimeout(() => {
+    if (!bounded || older.filter(x => main.sent.includes(x)).length < RUNS) return;
+    bounded = false;
+    ctx.log("node", { what: "it takes large writes without a bound: all over the one connection" });
+    largeSlot.look();
+  }, SURE);
+  function tryIt() {
+    const now = performance.now();
+    if (!bounded || !good || main.busy < RUNS || now - main.sent[0].at < STUCK || (tries && now - tried < 7500 * 2 ** tries)) return;
+    tried = now;
+    tries += 1;
+    ctx.background("node: is it without a bound", ctx.optional("node: is it without a bound", () => onLeastBusy(good, false, main, true), () => null));
+    setTimeout(tryIt, 7500 * 2 ** tries + 50);
   }
   // (A question's frames, on its connection as it is when it opens: moved to the main one meanwhile, `leave` sent them there.)
   const sendOn = w => {
@@ -243,19 +275,19 @@ export async function start(ctx) {
   // is free. URGENT (what a page needs NOW: the fragment playback reaches next) goes first and may use every place;
   // the rest (prefetch, keeping) at most half — so what is needed never waits behind a queue of what is merely wanted.
   // `wanted()`: asked as its turn comes; no longer (a race already won), it gives its turn up unsent.
-  // (`max`, `maxBackground`: how many now.)
+  // (`max(urgent)`, `maxBackground()`: how many now.)
   const places = (kind, max, maxBackground) => {
     let running = 0;
     let background = 0;
     const urgentQ = [];
     const backgroundQ = [];
-    const can = urgent => running < max() && (urgent || background < maxBackground());
+    const can = urgent => running < max(urgent) && (urgent || (!urgentQ.length && background < maxBackground()));
     const take = urgent => (running++, urgent || background++);
     const grant = () => {
       while (urgentQ.length && can(true)) (take(true), urgentQ.shift()());
       while (backgroundQ.length && can(false)) (take(false), backgroundQ.shift()());
     };
-    return async (f, { urgent = false, wanted = () => true, moved = null } = {}) => {
+    const place = async (f, { urgent = false, wanted = () => true, moved = null } = {}) => {
       if (can(urgent) && !(urgent ? urgentQ : backgroundQ).length) take(urgent);
       else {
         // QUEUED behind the cap: how long, recorded as its own wait (what blocks, not what the node is slow at).
@@ -283,6 +315,8 @@ export async function start(ctx) {
         grant();
       }
     };
+    place.look = grant; // (what `max` goes by has changed)
+    return place;
   };
   const slot = places("get", () => 32, () => 16);
 
@@ -299,10 +333,10 @@ export async function start(ctx) {
   // (12-29) NO MORE THAN IT RUNS, 4 on each of the three connections (and the one that tells whether it has that bound at all): what is queued in the node is not stored yet, and its
   // time to answer runs all the same: with 32 handed over and a silent node taking 75 s of each place, writes were given up
   // that the node had not begun (k167 on 1.0.0). Here in the page's queue the person's own go first, and no clock runs.
-  const LARGE_AT_ONCE = RUNS * (1 + SIDES) + 1;
-  const largeSlot = places("large write", () => (bounded ? LARGE_AT_ONCE : 32), () => (bounded ? LARGE_AT_ONCE - 3 : 24));
+  // (12-30) And while none is `stuck` only the main connection's (`atOnce`), `largeSlot.look` asking again when one may be.
+  const largeSlot = places("large write", urgent => (bounded ? atOnce(urgent) : 32), () => (!bounded ? 24 : atOnce(false) - (stuck() ? 3 : 0)));
   const lastSlot = places("write nobody waits for", () => (bounded ? 2 : 8), () => (bounded ? 2 : 8));
-  const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false, last = false, own = null, quiet = false, moved = null } = {}) => {
+  const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false, last = false, own = null, quiet = false, moved = null, block = false } = {}) => {
     let sent = null;
     const out = new Promise(r => (sent = r));
     const send = side => (sent(), asked(frames, match, what, ms, signal, side));
@@ -313,7 +347,7 @@ export async function start(ctx) {
     large += 1;
     const answer = new Promise(give => {
       const placed = () => {
-        const a = onLeastBusy(send, last || bulk);
+        const a = onLeastBusy(send, block);
         give(a);
         return Promise.race([Promise.allSettled([a]), freed]);
       };

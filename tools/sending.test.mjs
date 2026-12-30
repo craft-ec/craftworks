@@ -48,7 +48,7 @@ fault = await faultMod.start(ctx);
 fault.reportTo(() => {});
 const node = await nodeMod.start(ctx);
 node.WAIT.own = 30;
-const put = (id, o = {}, f = {}) => node.ask([{ id, byteLength: 90000, ...f }], x => (x.kind === "put" && x.key === id) || x.kind === "refused", id, 1000, null, o);
+const put = (id, o = {}, f = {}, ms = 1000) => node.ask([{ id, byteLength: 90000, ...f }], x => (x.kind === "put" && x.key === id) || x.kind === "refused", id, ms, null, o);
 
 test("not answered, and on this node: gone on with, said to be on its way; its answer still comes", async () => {
   let told;
@@ -90,11 +90,13 @@ test("without `own` nothing is gone on with", async () => {
 
 test("without the bound its place is given back once it is gone on with", async () => {
   const C = i => i.toString(16).padStart(64, "0");
-  const old = Array.from({ length: 12 }, (_, i) => put(C(i + 100), { own: C(i + 100) }));
-  const next = put(C(5), { own: C(5) });
+  const old = Array.from({ length: 4 }, (_, i) => put(C(i + 100), { own: C(i + 100) }, {}, 5000));
+  await wait(1100);
+  const next = put(C(5), { own: C(5), bulk: true }); // (one nobody waits for may be the fifth on the main connection)
   await wait(5);
   first.say({ kind: "put", key: C(5) }); // (on the main connection, answered before four older ones: no bound)
   await next;
+  await wait(2100); // (…and the four still wait)
   const many = Array.from({ length: 40 }, (_, i) => put(C(i + 10), { own: C(i + 10) }));
   const t0 = performance.now();
   await Promise.all([...old, ...many]);

@@ -92,8 +92,8 @@ const fault = await faultMod.start(ctx);
 fault.reportTo(() => {});
 // (The socket's message: the JSON text the fake core's `take` hands back as it is.)
 const node = await nodeMod.start(ctx);
-const put = (id, size, opts) =>
-  node.ask([{ id, byteLength: size }], x => (x.kind === "put" && x.key === id) || x.kind === "refused", id, 1000, null, opts).then(x => x.kind, e => e.kind);
+const put = (id, size, opts, ms = 1000) =>
+  node.ask([{ id, byteLength: size }], x => (x.kind === "put" && x.key === id) || x.kind === "refused", id, ms, null, opts).then(x => x.kind, e => e.kind);
 const pieces = (name, n) => Array.from({ length: n }, (_, i) => put(`${name}${i}`, 90000, { bulk: true }));
 
 test("144 pieces at once: every one stored, none refused, never more than it runs on three connections", async () => {
@@ -153,8 +153,11 @@ test("a save waits longer than the node waits for a silent peer (15 s and 60 s)"
 test("four silent ones hold the main connection: the next goes over a side one, two of those at most", async () => {
   const names = Array.from({ length: 11 }, (_, i) => `s${i}`);
   names.forEach(n => silent.add(n));
-  const stuck = names.map(n => put(n, 90000));
-  assert.equal(await put("through", 90000), "put");
+  const stuck = names.map(n => put(n, 90000, {}, 5000));
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(socks.filter(s => !s.closed).length, 1, "none stuck yet: nothing but the main one");
+  assert.deepEqual([socks[0].running, socks[0].queue.length], [4, 0]);
+  assert.equal(await put("through", 90000, {}, 5000), "put");
   assert.equal(socks.filter(s => !s.closed).length, 3);
   assert.ok(socks.every(s => s.queue.length <= 1), "no more than one waits in the node, its clock running");
   assert.deepEqual([...new Set(await Promise.all(stuck))], ["transient"]);
@@ -162,10 +165,10 @@ test("four silent ones hold the main connection: the next goes over a side one, 
 
 test("a side connection that closes: what was asked on it goes on over the main one", async () => {
   silent.clear();
-  const first = Array.from({ length: 4 }, (_, i) => (silent.add(`h${i}`), put(`h${i}`, 90000)));
+  const first = Array.from({ length: 4 }, (_, i) => (silent.add(`h${i}`), put(`h${i}`, 90000, {}, 5000)));
   silent.add("moved");
-  const moved = put("moved", 90000);
-  await new Promise(r => setTimeout(r, 20));
+  const moved = put("moved", 90000, {}, 8000);
+  await new Promise(r => setTimeout(r, 3200));
   silent.delete("moved");
   socks[0].running = 0; // (the main one has room)
   socks.filter(s => s !== socks[0] && !s.closed).forEach(s => s.close());
@@ -176,8 +179,10 @@ test("a side connection that closes: what was asked on it goes on over the main 
 test("a node without the bound (0.2.160): known by an answer before four older ones; then all go over the one connection", async () => {
   silent.clear();
   RUN = 1000;
-  const old = Array.from({ length: 4 }, (_, i) => (silent.add(`o${i}`), put(`o${i}`, 90000)));
-  await Promise.all(Array.from({ length: 12 }, (_, i) => put(`p${i}`, 90000)));
+  const old = Array.from({ length: 4 }, (_, i) => (silent.add(`o${i}`), put(`o${i}`, 90000, {}, 11000)));
+  await new Promise(r => setTimeout(r, 1100));
+  await Promise.all(Array.from({ length: 12 }, (_, i) => put(`p${i}`, 90000, { block: true }, 5000)));
+  await new Promise(r => setTimeout(r, 4500)); // (over side ones until the last block, sent again, is answered, and the four still wait)
   most = 0;
   const before = socks.length;
   const more = Array.from({ length: 28 }, (_, i) => (silent.add(`q${i}`), put(`q${i}`, 90000)));
@@ -186,40 +191,79 @@ test("a node without the bound (0.2.160): known by an answer before four older o
   assert.equal(socks.length, before);
   await Promise.all([...old, ...more]);
 });
-test("a fifth is tried on the main one once one of its four is stuck: by a write nobody waits for, and at once found without the bound", async () => {
-  const from = socks.length;
-  const real = performance.now.bind(performance);
-  let on = 0;
-  performance.now = () => real() + on;
-  const other = await nodeMod.start(ctx); // (a page of its own: nothing known of the node)
-  const send = (id, opts) => other.ask([{ id, byteLength: 90000 }], x => x.kind === "put" && x.key === id, id, 1000, null, opts).then(x => x.kind, e => e.kind);
-  const main = socks[from];
+test("four stuck: the last block answered is sent there again, one alone, and a node without the bound is found by it", async () => {
+  for (const run of [4, 1000]) {
+    const from = socks.length;
+    RUN = run;
+    const other = await nodeMod.start(ctx); // (a page of its own: nothing known of the node)
+    const send = (id, opts) => other.ask([{ id, byteLength: 90000 }], x => x.kind === "put" && x.key === id, id, 9000, null, opts).then(x => x.kind, e => e.kind);
+    const main = socks[from];
+    assert.equal(await send("known", { block: true }), "put");
+    const four = Array.from({ length: 4 }, (_, i) => (silent.add(`s${run}-${i}`), send(`s${run}-${i}`)));
+    await new Promise(r => setTimeout(r, 4900));
+    assert.deepEqual([main.running, main.queue.length], [4, 0]);
+    await new Promise(r => setTimeout(r, 300));
+    assert.deepEqual(main.queue, run === 4 ? ["known"] : []);
+    await new Promise(r => setTimeout(r, 2000));
+    const all = Array.from({ length: 20 }, (_, i) => (silent.add(`u${run}-${i}`), send(`u${run}-${i}`)));
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual([main.running, main.queue.length], run === 4 ? [4, 1] : [24, 0], "with the bound over the side ones, the rest kept here; without it all over the main one");
+    if (run === 4) assert.deepEqual(socks.slice(from + 1).map(s => [s.running, s.queue.length]), [[4, 0], [4, 0]]);
+    await Promise.all([...four, ...all]);
+  }
+});
+test("four given up in one moment, the next one's answer before theirs: no sign of a node without the bound", async () => {
   RUN = 4;
-  const four = Array.from({ length: 4 }, (_, i) => (silent.add(`s${i}`), send(`s${i}`)));
-  await new Promise(r => setTimeout(r, 20));
-  await send("early", { bulk: true });
-  assert.deepEqual([main.running, main.queue.length], [4, 0], "nothing stuck yet: over a side one");
-  on = 6000;
-  await send("urgent");
-  assert.equal(main.queue.length, 0, "never one a person waits for");
-  const held = send("held", { bulk: true });
-  await new Promise(r => setTimeout(r, 20));
-  assert.deepEqual(main.queue, ["held"], "with the bound it waits there, one alone");
-  await send("next", { bulk: true });
-  assert.equal(main.queue.length, 1);
-  await Promise.all([...four, held]);
-  // The same on a node without it.
-  RUN = 1000;
+  const from = socks.length;
+  const other = await nodeMod.start(ctx);
+  const send = (id, opts) => other.ask([{ id, byteLength: 90000 }], x => x.kind === "put" && x.key === id, id, 12000, null, opts).then(x => x.kind, e => e.kind);
+  const main = socks[from];
+  await send("known", { block: true });
+  const four = Array.from({ length: 4 }, (_, i) => (silent.add(`g${i}`), send(`g${i}`)));
+  await new Promise(r => setTimeout(r, 5200));
+  assert.deepEqual(main.queue, ["known"]);
   main.running = 0;
-  main.queue = [];
-  const again = Array.from({ length: 4 }, (_, i) => (silent.add(`t${i}`), send(`t${i}`)));
+  main.run(main.queue.shift());
+  setTimeout(() => four.forEach((_, i) => main.say({ kind: "put", key: `g${i}` })), 700);
+  assert.deepEqual([...new Set(await Promise.all(four))], ["put"]);
+  await new Promise(r => setTimeout(r, 1800));
+  const all = Array.from({ length: 6 }, (_, i) => (silent.add(`z${i}`), send(`z${i}`)));
+  await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual([main.running, main.queue.length], [4, 0]);
+  await Promise.all(all);
+});
+test("handed over together, begun in another order: no sign of it either", async () => {
+  RUN = 4;
+  const from = socks.length;
+  const other = await nodeMod.start(ctx);
+  const send = id => other.ask([{ id, byteLength: 90000 }], x => x.kind === "put" && x.key === id, id, 6000, null, { bulk: true }).then(x => x.kind, e => e.kind);
+  const main = socks[from];
+  const eight = Array.from({ length: 8 }, (_, i) => (silent.add(`t${i}`), send(`t${i}`)));
+  await new Promise(r => setTimeout(r, 1500));
+  main.say({ kind: "put", key: "t6" }); // (seven sent before it still wait, two of them not begun)
+  assert.equal(await eight[6], "put");
+  await new Promise(r => setTimeout(r, 2100));
+  const all = Array.from({ length: 20 }, (_, i) => (silent.add(`r${i}`), send(`r${i}`)));
   await new Promise(r => setTimeout(r, 20));
-  on = 30000;
-  assert.equal(await send("found", { last: true }), "put");
-  const all = Array.from({ length: 12 }, (_, i) => (silent.add(`u${i}`), send(`u${i}`)));
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(main.running, 16, "all over the main one from then on");
-  await Promise.all([...again, ...all]);
-  performance.now = real;
+  assert.ok(main.running + main.queue.length <= 9, `${main.running + main.queue.length} on the main one`);
+  await Promise.all([...eight, ...all]);
+});
+test("...and at once by a page's first writes, nothing stuck; with the bound, no more than it runs once that is known", async () => {
+  for (const [run, found] of [[4, false], [1000, true]]) {
+    RUN = run;
+    const from = socks.length;
+    const other = await nodeMod.start(ctx);
+    const send = (id, ms = 1000) => other.ask([{ id, byteLength: 90000 }], x => x.kind === "put" && x.key === id, id, ms, null, { bulk: true }).then(x => x.kind, e => e.kind);
+    const main = socks[from];
+    const four = found ? Array.from({ length: 4 }, (_, i) => (silent.add(`v${i}`), send(`v${i}`, 6000))) : [];
+    await new Promise(r => setTimeout(r, 1100));
+    await Promise.all(Array.from({ length: 40 }, (_, i) => send(`w${run}-${i}`)));
+    await new Promise(r => setTimeout(r, 2100));
+    const all = Array.from({ length: 12 }, (_, i) => (silent.add(`y${run}-${i}`), send(`y${run}-${i}`)));
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual([main.running, main.queue.length], found ? [16, 0] : [4, 0]);
+    if (!found) assert.equal(socks.length, from + 1);
+    await Promise.all([...four, ...all]);
+  }
 });
 after(() => socks.slice(1).forEach(s => s.close()));

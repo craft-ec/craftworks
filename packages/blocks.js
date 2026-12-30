@@ -194,7 +194,7 @@ export async function start(ctx) {
   // PUT a flush's blocks: every one accepted, or the first refusal thrown. (`last`: behind every other write; `bulk`: behind what a person waits for, until `moved` is asked; `own: false`: waited for, never gone on with; `quiet`: only this node need hold it — `node.ask`.)
   async function put(puts, what, { last = false, quiet = false, own = true, bulk = false, moved = null } = {}) {
     const said = await Promise.all(
-      puts.map(([key, frames]) => ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", `putting ${what}'s tree`, WAIT.save, null, { last, quiet, bulk, moved, own: !own ? null : hex(glue.CraftworksCore.id_bytes(key)) })),
+      puts.map(([key, frames]) => ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", `putting ${what}'s tree`, WAIT.save, null, { last, quiet, bulk, moved, block: true, own: !own ? null : hex(glue.CraftworksCore.id_bytes(key)) })),
     );
     const refused = said.find(s => s.kind === "refused");
     if (refused) throw new Fault("refused", "putting a tree block", { message: `a tree block was refused: ${refused.said}`, d: { said: String(refused.said).slice(0, 80) } });
