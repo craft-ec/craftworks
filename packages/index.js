@@ -137,6 +137,8 @@ export async function start(ctx) {
       })
       .filter(Boolean);
   const requests = async code => parse(await read(await codeAddress(code), "an invite's requests"));
+  // …FOLLOWED: `fn` on each change the node pushes (somebody asked, or took it back). Returns what stops it.
+  const watchRequests = async (code, fn) => onContract(Core.bag_id(bagCode, await codeAddress(code)), fn);
   // (The invite's bag as a JOINER reads it: null while it is NOT THERE — its inviter makes it before handing out the
   // code; the joiner reads again on its backoff, never makes it.)
   const invite = async code => {
@@ -429,5 +431,5 @@ export async function start(ctx) {
   const reports = await ctx.require("health");
   reports.whose(() => space.account());
   const health = reports.report;
-  return { bag, addressOf: refAddress, inboxId, spaceBags, pointersId: async ref => Core.bag_id(bagCode, await refAddress(ref)), onChange, send, isFrom, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, about: ctx.total("index.about", () => ({ from: [], tally: [], more: false }), about), pointAbout, tallied, markOn, tallyAbout: item => Core.tally_about(item), pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthsKept, monthBefore, monthsSince, OPEN };
+  return { bag, addressOf: refAddress, inboxId, spaceBags, pointersId: async ref => Core.bag_id(bagCode, await refAddress(ref)), onChange, send, isFrom, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, about: ctx.total("index.about", () => ({ from: [], tally: [], more: false }), about), pointAbout, tallied, markOn, tallyAbout: item => Core.tally_about(item), pointers: ctx.total("index.pointers", () => [], pointers), watch, watchRequests, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthsKept, monthBefore, monthsSince, OPEN };
 }

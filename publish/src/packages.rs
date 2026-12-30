@@ -33,6 +33,8 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("catalog", "service", app.join("packages/catalog.js")),
         ("requests", "service", app.join("packages/requests.js")),
         ("request-page", "service", app.join("packages/request-page.js")),
+        // WHO ASKS TO JOIN a space, in the bell of whoever may let them in.
+        ("join-asks", "service", app.join("packages/join-asks.js")),
         ("store", "module", app.join("packages/store.js")),
         ("spaces-app", "module", app.join("packages/spaces-app.js")),
         // WHERE an app is (its spaces), and the three ways an app shows them (rail, group, picker).

@@ -83,7 +83,7 @@ export async function start(ctx) {
     let shared = null; // the spaces both are in: worked out once a card
     const common = async spaces => {
       const both = [];
-      for (const s of spaces.filter(s => s.kind === "server").slice(0, COMMON)) if ((await conversation.members(s)).includes(did)) both.push(space.shown(s));
+      for (const s of spaces.filter(s => s.kind === "server" && !space.isGroup(s)).slice(0, COMMON)) if ((await conversation.members(s)).includes(did)) both.push(space.shown(s));
       return both;
     };
     ctx.view(box, {

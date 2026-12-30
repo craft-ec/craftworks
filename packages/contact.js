@@ -57,7 +57,7 @@ export async function mount(ctx, el) {
   // (A VIEW: a space joined on another device gets its section here with no page change.)
   const sections = el.querySelector(".spaces");
   ctx.view(sections, {
-    read: async () => (await space.mine()).filter(s => s.kind === "server").map(s => ({ id: s.id, name: space.shown(s) })),
+    read: async () => (await space.mine()).filter(s => s.kind === "server" && !space.isGroup(s)).map(s => ({ id: s.id, name: space.shown(s) })),
     draw: list => {
       const all = theme.h("div", {}, theme.h("h2", { textContent: "In your spaces" }));
       for (const { id, name } of list) {

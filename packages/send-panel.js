@@ -54,7 +54,7 @@ function placesOf(ctx, { face, need }) {
   // (Only spaces with Chat on: elsewhere there is nowhere for it to go.)
   async function spaces() {
     const space = await ctx.require("space");
-    const all = (await space.mine.strict()).filter(s => s.kind === "server");
+    const all = (await space.mine.strict()).filter(s => s.kind === "server" && !space.isGroup(s));
     const on = await Promise.all(all.map(s => ctx.optional("send-panel: a space's apps", settledRoles(ctx, s).then(r => !r.left && r.apps().includes("chat")), () => false)));
     return all.filter((_, i) => on[i]).map(sp => ({ type: "space", sp, name: space.shown(sp), face: () => face(sp.name, sp.id, { size: 30, square: true }) }));
   }

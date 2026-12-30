@@ -53,9 +53,9 @@ export async function mount(ctx, el) {
     const join = h("form", {}, h("h2", { textContent: "Join a space" }), h("p", { textContent: "With the invite code someone in it gave you." }), h("div", {}, h("input", { name: "code", placeholder: "Invite code", autocomplete: "off", required: true, ariaLabel: "Invite code" }), h("button", { className: "cw-btn primary", textContent: "Join" })));
     // IN: said, with the way there (the spaces before the code was sent; null: none sent).
     let before = null;
-    const entered = mine => {
-      const s = before && said.className === "ok" && !said.hidden && mine.find(s => s.kind === "server" && !before.has(s.id));
-      if (!s) return;
+    const entered = async mine => {
+      const s = before && said.className === "ok" && !said.hidden && mine.find(s => s.kind === "server" && !space.isGroup(s) && !before.has(s.id));
+      if (!s || !(await conversation.isIn(s)) || !before || said.hidden) return;
       before = null;
       said.replaceChildren("You are in ✓ ", h("a", { href: `#/s/${s.id}`, textContent: `Open ${space.shown(s)}` }));
     };
@@ -69,7 +69,7 @@ export async function mount(ctx, el) {
         said.hidden = false;
         said.className = "ok";
         said.textContent = "Code sent ✓ The space appears in the list above when you are in. It can take a few minutes.";
-        entered(await space.mine());
+        ctx.background("spaces: in", entered(await space.mine()));
       } catch (err) {
         fail(err);
       }
@@ -86,8 +86,9 @@ export async function mount(ctx, el) {
       ctx.view(mineEl, {
         read: async () => {
           const mine = await space.mine();
-          entered(mine);
-          return mine.filter(s => s.kind === "server").map(s => ({ id: s.id, name: space.shown(s) }));
+          ctx.background("spaces: in", entered(mine));
+          // (A GROUP is not one: a channel's own readers, a circle — the side panel leaves them out too.)
+          return mine.filter(s => s.kind === "server" && !space.isGroup(s)).map(s => ({ id: s.id, name: space.shown(s) }));
         },
         draw: mine => h("div", { className: "cw-rows" }, ...mine.map(s => row({ pic: theme.face(s.name, s.id, { size: 44, square: true }), name: h("a", { href: `#/s/${s.id}`, textContent: s.name, style: "color:inherit;text-decoration:none" }), end: [h("a", { className: "cw-btn", href: `#/spaces/${s.id}` }, icon("settings"), "Settings")] }))),
         looks: { empty: "You are in no shared space yet." },

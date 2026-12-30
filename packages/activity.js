@@ -257,6 +257,8 @@ export async function start(ctx) {
     ctx.background("activity: report-desk", ctx.require("report-desk"));
     // (And that something they asked for is here.)
     ctx.background("activity: requests", ctx.require("requests"));
+    // (And that somebody asks to join a space of theirs.)
+    ctx.background("activity: join-asks", ctx.require("join-asks"));
   }
   // NOTIFICATIONS OFFERED, once: the shell asks the person, in a bar of its own over the foot of the page — where the
   // dock is (12-30: the app browser's button could not be pressed until it was answered). The page moves up while it is

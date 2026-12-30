@@ -241,10 +241,17 @@ export async function start(ctx) {
         // CAME IN lately (when, how).
         const asking = el("div", {}, el("p", { className: "note", textContent: "Reading who asked…" }));
         main.append(el("h4", { textContent: "Waiting to join" }), asking);
-        conversation.requestsOf(server).then(
-          ({ waiting, admitted }) => {
+        // (A VIEW: somebody who asks while the page is open appears in it.)
+        ctx.view(asking, {
+          read: async () => {
+            const got = await conversation.requestsOf(server);
+            // (Seen: on a page looked at, not one left open behind.)
+            if (document.visibilityState !== "hidden") ctx.background("server-settings: join-asks", ctx.require("join-asks").then(j => j.seen(server, got.waiting)));
+            return got;
+          },
+          draw: ({ waiting, admitted }) => {
             const how = c => (c === "open" ? "the open door" : c === "ask" ? "a request" : c === "level" ? "their level" : c === "added" ? "an invite" : c === "code" ? "an invite code" : c ? `code ${c}` : "an invite");
-            asking.replaceChildren(
+            return el("div", {},
               waiting.length
                 ? el("ul", { className: "asks" }, ...waiting.map(q => el("li", {}, directory.nameEl(q.did), ` · ${when(q.at)} · by ${how(q.code)}${q.out ? ` · ${q.out}` : ""} `, person.standing(q.did), act("Let in", () => conversation.letIn(server, q.did), "main"), " ", act("Reject", () => conversation.reject(server, q.did)))))
                 : el("p", { className: "note", textContent: "Nobody is waiting." }),
@@ -254,8 +261,7 @@ export async function start(ctx) {
                 : el("p", { className: "note", textContent: "Nobody yet." }),
             );
           },
-          e => asking.replaceChildren(el("p", { className: "note", textContent: `Could not read who asked: ${ctx.say(e)}` })),
-        );
+        });
         const who = person.pick({ label: "People to invite" });
         main.append(
           el("h4", { textContent: "Invite someone you know" }),

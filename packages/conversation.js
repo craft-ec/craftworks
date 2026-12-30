@@ -85,10 +85,25 @@ export async function start(ctx) {
     const sp = await enterSpace(d, why, { proof, extra });
     const r = await (await ctx.require("roles")).of.strict(sp);
     await r.refresh?.();
-    if (!r.roster().includes(me.id)) await r.act({ act: "join", ...proof });
+    if (!r.roster().includes(me.id)) {
+      // REMOVED OR BANNED: no code and no open door lets them back in, and their own `join` would count for nobody. Said, and
+      // the space not kept as theirs (12-30: it was listed until upkeep took it out, and they were told "You are in").
+      const out = r.standing(me.id, Date.now());
+      if (out) {
+        await space.forget(sp);
+        throw new Error(/^banned/.test(out) ? `You are banned from ${d.name ?? "this space"}.` : `You were removed from ${d.name ?? "this space"}. Someone in it has to invite you back.`);
+      }
+      await r.act({ act: "join", ...proof });
+    }
     await ctx.background("conversation: forgetAsk", forgetAsk(d.id));
     ctx.log("conversation", { what: `in ${d.name ?? "a space"} — entered by itself (${proof.join})` });
     return sp;
+  }
+  // IN IT: by the list of its people AND its keys here — never by the space being in one's own list, where it is put first.
+  async function isIn(sp) {
+    const [me, r] = [await space.me.strict(), await (await ctx.require("roles")).of.strict(sp)];
+    await r.settled;
+    return !r.left && !!r.role(me) && !!(await selfState(sp)).placed;
   }
   // TOLD: in their inbox, that they are on a space's list (an invite, a conversation started with them, Let in) — with
   // what the space is. Their device enters by itself (`accept`).
@@ -907,5 +922,5 @@ export async function start(ctx) {
     onChange: async f => (await kept()).onChange(f),
   };
 
-  return { direct, group, invite, accept, rowOf, joinLevel, bagOf, keyStatus, reportReads, selfState, observe, list, members: ctx.total("conversation.members", () => [], members), person: ctx.total("conversation.person", () => null, person), mail, mailbox: () => mail, createInvite, revokeInvite, join, joinOpen, requestJoin, cancelJoin, asked: ctx.total("conversation.asked", () => null, asked), waiting: ctx.total("conversation.waiting", () => [], waiting), requestsOf, letIn, reject, setJoin, befriend, friendRequests: ctx.total("conversation.friendRequests", () => [], friendRequests), answerFriend, unfriend, channels , audience };
+  return { direct, group, invite, accept, rowOf, joinLevel, bagOf, keyStatus, reportReads, selfState, isIn, observe, list, members: ctx.total("conversation.members", () => [], members), person: ctx.total("conversation.person", () => null, person), mail, mailbox: () => mail, createInvite, revokeInvite, join, joinOpen, requestJoin, cancelJoin, asked: ctx.total("conversation.asked", () => null, asked), waiting: ctx.total("conversation.waiting", () => [], waiting), requestsOf, openCode, letIn, reject, setJoin, befriend, friendRequests: ctx.total("conversation.friendRequests", () => [], friendRequests), answerFriend, unfriend, channels , audience };
 }
