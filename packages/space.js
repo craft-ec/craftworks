@@ -178,10 +178,22 @@ export async function start(ctx) {
   // this person's node waits for a member's to answer. (An hour at most: what is still locked then is no joining.)
   const JUST_JOINED_MS = 3600e3;
   async function awaited(sp) {
-    if (!sp?.since || !(sp.since > Date.now() - JUST_JOINED_MS)) return false;
+    if (!sp) return false;
     const [life, storage, mine] = await Promise.all([ctx.require("lifecycle"), ctx.require("storage"), me()]);
-    return !madeBy(sp, mine) && (life.state("group", sp.id).s !== "HELD" || storage.lockedIn(sp.id) > 0);
+    const locked = storage.lockedIn(sp.id) > 0, held = life.state("group", sp.id).s === "HELD";
+    if (sp.since > Date.now() - JUST_JOINED_MS && !madeBy(sp, mine)) return !held || locked;
+    // (…or THIS DEVICE JUST LOGGED IN with the recovery words: every space's keys come to it anew, one's own spaces too.
+    // Asked of the journal only while something is locked. 12-30, live: nothing said why a restored account's Chat was empty.)
+    return locked && !held && (await loggedInAt()) > Date.now() - JUST_JOINED_MS;
   }
+  // When this device was added to the account by the recovery words (0: not of late; asked again after a while — its
+  // record may be on its way to the journal), read once a page.
+  let loggedIn = null;
+  const loggedInAt = () => (loggedIn ??= (async () => {
+    const [life, acc] = [await ctx.require("lifecycle"), await account()];
+    const here = String(acc?.self ?? "").slice(0, 16);
+    return Math.max(0, ...(await life.journal("account")).filter(e => e.event === "joined" && (!e.device || e.device === here)).map(e => e.at));
+  })().then(at => (at || setTimeout(() => (loggedIn = null), 15000), at)).catch(e => ((loggedIn = null), Promise.reject(e))));
 
   // SOMETHING IN IT NOBODY CAN OPEN HERE (`storage.lostIn`): in `table` (default: where its posts and channels are).
   const lost = async (sp, table = tableOf(sp, "board")) => (await ctx.require("storage")).lostIn(sp.id, table);

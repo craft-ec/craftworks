@@ -39,7 +39,8 @@ export async function start(ctx) {
   async function of({ kind, kinds = [kind], app = ctx.route.replace(/^\//, ""), yours = "Yours", saves = true } = {}) {
     const me = await space.me.strict();
     const discover = ctx.space === "discover";
-    const mineSp = ctx.space && !discover ? ((await space.mine.strict()).find(s => s.id === ctx.space) ?? null) : null;
+    const listed = ctx.space && !discover ? await space.mine.strict() : [];
+    const mineSp = listed.find(s => s.id === ctx.space) ?? null;
     const app_ = ctx.apps.find(a => a.route === `/${app}`);
     // A space this person is NOT in (or anyone, for a guest): opened FROM OUTSIDE where the space lets anyone read this
     // app — its public description, its public acts' rules (the app on, its kind's `read` policy "anyone"); else said.
@@ -49,11 +50,13 @@ export async function start(ctx) {
       const pr = desc ? await roles.ofPublic.strict(desc) : null;
       if (pr) await pr.settled;
       const domain = (await ctx.require("kinds")).policyDomain(kind);
-      // (Both refusals are ANSWERS, not failures: `expected` — the loader says them, never as a fault.)
-      if (!desc) throw new Fault("refused-expected", "not in that space", { message: await notListed() });
+      // (Both refusals are ANSWERS, not failures: `expected` — the loader says them, never as a fault. None is one while
+      // their list is not whole here, a device just logged in: they may be in it — the loader looks again.)
+      const refuse = listed.complete === false && me ? () => new Fault("not-yet", "still arriving", { message: "your list of spaces is still arriving on this device" }) : said => said;
+      if (!desc) throw refuse(new Fault("refused-expected", "not in that space", { message: await notListed() }));
       // Why not, said (its public rules: the app not on there, or who reads it) — the one rule (`opensFromOutside`).
       const { on, reads } = await outsideRule(pr, app, domain);
-      if (!on || reads !== "anyone") throw new Fault("refused-expected", "members only", { message: !me ? `${app_?.name ?? app} in ${space.shown(desc)} is for its members. If you are one, log in to open it.` : `${space.shown(desc)}'s ${app} is for its members (${on ? `read by: ${reads ?? "members"}` : "not public there"}): join it to open it` });
+      if (!on || reads !== "anyone") throw refuse(new Fault("refused-expected", "members only", { message: !me ? `${app_?.name ?? app} in ${space.shown(desc)} is for its members. If you are one, log in to open it.` : `${space.shown(desc)}'s ${app} is for its members (${on ? `read by: ${reads ?? "members"}` : "not public there"}): join it to open it` }));
       sp = { ...desc, outside: true };
     }
     // An app the space TURNED OFF: its Home instead (where its apps are added) — only on that certainty, an `app` act

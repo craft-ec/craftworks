@@ -340,10 +340,10 @@ export async function start(ctx) {
       // A conversation (Messages) shows what people said, never lines about it ("started the conversation", "joined").
       const items = withUnsent(room.list(), unsent, me, source).filter(m => !(m.kind === "system" && !source && (conversation.kind === "direct" || conversation.kind === "group")));
       if (!items.length) {
-        if (!settled) return;
+        if (!settled || msgs.querySelector("[data-arriving]")) return;
         msgs.replaceChildren(el("li", { className: "empty", textContent: title ? `This is the start of ${title}.` : "This is the start of your conversation." }));
-        // (Empty here, but not for those who hold its key: said, never "the start of it".)
-        if (!source && conversation.scope) ctx.background("room: what cannot be opened", ctx.require("where").then(w => w.unread(conversation.scope, { table: conversation.messages })).then(said => said && open && !room.list().length && msgs.querySelector(":scope > .empty")?.replaceChildren(said)));
+        // (Empty here, but not for those who hold its key: said, never "the start of it" — its key on its way, or never sent.)
+        if (!source && conversation.scope) ctx.background("room: what cannot be opened", ctx.require("where").then(async w => (await w.arriving(conversation.scope, { apart: true, then: () => open && draw() })) ?? w.unread(conversation.scope, { table: conversation.messages })).then(said => said && open && !room.list().length && msgs.querySelector(":scope > .empty")?.replaceChildren(said)));
         return;
       }
       // (Where the person has gone to stays where it is as the room is drawn again; at the end, the end.)

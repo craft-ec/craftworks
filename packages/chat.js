@@ -355,6 +355,7 @@ export async function mount(ctx, el) {
     const list = await conversation.list();
     accepted ??= conversation.accept().catch(e => ctx.log("conversation", { what: ctx.say(e) })).then(() => ((inboxRead = true), el.isConnected && !ctx.space && draw().then(() => openAt())));
     const openAt = async (l = list) => {
+      if (ctx.space || !el.isConnected) return; // (a space opened while this list was read: its page stays)
       // RIVER's ROOMS (Freenet's other group chat), kept with the account: a page of their own.
       if (/^river(\/|$)/.test(ctx.sub ?? "")) {
         showOpen(true);
@@ -370,11 +371,11 @@ export async function mount(ctx, el) {
         else r?.close();
         return;
       }
-      if (riverOpen) shown?.close(), (shown = null);
-      riverOpen = null;
+      if (riverOpen) shown?.close(), (shown = riverOpen = null);
       // (ONE OF THEIRS or not is known only once the list is whole: `space.find` waits for it. Left meanwhile: nothing drawn.)
       const id = ctx.sub;
       let sp = (id && (await conversation.list()).find(c => c.id === id)) || null;
+      if (ctx.space || ctx.sub !== id) return;
       if (id && !sp && shownConv?.id !== id) {
         shown?.close();
         shown = shownConv = null;
@@ -435,13 +436,13 @@ export async function mount(ctx, el) {
 
   // THE SPACE open (`ctx.space`), at a channel (`ctx.sub`: a notification clicked, a link) or its first.
   const at = async () => {
-    if (!ctx.space || ctx.space === "discover") {
-      if (ctx.space === "discover") return;
-      return personal();
-    }
-    shownConv = riverOpen = null;
-    if (server?.id !== ctx.space) roomEl.replaceChildren(theme.loading("Opening this space…"));
-    const f = await space.find(ctx.space);
+    if (ctx.space === "discover") return;
+    if (!ctx.space) return personal();
+    shownConv = riverOpen = personalView?.stop() ?? null;
+    const id = ctx.space;
+    if (server?.id !== id) roomEl.replaceChildren(theme.loading("Opening this space…"));
+    const f = await space.find(id);
+    if (ctx.space !== id || !el.isConnected) return; // (somewhere else since: drawn by its own route event)
     const s = f?.kind === "server" ? f : null;
     if (!s) return f ? null : ((server = null), chans.replaceChildren(), people.replaceChildren(), showOpen(true), notIn(ctx, roomEl, () => el.isConnected && !server, at));
     const cid = ctx.sub || null;
@@ -461,14 +462,19 @@ export async function mount(ctx, el) {
 async function notIn(ctx, host, waiting, open) {
   const [where, space, items, theme, roles, buttons] = await Promise.all(["where", "space", "items", "theme", "roles", "join-button"].map(n => ctx.require(n)));
   const id = ctx.space, here = () => waiting() && ctx.space === id;
+  // (THEIR LIST NOT WHOLE HERE YET, a device just logged in: they may well be in it, so nobody is offered to join.)
+  let late = false;
   const joined = async () => {
     const stop = () => removeEventListener("craftworks:data", joined);
     if (!here()) return stop();
-    if ((await space.mine()).some(s => s.id === id) && here()) return stop(), open();
+    const l = await space.mine();
+    if ((l.some(s => s.id === id) || (late && l.complete)) && here()) return stop(), open();
   };
   addEventListener("craftworks:data", joined);
   host.replaceChildren(theme.loading("Looking for this space…"));
   // (Its list still arriving: waited for, then looked for on, and this page shown again once it is found.)
+  late = !!(await space.me()) && (await space.mine()).complete === false;
+  if (late) return here() && host.replaceChildren(theme.loading("Your list of spaces is still arriving on this device. If you are in this space, it opens here by itself."));
   const d = await items.publicSpace(id, { wait: 10000 });
   if (!d) {
     const text = await where.notListed();

@@ -4,6 +4,12 @@
 // 12-30). `#/spaces/<id>[/<tab>]`: one space's settings (`server-settings`:
 // overview, capabilities and their rules, members and roles, invites, the moderation log) — or, for a space this person
 // is not in, what joining needs. UI only: spaces are `space`'s, joining `conversation`'s, the rules `roles`'.
+// LOOKED FOR ON, while `said` is what the page says.
+function lookOn(ctx, said, again) {
+  setTimeout(() => said.isConnected && ctx.background("spaces: still arriving", again()), 1000);
+  return said;
+}
+
 export async function mount(ctx, el) {
   const [space, roles, conversation, theme] = await Promise.all(["space", "roles", "conversation", "theme"].map(n => ctx.require(n)));
   const { h, icon, row, back, head } = theme;
@@ -116,7 +122,7 @@ export async function mount(ctx, el) {
     // (Their list still arriving: said — never "Not listed" from a list not read whole, R2.)
     const sp = !me ? null : await space.find.strict(id).catch(e => {
       if (e?.kind !== "not-yet") throw e;
-      root.replaceChildren(h("p", { className: "said", textContent: "Your spaces are still arriving…" }));
+      root.replaceChildren(lookOn(ctx, h("p", { className: "said", textContent: "Your spaces are still arriving…" }), () => one(id, tab, focus)));
       return undefined;
     });
     if (sp === undefined) return;
