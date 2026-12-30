@@ -117,15 +117,16 @@ export async function start(ctx) {
       const its = discover ? await items.list.strict({ discover: true }, "new", "file") : await items.inPlaces.strict({ people: [person] }, "file", { withVotes: false });
       return its.filter(it => it.files?.[0]).map(it => ({ id: it.ref, ref: it.files[0], at: it.at, folder: discover ? "/" : clean(it.meta?.folder), by: it.by, readOnly: true, others: true }));
     }
-    const own = (await entries(sp))
+    // (Asked for together: none of the three is needed to ask for the next.)
+    const [mine, views, sent] = await Promise.all([entries(sp), viewed(sp), shared(sp) ? [] : uploaded.list()]);
+    const own = mine
       .map(it => {
         const ref = it.files?.[0];
         if (!ref) return null;
         return { id: it.ref, ref, at: it.at, folder: clean(it.meta?.folder), from: it.meta?.from ?? null, pub: isOpen(it), aud: it.aud ?? (it.private ? "private" : null), mayEdit: it.mayEdit !== false };
       })
       .filter(Boolean);
-    const views = await viewed(sp);
-    const rest = shared(sp) ? views : await onceEach(own, views, sentRows(await uploaded.list(), typeFolder), uploaded.keysOf, r => MEDIA.has(r.from?.app));
+    const rest = shared(sp) ? views : await onceEach(own, views, sentRows(sent, typeFolder), uploaded.keysOf, r => MEDIA.has(r.from?.app));
     return ctx.stated([...own, ...rest].sort((a, b) => b.at - a.at), views.state);
   }
 
@@ -177,8 +178,9 @@ export async function start(ctx) {
 
   async function folders(sp = null, opts = {}) {
     const all = new Set(["/"]);
-    for (const r of await list(sp, opts)) all.add(r.folder);
-    for (const f of await entries(sp, "folder")) all.add(clean(f.meta?.folder));
+    const [files, made] = await Promise.all([list(sp, opts), entries(sp, "folder")]);
+    for (const r of files) all.add(r.folder);
+    for (const f of made) all.add(clean(f.meta?.folder));
     // Every parent of a folder is a folder.
     for (const f of [...all]) for (let p = f; p !== "/"; p = p.slice(0, p.lastIndexOf("/")) || "/") all.add(p);
     return [...all].sort();

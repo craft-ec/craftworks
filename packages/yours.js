@@ -25,7 +25,7 @@ const MARK = "~";
 const HOME = 40;
 const FIELDS = ["kind", "title", "body", "at", "edited", "aud", "private", "pub", "board", "files", "meta"];
 export async function start(ctx) {
-  const [space, storage, kindsOf] = await Promise.all(["space", "storage", "kinds"].map(n => ctx.require(n)));
+  const [space, storage, kindsOf, { WAIT, within }] = await Promise.all(["space", "storage", "kinds", "node"].map(n => ctx.require(n)));
   const LISTS = { yours: null, home: null, front: null };
   const tableOf = async name => (LISTS[name] ??= (await space.account()) ? storage.table(name) : null);
   addEventListener("craftworks:auth", () => ((LISTS.yours = LISTS.home = LISTS.front = null), fresh.clear()));
@@ -61,15 +61,22 @@ export async function start(ctx) {
     return v ? Number(v) : Infinity;
   };
 
-  async function held(kinds, since = 0) {
+  // THE LIST, READ: a table is given before its rows are here, and one asked then holds nothing, not even its marks: every
+  // place was read instead, and waited for (12-30, 20 spaces and 238 ms an answer: Drive 4 s later). Waited for, a moment.
+  const listRead = async () => {
     const t = await tableOf("yours");
+    if (t && !t.rows().length) await within(t.decided(), 2 * WAIT.hint);
+    return t;
+  };
+  async function held(kinds, since = 0) {
+    const t = await listRead();
     if (!t || !kinds.every(k => markOf(t, k) <= since)) return null;
     return entries(t).filter(e => kinds.includes(e.kind) && e.at >= since);
   }
 
   // How far back the newest `n` of these kinds go, as far as the list holds them all: { since, more }, or null.
   async function newest(kinds, n) {
-    const t = await tableOf("yours");
+    const t = await listRead();
     if (!t) return null;
     const mark = Math.max(...kinds.map(k => markOf(t, k)));
     const ats = entries(t).filter(e => kinds.includes(e.kind) && e.at >= mark).map(e => kindsOf.dated(e.at)).filter(at => at >= mark).sort((a, b) => b - a);

@@ -20,7 +20,8 @@ async function made(state = "present") {
     decided: async () => (await gate, { s: state }),
     putRows: async list => (writes.push(list), list.forEach(([k, v]) => (v === null ? rows.delete(k) : rows.set(k, v)))),
   };
-  const mods = { kinds, space: { account: async () => ({}) }, storage: { table: async () => t } };
+  const node = { WAIT: { hint: 20 }, within: (p, ms, dflt) => Promise.race([p, new Promise(r => setTimeout(r, ms, dflt))]) };
+  const mods = { kinds, node, space: { account: async () => ({}) }, storage: { table: async () => t } };
   const yours = await start({ require: async n => mods[n], optional: (_w, p, fb) => p.catch(fb) });
   return { yours, rows, writes, hold };
 }
@@ -37,6 +38,18 @@ test("no answer until every item of the kinds asked is listed, from then on", as
   assert.equal(await yours.held(["music", "podcast"], 45), null, "another kind not listed");
   await yours.keep([song("a", 50)], { kinds: ["music"], since: 0, whole: true });
   assert.equal((await yours.held(["music"], 0)).length, 1);
+});
+test("a list not read yet is waited for, a moment", async () => {
+  const { yours, rows, hold } = await made();
+  await yours.keep([song("a", 50)], { kinds: ["music"], whole: true });
+  const kept = [...rows];
+  const late = () => (rows.clear(), hold());
+  let go = late();
+  setTimeout(() => (kept.forEach(([k, v]) => rows.set(k, v)), go()), 10);
+  assert.deepEqual((await yours.held(["music"])).map(x => x.title), ["a"], "its rows came");
+  go = late();
+  assert.equal(await yours.held(["music"]), null, "control: they did not: the places are read");
+  go();
 });
 test("dropped only where it was removed; nothing written when nothing differs", async () => {
   const { yours, writes } = await made();
