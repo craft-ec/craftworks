@@ -15,6 +15,7 @@ async function page({ on, silent = {}, known = 3, earlier = ["old1:h", "old2:h"]
   const core = {
     frames_copies_status: frames("status"),
     frames_copies_clear: frames("clear"),
+    frames_copies_back: frames("back"),
     frames_register_prior: build => ({ what: "register", build }),
     frames_unregister_prior: build => ({ what: "unregister", build }),
   };
@@ -38,7 +39,7 @@ async function page({ on, silent = {}, known = 3, earlier = ["old1:h", "old2:h"]
   };
   const copies = await mod.start(ctx);
   const look = async () => (await copies.look(), await Promise.all(jobs));
-  return { look, on, did, count: x => did.filter(d => d === x).length };
+  return { copies, look, on, did, count: x => did.filter(d => d === x).length };
 }
 
 test("the new build here already, an earlier one still at work: it is told, and unregistered", async () => {
@@ -66,4 +67,11 @@ test("registered now, and handed nothing yet: the earlier ones keep theirs until
   const p = await page({ on: new Set(["old1"]), known: 0 });
   await p.look();
   assert.deepEqual([...p.on], ["old1", "new"]);
+});
+// 12-30, 0.2.160: a node without this delegate was asked of each journal whether it is copied, 90 s each with no answer.
+test("whether a contract is copied is not asked of a node that has no copies delegate", async () => {
+  const { copies, did } = await page({ on: new Set() });
+  assert.equal(await copies.has("aa"), false);
+  assert.equal(await copies.has("bb"), false);
+  assert.deepEqual(did, ["status new"]);
 });

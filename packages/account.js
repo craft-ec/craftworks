@@ -245,7 +245,7 @@ export async function mount(ctx, el) {
         const m = Math.round((Date.now() - at) / 60000);
         return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
       };
-      const health = k => (!k ? "—" : k.error ? `failed: ${k.error}` : !k.groups ? "no tree yet" : `${k.whole}/${k.groups} whole${k.degraded ? `, ${k.degraded} degraded` : ""}${k.damaged ? `, ${k.damaged} DAMAGED` : ""} · ${k.blocks - k.missing}/${k.blocks} blocks${k.room === false ? " · no room for its copy" : ""}`);
+      const health = k => (!k ? "—" : k.error ? `failed: ${k.error}` : !k.groups ? "no tree yet" : `${k.whole}/${k.groups} whole${k.degraded ? `, ${k.degraded} degraded` : ""}${k.damaged ? `, ${k.damaged} DAMAGED` : ""} · ${k.blocks - k.missing}/${k.blocks} blocks${k.room === false ? " · no room for its copy" : /^moves-\d{8}$/.test(k.name) ? " · an activity log, not copied" : ""}`);
       // (One not there, or not answered: no figures of it. "undefined" was written, 12-29.)
       const short = x => (/^[0-9a-f]{40,}$/.test(x) ? `${x.slice(0, 8)}…` : x);
       const row = (t, label) => {

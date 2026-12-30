@@ -27,7 +27,7 @@ async function page(n, { files = [], played = [], records = {}, build = "b1", se
   const mls = { ...table(new Map()), id: CH, app: "mls", answer: async () => {}, rootNow: () => "r", blocksNow: () => ["b1", "b2"], keep: async () => ({ name: "mls", at: Date.now(), ids: [CH, "b1", "b2"] }) };
   const tables = { keep: table(keep), mls: null, kept: table(new Map(played.map(r => [`w/${r}`, "{}"]))) };
   const mods = {
-    copies: { build: "c1", room, short: name => new Set(n.short?.(name) ?? []), held: async id => n.held?.(id) ?? null, has: async id => !n.lacks?.includes(id), hand: async (name, _r, l) => (n.copied?.push(name), n.lists?.set(name, l), true), look: async () => n.look?.() ?? null, letGo: async u => (n.gone?.push(...u), true) },
+    copies: { build: "c1", room, short: name => new Set(n.short?.(name) ?? []), held: async id => n.held?.(id) ?? null, has: async id => !n.lacks?.includes(id), hand: async (name, _r, l, how) => (n.copied?.push(name), n.handed?.(name, l, how), n.lists?.set(name, l), true), look: async () => n.look?.() ?? null, shorten: async (name, _r, l, how) => (await new Promise(r => setTimeout(r, n.slow ?? 0)), l.length ? n.handed?.(name, l, how) : null, l.length ? 0 : n.waits?.(name) ?? 0), letGo: async u => (n.gone?.push(...u), true) },
     storage: { table: async t => (t === "mls" ? (keysGone ? assert.fail("its tree is lost") : (tables.mls = mls)) : tables[t]), own: async () => [tables.mls, ...(n.open ? more : [])].filter(Boolean), ownAnswered: async () => ({ tables: [tables.mls, ...(n.open ? more : [])].filter(Boolean), missing: listed.missing ?? [] }), others: async () => others, namedByOthers: async () => [], siblings: async () => siblings, describe: async o => ((n.open = !!o?.all), listed.mine ?? []), describeSpaces: async o => (o?.all ? listed.spaces ?? [] : []) },
     space: { tables: { channel: "mls" }, account: strict(async () => ({ idBytes: "me", self })), mine: strict(async () => mine), left: async () => new Set(left) },
     files: { rows: async () => files, keep: async (_sp, row) => (read.push(row.id), { id: row.id, at: Date.now(), gens: 1, whole: 1, ids: ids(row.id, 26) }) },
@@ -137,7 +137,7 @@ test("a document no page has open is opened, kept and copied: by the button, and
   assert.deepEqual(m.lists.get(`t/${more[0].id}`), ["10", "11", "12"]);
   assert.equal(q.keep.has("every/me"), true);
 });
-test("not all fits: the largest tables give way whole, the page's journals before them, and all are named", async () => {
+test("not all fits: the largest tables give way whole and are named; a journal is never copied, so never named", async () => {
   const more = [doc("moves-20261229", "1", 5), doc("big", "2", 60), doc("small", "3", 10), doc("middle", "4", 20), doc("x0123456789ab-tables", "5", 9)];
   const n = Object.assign(node(), { gone: [], lists: new Map([[`t/${"2".repeat(64)}`, ["20"]]]), look: () => ({ known: 50, copies: 48, bytes: 1 }), held: id => (id[0] === "4" ? new Set(["40"]) : new Set([...Array(60).keys()].flatMap(i => [1, 3, 5].map(k => `${k}${i}`)).concat("b1", "b2"))) });
   const p = await page(n, { more, room: 50 }); // (7 heads and the like, 2 + 9 of catalogs: 32 left)
@@ -145,11 +145,50 @@ test("not all fits: the largest tables give way whole, the page's journals befor
   assert.deepEqual(n.gone.filter(u => u[2] === "2"), [`t/${"2".repeat(64)}`], "let go of, once");
   assert.deepEqual(n.lists.get(`t/${"2".repeat(64)}`), ["20"], "never handed");
   for (const [k, count] of [["3", 10], ["4", 20], ["5", 9]]) assert.equal(n.lists.get(`t/${k.repeat(64)}`).length, count);
-  assert.deepEqual(out.copies.room, ["big", "moves-20261229"]);
-  assert.equal(out.copies.of, 50 + 65);
+  assert.deepEqual(out.copies.room, ["big"]);
+  assert.equal(out.copies.of, 50 + 60);
+  assert.equal(n.lists.has(`t/${"1".repeat(64)}`), false, "the journal's pieces are not handed");
+  assert.equal(n.lists.get("heads").includes("1".repeat(64)), false, "nor its head");
   assert.deepEqual(out.copies.not, ["middle"], "one the delegate has not whole, though it was to fit");
   assert.equal(JSON.parse(p.keep.get("2".repeat(64))).room, false);
   assert.equal(JSON.parse(p.keep.get("3".repeat(64))).room, undefined);
+});
+
+// THE JOURNALS' ROOM (12-29, one node: 50 of them took most of it): those copied before are let go of, 64 pieces a question,
+// each a shorter list under the same root, before any table is handed; once; and those not copied are not asked again.
+test("a journal copied before is let go of in small steps, before the tables; a page after it asks nothing", async () => {
+  const id = "1".repeat(64), more = [doc("moves-20261201", "1", 200), doc("moves-20261202", "2", 200), doc("doc-1", "3", 3)];
+  const n = Object.assign(node(), { gone: [], copied: [], lists: new Map([[`t/${id}`, more[0].blocksNow()]]), look: () => ({ known: 7, copies: 7, bytes: 1 }) });
+  n.lacks = { includes: x => x[0] === "2" }; // (nothing of the second is copied)
+  const steps = [];
+  n.handed = (name, l, how) => name.startsWith(`t/${id}`) ? steps.push([l.length, how.root]) : name.startsWith(`t/${"2".repeat(64)}`) ? assert.fail("handed, though none of it is copied") : null;
+  const p = await page(n, { more });
+  const out = await p.now();
+  assert.deepEqual(steps, [[152, "r"], [104, "r"], [56, "r"], [8, "r"]]);
+  assert.deepEqual(n.gone, [`t/${id}`, `t/${"2".repeat(64)}`]);
+  assert.equal(n.copied.includes(`t/${id}`), false, "how its pieces are made is not asked");
+  assert.deepEqual([out.copies.room, out.copies.not], [[], []]);
+  assert.equal(JSON.parse(p.keep.get(id)).tree, 0);
+  n.gone.length = steps.length = 0;
+  await (await page(n, { more, records: Object.fromEntries(p.keep) })).now();
+  assert.deepEqual([n.gone, steps], [[], []]);
+});
+
+test("a journal none of which is copied yet, but listed and waiting for a place: let go of in steps too", async () => {
+  const more = [doc("moves-20261201", "1", 200)], steps = [];
+  const n = Object.assign(node(), { gone: [], look: () => ({ known: 7, copies: 7, bytes: 1 }), lacks: { includes: x => x[0] === "1" }, waits: () => 64, handed: (name, l) => name.startsWith("t/1") && steps.push(l.length) });
+  await (await page(n, { more })).now();
+  assert.deepEqual(steps, [152, 104, 56, 8]);
+});
+
+test("the button's run and the minute's own let go of a journal together: one pass, never two at different lengths", async () => {
+  const id = "1".repeat(64), more = [doc("moves-20261201", "1", 200)], steps = [];
+  const n = Object.assign(node(), { gone: [], look: () => ({ known: 7, copies: 7, bytes: 1 }), handed: (name, l) => name.startsWith("t/1") && steps.push(l.length) });
+  Object.assign(n, { open: true, slow: 20 });
+  const p = await page(n, { more });
+  await Promise.all([p.ticks(1), p.now()]);
+  assert.deepEqual(steps, [152, 104, 56, 8]);
+  assert.deepEqual(n.gone.filter(u => u === `t/${id}`), [`t/${id}`]);
 });
 
 // ONE RUN A PAGE, GONE ON WITH BY THE NEXT (owner 12-29: "the status doesn't show. i'm not sure if it is still in progress").

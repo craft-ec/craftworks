@@ -84,7 +84,7 @@ export async function start(ctx) {
     const me = await space.account.strict();
     const { inbox } = await singles();
     const itself = [...(await identity.contractsOf(me.idBytes)), inbox];
-    heads = all;
+    heads = new Map([...all].filter(([, name]) => !isJournal(name)));
     singly = itself;
     const said = JSON.stringify([itself, [...all].sort()]);
     if (said === headsKept) return;
@@ -92,7 +92,7 @@ export async function start(ctx) {
     for (const [id, name] of all) (isCatalog(name) ? cats : rest).push(id);
     const kept = [await onNode("catalogs", { ids: cats }), await onNode("heads", { ids: rest.slice(0, HEADS) })];
     single = cats.length + Math.min(rest.length, HEADS);
-    const both = [await copied("catalogs", RANK.catalogs, cats), await copied("heads", RANK.heads, rest.slice(0, HEADS))];
+    const both = [await copied("catalogs", RANK.catalogs, cats), await copied("heads", RANK.heads, rest.filter(id => heads.has(id)).slice(0, HEADS))];
     if (kept.every(k => k.onNode) && both.every(Boolean)) headsKept = said;
   }
   // WHAT ELSE IS ONE CONTRACT WITH ONE STATE (12-26, every node full: 2 of 20 bags and a device list gone for good): the
@@ -149,13 +149,50 @@ export async function start(ctx) {
     const of = new Map();
     for (const r of (await records()).rows()) {
       const v = read(r);
-      if (v?.tree && /^[0-9a-f]{64}$/.test(r.key)) of.set(r.key, { n: v.tree, name: v.name ?? "" });
+      if (v?.tree && /^[0-9a-f]{64}$/.test(r.key) && !letGone.has(r.key)) of.set(r.key, { n: v.tree, name: v.name ?? "" });
     }
-    for (const t of await storage.own()) if (t.blocksNow()) of.set(idOf(t), { n: t.blocksNow().length, name: t.app });
+    for (const t of await storage.own()) if (t.blocksNow() && !isJournal(t.app)) of.set(idOf(t), { n: t.blocksNow().length, name: t.app });
     return of;
   };
   let single = 0; // (what is no table's tree: heads, catalogs, bags, as last handed)
-  const journal = v => /^moves-\d{8}$/.test(v.name);
+  // THE LIFECYCLE's JOURNALS ARE NOT COPIED (12-29): a table a day, hundreds of pieces each, of which only today's and
+  // yesterday's are ever read, and one lost loses the record alone (`lifecycle-journal`). One node's 50 of them took most of
+  // the room there is. Those copied before are let go of (`leave`); until then they count, and give way before any other.
+  const isJournal = name => /^moves-\d{8}$/.test(name);
+  const journal = v => isJournal(v.name);
+  const letGone = new Set(); // the journals of which nothing is copied any more, as far as this page knows
+  // A TABLE's COPIES LET GO OF, `STEP` pieces a question: the delegate removes two files a piece, each a write of the node's
+  // own store, and freenet stops it after 5 s with nothing noted — asked again, it begins anew (12-29, a busy node: about 100
+  // files a second; of 2,116 files 645 were left after three tries). Its list is handed shorter each time, under the root it
+  // has. Asked first whether the delegate has it at all: some of it copied, or listed and waiting for a place (such a piece
+  // costs as much to drop; 12-30, 834 of them at once: cut off).
+  const STEP = 48;
+  const ADDED = 1024; // (`copies/src/lib.rs` LIST_MAX: what a list handed with `add` is cut to)
+  async function letGoOf(id, t, rank) {
+    const [root, ids] = [t?.rootNow(), t?.blocksNow() ?? []];
+    if (ids.length > STEP) {
+      let some = false;
+      for (let i = 0; i < 8 && !some; i++) some = await copies.has(ids[Math.floor((i * ids.length) / 8)]);
+      some ||= ids.length > ADDED || (await copies.shorten(`t/${id}`, rank, [], { add: true, root })) !== 0;
+      for (let n = ids.length - STEP; some && n > 0; n -= STEP) {
+        if ((await copies.shorten(`t/${id}`, rank, ids.slice(0, n), { root })) === null) return false;
+        if (going) said_({});
+      }
+    }
+    return copies.letGo([`t/${id}`]);
+  }
+  // (ONE AT A TIME, whoever asks: the button's run and the minute's own, each at its own length of the list, put
+  // back what the other had dropped, and the next step dropped hundreds at once: cut off, 12-30.)
+  let before = Promise.resolve();
+  const letting = (id, t, rank = RANK.blocks) =>
+    (before = before.then(async () => letGone.has(id) || ((await ctx.optional("keep: copies let go", letGoOf(id, t, rank), () => false)) && (isJournal(t?.app ?? "") && letGone.add(id), true))));
+  async function leave(t, rank) {
+    const id = idOf(t);
+    if (letGone.has(id)) return true;
+    const r = read((await records()).rows().find(r => r.key === id && r.value) ?? { value: "null" });
+    if (r?.copied === copies.build && r.tree === 0) return !!letGone.add(id);
+    return letting(id, t, rank);
+  }
   async function noRoom() {
     const of = await sizes();
     let left = copies.room - Math.max(single, of.size) - bagsCopied.size;
@@ -165,17 +202,25 @@ export async function start(ctx) {
     return new Map(rest.filter(([, v]) => (left -= v.n) < 0));
   }
   const NONE = "no room";
+  const NEVER = "never copied";
   const out = new Set(); // the tables let go of for want of room, by this page
   // A TREE COPIED as it is now, with its root (the copy of its head moves with it): where it moved since it last was.
   const rootAt = new Map(); // a table's id → the root copied
   async function copyTree(t, rank, again = false) {
     const [id, root, ids] = [idOf(t), t.rootNow(), t.blocksNow()];
     if (!ids) return false;
+    if (isJournal(t.app)) return (await leave(t, rank)) && NEVER;
     if (rank === RANK.blocks) {
       const no = await noRoom();
       // (LET GO, not handed empty: an emptied list is kept beside it until its head's copy moves, and its places with it.)
-      const more = [...no.keys()].filter(x => !out.has(x));
-      if (more.length && (await ctx.optional("keep: no room", copies.letGo(more.map(x => `t/${x}`)), () => false))) for (const x of more) out.add(x), rootAt.delete(x);
+      for (const [x, v] of no) {
+        if (out.has(x)) continue;
+        // (A journal no page has open: opened, for its pieces' names.)
+        const at = async () => (await storage.own()).find(t => idOf(t) === x);
+        let one = await at();
+        if (!one && journal(v)) one = await ctx.optional("keep: a journal opened", storage.table(v.name).then(async t => (await t.settled, at())), () => null);
+        if (await letting(x, one)) out.add(x), rootAt.delete(x), journal(v) && letGone.add(x);
+      }
       if (no.has(id)) return NONE;
     }
     if (!again && rootAt.get(id) === root) return true;
@@ -201,8 +246,8 @@ export async function start(ctx) {
   async function copySiblings() {
     const ts = await storage.siblings();
     if (!ts.length) return;
-    const heads = ts.map(idOf).sort().slice(0, HEADS);
-    if (heads.join() !== siblingHeads && (await copied("siblings", RANK.siblings, heads))) siblingHeads = heads.join();
+    const heads = ts.filter(t => !isJournal(t.app)).map(idOf).sort().slice(0, HEADS);
+    if (heads.length && heads.join() !== siblingHeads && (await copied("siblings", RANK.siblings, heads))) siblingHeads = heads.join();
     for (const t of ts) await copyTree(t, RANK.siblingBlocks);
   }
   // WHAT OTHERS WROTE in this person's spaces, as open here (read by nobody for this): each table's head with its tree, a
@@ -267,7 +312,7 @@ export async function start(ctx) {
     const { ids, ...asked } = out;
     const rec = had ? { ...asked, full, onNode: had.onNode, by: had.by } : { ...(await onNode(`t/${idOf(t)}`, out)), ...(quick ? { full } : {}) };
     const c = await copyTree(t, rankOf(t), true);
-    Object.assign(rec, { copied: c ? copies.build : undefined, tree: t.blocksNow()?.length ?? 0, ...(c === NONE ? { room: false } : {}) });
+    Object.assign(rec, { copied: c ? copies.build : undefined, tree: c === NEVER ? 0 : t.blocksNow()?.length ?? 0, ...(c === NONE ? { room: false } : {}) });
     await (await records()).put(idOf(t), JSON.stringify(rec));
     return rec;
   }
@@ -394,12 +439,12 @@ export async function start(ctx) {
     // WHOSE IS NOT WHOLE: pieces the node gave no answer for as they were handed (`short`), or that the delegate has not.
     const left = t => copies.short(`t/${idOf(t)}`).size + ["catalogs", "heads", "siblings"].some(l => copies.short(l).has(idOf(t)));
     const lacking = async () => {
-      const no = await noRoom();
+      const no = new Map([...(await noRoom())].filter(([, v]) => !journal(v)));
       const some = c.copies < c.known || c.known >= copies.room; // (else all that was handed is copied)
       const out = [];
       for (const [ts, whose, rank] of [[await storage.own(), ""], [await storage.siblings(), " (another device's)", RANK.siblingBlocks]])
         for (const t of ts) {
-          if (no.has(idOf(t)) || (!left(t) && !some)) continue;
+          if (isJournal(t.app) || no.has(idOf(t)) || (!left(t) && !some)) continue;
           const has = left(t) ? null : await copies.held(idOf(t));
           // (Its tree not open here: which its pieces are is not known, so never said to be whole.)
           if (!has || !t.blocksNow()?.every(id => has.has(id))) out.push({ t, name: `${t.app}${whose}`, n: left(t), rank: rank ?? rankOf(t) });
@@ -494,6 +539,8 @@ export async function start(ctx) {
         said_({ name: null, blocks: null, again: round > 0 });
         closed = round ? await ctx.optional("keep: opened again", openEvery(), () => closed) : await openEvery();
         ({ tables, missing } = await storage.ownAnswered());
+        // (The journals' copies let go of first: the room is the others'.)
+        if (!round) for (const t of [...tables, ...(await storage.siblings())]) if (isJournal(t.app)) await copyTree(t, tables.includes(t) ? rankOf(t) : RANK.siblingBlocks);
         const ts = catalogFirst(tables).filter(bad);
         const before = tables.length - ts.length;
         for (const [i, t] of ts.entries()) {

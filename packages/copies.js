@@ -15,6 +15,7 @@
 //   await copies.copy(id)                          // the state of the copy here, bytes; null: none
 //   await copies.held(id)                          // the ids of a table's pieces copied here (its head's too); null: no copy
 //   await copies.has(id)                           // whether this one contract, no table's block, is copied here
+//   await copies.shorten("t/…", 3, ids, { root }) // a list being let go of, a piece at a time (`keep`: letGoOf); null: no answer
 //   copies.short(name)                             // the ids left out of a list as last handed: this node had them not
 //   copies.room                                    // how many contracts it takes (`copies/src/lib.rs`: IDS_MAX; and 40 MB)
 //   copies.build                                   // which build of it this is
@@ -105,6 +106,14 @@ export async function start(ctx) {
       for (const id of want) if (!(await tell(id))) missed.add(id);
     }
   }
+  // A LIST ON ITS WAY OUT, handed shorter: nothing asked of how its pieces are made. How many of them the delegate was never
+  // told of (so: it has them listed); null: no answer.
+  async function shorter(name, rank, ids, { add = false, root } = {}) {
+    if (!(await isHere())) return 0;
+    const { self } = await (await ctx.require("space")).account.strict();
+    const a = await to(build, core.frames_copies_hand(build, `${self}/${name}`, rank, add, new Uint8Array(ids.flatMap(i => [...bytes(i)])), root), "a list to let go, handed shorter");
+    return a?.wanted ? a.wanted.length : null;
+  }
   // PUT BACK NOW (`storage`: a table's head or blocks were not found, before it is shown as empty or written). BY THIS
   // PAGE, as a carried write is (`identity.carryForNode`; freenet to 0.2.160 serves a page what a CLIENT put here, not what
   // a delegate did): the copies in answers of a few, blocks first, each answer's put together. true: all are; false: no
@@ -166,6 +175,7 @@ export async function start(ctx) {
     }
   }
   const hasOf = async id => {
+    if (!(await isHere())) return false; // (no copy of anything here; asked all the same, 0.2.160 gave no answer in 90 s)
     const a = await to(build, core.frames_copies_back(build, bytes(id)), "whether a contract is copied");
     if (!a) throw new Error("the copies delegate did not answer");
     return a.had;
@@ -185,6 +195,7 @@ export async function start(ctx) {
     letGo: under => inTurn(() => gone(under)),
     copy,
     hand: (name, rank, ids, { add = false, root } = {}) => inTurn(() => handed(name, rank, ids, add, root ?? undefined)),
+    shorten: (name, rank, ids, how) => inTurn(() => shorter(name, rank, ids, how)),
     look: () =>
       inTurn(async () => {
         await registered();
