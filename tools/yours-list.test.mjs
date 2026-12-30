@@ -36,6 +36,7 @@ test("no answer until every item of the kinds asked is listed, from then on", as
   assert.equal(await yours.held(["music"], 0), null, "whole from 40 on only");
   assert.deepEqual((await yours.held(["music"], 45)).map(x => x.title), ["a"]);
   assert.equal(await yours.held(["music", "podcast"], 45), null, "another kind not listed");
+  assert.deepEqual((await yours.some(["music", "podcast"])).map(x => x.title), ["a"], "what is listed, whole or not");
   await yours.keep([song("a", 50)], { kinds: ["music"], since: 0, whole: true });
   assert.equal((await yours.held(["music"], 0)).length, 1);
 });

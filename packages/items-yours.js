@@ -11,10 +11,15 @@ export const start = async ctx => our => {
   // made to match them. Null: read the places (read already here, or the list does not hold all of these yet).
   const placesRead = new Map(); // kinds → { asked, done }: how far back (ms) they are being read, and are
   const readBack = ks => placesRead.get(ks.join())?.done ?? Infinity;
-  async function yoursListed(ks, since) {
+  // `partly`: for a page that says what is still arriving (`state`): the list not whole for one of these kinds, what it
+  // does list is given meanwhile. (12-30, live: 12 of Drive's kinds had never been whole on an account with one silent
+  // place, and Drive opened only once every space had answered, 25 to 59 s.)
+  async function yoursListed(ks, since, { partly = false } = {}) {
     if (!(await me()) || readBack(ks) <= since) return null;
     const list = await ctx.require("yours");
-    const held = await ctx.optional("items: your list", list.held(ks, since), () => null);
+    const whole = await ctx.optional("items: your list", list.held(ks, since), () => null);
+    const some = whole || !partly ? [] : await ctx.optional("items: your list", list.some(ks, since), () => []);
+    const held = whole ?? (some.length ? some : null);
     const it = placesRead.get(ks.join()) ?? { asked: Infinity, done: Infinity };
     placesRead.set(ks.join(), it);
     if (it.asked > since) {
@@ -35,9 +40,9 @@ export const start = async ctx => our => {
   async function yoursUnread(ks, since, got) {
     const rooms = placesRead.get(ks.join())?.rooms;
     if (!rooms || ![...rooms.values()].some(r => !answered(r))) return [];
-    const [self, held] = [await me(), await (await ctx.require("yours")).held(ks, since)];
+    const [self, held] = [await me(), await (await ctx.require("yours")).some(ks, since)];
     const here = new Set(got.map(p => p.ref));
-    return (held ?? []).filter(e => {
+    return held.filter(e => {
       const r = rooms.get(e.board?.id ?? null);
       return !here.has(e.ref) && r && !answered(r) && r.removedBy(idOf(e.ref), e) !== self;
     }).map(e => listedAs(e, self));

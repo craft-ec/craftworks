@@ -106,7 +106,7 @@ export async function start(ctx) {
   // was in no Drive of yours), with what was shared with you.
   const viewed = async sp => {
     if (shared(sp)) return viewsOf(await items.inPlaces(await place(sp), VIEWED, { withVotes: false }));
-    const [mine, withMe] = await Promise.all([items.feed({ yours: true }, { kinds: VIEWED, sort: "new", window: "all" }), groupsOf(null).then(gs => (gs.length ? items.inPlaces({ spaces: gs }, VIEWED, { withVotes: false }) : []))]);
+    const [mine, withMe] = await Promise.all([items.feed({ yours: true }, { kinds: VIEWED, sort: "new", window: "all", partly: true }), groupsOf(null).then(gs => (gs.length ? items.inPlaces({ spaces: gs }, VIEWED, { withVotes: false }) : []))]);
     const once = new Set();
     return ctx.stated(viewsOf([...mine, ...withMe].filter(it => !once.has(it.ref) && once.add(it.ref))), mine.state);
   };

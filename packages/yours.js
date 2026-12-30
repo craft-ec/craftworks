@@ -8,6 +8,7 @@
 //
 //   const yours = await ctx.require("yours");
 //   await yours.held(kinds, since)     // the items listed ([{ ref, kind, title, … }]), or null: not whole for these
+//   await yours.some(kinds, since)     // those listed, whole or not (never "all of them")
 //   await yours.newest(kinds, n)       // how far back the newest n go: { since, more }, or null: not held that far
 //   await yours.note(ref, item)        // one made or changed here (null: gone)
 //   await yours.open()                 // the references of those that are public, newest first
@@ -72,6 +73,12 @@ export async function start(ctx) {
     const t = await listRead();
     if (!t || !kinds.every(k => markOf(t, k) <= since)) return null;
     return entries(t).filter(e => kinds.includes(e.kind) && e.at >= since);
+  }
+
+  // …and THOSE LISTED, whole or not: what a page shows while the places are read, said as still arriving.
+  async function some(kinds, since = 0) {
+    const t = await listRead();
+    return t ? entries(t).filter(e => kinds.includes(e.kind) && e.at >= since) : [];
   }
 
   // How far back the newest `n` of these kinds go, as far as the list holds them all: { since, more }, or null.
@@ -148,5 +155,5 @@ export async function start(ctx) {
     await t?.settled;
     return t ? entries(t).filter(e => e.pub || (!e.board && !e.private)).sort(kindsOf.newer).map(e => e.ref) : [];
   }
-  return { held, newest, note, open, keep, home: lastShown("home"), front: lastShown("front") };
+  return { held, some, newest, note, open, keep, home: lastShown("home"), front: lastShown("front") };
 }

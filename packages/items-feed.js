@@ -51,7 +51,7 @@ export const start = async ctx => our => {
     ctx.background("items: a slow place read", p.then(x => (lateOnes.delete(id), x.state?.s !== "unknown" && nodeDoor.dataChanged())));
   };
   // (`soon`: what is here first is given while the rest arrives — `profilePosts`; a rank waits for its votes.)
-  async function fromSource(src, kinds, since, { soon = false, known = soon, tag = null, withVotes = true } = {}) {
+  async function fromSource(src, kinds, since, { soon = false, known = soon, tag = null, withVotes = true, partly = false } = {}) {
     // (A board read within the feed's window: what a list shows is that span of the place, never all of it.)
     // (A place still arriving marks what is read so: `arriving`, kept through the merge.)
     // (A place whose read FAILED keeps its state — `ctx.total`: a not-yet one unknown, still arriving, never an answered
@@ -67,7 +67,7 @@ export const start = async ctx => our => {
     const boardsOf = sps => Promise.all(sps.map(sps.length > 1 ? inTime : placeItems)).then(parts => ctx.stated(parts.flat(), ctx.least(parts.map(x => x.state))));
     if (src.refs) return namedPosts(src.refs, kinds);
     if (src.yours) {
-      const listed = await our.yoursListed(kinds, since);
+      const listed = await our.yoursListed(kinds, since, { partly });
       if (listed) return listed;
     }
     if (src.saved) {
@@ -258,7 +258,7 @@ export const start = async ctx => our => {
   // newest `count` whenever they were made, only what holds them read (`spanOf`); a ranked feed is still its period's, the
   // first `count` of it. `withVotes: false`: for a place that shows neither votes nor comments (Home): nobody who answered
   // is read. The list's `state.more`: there are more (the feed bar asks for them as the end comes into view).
-  async function feed(src = { home: true }, { kinds: kind = "post", sort = "hot", window = sort === "new" ? 30 : "week", by = "votes", tag = null, count = null, behind = false, withVotes = true } = {}) {
+  async function feed(src = { home: true }, { kinds: kind = "post", sort = "hot", window = sort === "new" ? 30 : "week", by = "votes", tag = null, count = null, behind = false, withVotes = true, partly = false } = {}) {
     const kinds = kindsFor(kind);
     const home = !!src.open && !tag && !!count && sort === "new" && !!(await me());
     if (home && !behind) {
@@ -271,7 +271,7 @@ export const start = async ctx => our => {
     ctx.optional("items: lists", listsP, () => null); // (awaited with what is read: a failure is said there)
     const seenSince = async (since, soon = false) => {
       if (since === Infinity) return { shown: [], arriving: true, bare: new Set() };
-      const [read, lists] = await Promise.all([fromSource(src, kinds, since, { soon, known: true, tag, withVotes }), listsP]);
+      const [read, lists] = await Promise.all([fromSource(src, kinds, since, { soon, known: true, tag, withVotes, partly }), listsP]);
       // NOTHING READ YET from a place still arriving: said as arriving (the view's "still arriving", drawn again when it
       // answers) — never "no posts" (R4; 10-22: a space's public post hidden for minutes on its first read).
       if (read?.state?.s === "unknown" && !read.length) throw new Fault("not-yet", "still arriving", { message: "its posts are still arriving" });
