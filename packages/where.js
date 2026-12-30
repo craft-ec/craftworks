@@ -234,7 +234,9 @@ export async function start(ctx) {
   // on by itself. The line goes with the wait (`then`); null when nothing is waited for. (`apart`: an empty page's middle.)
   const ARRIVING = sp => `You are in ${space.shown(sp)}. What its members wrote is still locked here: one of their devices is sending this one the keys. That takes from a few seconds to a few minutes, and longer while no member's Freenet is running. It opens by itself, and you can leave this page meanwhile.`;
   async function arriving(sp, { apart = false, then = null } = {}) {
-    if (!sp || sp.outside || !(await space.awaited(sp))) return null;
+    // (Drawn as the space was joined, a page may still hold it as seen from outside: the one on this person's list.)
+    if (sp?.outside) sp = (await space.mine()).find(s => s.id === sp.id);
+    if (!sp || !(await space.awaited(sp))) return null;
     const theme = await ctx.require("theme");
     const line = apart ? theme.state(ARRIVING(sp)) : theme.h("p", { className: "cw-slow", role: "status", textContent: ARRIVING(sp) });
     line.dataset.arriving = sp.id;
@@ -243,6 +245,20 @@ export async function start(ctx) {
     };
     ctx.every(line, 2000, () => ctx.background("where: a space just joined", again()));
     return line;
+  }
+  // …in a page drawn once (an app's list of a space): its place in it, looked at again for 10 s — a page drawn in the very
+  // moment of joining is drawn before the space is on this person's list.
+  async function arrivingIn(sp) {
+    const box = (await ctx.require("theme")).h("div", { style: "display:contents" });
+    let left = sp ? 5 : 0;
+    const look = async () => {
+      if (left-- <= 0 || box.firstChild) return void (left = 0);
+      const line = await arriving(sp);
+      if (line) box.replaceChildren(line);
+    };
+    await look();
+    ctx.every(box, 2000, () => left > 0 && ctx.background("where: a space just joined", look()));
+    return box;
   }
   // AN ITEM OPENED BY ITS ADDRESS: `build()` makes its page (its reads strict). While a place it may be in has not answered
   // it says that it is still looking, and looks again as they do (`ctx.view`); one said to be not there is drawn if it comes.
@@ -283,5 +299,5 @@ export async function start(ctx) {
     addEventListener("craftworks:route", moved);
     return () => removeEventListener("craftworks:route", moved); // (stop: an app mounted again in the same element)
   }
-  return { of, menu, missing, notListed, arriving, opening, spacesPage, spacesFor, opensFromOutside, personOf, onMove, key, placeKey: () => `${ctx.space ?? ""}|${personOf() ?? ""}` };
+  return { of, menu, missing, notListed, arriving, arrivingIn, opening, spacesPage, spacesFor, opensFromOutside, personOf, onMove, key, placeKey: () => `${ctx.space ?? ""}|${personOf() ?? ""}` };
 }

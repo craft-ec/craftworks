@@ -168,7 +168,7 @@ export async function mount(ctx, el) {
     // ITS HEAD: whose posts these are, and Create post where this person may.
     const mayPost = !sp || (await (await roles.of(sp)).allowsIn("post", me, "text"));
     const create = !w.pub && mayPost && (!w.by || w.by === me) && !w.via && me ? [h("a", { className: "cw-btn primary", href: at.space ? `${base()}/submit` : "#/board/submit" }, theme.icon("plus"), "Create post")] : [];
-    const coming = await whereCap.arriving(sp);
+    const coming = await whereCap.arrivingIn(sp);
     const head = sp || outside ? spaceTop({ sp, d: outside }, create) : theme.head(w.pub ? "A public board" : w.discover ? "Everyone" : w.board ? "A space" : w.by === me ? "Your posts" : (at.title ?? "Posts"), { acts: create, sub: w.discover && !w.pub ? "Public posts, from people and spaces" : null });
     if (w.by && w.by !== me) {
       head.querySelector("h1").replaceChildren(who(w.by));
