@@ -336,15 +336,14 @@ export const usedMedia = site => {
   const all = uses(site);
   return Object.keys(site.media).filter(k => ID.test(k) && all.includes(`"src":"${k}"`));
 };
-// WHICH ONE that is, in words for the person who must choose it again: what it shows and its page, or the font's name.
+// WHICH ONE that is, in words for the person who must choose it again: what it shows and every page it is on, or the font's name.
 export function whichIs(site, id) {
   const font = site.files.find(f => f.id === id);
   if (font) return `the font “${font.name}”`;
   const on = n => (n?.src === id ? n : n?.kids?.map(on).find(Boolean));
-  for (const p of [...site.pages, ...Object.values(site.parts ?? {})]) {
-    const n = on(p.root ?? p);
-    if (n) return `${n.alt || n.name ? `the picture “${n.alt || n.name}”` : "a picture"} on ${p.name}`;
-  }
+  const all = [...site.pages, ...Object.values(site.parts ?? {})].map(p => [on(p.root ?? p), p.name]).filter(([n]) => n);
+  const says = all.map(([n]) => n.alt || n.name).find(Boolean);
+  if (all.length) return `${says ? `the picture “${says}”` : "a picture"} on ${[...new Set(all.map(([, name]) => name))].join(" and ")}`;
   return "a picture";
 }
 const FONT_FILE = /^(woff2|woff|ttf|otf)$/;
