@@ -51,6 +51,7 @@ export async function mount(ctx, el) {
   // opens the one that took its name, or every app if none did — never an empty page.
   const RENAMED = { social: "community", "office suite": "office" };
   const ONCE = { Community: "social", Office: "office suite productivity", Utilities: "productivity" };
+  const APP_ONCE = { "/builder": "office", "/templates": "office" }; // (in Office until 12-30)
   const shelf = () => {
     const asked = decodeURIComponent(ctx.sub ?? "").toLowerCase();
     const s = RENAMED[asked] ?? asked;
@@ -77,7 +78,7 @@ export async function mount(ctx, el) {
             ? [h("a", { className: "cw-btn open", href: ctx.entryOf(a), textContent: "Open" }), installed.system(a.route) ? null : h("button", { type: "button", className: "off", textContent: "Remove", title: `Remove ${a.name}: what you made with it stays yours`, onclick: () => set(false) })]
             : [h("button", { type: "button", className: "go", textContent: "Install", onclick: () => set(true) })];
           const li = h("li", {}, appIcon(a, 60), h("div", {}, h("b", { textContent: a.name }), h("p", { textContent: a.about ?? "" })), h("div", { className: "do" }, ...act));
-          li.dataset.words = `${a.name} ${c} ${ONCE[c] ?? ""} ${a.about ?? ""}`.toLowerCase();
+          li.dataset.words = `${a.name} ${c} ${ONCE[c] ?? ""} ${APP_ONCE[a.route] ?? ""} ${a.about ?? ""}`.toLowerCase();
           return li;
         }),
       )))), none);
