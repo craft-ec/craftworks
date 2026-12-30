@@ -34,6 +34,8 @@
 //                                                        // `kind` "normal" or "permanent", with `name`); pin: the main one now;
 //                                                        // list: the site on Builder's Everyone page (`site-listing`), or no
 //                                                        // longer (none: as it is). unsaid: why that could not be done
+//                                                        // It goes on whatever is closed; asked again meanwhile, it is joined
+//   await sites.underway(id, onProgress)                 // …joined, one that is going on already: null, none is
 //   await sites.isShown(id)   sites.urlOf(address)       // listed now?   the page of an address (null: it is not one)
 //   await sites.show(id, on)   await sites.pin(id, version)   await sites.rename(id, version, name)   // → what `list` says
 //   await sites.copyFile(id, version)                    // a permanent copy's exact bytes: { name, blob }
@@ -43,7 +45,7 @@
 //   await sites.linkOf(ref)                              // a file's reference for a site to read it by (null: it is private)
 //   await sites.openly(refOrFile, onProgress)  →  ref    // …a private one, or one from this device, made one anyone can read
 export async function start(ctx) {
-  const [storage, space, node, files, build, F, X, V] = await Promise.all(["storage", "space", "node", "files", "site-build", "site-file", "site-xz", "site-versions"].map(n => ctx.require(n)));
+  const [storage, space, node, files, build, F, X, V, J] = await Promise.all(["storage", "space", "node", "files", "site-build", "site-file", "site-xz", "site-versions", "site-jobs"].map(n => ctx.require(n)));
   const { core, glue, ask, hex, bytes, newHex } = node;
   const Core = glue.CraftworksCore;
   const PIECE = 12000; // (letters: at most 36,000 bytes, with room for how a row is sealed)
@@ -124,6 +126,7 @@ export async function start(ctx) {
     const t = await table("sites");
     const all = t.rows().filter(isSite).map(r => ({ ...shown(t, r.key), left: owing(r.key).length })).sort((a, b) => Math.max(b.at, b.live) - Math.max(a.at, a.live));
     ctx.background("sites: put back", look());
+    ctx.background("sites: large pictures left on their way", resume());
     return all;
   }
   // STILL THERE? Each published one the network no longer has is put back: once a page, as Builder is opened, and once a
@@ -144,21 +147,7 @@ export async function start(ctx) {
   // pieces that were missing; one that is gone is sent again. Only as the same file: the published site names it.
   async function lookOutside() {
     const t = await table("sites");
-    await known(t);
-    for (const { key: id } of t.rows().filter(isSite)) {
-      if (!V.versions(t.rows(), id, headOf(t, id)).length) continue;
-      const from = `${id}/l/`;
-      for (const r of t.rows().filter(r => r.value && r.key.startsWith(from))) {
-        await node.idle();
-        const [name, ref] = [r.key.slice(from.length), JSON.parse(r.value)];
-        await ctx.optional("sites: a large picture put back", putBackOpen(id, name, ref), () => null);
-      }
-    }
-  }
-  async function putBackOpen(id, name, ref) {
-    if (!(await goneOf([[name, ref]])).length) return;
-    const now = await sendOpen(name, await picture(id, name), true);
-    ctx.log("sites", { what: `a large picture of a published website was gone: ${now.root === ref.root ? "put back" : "sent, and not as the same file"}` });
+    if (await known(t)) for (const { key: id } of t.rows().filter(isSite)) if (live(t, id)) await node.idle(), await follow(id, true);
   }
   // READ ONCE A DAY BY THIS NODE ITSELF, with Craftworks closed too (`identity.keepOnNode`, as `keep` has the tables read):
   // a node lets go first of what nobody reads. The published site alone: a page reads its large pictures (`lookOutside`).
@@ -182,6 +171,8 @@ export async function start(ctx) {
     const from = `${id}/m/`;
     const units = unitsOf(t, id, live === null ? "d" : V.textOf(live));
     const here = t.rows().filter(r => r.value && r.key.startsWith(from)).map(r => r.key.slice(from.length));
+    // (Its own copy lost with a closed page, a large one its published site shows is still there: the same picture.)
+    here.push(...outsideOf(t, id).filter(p => !p.wait).map(p => p.name));
     const mine = owing(id).map(o => o.picture);
     const pictures = [...new Set([...here, ...mine])];
     return { left: mine.length, ...shown(t, id), units, pictures, missing: build.named(units).filter(p => !pictures.includes(p)) };
@@ -231,9 +222,12 @@ export async function start(ctx) {
     for (const go of waiting) go();
     waiting.clear();
   }
+  // (While a draft is being saved or a site published, that goes first, and few pictures beside it: none at all, and a slow
+  // publishing kept the draft's own out of the account for as long as it took, to be lost by a reload.)
   const AT_ONCE = 8;
+  const BESIDE = 3;
   let running = 0;
-  let before = 0; // (a draft being saved or a site published: that goes first, and no other picture is begun)
+  let before = 0;
   async function ahead(run) {
     before++;
     try {
@@ -250,11 +244,12 @@ export async function start(ctx) {
     held.set(`${id}/${picture}`, Promise.resolve(blob));
     owed.set(`${id}/${picture}`, { id, picture, blob, added: added && String(added).slice(0, 200), wrong: null, going: false });
     more();
+    ctx.background("sites: said in the list", listed(id));
     return true;
   }
   function more() {
     for (const o of owed.values()) {
-      if (before || running >= AT_ONCE) return;
+      if (running >= (before ? BESIDE : AT_ONCE)) return;
       if (o.going || o.wrong) continue;
       o.going = true;
       running++;
@@ -296,16 +291,31 @@ export async function start(ctx) {
       await new Promise(go => waiting.add(go));
     }
   }
+  // (In the header's list too, whatever app is open, once it takes a moment.)
+  const telling = new Set();
+  async function listed(id) {
+    if (telling.has(id)) return;
+    telling.add(id);
+    await new Promise(r => setTimeout(r, 3000));
+    const n = owing(id).length;
+    const h = (await table("sites")).rows().find(r => r.key === id)?.value;
+    const task = n && h ? jobs.own(id, JSON.parse(h).name, n, () => (ctx.background("sites: said in the list", listed(id)), saved(id, undefined, { again: true }))) : null;
+    const { wrong, said } = await saved(id, left => task?.left(left));
+    telling.delete(id);
+    task?.over(wrong, said);
+  }
   const busy = () => owed.size > 0 || uploads.length > 0;
   (await ctx.require("drafts")).holds(busy);
   addEventListener("beforeunload", e => busy() && (e.preventDefault(), (e.returnValue = "Pictures of your website are still being saved, and are lost if you leave.")));
   function picture(id, name) {
     return ctx.cache(held, `${id}/${name}`, async () => {
-      const ref = (await table("sites")).rows().find(r => r.key === `${id}/m/${name}`)?.value;
+      const t = await table("sites");
+      const of = part => t.rows().find(r => r.key === `${id}/${part}/${name}`)?.value;
+      const ref = of("m") ?? of("l");
       if (!ref) throw refused("A picture of this site is not here. If it was added on another device, it may still be arriving.", "not-yet");
       // (Nobody keeps a file. The one its site reads by link is the same picture, and visitors ask for that one.)
       return files.get(JSON.parse(ref)).catch(async e => {
-        const outside = (await table("sites")).rows().find(r => r.key === `${id}/l/${name}`)?.value;
+        const outside = of("l");
         const same = outside && (await ctx.optional("sites: its copy outside", files.get(JSON.parse(outside)), () => null));
         if (!same) throw e;
         return same;
@@ -340,10 +350,10 @@ export async function start(ctx) {
   // PICTURES KEPT LIGHT: everyone who opens a site downloads all of it first (onlyabrak, 12-29: "it will be small right?"),
   // so a large picture stays outside, as a file anyone can read, and only a small one is in the site: shown at once, the
   // other takes its place as it comes near. Done as a site is published: a draft's pictures are the person's alone.
-  // `send`: those not outside yet are put there; without it (a site only weighed) they are taken as if they were.
-  async function light(id, site, send, onProgress = () => {}) {
+  // `send`: "new" names those as they will be outside; else they are named as they were (a site only weighed: as if).
+  async function light(id, site, send) {
     const large = [];
-    if (send) lacking.delete(id);
+    if (send === "new") named_.delete(id);
     for (const name of build.usedMedia(site)) {
       const blob = await picture(id, name);
       const s = await build.lighter(blob);
@@ -353,45 +363,101 @@ export async function start(ctx) {
     const t = await table("sites");
     site.links = {};
     const outside = Object.fromEntries(large.map(({ name }) => [name, JSON.parse(t.rows().find(r => r.key === `${id}/l/${name}`)?.value || "null")]));
-    if (send) await allOutside(id, large, outside, onProgress);
-    for (const { name, whole: blob, w, h } of large) site.links[name] = { ...(outside[name] ?? { key: newHex(32), root: newHex(32), size: blob.size, name, type: blob.type }), w, h };
+    if (send === "new") await nameOutside(id, large, outside);
+    for (const { name, whole: blob, w, h } of large) site.links[name] = { ...plain(outside[name] ?? { key: newHex(32), root: newHex(32), size: blob.size, name, type: blob.type }), w, h };
     return new Map(large.map(p => [p.name, p.blob]));
   }
-  // EACH ONE READ, not believed: one put outside before may be there no more, as nobody opened the site for long, and one
-  // just sent may be gone at once, as a node that is full answers "stored" and lets go of it (12-30: three pages with the
-  // small ones only, on three nodes). Sent, read back, sent once more; one still not there is told (`lacking`). No answer
-  // is not gone. (`b`: a public file's burn hash, so that a read puts back the pieces it did without.)
-  const goneOf = async refs => (await Promise.all(refs.map(([name, r]) => files.get({ ...r, b: "0".repeat(64) }).then(() => null, e => (e.kind === "gone" ? name : null))))).filter(Boolean);
-  const sendOpen = async (name, blob, again) => plain(await twice(() => putOpen(new File([blob], `${name}.webp`, { type: blob.type }), undefined, again)));
-  async function allOutside(id, large, outside, onProgress) {
-    const look = names => (onProgress({ said: "Looking for the large pictures", p: 0.05 }), goneOf(names.map(n => [n, outside[n]])));
-    const lost = new Set(await look(large.map(p => p.name).filter(n => outside[n])));
-    let todo = large.filter(p => !outside[p.name] || lost.has(p.name));
-    for (let n = 0; n < 2 && todo.length; n++) {
-      const all = todo.length;
-      const queue = [...todo];
-      let done = 0;
-      const tell = () => onProgress({ said: `${n ? "Sending large pictures again" : "Uploading large pictures"}: ${done} of ${all} done`, p: 0.05 + (0.25 * done) / all });
+  // NAMED AT PUBLISH, SENT AFTER IT (`files.refOf`): the website is out with the small ones at once, and no slow piece holds it
+  // up. A row with `wait` is of one not known to be there. EACH ONE IS READ then, not believed: one put before may be there
+  // no more, and a node that is full answers "stored" and lets go of it. Not there: tried again after a while, and by the
+  // next page (`resume`). (`b`: a public file's burn hash, so that a read puts back the pieces it did without.)
+  const named_ = new Map(); // website → the rows of its large pictures, written with what is published
+  async function nameOutside(id, large, outside) {
+    const rows = [];
+    for (const p of large) {
+      const ref = plain(await files.refOf(webp(p.name, p.whole)));
+      const had = outside[p.name];
+      if (had?.key === ref.key && had.root === ref.root) continue;
+      outside[p.name] = ref;
+      rows.push([`${id}/l/${p.name}`, JSON.stringify({ ...ref, wait: 1 })]);
+    }
+    named_.set(id, rows);
+  }
+  const webp = (name, blob) => new File([blob], `${name}.webp`, { type: blob.type });
+  const isGone = ref => files.get({ ...ref, b: "0".repeat(64) }).then(() => false, e => e.kind === "gone");
+  const sendOpen = async (name, blob) => plain(await files.put(webp(name, blob), { public: true, inline: false, app: "builder", exact: true }));
+  const outsideOf = (t, id) => t.rows().filter(r => r.value && r.key.startsWith(`${id}/l/`)).map(r => {
+    const { wait = 0, ...ref } = JSON.parse(r.value);
+    return { name: r.key.slice(id.length + 3), wait, ref };
+  });
+  // Whether one is there, or can't be helped.
+  async function thereNow(id, { name, wait, ref }) {
+    if (!wait && !(await isGone(ref))) return true;
+    const now = await sendOpen(name, await picture(id, name));
+    if (now.root !== ref.root) return ctx.log("sites", { what: "a large picture that was gone can't be sent as the same file: publish the website again" }), true;
+    return !(await isGone(ref));
+  }
+  const AGAIN = [0, 60e3, 300e3, 900e3];
+  const coming = new Map(); // website → how many of its large pictures are on their way, while this page sends them
+  const following = new Map(); // website → { done, quit }
+  // (`every`: those thought to be there are looked at too, and one going on for the website as it was before stops.)
+  function follow(id, every = false) {
+    if (following.has(id) && !every) return following.get(id).done;
+    following.get(id)?.quit();
+    const me = { over: false };
+    const quits = new Promise(go => (me.quit = () => ((me.over = true), go())));
+    following.set(id, me);
+    return (me.done = sendAfter(id, every, me, quits).finally(() => following.get(id) === me && (coming.delete(id), following.delete(id), wake())));
+  }
+  async function sendAfter(id, every, me, quits) {
+    const t = await table("sites");
+    let list = outsideOf(t, id).filter(p => every || p.wait);
+    const waits = () => list.filter(p => p.wait).length;
+    const task = waits() ? jobs.pictures(id, headOf(t, id).name, waits(), () => follow(id)) : null;
+    const tell = () => !me.over && (coming.set(id, waits()), task?.left(waits()), wake());
+    const end = () => (me.over ? task?.drop() : task?.over(waits()));
+    // (The draft's own copies first: what isn't in the account is lost with this page, and visitors have a smaller copy.)
+    await Promise.race([quits, saved(id)]);
+    for (const ms of AGAIN) {
+      if (!list.length || me.over) return end();
+      if (ms) await Promise.race([quits, new Promise(r => setTimeout(r, ms))]);
       tell();
-      // (Several at a time: one slow save holds back no other.)
-      await Promise.all(Array.from({ length: AT_ONCE }, async () => {
-        for (let p; (p = queue.shift()); done++, tell()) {
-          const [was, key] = [JSON.stringify(outside[p.name]), `${id}/l/${p.name}`];
-          outside[p.name] = await sendOpen(p.name, p.whole, n > 0 || lost.has(p.name));
-          if (JSON.stringify(outside[p.name]) !== was) await row(key, JSON.stringify(outside[p.name]));
+      const queue = [...list];
+      await Promise.all(Array.from({ length: 4 }, async () => {
+        for (let p; !me.over && (p = queue.shift()); ) {
+          if (!(await ctx.optional("sites: a large picture sent", thereNow(id, p), () => false))) continue;
+          list = list.filter(x => x !== p);
+          tell();
+          const { name, wait, ref } = p;
+          const key = `${id}/l/${name}`;
+          const still = () => t.rows().some(r => r.key === key && r.value && JSON.parse(r.value).root === ref.root);
+          if (wait) ctx.background("sites: a large picture is there", row(key, JSON.stringify(ref), still));
         }
       }));
-      const not = new Set(await look(todo.map(p => p.name)));
-      todo = todo.filter(p => not.has(p.name));
     }
-    lacking.set(id, todo.length);
-    if (todo.length) ctx.log("sites", { what: `${todo.length} large pictures sent twice and not kept` });
+    end();
   }
-  const lacking = new Map(); // website → how many of its large pictures were not there after its last Publish
-  async function filesOf(id, site, onProgress, sending = true) {
+  // Until none is on its way: `onLeft(n)` as they go. Those an earlier page left are gone on with.
+  async function arrived(id, onLeft = () => {}) {
+    const t = await table("sites");
+    if (!(await known(t)) || !live(t, id)) return;
+    if (!following.has(id) && outsideOf(t, id).some(p => p.wait)) ctx.background("sites: its large pictures", follow(id));
+    while (following.has(id)) {
+      onLeft(coming.get(id) ?? 0);
+      await new Promise(go => waiting.add(go));
+    }
+    onLeft(0);
+  }
+  const live = (t, id) => V.versions(t.rows(), id, headOf(t, id)).length > 0;
+  async function resume() {
+    const t = await table("sites");
+    await jobs.resume(t);
+    if (await known(t)) for (const { key: id } of t.rows().filter(isSite)) if (live(t, id) && outsideOf(t, id).some(p => p.wait)) await follow(id);
+  }
+  async function filesOf(id, site, onProgress, sending = "as it was") {
     const out = [];
     await allThere(id, site);
-    const small = await light(id, site, sending, onProgress);
+    const small = await light(id, site, sending);
     const all = Object.entries(build.files(site, { base: location.pathname }));
     const text = new TextEncoder();
     const reader = build.reads(site) ? await mediaReader() : null;
@@ -413,7 +479,14 @@ export async function start(ctx) {
     return { bytes, of, pictures: list.filter(f => f.name.startsWith("pictures/")).length, missing: missing.length };
   }
 
-  // ── PUBLISHING ──
+  // ── PUBLISHING, behind what the person does (`site-jobs`) ──
+  // (`textOf`: which draft it is. The files' names are no change of it.)
+  const draftOf = (t, id) => {
+    const { site, ...pages } = unitsOf(t, id, "d");
+    const { names: _n, ...rest } = JSON.parse(site);
+    return hex(hash(new TextEncoder().encode(JSON.stringify([rest, Object.entries(pages).sort()])))).slice(0, 32);
+  };
+  const jobs = J({ table, textOf: draftOf, nameOf: (t, id) => headOf(t, id).name, run: (...a) => ahead(() => published(...a)) });
   async function seedOf(id, { id: v, address }) {
     const t = await table("site-keys");
     const held = () => t.rows().find(r => r.key === V.keyOf(id, v))?.value;
@@ -476,15 +549,17 @@ export async function start(ctx) {
     const seq = nextSeq(v);
     return { ...v, ...(await send(id, v, list, seq)), seq };
   }
-  const publish = (...a) => ahead(() => published(...a));
-  async function published(id, onProgress = () => {}, { to = null, kind = "normal", name = null, pin = false, list: onList = null } = {}) {
+  // (`over`: rows that go with what says it is published. The draft may be changed while this goes on: it is published as it
+  // was when it was asked for, and what changed since is a change.)
+  async function published(id, onProgress, { to = null, kind = "normal", name = null, pin = false, list: onList = null }, over) {
     const t = await table("sites");
+    const at = Date.now();
     if (to && versionOf(t, id, to).kind !== "normal") throw refused("A permanent copy can’t be changed. Publish a new one.");
     const { units, pictures } = await load(id);
     const site = whole(units, pictures);
     // (Each page keeps the file name it is first published under.)
     site.names = Object.fromEntries([...build.fileNames(site)].slice(1).map(([p, n]) => [p.id, n]).filter(([pid]) => pid !== site.pages[0].id));
-    const list = await filesOf(id, site, onProgress);
+    const list = await filesOf(id, site, onProgress, "new");
     onProgress({ said: "Sending it to your node", p: 0.7 });
     const { bytes: size, ...v } = await sent(t, id, list, { to, kind, name: named(name) });
     onProgress({ said: "Saving", p: 0.95 });
@@ -493,7 +568,9 @@ export async function start(ctx) {
     const gone = Object.keys(unitsOf(t, id, part)).filter(u => !Object.hasOwn(kept, u)).flatMap(u => leftOver(t, id, part, u, 0));
     const h = headOf(t, id);
     const main = pin ? v.id : V.pinOf(h);
-    await t.putRows([...written(t, id, part, kept), ...gone, ...written(t, id, "d", { site: kept.site }), ...V.said(id, h, v.id, record({ ...v, at: Date.now() }), main)]);
+    await t.putRows([...(named_.get(id) ?? []), ...written(t, id, part, kept), ...gone, ...written(t, id, "d", { site: JSON.stringify({ ...JSON.parse(unitsOf(t, id, "d").site), names: site.names }) }), ...V.said(id, h, v.id, record({ ...v, at }), main), ...over]);
+    named_.delete(id);
+    ctx.background("sites: its large pictures", follow(id, true));
     ctx.background("sites: read by this node", onNode());
     // (Published is published: a list that could not be changed is said, no more. Another version than the one everyone
     // sees leaves the list as it is.)
@@ -502,7 +579,7 @@ export async function start(ctx) {
       onProgress({ said: "Listing it", p: 0.98 });
       await show(id, onList).catch(async e => (unsaid = (await ctx.say(e)) ?? "It was stopped."));
     }
-    return { ...shown(t, id), version: v.id, address: v.address, url: url(v.address), bytes: size, names: site.names, unsaid, lacking: lacking.get(id) ?? 0 };
+    return { ...shown(t, id), version: v.id, address: v.address, url: url(v.address), bytes: size, names: site.names, unsaid, coming: outsideOf(t, id).filter(p => p.wait).length };
   }
   // PUT BACK where the network no longer has it: as it was last published, never the draft of today. (Under the number it
   // had: a newer one, published on another device and not read here yet, stays the newer one.)
@@ -602,7 +679,7 @@ export async function start(ctx) {
     return !!h && hex(glue.file_key(h, new Uint8Array(0))) === r.key;
   }
   const linkOf = async ref => ((await isPublic(ref)) ? plain(ref) : null);
-  const putOpen = (file, onProgress = () => {}, again = false) => files.put(file, { public: true, inline: false, app: "builder", again, onProgress, passing: file.size < SMALL_FILE });
+  const putOpen = (file, onProgress = () => {}) => files.put(file, { public: true, inline: false, app: "builder", onProgress, passing: file.size < SMALL_FILE });
   async function openly(what, onProgress = () => {}) {
     const streams = what.type === (await ctx.require("video-studio")).MANIFEST;
     if (what.size > OPENLY) throw refused("This file is private and too large to copy here. Make it public in its own app first, then put it in the site.");
@@ -613,5 +690,5 @@ export async function start(ctx) {
     if (added) uploads.push({ id: null, ref: { ...ref, pub: true }, name: ref.name, blob }), ctx.background("sites: listed in Drive", inDrive());
     return plain(ref);
   }
-  return { list, look, lookOutside, make, load, keepDraft, keepPicture, saved, picture, weigh, publish, isShown, show, pin, rename, copyFile, takeDown, urlOf, remove, linkOf, openly };
+  return { list, look, lookOutside, resume, arrived, make, load, keepDraft, keepPicture, saved, picture, weigh, publish: jobs.publish, underway: jobs.underway, isShown, show, pin, rename, copyFile, takeDown, urlOf, remove, linkOf, openly };
 }

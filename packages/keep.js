@@ -418,6 +418,7 @@ export async function start(ctx) {
     if (sitesSeen) return;
     sitesSeen = true;
     if (!(await storage.has("sites"))) return;
+    ctx.background("keep: a website's large pictures", node.idle().then(async () => (await ctx.require("sites")).resume()));
     const [t, me] = [await records(), `sites/${(await space.account.strict()).self}`];
     const had = read(t.rows().find(r => r.key === me && r.value) ?? { value: "null" });
     if (had?.by === identity.build && Date.now() - had.at < TABLE_EVERY) return;
@@ -425,7 +426,7 @@ export async function start(ctx) {
     const sites = await ctx.require("sites");
     if (!(await sites.look())) return;
     await t.put(me, JSON.stringify({ by: identity.build, at: Date.now() }));
-    await sites.lookOutside();
+    ctx.background("keep: the large pictures of websites", sites.lookOutside());
   }
 
   let running = false;

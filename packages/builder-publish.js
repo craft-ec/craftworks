@@ -19,6 +19,7 @@ export const start = async ctx => {
       ].join("");
     }
     async function publish() {
+      if (our.publishing) return window_(our.publishing);
       const listed = !!our.info.listed && (await ctx.optional("builder: is it listed", sites.isShown(our.id), () => true));
       const pages = our.site.pages.length;
       const lists = B.everyPage(our.site).length - pages; // (made at Publish, one for each category and tag)
@@ -66,29 +67,54 @@ export const start = async ctx => {
     const listSaid = (was, { listed, unsaid }) =>
       unsaid ? `<p class="bad" role="alert">${esc(`Its place on the Everyone page was not changed. ${unsaid} Publish again to try once more.`)}</p>`
         : listed ? '<p>It is on <a href="#/discover/builder">Builder’s Everyone page</a> too.</p>' : was ? "<p>It is no longer on Builder’s Everyone page.</p>" : "";
-    const lackSaid = n => (n ? `<p class="bad" role="alert">${n === 1 ? "One large picture" : `${n} large pictures`} did not stay on your node, so visitors see a smaller copy instead. Publish again later to send ${n === 1 ? "it" : "them"} once more.</p>` : "");
+    const comingSaid = n => (n ? `<p>${n === 1 ? "One large picture is" : `${n} large pictures are`} still on ${n === 1 ? "its" : "their"} way. Visitors see a smaller copy until then. This goes on while Craftworks is open, and the next time you open it.</p>` : "");
+    // ONE GOING ON, behind what the person does: its window can be closed, and opened again with Publish. How it ended is said
+    // there while it is open, else in the line at the top and the header's list (`site-jobs`).
+    const window_ = ({ said, p, on = true }) =>
+      our.dialog(`<h2>Publishing ${esc(our.site.name)}</h2><p role="status">${esc(said)}</p><progress max="1" value="${p}"></progress>${on ? '<p class="note">You can close this window and go on, here or in another app. It shows in the list at the top, with your uploads.</p><div class="acts"><button data-do="close">Close this window</button></div>' : ""}`);
+    const watched = () => dlg.open && !!dlg.querySelector("progress");
+    const shown = x => {
+      our.publishing = x;
+      if (watched()) dlg.querySelector(".acts") ? ((dlg.querySelector("p").textContent = x.said), (dlg.querySelector("progress").value = x.p)) : window_(x);
+      our.rest();
+    };
+    function doneSaid(done) {
+      const is = done.versions.find(v => v.id === done.version);
+      const about = is.kind === "permanent" ? "A permanent copy. Its exact content is kept in your account, and you can save it as a file too." : "Opened right after a change, it can show the version before for up to half a minute.";
+      return `<h2>${esc(our.site.name)} is published</h2><p>The address of “${esc(is.name)}”:</p><code>${esc(done.url)}</code><p class="note">${(done.bytes / 1024).toFixed(0)} KB. ${about}</p>${comingSaid(done.coming) + listSaid(our.info.listed, done)}<div class="acts"><a class="cw-btn primary" href="${esc(done.url)}">Open it</a><button data-do="close">Close</button></div>`;
+    }
+    async function ends(run) {
+      try {
+        const done = await run();
+        our.publishing = null;
+        if (!done) return;
+        const html = doneSaid(done);
+        our.info = { ...our.info, ...done };
+        our.resaved(done.names);
+        ctx.background("builder: its large pictures", our.sending());
+        if (watched()) our.dialog(html);
+        our.left();
+      } catch (e) {
+        our.publishing = null;
+        const text = await ctx.say(e);
+        our.rest();
+        if (watched()) our.dialog(`<h2>Not published</h2><p class="bad" role="alert">${esc(text ?? "It was stopped.")}</p><div class="acts"><button data-do="close">Close</button></div>`);
+        else our.status("Not published", true);
+      }
+    }
     async function publishnow() {
       const old = normal().find(v => v.id === to());
       const how = { ...(old ? { to: old.id } : { kind: to(), name: $("#vn").value }), pin: $("#pin").checked, list: $("#listed").checked };
-      our.dialog(`<h2>Publishing ${esc(our.site.name)}</h2><p role="status">Saving</p><progress max="1" value="0.05"></progress>`);
-      const shown = ({ said, p }) => dlg.querySelector("progress") && ((dlg.querySelector("p").textContent = said), (dlg.querySelector("progress").value = p));
-      try {
+      window_({ said: "Saving", p: 0.05, on: false });
+      await ends(async () => {
         await our.refreshNewest();
         await our.flush();
-        const done = await sites.publish(our.id, shown, how);
-        const said = lackSaid(done.lacking) + listSaid(our.info.listed, done);
-        our.site.names = done.names;
-        our.info = { ...our.info, ...done };
-        our.resaved();
-        const is = done.versions.find(v => v.id === done.version);
-        const about = is.kind === "permanent" ? "A permanent copy. Its exact content is kept in your account, and you can save it as a file too." : "Opened right after a change, it can show the version before for up to half a minute.";
-        our.dialog(`<h2>${esc(our.site.name)} is published</h2><p>The address of “${esc(is.name)}”:</p><code>${esc(done.url)}</code><p class="note">${(done.bytes / 1024).toFixed(0)} KB. ${about}</p>${said}<div class="acts"><a class="cw-btn primary" href="${esc(done.url)}">Open it</a><button data-link="${esc(done.url)}">Copy the address</button>${is.kind === "permanent" ? `<button data-ver="file ${is.id}">Save its file</button>` : ""}<button data-do="close">Close</button></div>`);
-        our.left();
-      } catch (e) {
-        const text = await ctx.say(e);
-        our.dialog(`<h2>Not published</h2><p class="bad" role="alert">${esc(text ?? "It was stopped.")}</p><div class="acts"><button data-do="close">Close</button></div>`);
-      }
+        shown({ said: "Saving", p: 0.05 });
+        return sites.publish(our.id, shown, how);
+      });
     }
-    Object.assign(our, { publish, publishnow });
+    // (One an open page of the person's is at already, this draft opened again.)
+    const goOn = () => ends(() => sites.underway(our.id, shown));
+    Object.assign(our, { publish, publishnow, goOn });
   };
 };

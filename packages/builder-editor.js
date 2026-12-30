@@ -19,10 +19,10 @@ export async function start(ctx) {
   const NAMES = { section: "Section", box: "Box", text: "Text", image: "Picture", button: "Button", shape: "Shape", menu: "Menu", question: "Question", part: "Part", player: "Player", table: "Table", crumbs: "Breadcrumb", about: "Tags of the page", pages: "Page list" };
   const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"; // (a picture on its way)
   const PAGE = back => `<style>${CSS}</style>
-    <header><a class="back edit" href="${back}" aria-label="Back to your websites">${icon("M15 5l-7 7 7 7")}</a><select class="pages edit" aria-label="Page"></select><span class="kept edit" role="status"></span><span class="sp"></span>
+    <div class="top"><header><a class="back edit" href="${back}" aria-label="Back to your websites">${icon("M15 5l-7 7 7 7")}</a><select class="pages edit" aria-label="Page"></select><span class="kept edit" role="status"></span><span class="sp"></span>
       <span class="tools edit"><button data-do="undo" aria-label="Undo">${icon("M8 5L4 9l4 4M4 9h10a5.5 5.5 0 0 1 0 11h-3")}</button><button data-do="redo" aria-label="Redo">${icon("M16 5l4 4-4 4M20 9H10a5.5 5.5 0 0 0 0 11h3")}</button></span>
       <span class="seg bps"><button data-bp="s" aria-label="Computer">${icon("M3 4.5h18V16H3zM8.5 20.5h7M12 16v4")}</button><button data-bp="t" aria-label="Tablet">${icon("M5 3h14v18H5zM11 18h2")}</button><button data-bp="p" aria-label="Phone">${icon("M7.5 2.5h9v19h-9zM11 18.5h2")}</button></span>
-      <button data-do="preview">Preview</button><button data-do="publish" class="go edit">Publish</button></header>
+      <button data-do="preview">Preview</button><button data-do="publish" class="go edit">Publish</button></header><p class="wait edit" role="status" hidden></p></div>
     <aside class="left" aria-label="The site and its pages"><div class="tabs"></div><div class="lp"></div></aside>
     <div class="stage"><div class="wrap"><div class="canvas"></div><div class="over"></div></div></div>
     <aside class="right" aria-label="Style and content"></aside>
@@ -149,6 +149,7 @@ export async function start(ctx) {
     our.rest();
     ctx.background("builder: its pictures", our.arrive(saved.pictures));
     ctx.background("builder: its pictures kept", our.keeping());
+    ctx.background("builder: what is on its way", Promise.all([our.sending(), our.goOn()]));
     ctx.background("builder: what changed since", our.lookAgain());
     async function close() {
       gone.abort();

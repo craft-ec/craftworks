@@ -432,7 +432,7 @@ export async function start(ctx) {
       "allows", "asked", "askedCodes", "boardOf", "boards", "following", "history", "mayOpen", "nsfwShown", "outsideOf", "personalPolicy",
       // (12-29, Builder: a draft is saved, and an agent the person let in is answered, with no click; both only ever touch
       // that draft. Publishing, deleting and letting in are writes.)
-      "load", "picture", "weigh", "isShown", "urlOf", "keepDraft", "keepPicture", "saved", "linkOf", "replyAgent", "letOut", "connector",
+      "load", "picture", "weigh", "isShown", "urlOf", "keepDraft", "keepPicture", "saved", "arrived", "underway", "linkOf", "replyAgent", "letOut", "connector",
       "pins", "labels", "people", "prefs", "progress", "publicIn", "publicSpace", "publicSpaces", "range", "reaches", "visible", "waiting", "page", "pages",
       "has", "is", "at", "about", "refs", "lists", "roles", "domains", "acts", "mayEdit", "needsReview", "front", "review", "drafts", "thread", "probe", "editorAt",
       "opened", "reading", "played", "showing", "settings", "policyIn", "config",

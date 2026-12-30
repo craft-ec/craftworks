@@ -3,10 +3,11 @@
 export const CSS = `@layer apps {
   .bl > div > .bd { display: grid; height: 100%; box-sizing: border-box; grid-template: auto minmax(0, 1fr) / 264px minmax(0, 1fr) 292px; padding: 0; max-width: none; background: var(--cw-chrome); font-size: var(--cw-text-sm); }
   .bd * { box-sizing: border-box; min-width: 0; }
-  .bd > header { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; padding: 7px var(--cw-space-3); }
-  .bd > header .sp { flex: 1; } .bd > header select { max-width: 170px; min-height: 34px; } .bd > header button, .bd > header a { min-height: 34px; padding: 5px 9px; }
-  .bd > header .back { display: grid; place-items: center; color: inherit; border-radius: var(--cw-radius-sm); } .bd > header .back:hover { background: var(--cw-hover); }
-  .bd > header .kept { color: var(--cw-muted); font-size: var(--cw-text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .bd > header .kept.bad { color: var(--cw-danger); }
+  .bd > .top { grid-column: 1 / -1; } .bd .wait { margin: 0 var(--cw-space-3) 8px; padding: 9px 12px; border-radius: var(--cw-radius-sm); background: var(--cw-surface); border: 1px solid var(--cw-line); } .bd .wait[hidden] { display: none; }
+  .bd header { display: flex; align-items: center; gap: 6px; padding: 7px var(--cw-space-3); }
+  .bd header .sp { flex: 1; } .bd header select { max-width: 170px; min-height: 34px; } .bd header button, .bd header a { min-height: 34px; padding: 5px 9px; }
+  .bd header .back { display: grid; place-items: center; color: inherit; border-radius: var(--cw-radius-sm); } .bd header .back:hover { background: var(--cw-hover); }
+  .bd header .kept { color: var(--cw-muted); font-size: var(--cw-text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .bd header .kept.bad { color: var(--cw-danger); }
   .bd svg.i { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; display: block; }
   .bd button { padding: 6px 10px; font-weight: 600; } .bd .tools { display: flex; gap: 4px; }
   .bd .seg { display: flex; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); overflow: hidden; background: var(--cw-surface); }
@@ -50,12 +51,12 @@ export const CSS = `@layer apps {
     .bl > div > .bd, .bl > div > .bd.view { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
     .bd aside { position: fixed; left: 0; right: 0; bottom: 52px; height: 46vh; z-index: 9; display: none; border: 0; border-top: 1px solid var(--cw-line); box-shadow: 0 -8px 30px #0002; } .bd.l .left, .bd.r .right { display: block; }
     .bd .sheets { display: flex; gap: 8px; padding: 6px 10px; background: var(--cw-surface); border-top: 1px solid var(--cw-line); } .bd .sheets button { flex: 1; min-height: 40px; } .bd .stage { padding: 10px; } .bd .agent { bottom: 64px; }
-    .bd > header { gap: 4px; padding: 6px 8px; } .bd > header .kept { display: none; } .bd > header select { max-width: 92px; } .bd > header button { padding: 5px 6px; } .bd .seg { flex: none; } .bd .hd { width: 20px; height: 20px; margin: -10px; }
+    .bd header { gap: 4px; padding: 6px 8px; } .bd header .kept { display: none; } .bd header select { max-width: 92px; } .bd header button { padding: 5px 6px; } .bd .seg { flex: none; } .bd .hd { width: 20px; height: 20px; margin: -10px; }
   }
   /* (A phone: what the page is and Publish above; undo, how it is saved and the sizes below.) */
   @media (max-width: 640px) {
-    .bd > header { flex-wrap: wrap; } .bd > header select { flex: 1; min-width: 0; max-width: none; } .bd > header > [data-do] { order: 1; padding: 5px 10px; }
-    .bd > header .sp { order: 2; flex: 0 0 100%; } .bd > header .tools { order: 3; } .bd > header .kept { order: 4; display: block; flex: 1; text-align: center; } .bd > header .bps { order: 5; }
-    .bd.view > header .sp { display: none; }
+    .bd header { flex-wrap: wrap; } .bd header select { flex: 1; min-width: 0; max-width: none; } .bd header > [data-do] { order: 1; padding: 5px 10px; }
+    .bd header .sp { order: 2; flex: 0 0 100%; } .bd header .tools { order: 3; } .bd header .kept { order: 4; display: block; flex: 1; text-align: center; } .bd header .bps { order: 5; }
+    .bd.view header .sp { display: none; }
   }
 }`;

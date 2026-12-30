@@ -305,7 +305,7 @@ export async function start(ctx) {
   // `bare`: its PIECES only — no row in the files table, no upload progress (a key operation stored as a file, from
   // inside its group's own queue: those tables are sealed by that group, and the write would wait on the queue making
   // the tree clean — 10-29 inventory; a public piece set its row names in full needs neither).
-  async function put(file, { space: sp = null, public: pub = false, app = null, inline = true, made = false, of = null, draft = null, bare = false, passing = false, again = false, onProgress = () => {} } = {}) {
+  async function put(file, { space: sp = null, public: pub = false, app = null, inline = true, made = false, of = null, draft = null, bare = false, passing = false, again = false, exact = false, onProgress = () => {} } = {}) {
     const size = file.size;
     const name = file.name ?? "file";
     const type = file.type || "application/octet-stream";
@@ -329,8 +329,8 @@ export async function start(ctx) {
     // bytes only this page holds — a website's pictures — can't go on in another one, and five saves of `uploads` each
     // took longer than the files: 12-29, live, 20 minutes for 17. Put again here, it goes on from what is stored.)
     // (`again`: looked for and not there, so what this page noted as stored is no help: all of it is sent.)
-    const noRow = { read: () => (again ? null : inPage.get(keyHex)) ?? null, write: v => inPage.set(keyHex, v), done: () => inPage.delete(keyHex) };
-    const root = await store(key, size, name, type, (a, b) => file.slice(a, b).arrayBuffer().then(x => new Uint8Array(x)), onProgress, bare || passing ? noRow : null, burn, kept);
+    const noRow = { read: () => (again || exact ? null : inPage.get(keyHex)) ?? null, write: v => inPage.set(keyHex, v), done: () => inPage.delete(keyHex) };
+    const root = await store(key, size, name, type, (a, b) => file.slice(a, b).arrayBuffer().then(x => new Uint8Array(x)), onProgress, bare || passing || exact ? noRow : null, burn, kept, { bare, exact });
     const id = root;
     // The person's own row keeps the BURN SECRET (`x`): whichever of their nodes re-keys the file burns these pieces with
     // it. A space's row never does: its members all read it.
@@ -413,7 +413,7 @@ export async function start(ctx) {
   // `of`: a picked file's own bytes in another package, listed as that file — picking it again goes on with these;
   // `draft`: the unfinished publish it is for, which lists it itself; `place`: whose key it is under, as another one's
   // pieces are other pieces: who sees it changed between them, the file is sent from its start).
-  async function store(key, size, name, type, slice, onProgress = () => {}, progress = null, burn = new Uint8Array(32), extra = {}) {
+  async function store(key, size, name, type, slice, onProgress = () => {}, progress = null, burn = new Uint8Array(32), extra = {}, { bare = false, exact = false } = {}) {
     const keyHex = hex(key);
     whole.delete(keyHex);
     // RESUME: the generations already stored (the same key: the same fragments at the same addresses).
@@ -425,11 +425,12 @@ export async function start(ctx) {
     const stored = prev?.key === undefined || prev.key === keyHex ? (prev?.stored ?? []) : [];
     // THE UPLOAD, as its steps below share it: `stored`: g → its fragments stored, `coded`: g → its first ones, as listed
     // ([j, hash]); `late`: published with some pieces still on their way — what finishing it later needs.
-    const u = { key, keyHex, size, name, type, slice, burn, extra, prog, bare: !!progress, plan: JSON.parse(glue.file_plan(size)), stored, coded: [], late: null, failed: null, indexes: new Map() };
+    const u = { key, keyHex, size, name, type, slice, burn, extra, prog, bare, plan: JSON.parse(glue.file_plan(size)), stored, coded: [], late: null, failed: null, indexes: new Map() };
     u.bar = barOf(u, onProgress);
     u.notes = notesOf(u);
     u.enough = enoughOf(u);
     if (!prev) u.notes.record();
+    if (exact) return exactly(u);
     const working = sendAll(u);
     const all = await Promise.race([working, u.enough.early]);
     u.enough.stop();
@@ -451,6 +452,35 @@ export async function start(ctx) {
     if (!extra.draft) whole.add(keyHex);
     u.notes.done(); // (beside the work, never waited on by it: `sent` waits for it)
     onProgress({ phase: "done", done: size, size });
+    return root;
+  }
+  // THE REFERENCE A PUBLIC FILE WILL HAVE, before anything of it is sent: its key is its content's, and its index lists the
+  // first pieces, the same for everyone. What is published can name it and the file follow (`put` with `exact`: as that file
+  // or not at all; no other piece is made in place of a slow one). A website's large pictures: 12-30, live, one waited for
+  // each of its pieces in turn, and eleven of them held a website up for an hour.
+  const codedOf = async u => {
+    const all = [];
+    for (let g = 0; g < u.plan.gens; g++) all.push(Array.from(core.file_encode(u.key, u.size, g, await plainOf(u, g), EXTRA, u.burn)).map(f => [f[0], f[3]]));
+    return all;
+  };
+  const rootOf = (u, coded) => core.file_index(u.key, u.size, JSON.stringify(coded), u.burn).root;
+  async function refOf(file) {
+    const h = new glue.FileHasher();
+    h.update(new Uint8Array(await file.arrayBuffer()));
+    const u = { key: glue.file_key(h.finish(), new Uint8Array(0)), size: file.size, plan: JSON.parse(glue.file_plan(file.size)), burn: new Uint8Array(32), slice: async (a, b) => new Uint8Array(await file.slice(a, b).arrayBuffer()) };
+    return { key: hex(u.key), root: rootOf(u, await codedOf(u)), size: file.size, name: file.name, type: file.type };
+  }
+  async function exactly(u) {
+    u.coded = await codedOf(u);
+    u.late = { root: rootOf(u, u.coded), b: hex(u.burn) };
+    await sendAll(u);
+    if (u.failed) throw u.failed;
+    const short = () => lacking(u).filter(g => listedIn(u, g).length < kOf(u, g) + SPARE_LATE);
+    for (let n = 0; n < 2 && short().length; n++) for (const g of short()) await patch(u, g);
+    if (short().length) throw new Fault("transient", "storing an upload", { message: `${u.name}: some of its pieces are not stored yet` });
+    const root = await index(u, u.coded);
+    whole.add(u.keyHex);
+    ctx.background("files: the rest of an upload", rest(u));
     return root;
   }
   const kOf = (u, g) => Math.min(GEN, u.plan.chunks - g * GEN);
@@ -950,5 +980,5 @@ export async function start(ctx) {
   addEventListener("craftworks:auth", e => e.detail?.did && left());
   // Told when the uploads change (a page's or another device's): what shows them redraws then, never on a timer.
   const onUploads = async fn => (await storage.table("uploads")).onChange(fn);
-  return { put, together, uploads, onUploads, sent, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), rowFor: ctx.total("files.rowFor", () => null, rowFor), salt, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
+  return { put, refOf, together, uploads, onUploads, sent, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), rowFor: ctx.total("files.rowFor", () => null, rowFor), salt, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
 }
