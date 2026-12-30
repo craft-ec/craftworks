@@ -10,6 +10,8 @@ export function mount(ctx, el) {
   mountDock(ctx, el).catch(e => ctx.failed("footer", e, `the dock: ${e?.message ?? e}`));
 }
 
+const crowded = dock => dock.classList.toggle("many", dock.lastChild.offsetLeft + dock.lastChild.offsetWidth > dock.clientWidth + 1);
+
 async function mountDock(ctx, el) {
   el.innerHTML = `<style>@layer components {
     /* THE DOCK's BAR: the page ends at its line — nothing of the page behind the dock, no empty strip above it. */
@@ -35,6 +37,8 @@ async function mountDock(ctx, el) {
     .cw-dock .tip { position: absolute; bottom: 54px; padding: 2px 8px; border-radius: var(--cw-radius-sm); background: var(--cw-surface); border: 1px solid var(--cw-line);
       font-size: var(--cw-text-xs); white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .1s; }
     .cw-dock a:hover .tip, .cw-dock button:hover .tip, .cw-dock a:focus-visible .tip { opacity: 1; }
+    /* More apps than it has room for: it scrolls. */
+    .cw-dock.many { overflow-x: auto; scrollbar-width: none; } .cw-dock.many .tip { display: none; }
     /* A PHONE: the ☰ of the side panel has the bar's left end (places-side), the dock the rest — it scrolls, never covers. */
     @media (max-width: 760px) { .cw-dock-bar { padding-inline: 56px 8px; } .cw-dock { overflow-x: auto; scrollbar-width: none; gap: 2px; } .cw-dock .sep { margin-inline: 2px; } .cw-dock .tip { display: none; } }
     /* The page's TRACE is opened from the header while there are bars (its own button: only on a page with none). */
@@ -46,13 +50,12 @@ async function mountDock(ctx, el) {
   const { h, icon: line, appIcon } = await ctx.require("theme");
   const appOf = route => (ctx.apps ?? []).find(a => a.route === route);
 
-  // THE APPS OPEN this session: each app's last place (its address), newest first.
-  const open = new Map(); // route → { hash, at }
+  // THE APPS OPEN this session: each app's last place (its address), in the order they were opened. One used again keeps
+  // its place (onlyabrak, 12-30: "just maintain the arrangement as per open. It is confusing when ... the icon keep moving").
+  const open = new Map(); // route → { hash }
   const note = () => {
     const a = appOf(ctx.route);
-    if (!a) return;
-    open.delete(a.route);
-    open.set(a.route, { hash: location.hash || ctx.entryOf(a), at: Date.now() });
+    if (a) open.set(a.route, { hash: location.hash || ctx.entryOf(a) });
   };
   let pinned = new Set();
   let installed = null;
@@ -69,19 +72,21 @@ async function mountDock(ctx, el) {
     if (drag?.busy(draw)) return;
     const here = ctx.route;
     const pins = (ctx.apps ?? []).filter(a => pinned.has(a.route));
-    // THE DOCK (owner 10-21): Home | the pinned apps | the LAST FOUR opened (not pinned) | the browser (every app).
-    const recent = [...open.keys()].reverse().map(appOf).filter(a => a && !pinned.has(a.route)).slice(0, 4);
+    // THE DOCK (owner 10-21): Home | the pinned apps | the others open | the browser (every app). All of those open, not the
+    // last few: the bar is the one place that shows them (12-28), and one left out would move the rest.
+    const others = [...open.keys()].map(appOf).filter(a => a && !pinned.has(a.route));
     pinsEl.classList.toggle("none", !pins.length);
     pinsEl.title = pins.length ? "" : "Drag an app here to pin it";
     pinsEl.replaceChildren(...pins.map(a => held(a, icon(a, { href: open.get(a.route)?.hash ?? ctx.entryOf(a), here: here === a.route, isOpen: open.has(a.route) }), true)));
     dock.replaceChildren(
       icon({ line: "home", name: "Home" }, { href: "#/", here: here === "/", label: "Home" }),
       ...(pins.length || drag ? [h("span", { className: "sep" }), pinsEl] : []),
-      ...(recent.length ? [h("span", { className: "sep" })] : []),
-      ...recent.map(a => held(a, icon(a, { href: open.get(a.route).hash, here: here === a.route, isOpen: true }), false)),
+      ...(others.length ? [h("span", { className: "sep" })] : []),
+      ...others.map(a => held(a, icon(a, { href: open.get(a.route).hash, here: here === a.route, isOpen: true }), false)),
       h("span", { className: "sep" }),
       h("button", { type: "button", className: "browser", ariaLabel: "Browser: apps and widgets", onclick: () => browse() }, h("span", { className: "up" }, line("apps")), h("span", { className: "tip", textContent: "Browser" })),
     );
+    crowded(dock);
   }
 
   // THE BROWSER (`app-browser`), told what the dock knows: where each open app was, the pins, what is installed.
@@ -90,7 +95,8 @@ async function mountDock(ctx, el) {
   addEventListener("craftworks:browser", e => browse(e.detail?.tab)); // (Home's own button for it)
   ctx.background("footer: app-browser", ctx.require("app-browser")); // (there before it is asked for)
 
-  addEventListener("craftworks:route", () => (note(), draw()));
+  addEventListener("craftworks:route", () => (note(), draw(), dock.querySelector(".here")?.scrollIntoView({ block: "nearest", inline: "nearest" })));
+  addEventListener("resize", () => crowded(dock));
   // AN APP CLOSED (the header's ×): no longer among the open apps in the dock.
   addEventListener("craftworks:close-app", e => (open.delete(e.detail?.route), draw()));
   addEventListener("craftworks:installed", () => draw());
