@@ -118,6 +118,7 @@ await until("published", async () => (await now()).live, 180000);
 const one = await now();
 check("an edit made meanwhile is kept, as a change", one.name === "Edited meanwhile" && one.changed, one);
 check("its large pictures come after it", one.large.length > 0 && one.large.some(x => !x), one);
+await A.late(1500);
 await until("its large pictures there", async () => (await now()).large.every(Boolean), 300000);
 check("all of them arrived", true);
 await until("let go", async () => !(await held()), 60000);

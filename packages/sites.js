@@ -46,6 +46,7 @@
 //   await sites.openly(refOrFile, onProgress)  →  ref    // …a private one, or one from this device, made one anyone can read
 export async function start(ctx) {
   const [storage, space, node, files, build, F, X, V, J] = await Promise.all(["storage", "space", "node", "files", "site-build", "site-file", "site-xz", "site-versions", "site-jobs"].map(n => ctx.require(n)));
+  const fault = await ctx.require("fault");
   const { core, glue, ask, hex, bytes, newHex } = node;
   const Core = glue.CraftworksCore;
   const PIECE = 12000; // (letters: at most 36,000 bytes, with room for how a row is sealed)
@@ -285,7 +286,7 @@ export async function start(ctx) {
     if (again) owing(id).forEach(o => (o.wrong = null)), more();
     for (;;) {
       const mine = owing(id);
-      const left = mine.filter(o => !o.wrong).length + uploads.filter(u => u.id === id).length;
+      const left = mine.filter(o => !o.wrong).length; // (their place in Drive's list comes after: nothing of the website waits for it)
       if (!left) return { wrong: mine.length, said: mine[0]?.wrong ?? null };
       onLeft(left);
       await new Promise(go => waiting.add(go));
@@ -397,7 +398,7 @@ export async function start(ctx) {
     if (now.root !== ref.root) return ctx.log("sites", { what: "a large picture that was gone can't be sent as the same file: publish the website again" }), true;
     return !(await isGone(ref));
   }
-  const AGAIN = [0, 60e3, 300e3, 900e3];
+  const AGAIN = [60e3, 300e3, 900e3];
   const coming = new Map(); // website → how many of its large pictures are on their way, while this page sends them
   const following = new Map(); // website → { done, quit }
   // (`every`: those thought to be there are looked at too, and one going on for the website as it was before stops.)
@@ -418,9 +419,8 @@ export async function start(ctx) {
     const end = () => (me.over ? task?.drop() : task?.over(waits()));
     // (The draft's own copies first: what isn't in the account is lost with this page, and visitors have a smaller copy.)
     await Promise.race([quits, saved(id)]);
-    for (const ms of AGAIN) {
-      if (!list.length || me.over) return end();
-      if (ms) await Promise.race([quits, new Promise(r => setTimeout(r, ms))]);
+    const round = async () => {
+      if (!list.length || me.over) return;
       tell();
       const queue = [...list];
       await Promise.all(Array.from({ length: 4 }, async () => {
@@ -434,7 +434,11 @@ export async function start(ctx) {
           if (wait) ctx.background("sites: a large picture is there", row(key, JSON.stringify(ref), still));
         }
       }));
-    }
+      if (list.length && !me.over) throw new fault.Fault("transient", "large pictures of a website", { message: `${list.length} not there yet` });
+    };
+    // (Tried again by the one policy; quit, nobody waits for its next try, which finds it over.)
+    const tries = fault.attempt("sites", "sending a website's large pictures", round, { policy: { transient: { tries: AGAIN.length + 1, wait: n => AGAIN[n] } } });
+    await ctx.optional("sites: its large pictures", Promise.race([quits, tries]), () => null);
     end();
   }
   // Until none is on its way: `onLeft(n)` as they go. Those an earlier page left are gone on with.

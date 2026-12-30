@@ -460,6 +460,7 @@ export async function start(ctx) {
         alive(true);
         letGo(own);
         if ((await within(over, 0, "late")) !== "late") break;
+        notThere.delete(own); // (as an answered one: what was looked for before it was put is there now)
         ctx.log("write on its way", { what: `${what}: on this node, no other has said so yet: gone on with` });
         if (free()) for (const f of onWay) f({ id: own, what, answer });
         return { kind: "put", onItsWay: true };
