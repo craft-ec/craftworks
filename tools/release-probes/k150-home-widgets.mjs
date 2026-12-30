@@ -173,7 +173,7 @@ try {
   if (await w.f.locator(".welcome").count()) {
     check("a visitor's Home: nothing to arrange", !(await w.f.locator(".arrange").count()));
     await w.f.locator(".welcome .all-apps").click();
-    check("a visitor's browser: every app, no widgets", (await w.app("Video").isVisible()) && !(await w.f.locator(".cw-viewer .tabs").count()));
+    check("a visitor's browser: every app and the guide, no widgets", (await w.app("Video").isVisible()) && (await w.f.locator(".cw-viewer .tabs").innerText()).split(/\s+/).join(" ") === "Apps Guide");
     await w.app("Video").locator("a").click();
     check("…each opens its public side", !!(await until("Video", async () => (await w.ev(() => location.hash)).includes("/discover/video"), 10000).catch(() => null)));
   } else say("(someone is logged in on the other node: the visitor not looked at)");

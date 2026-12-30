@@ -4,7 +4,7 @@
 export async function mount(ctx, el) {
   const installed = await ctx.require("installed");
   const { h, icon, appIcon, head, state } = await ctx.require("theme");
-  const { byCategory } = await ctx.require("app-icons");
+  const { byCategory, GROUPS } = await ctx.require("app-icons");
   el.innerHTML = `<style>@layer apps {
     .st { max-width: 1120px; margin-inline: auto; box-sizing: border-box; padding: var(--cw-space-5) var(--cw-gutter) calc(var(--cw-space-5) * 2); }
     .st .find { position: relative; max-width: 420px; margin-top: var(--cw-space-4); }
@@ -45,7 +45,6 @@ export async function mount(ctx, el) {
   };
   // ITS SHELVES, in the side panel (`#/store/<kind of app>`): all of them, or one.
   const where = await ctx.require("where");
-  const SHELF = { Communication: "chat", Media: "play", Community: "people", Office: "docs", Utilities: "folder", System: "cog" };
   const cats = byCategory(ctx.apps ?? []);
   // THE NAMES BEFORE 12-29 (Productivity, Social, Office suite), in a link kept or typed in the search: a shelf's address
   // opens the one that took its name, or every app if none did — never an empty page.
@@ -57,7 +56,7 @@ export async function mount(ctx, el) {
     const s = RENAMED[asked] ?? asked;
     return cats.some(([c]) => c.toLowerCase() === s) ? s : "";
   };
-  const shelves = () => where.menu([{ label: "All apps", icon: "store", href: "#/store", on: !shelf() }, ...cats.map(([c]) => ({ label: c, icon: SHELF[c] ?? "apps", href: `#/store/${encodeURIComponent(c.toLowerCase())}`, on: shelf() === c.toLowerCase() }))]);
+  const shelves = () => where.menu([{ label: "All apps", icon: "store", href: "#/store", on: !shelf() }, ...cats.map(([c]) => ({ label: c, icon: GROUPS[c] ?? "apps", href: `#/store/${encodeURIComponent(c.toLowerCase())}`, on: shelf() === c.toLowerCase() }))]);
   shelves();
   where.onMove(el, () => (shelves(), narrow()));
   find.oninput = () => narrow();

@@ -137,19 +137,25 @@ export async function start(ctx) {
     if (ctx.system) return ctx.system("link-name", { url });
     const l = read(url);
     if (l?.type !== "freenet") return null;
-    const r = await fetch(`${new URL(site()).origin}/v1/contract/web/${l.key}/?__sandbox=1`, { credentials: "omit", signal: AbortSignal.timeout(30000) });
+    const doc = await pageOf(l, /<\/title>/i);
+    return (doc && plainName(doc.title)) || null;
+  }
+  // A PAGE of a Freenet site (`parse`'s), as a document nothing of which runs or loads: at most 256 KB of it, or as far as
+  // `enough`. Null: not found, or no page. (The page's own: an app's frame reaches no address.)
+  async function pageOf({ key, path }, enough = null) {
+    const r = await fetch(`${new URL(site()).origin}/v1/contract/web/${key}${path}?__sandbox=1`, { credentials: "omit", signal: AbortSignal.timeout(30000) });
     if (!r.ok || !/html/i.test(r.headers.get("content-type") ?? "")) return null;
     const from = r.body.getReader();
     const words = new TextDecoder();
     let html = "";
-    for (let n = 0; n < 262144 && !/<\/title>/i.test(html); ) {
+    for (let n = 0; n < 262144 && !enough?.test(html); ) {
       const { done, value } = await from.read();
       if (done) break;
       n += value.length;
       html += words.decode(value, { stream: true });
     }
     from.cancel().catch(e => ctx.log("links", { what: `a site's page let go: ${e?.message ?? e}` }));
-    return plainName(new DOMParser().parseFromString(html, "text/html").title) || null;
+    return new DOMParser().parseFromString(html, "text/html");
   }
 
   // KEEP ONE, or change one of yours (`item`). An address of an item in Craftworks is no link to keep: it is SAVED, as its
@@ -305,5 +311,5 @@ export async function start(ctx) {
       e.stopImmediatePropagation();
       ctx.background("links: sheet", sheet(a.href, { text: a.textContent }));
     }, true);
-  return { appPage, brief: url => brief(url, site()), elsewhere: (words, url) => elsewhere(words, url, site()), parse: read, hrefOf: href, shown, anchor, goes, form, nameOf, sheet };
+  return { appPage, brief: url => brief(url, site()), elsewhere: (words, url) => elsewhere(words, url, site()), parse: read, hrefOf: href, shown, anchor, goes, form, nameOf, pageOf, sheet };
 }

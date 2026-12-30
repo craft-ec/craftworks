@@ -13,6 +13,8 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("home-widgets", "service", app.join("packages/home-widgets.js")),
         ("home-board", "service", app.join("packages/home-board.js")),
         ("app-browser", "service", app.join("packages/app-browser.js")),
+        // THE GUIDE: the websites that explain Craftworks, listed on one of them (the app browser's third tab).
+        ("guide", "service", app.join("packages/guide.js")),
         ("account", "module", app.join("packages/account.js")),
         ("settings", "module", app.join("packages/settings.js")),
         // FAULTS: what a failure is, once (FOUNDATION.md §4); the loader reports through it.

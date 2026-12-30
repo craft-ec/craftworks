@@ -489,9 +489,9 @@ export async function start(ctx) {
   const has = name => !!(LINES[name] ?? APPS[name]);
   const icon = name => svg(LINES[name] ?? APPS[name]?.[2] ?? "");
   // AN APP's TILE: `app` as the manifest has it (one not drawn here shows its emoji). Its size:
-  // `px`, else the text's.
+  // `px`, else the text's. (What is no app, a group of them: `pic`, a name `icon` knows, in the site's own colour.)
   const appIcon = (app, px = null) => {
-    const own = APPS[String(app?.route ?? "").replace(/^\//, "")];
+    const own = APPS[String(app?.route ?? "").replace(/^\//, "")] ?? (has(app?.pic) && [APPS.store[0], null, LINES[app.pic] ?? APPS[app.pic][2]]);
     const t = h("span", { className: `cw-app-i${own ? "" : " emoji"}`, ariaHidden: "true" }, own ? svg(own[2]) : h("span", { textContent: app?.icon ?? "▫️" }));
     if (own) t.style.setProperty("--of", own[0]);
     if (px) t.style.fontSize = `${px}px`;

@@ -61,7 +61,7 @@ async function launcher(u, name) {
   await show();
   if (process.env.SHOTS) await u.p.screenshot({ path: `${process.env.SHOTS}/launcher-${name.replace(/\W+/g, "-")}.png` });
   await press("its × closes it", await at(".cw-viewer .shut"));
-  for (const [what, sel, text, by] of [["the heading", ".cw-viewer h3", "All apps", [0, 0]], ["a category's name", ".cw-viewer h4", "", [0, 0]], ["between two apps", ".cw-viewer .all a", "Board", [0, 1]]])
+  for (const [what, sel, text, by] of [["beside the tabs", ".cw-viewer .tabs", "", [1, 0]], ["a category's name", ".cw-viewer h4", "", [0, 0]], ["between two apps", ".cw-viewer .all a", "Board", [0, 1]]])
     await show(), await press(`a click on ${what} closes it`, await at(sel, text, by));
   await show();
   await press("a click at the side closes it", [5, 400]);

@@ -14,6 +14,9 @@ export function byCategory(items, appOf = x => x) {
   return cats.map(c => [c, items.filter(x => cat(x) === c).sort((a, b) => String(appOf(a).name).localeCompare(String(appOf(b).name)))]);
 }
 
+// EACH GROUP's PICTURE (a name of `theme`'s LINES), wherever a group stands for itself: the store's shelves, its website.
+export const GROUPS = { Communication: "chat", Media: "play", Community: "people", Office: "docs", Utilities: "folder", System: "cog" };
+
 export async function start(ctx) {
   const style = document.createElement("style");
   style.textContent = `@layer components {
@@ -53,5 +56,5 @@ export async function start(ctx) {
     host.classList.add("cw-icons");
     host.replaceChildren(...(items.length ? items.map(tile) : empty ? [el("p", { className: "empty", textContent: empty })] : []));
   }
-  return { grid, tile, byCategory };
+  return { grid, tile, byCategory, GROUPS };
 }
