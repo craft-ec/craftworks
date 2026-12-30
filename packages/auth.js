@@ -676,11 +676,31 @@ export async function start(ctx) {
     // (This build's own list not answered: it may hold it, and is asked — taken for "not here", the old PIN stayed there.)
     const own = await ownRead();
     const here = !own || own.includes(did) ? await from(null) : null;
-    if (here || own?.includes(did)) return here;
+    if (here || own?.includes(did)) return here && { ...here, prior: null };
     // (ONCE: a build silent now keeps its old PIN there, as v467 does; this build has the account from here on, and is
     // the one asked.)
     const prior = (await accounts(null, did, { once: true })).find(a => a.did === did)?.prior;
-    return prior && (await reach(prior, did)) ? from(prior) : null;
+    const there = prior && (await reach(prior, did)) ? await from(prior) : null;
+    return there && { ...there, prior };
+  }
+  // THE KEYS THE MEMBER BEFORE HOLDS, for the one the words make: read BEFORE it is made (12-30, live: a restore on the
+  // same node left them with the entry before it, where no page can ask for them again; the new one waited for others to
+  // hand them, and one that nobody else had did not come). By its key, given the PIN the person just chose; in an
+  // earlier build, the PIN set there (`cancelOldPins`). Nothing where it is the one made already (a try again).
+  async function keysBefore(before, did, pin, replaced) {
+    if (before.seed === hex(joining.member)) return;
+    const set = before.prior ? replaced.find(r => r.prior === before.prior)?.pin : pin;
+    const got = set ? await ctx.optional("auth: the keys of the member before", id.keysOfMember(hexBytes(before.seed), did, set, joining.data, before.prior), () => []) : [];
+    joining.keys.push(...got.filter(([, epochs]) => epochs.length));
+  }
+  // …kept by it, for reading: each group's newest first, then from the oldest (the ones others are least likely to have).
+  // (Bounded: the login loads the page again after it; the rest comes as others' answers do.)
+  async function handOver({ keys }) {
+    const t = performance.now();
+    const inOrder = epochs => [...epochs].sort((a, b) => a[0] - b[0]).map((_, i, all) => all.at(i - 1));
+    let n = 0;
+    await bounded(Promise.all(keys.map(([space, epochs]) => id.keepLacking(inOrder(epochs), space).then(k => (n += k)))), 30_000, "the keys of the member before");
+    ctx.log("after login", { what: `${n} key(s) of ${keys.length} group(s) taken over from the member before in ${((performance.now() - t) / 1000).toFixed(1)} s` });
   }
   // Where: every earlier build naming the account, one unregistered registered again for it (v467 under a newer build that
   // names the account too: its data still opens on the old PIN). The member retired there as after a PIN login: its upkeep is this build's.
@@ -724,12 +744,13 @@ export async function start(ctx) {
     if (!joining || joining.entropyHex !== hex(entropy) || joining.wanted !== did) {
       const member = crypto.getRandomValues(new Uint8Array(32));
       const a = await id.accountOf(entropy, { fresh, own, did });
-      joining = { entropyHex: hex(entropy), wanted: did, entropy, did: a.didBytes, data: a.data, member };
+      joining = { entropyHex: hex(entropy), wanted: did, entropy, did: a.didBytes, data: a.data, member, keys: [] };
     }
     const who = glue.did_of(joining.did);
     const before = fresh ? null : await memberBefore(who, joining.data);
     const replaced = [];
     if (before) await bounded(cancelOldPins(before, who, pin, joining.data, replaced), 60_000, "the old PIN in the earlier builds");
+    if (before) await keysBefore(before, who, pin, replaced);
     // (What goes with the login: made while the words are here; not made — said, and the login goes on.)
     const node = id.publicOf(joining.member);
     const also = await Promise.all(withLogin.map(f => ctx.optional("auth: what goes with the login", f({ entropy: joining.entropy, did: joining.did, node, fresh }), () => () => {})));
@@ -738,6 +759,7 @@ export async function start(ctx) {
       nobody = false; // (a login made here: who is logged in is asked again)
       // Only a REGISTRATION makes an account that has nothing on the network yet; a words login opens one that does.
       if (fresh) made = r.unlocked.did;
+      if (joining.keys.length) await handOver(joining);
       // While the words are still here: whoever needs them to act for the account (the `keys` capability: this node
       // joins the account's MLS group). A failure there is reported, never a failed login.
       // …and to the health bag (`account-recovery`): a recovery that failed is a report, never only a trace line.

@@ -763,6 +763,14 @@ export async function start(ctx) {
     // (v467 and older: it gives a member on its PIN alone).
     memberByWords: (did, data, prior = null) =>
       prior ? askPrior(prior, core.frames_member_by_words(prior, node.didBytes(did), data), "the account's member") : call(() => core.frames_member_by_words(undefined, node.didBytes(did), data), "the account's member here"),
+    // …and EVERY KEY it holds (`[[space, epochs]]`, the account's group first): asked as `prior` is, of this build itself.
+    keysOfMember: async (seed, did, pin, data, prior) => {
+      const at = prior ?? new TextDecoder().decode(await ctx.require("identity-build"));
+      if (!prior && !(await setPinFrom(at, seed, did, pin, data))) return [];
+      const [own, spaces] = [await askPin(at, "keys", pin, did, "the member's keys"), await askPin(at, "spaces", pin, did, "the member's spaces")];
+      return [[NONE, own?.handedKeys?.epochs ?? []], ...(spaces?.handedSpaces ?? []).map(x => [node.bytes(x.space), x.epochs])];
+    },
+    keepLacking,
     // …and that member's PIN in an earlier build REPLACED: by one nobody knows first — taken whatever the other accounts
     // there have — then, only where the build asks for the account, by the new one, so an account still opens there with
     // the PIN its person knows. One that finds a member by its PIN ALONE (`byPinAlone`: v467 and older) keeps the first

@@ -366,6 +366,8 @@ function resetting(builds, { current, handed, kept }) {
       publicOf: () => "p",
       memberByWords: async (did, _data, prior) => (by.push([did, prior]), handed ? { handed: { seed: "5eed", did: "aa" } } : null),
       replacePinFrom: async (prior, _seed, did, pin) => (cancelled.push([prior, did, pin]), n.ev.push(["replacePin", prior]), builds[n.prior.indexOf(prior)].alone ? { pin: "unknown", alone: true } : { pin, alone: false }),
+      keysOfMember: async (_seed, _did, pin, _data, prior) => (n.ev.push(["keysOfMember", prior, pin]), [["", []], ["s1", [[1, "a"], [7, "g"], [5, "e"]]]]),
+      keepLacking: async (epochs, space) => (n.ev.push(["keepLacking", space, epochs.map(e => e[0])]), epochs.length),
     });
     return { n, by, cancelled };
   });
@@ -395,6 +397,20 @@ test("this build's own list not answered as a PIN is set anew: this build is ask
   assert.ok((await (await authMod.start(n.ctx)).join(new Uint8Array(16), "777777")).unlocked);
   assert.deepEqual(by, [[DID, null]]);
   assert.deepEqual(cancelled.map(c => c[0]), [n.prior[0]]);
+});
+// (12-30, live: an account restored on its own node; a key only the entry before it held did not come back.)
+test("the keys of the member before the words are read before another is made, and kept by it: newest first, then from the oldest", async () => {
+  for (const [current, prior] of [[[DID], null], [[], 0]]) {
+    const { n } = await resetting([{ lists: [DID], holds: "X" }], { current, handed: true });
+    const id = await n.ctx.require("identity");
+    const provision = id.provision;
+    id.provision = async (...a) => (n.ev.push(["provision"]), provision(...a));
+    assert.ok((await (await authMod.start(n.ctx)).join(new Uint8Array(16), "777777")).unlocked);
+    const at = k => n.ev.findIndex(e => e[0] === k);
+    assert.deepEqual(n.ev[at("keysOfMember")], ["keysOfMember", prior === null ? null : n.prior[prior], "777777"]);
+    assert.ok(at("keysOfMember") < at("provision") && at("provision") < at("keepLacking"), JSON.stringify(n.ev));
+    assert.deepEqual(n.ev.filter(e => e[0] === "keepLacking"), [["keepLacking", "s1", [7, 1, 5]]]);
+  }
 });
 test("a registration, and an account not on this node: no earlier build asked for a member", async () => {
   const { n, by } = await resetting([{ lists: [OTHER], holds: "O" }], { current: [], handed: true });
