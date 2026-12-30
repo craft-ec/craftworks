@@ -438,19 +438,20 @@ export async function start(ctx) {
     const showStatus = (is, who) => ((status.hidden = !is), is ? status.replaceChildren(theme.status(is, who)) : status.replaceChildren());
     const saySeen = () => (saySofar(), el.dataset.at === "details" && showStatus("draft"));
     // (Kept at once, not after a pause: what is opened next must never be seen by more than chosen last.)
-    seen.addEventListener("change", () => setTimeout(() => (saySeen(), many && (clearTimeout(soon), (keeping = keepNow())))));
+    seen.addEventListener("change", () => setTimeout(() => (saySeen(), many && (clearTimeout(soon), ctx.background("publisher: draft", keepNow())))));
     // KEPT AS IT IS FILLED IN: a draft of each, in Studio, from the moment its file is chosen (`publishing`).
     const kept = h("span", { className: "s" });
     let soon = null;
-    let keeping = null;
-    const keepSoon = () => many && el.dataset.at === "details" && (clearTimeout(soon), (soon = setTimeout(() => (keeping = keepNow()), 800)));
+    const keepSoon = () => many && el.dataset.at === "details" && (clearTimeout(soon), (soon = setTimeout(() => ctx.background("publisher: draft", keepNow()), 800)));
     async function keepNow() {
       const xs = chosen.filter(x => x.file || x.was);
       if (!xs.length || el.dataset.at !== "details" || who.value() === "list:new") return;
       const slow = setTimeout(() => (kept.textContent = "Saving the draft…"), 500);
+      // (Named before it is saved: Publish then goes on with the same draft, and waits for no save. 12-30: beside a silent node
+      // one took minutes, and the button seemed dead.)
+      xs.forEach(x => (x.draft ??= `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`));
       const ids = await ctx.optional("publisher: draft", publishing.saveDraft(jobsOf(xs)), () => null);
       clearTimeout(slow);
-      ids?.forEach((id, i) => (xs[i].draft = id));
       kept.textContent = ids ? "Kept as a draft in Studio" : "";
     }
     el.addEventListener("input", keepSoon);
@@ -553,7 +554,6 @@ export async function start(ctx) {
     const send = async () => {
       await Promise.all(chosen.map(x => x.ready));
       clearTimeout(soon);
-      await keeping;
       const jobs = jobsOf(chosen);
       ids = await publishing.begin(jobs);
       ids.forEach((id, i) => jobs[i].cover ?? jobs[i].thumb ? thumbs.set(id, jobs[i].cover ?? jobs[i].thumb) : null);

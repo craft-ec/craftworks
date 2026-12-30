@@ -211,7 +211,8 @@ export async function start(ctx) {
     const ids = [];
     for (const x of list) {
       const id = x.draft ?? kept.newId();
-      if (!going(id) && !done(id)) await kept.keep(id, x);
+      // (One waiting for its turn is kept too: it may be begun before its draft is saved.)
+      if (jobs.get(id)?.state !== "running" && !done(id)) await kept.keep(id, x);
       ids.push(id);
     }
     return ids;
