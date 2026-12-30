@@ -115,6 +115,8 @@ export async function mount(ctx, el) {
     // A FILE's PAGE (`…/drive/p/<ref>`): the one item page — its preview, its comments — framed here.
     if (place.sub.startsWith("p/")) {
       const id = decodeURIComponent(place.sub.slice(2));
+      // (An address from before 12-30, when one sent somewhere was given a page: no item has it.)
+      if (id.startsWith("sent:")) return void (location.hash = base());
       const page = await (await ctx.require("item-page")).show(id, { app: "drive", back: base(), discover });
       // Drive's own, beside the page's action row: Open (show or download it) and, for one listed here, Move…
       const row = (await ctx.optional("drive: drive.list", drive.list(sp, opts), () => [])).find(r => r.id === id);
@@ -197,7 +199,8 @@ export async function mount(ctx, el) {
   // Drive's Open and Move… are there, not on the tile (owner 10-06: feeds show items; their page acts on one). A file
   // of an item made in another app opens that item's page.
   const cards = await ctx.require("cards");
-  const pageOf = r => r.page ?? (String(r.id).includes("#") ? null : `${base()}/p/${encodeURIComponent(r.id)}`);
+  // (One sent in Chat, by mail, in a comment or a website is no item: it has no page, and opens here, full.)
+  const pageOf = r => r.page ?? (r.sent || String(r.id).includes("#") ? null : `${base()}/p/${encodeURIComponent(r.id)}`);
   function listed(r) {
     const note = h("span", {});
     const d = kinds.mediaOf(r.ref)?.domain;
