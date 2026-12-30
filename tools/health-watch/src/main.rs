@@ -9,32 +9,16 @@
 //!   health-watch <ws url> <contracts/bag.wasm> --json [YYYY-MM-DD …] (every report opened, one a line: to keep, to query)
 //!   health-watch <ws url> <contracts/bag.wasm> --post '<json>'      (a report, sealed as a page's `index.health` seals it)
 //!
-//! The support key: the file HEALTH_KEY names, else ~/.config/craftworks/health.key (64 hex: the X25519 secret seed).
-//! Never in the repo.
+//! The keys (`support::health_seeds`; 64 hex, an X25519 secret seed; never in the repo): the one for the pages' own reports
+//! alone (AUTO_KEY, else ~/.config/craftworks/auto.key), and the support key (HEALTH_KEY, else …/health.key).
 use anyhow::{bail, Context, Result};
 use futures::{SinkExt, StreamExt};
 use std::collections::BTreeMap;
 use tokio_tungstenite::tungstenite::Message;
 use wire::{unframe, Incoming, Reassembler};
-use node_io::get;
 use support::*;
 
 mod support;
-
-/// The reports an item holds: one, or MANY sent together (`packages/health.js`: `{ k: "many", r, v, list }`), each given
-/// whose it is and its version.
-fn each(v: serde_json::Value) -> Vec<serde_json::Value> {
-    let (true, Some(list)) = (v["k"] == "many", v["list"].as_array()) else { return vec![v] };
-    list.iter()
-        .filter(|x| x.is_object())
-        .map(|x| {
-            let mut x = x.clone();
-            x["r"] = v["r"].clone();
-            x["v"] = v["v"].clone();
-            x
-        })
-        .collect()
-}
 
 fn day(offset_days: i64) -> String {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 + offset_days * 86_400;
@@ -71,11 +55,11 @@ async fn main() -> Result<()> {
     if a.len() < 3 {
         bail!("health-watch <ws url> <contracts/bag.wasm> [YYYY-MM-DD …]  |  health-watch keygen [key file]");
     }
-    let seed = read_key(&key_path(None))?;
+    let seeds = health_seeds()?;
     let bag_code = std::fs::read(&a[2]).context("bag.wasm")?;
     if a.get(3).map(String::as_str) == Some("--post") {
         let address = pointer_address(&format!("health {}", day(0)));
-        let sealed = craftworks_identity::seal_to(&public_of(&seed), a.get(4).context("the report's json")?.as_bytes(), random32()?);
+        let sealed = craftworks_identity::seal_to(&public_of(&seeds[0]), a.get(4).context("the report's json")?.as_bytes(), random32()?);
         let item = craftworks_bag_contract::grind(&address, &sealed);
         let state = craftworks_bag_contract::encode(&address, &[item]);
         let (_, c, _) = wire::puts::contract(&bag_code, &address, &[]);
@@ -101,34 +85,18 @@ async fn main() -> Result<()> {
     let hm = |v: &serde_json::Value| v["at"].as_u64().map(|ms| { let s = ms / 1000 % 86_400; format!("{:02}:{:02}", s / 3600, s / 60 % 60) }).unwrap_or("--:--".into());
     for d in days {
         // The day's bags CHAINED (`health <day>`, `health <day> #1`, …: `index.health`), each full at ROOM items.
-        let mut items = Vec::new();
-        let mut found = false;
-        for k in 0..64 {
-            let address = pointer_address(&if k == 0 { format!("health {d}") } else { format!("health {d} #{k}") });
-            let (_, c, _) = wire::puts::contract(&bag_code, &address, &[]);
-            let id: [u8; 32] = c.key().id().as_bytes()[..32].try_into().unwrap();
-            let Some(state) = get(&a[1], id).await? else { break };
-            found = true;
-            let these = craftworks_bag_contract::read(&address, &state).unwrap_or_default();
-            let full = craftworks_bag_contract::chained::full(these.iter().map(|i| craftworks_bag_contract::payload(i).len()));
-            items.extend(these);
-            if !full {
-                break;
-            }
-        }
-        if !found {
+        let Some(items) = chain(&a[1], &bag_code, &format!("health {d}")).await? else {
             eprintln!("{d}: no health bag (nothing reported, or not reachable)");
             continue;
-        }
+        };
         // Each item OPENED with the support key; what does not open (sealed to another key, a plain report from before
         // reports were sealed, junk) is COUNTED and said — never dropped silently.
         // (A PLAIN report — pages from before reports were sealed, still live until they update — is read as it is.)
         let mut plain = 0usize;
         let all: Vec<serde_json::Value> = items
             .iter()
-            .filter_map(|it| {
-                let p = craftworks_bag_contract::payload(it);
-                open_report(&seed, p).or_else(|| serde_json::from_slice::<serde_json::Value>(p).ok().filter(|v| v.get("k").is_some()).inspect(|_| plain += 1))
+            .filter_map(|p| {
+                seeds.iter().find_map(|seed| open_report(seed, p)).or_else(|| serde_json::from_slice::<serde_json::Value>(p).ok().filter(|v| v.get("k").is_some()).inspect(|_| plain += 1))
             })
             .collect();
         let unopened = items.len() - all.len();

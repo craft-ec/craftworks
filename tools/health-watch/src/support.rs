@@ -32,6 +32,52 @@ pub fn read_key(path: &std::path::Path) -> Result<[u8; 32]> {
     }
     Ok(k)
 }
+/// The keys that open the PAGES' OWN reports: the one made for them alone (AUTO_KEY, else ~/.config/craftworks/auto.key;
+/// `support-config`'s `health`), and the support key, which they were sealed to before it. Whichever are here; none: said.
+#[allow(dead_code)]
+pub fn health_seeds() -> Result<Vec<[u8; 32]>> {
+    let auto = std::env::var_os("AUTO_KEY")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config/craftworks/auto.key"));
+    let here: Vec<_> = [auto.clone(), key_path(None)].into_iter().filter(|p| p.exists()).collect();
+    if here.is_empty() {
+        bail!("no key opens the pages' reports here: neither {} nor {}", auto.display(), key_path(None).display());
+    }
+    here.iter().map(|p| read_key(p)).collect()
+}
+/// A CHAIN of bags read whole (`<name>`, `<name> #1`, …): its items' payloads. `None`: its first is not there, or no answer.
+#[allow(dead_code)]
+pub async fn chain(ws: &str, code: &[u8], name: &str) -> Result<Option<Vec<Vec<u8>>>> {
+    let mut out: Option<Vec<Vec<u8>>> = None;
+    for k in 0..64 {
+        let address = pointer_address(&if k == 0 { name.to_string() } else { format!("{name} #{k}") });
+        let (_, c, _) = wire::puts::contract(code, &address, &[]);
+        let id: [u8; 32] = c.key().id().as_bytes()[..32].try_into().unwrap();
+        let Some(state) = node_io::get(ws, id).await? else { break };
+        let these: Vec<Vec<u8>> = craftworks_bag_contract::read(&address, &state).unwrap_or_default().iter().map(|i| craftworks_bag_contract::payload(i).to_vec()).collect();
+        let full = craftworks_bag_contract::chained::full(these.iter().map(Vec::len));
+        out.get_or_insert_with(Vec::new).extend(these);
+        if !full {
+            break;
+        }
+    }
+    Ok(out)
+}
+/// The reports an item holds: one, or MANY sent together (`packages/health.js`: `{ k: "many", r, v, list }`), each given
+/// whose it is and its version.
+#[allow(dead_code)]
+pub fn each(v: serde_json::Value) -> Vec<serde_json::Value> {
+    let (true, Some(list)) = (v["k"] == "many", v["list"].as_array()) else { return vec![v] };
+    list.iter()
+        .filter(|x| x.is_object())
+        .map(|x| {
+            let mut x = x.clone();
+            x["r"] = v["r"].clone();
+            x["v"] = v["v"].clone();
+            x
+        })
+        .collect()
+}
 /// The PUBLIC half of a support key (what pages seal reports to: `support-config`'s `support`).
 pub fn public_of(seed: &[u8; 32]) -> [u8; 32] {
     x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(*seed)).to_bytes()
@@ -48,6 +94,7 @@ pub fn open_report(seed: &[u8; 32], payload: &[u8]) -> Option<serde_json::Value>
 }
 /// What a PERSON reported (packages/report.js `letterOf`): `LOCK ‖ body` — the lock, sealed to this key, holds the secret
 /// the body opens with, which the reporter holds too. One from before 12-26 is sealed to this key whole.
+#[allow(dead_code)]
 pub fn open_letter(seed: &[u8; 32], payload: &[u8]) -> Option<serde_json::Value> {
     const LOCK: usize = 32 + 24 + 32 + 16;
     open_report(seed, payload).or_else(|| {
