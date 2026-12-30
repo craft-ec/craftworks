@@ -164,15 +164,20 @@ async fn main() -> Result<()> {
     };
     let [ws, bag] = &a[..] else { anyhow::bail!("daily <ws url> <contracts/bag.wasm> [--known <file>] [--now <ms>]") };
     let code = std::fs::read(bag).context("bag.wasm")?;
-    let seeds = health_seeds()?;
+    // (No key here: the pages' reports stay closed, said; what people reported is counted all the same.)
+    let seeds = health_seeds();
     // A report is in the bag of the day it HAPPENED: 48 hours touch three.
+    println!("THE PAGES' OWN REPORTS, the last 24 hours | the 24 before");
+    if let Err(e) = &seeds {
+        println!("NOT READ: {e}");
+    }
     let (mut all, mut unopened, mut unread) = (Vec::new(), 0usize, Vec::new());
-    for d in [now - 2 * DAY, now - DAY, now].map(date) {
+    for d in [now - 2 * DAY, now - DAY, now].map(date).into_iter().filter(|_| seeds.is_ok()) {
         match chain(ws, &code, &format!("health {d}")).await? {
             None => unread.push(d),
             Some(items) => {
                 for p in items {
-                    match seeds.iter().find_map(|s| open_report(s, &p)) {
+                    match seeds.iter().flatten().find_map(|s| open_report(s, &p)) {
                         Some(v) => all.extend(each(v)),
                         None => unopened += 1,
                     }
@@ -183,11 +188,12 @@ async fn main() -> Result<()> {
     let when = |v: &&Value| v["at"].as_u64().unwrap_or(0);
     let last = span(all.iter().filter(|v| (now - DAY..=now).contains(&when(v))));
     let before = span(all.iter().filter(|v| (now - 2 * DAY..now - DAY).contains(&when(v))));
-    println!("THE PAGES' OWN REPORTS, the last 24 hours | the 24 before");
     if !unread.is_empty() {
         println!("NOT READ: the reports of {} (none that day, or the node did not find them): the numbers below are without them", unread.join(", "));
     }
-    lines(&last, &before).iter().for_each(|l| println!("{l}"));
+    if seeds.is_ok() {
+        lines(&last, &before).iter().for_each(|l| println!("{l}"));
+    }
     if unopened > 0 {
         println!("{unopened} item(s) in three days did not open with the key(s) here");
     }
