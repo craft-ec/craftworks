@@ -1,6 +1,8 @@
 // SITES, a service: THE WEBSITES A PERSON MAKES IN BUILDER — each one's draft, its own key, and its publishing. A site is a
 // Freenet site of its own (the web contract, `site-wasm`), signed by A KEY OF ITS OWN, so its address stays the same however
-// often it is published and has nothing to do with the person's identity.
+// often it is published and has nothing to do with the person's identity. A draft can have several, each with a key of its
+// own, and PERMANENT COPIES (`webapp-wasm`): their address is the hash of what they hold, so there is no key, and nobody,
+// its maker included, can change one or take it down. `site-versions` says what was published from a draft.
 //
 // THE KEY NEVER LEAVES HERE: an app is given drafts and addresses, and what is signed is made here from the draft saved in
 // the account (`site-build`) — never bytes an app hands over. So neither Builder's frame nor an agent let into a draft can
@@ -9,12 +11,15 @@
 // TABLES (the account's, sealed): `sites`, in rows small enough for one (a row holds 64 KiB) —
 //   <id>                    { name, made, at, address, seq, live }   what the list shows
 //   <id>/d/<unit>/<n>       the draft: the unit "site" (all but the pages), and "page:<pid>" for each — in pieces
-//   <id>/p/<unit>/<n>       the same as last published: put back from it if the network loses the site
+//   <id>/p/<unit>/<n>       the same as last published: put back from it if the network loses the site (`site-versions`: a
+//                           second address, or a permanent copy, has its own)
 //   <id>/m/<picture>        where a picture or a font of it is (a private file: `files`)
-// — and `site-keys`: <id> → { seed }.
+// — and `site-keys`: <id> → { seed }, <id>/<version> → { seed }.
 //
 //   const sites = await ctx.require("sites");
-//   await sites.list()                                   // [{ id, name, at, address, url, live, changed }], newest first
+//   await sites.list()                                   // [{ id, name, at, live, changed, listed, versions, url }], newest first:
+//                                                        // versions: { id, kind, name, address, url, at, pinned, changed },
+//                                                        // the pinned one first; url: that one's, else the newest's
 //   await sites.look()                                   // each published one no longer on the network, put back; and
 //                                                        // all of them handed to this node, to read once a day
 //   await sites.make({ units, pictures })   →  id        // units: { "site": json, "page:home": json, … }; pictures: { id: blob }; added: { id: name }, those from this device
@@ -24,15 +29,21 @@
 //   await sites.picture(id, picture)                     // …and read
 //   await sites.saved(id, onLeft, { again })   // { wrong, said }, once its pictures are in the account (kept behind it)
 //   await sites.weigh(id)  →  { bytes, of: { pages, pictures, fonts, reader }, pictures: how many }   // as it would be sent
-//   await sites.publish(id, onProgress, { list })  →  { address, url, bytes, listed, unsaid }
-//                                                        // list: on Builder's Everyone page too (`site-listing`), or no
+//   await sites.publish(id, onProgress, { to, kind, name, pin, list })  →  what `list` says of it, and { address, url,
+//                                                        // bytes, names, unsaid }. to: a version to replace (none: a new one,
+//                                                        // `kind` "normal" or "permanent", with `name`); pin: the main one now;
+//                                                        // list: the site on Builder's Everyone page (`site-listing`), or no
 //                                                        // longer (none: as it is). unsaid: why that could not be done
 //   await sites.isShown(id)   sites.urlOf(address)       // listed now?   the page of an address (null: it is not one)
-//   await sites.remove(id)                               // its draft and pictures; a published one is replaced by an empty page
+//   await sites.show(id, on)   await sites.pin(id, version)   await sites.rename(id, version, name)   // → what `list` says
+//   await sites.copyFile(id, version)                    // a permanent copy's exact bytes: { name, blob }
+//   await sites.takeDown(id, version, { pin })           // one address: it shows an empty page; `pin`: the main one from now on
+//   await sites.remove(id)                               // its draft and pictures; each address shows an empty page, permanent
+//                                                        // copies stay
 //   await sites.linkOf(ref)                              // a file's reference for a site to read it by (null: it is private)
 //   await sites.openly(refOrFile, onProgress)  →  ref    // …a private one, or one from this device, made one anyone can read
 export async function start(ctx) {
-  const [storage, space, node, files, build, F, X] = await Promise.all(["storage", "space", "node", "files", "site-build", "site-file", "site-xz"].map(n => ctx.require(n)));
+  const [storage, space, node, files, build, F, X, V] = await Promise.all(["storage", "space", "node", "files", "site-build", "site-file", "site-xz", "site-versions"].map(n => ctx.require(n)));
   const { core, glue, ask, hex, bytes, newHex } = node;
   const Core = glue.CraftworksCore;
   const PIECE = 12000; // (letters: at most 36,000 bytes, with room for how a row is sealed)
@@ -97,10 +108,17 @@ export async function start(ctx) {
 
   const url = address => `${location.origin}/v1/contract/web/${address}/`;
   const urlOf = address => (typeof address === "string" && /^[1-9A-HJ-NP-Za-km-z]{42,45}$/.test(address) ? url(address) : null);
-  const shown = (id, h) => ({ id, name: h.name, at: h.at, made: h.made, address: h.address ?? null, url: h.address ? url(h.address) : null, live: h.live ?? null, listed: h.listed ?? null, changed: !!h.live && h.at > h.live });
+  const isSite = r => r.value && /^[0-9a-f]{16}$/.test(r.key);
+  function shown(t, id) {
+    const h = headOf(t, id);
+    const versions = V.versions(t.rows(), id, h).map(v => ({ id: v.id, kind: v.kind, name: v.name, address: v.address, url: url(v.address), at: v.at, pinned: v.pinned, changed: h.at > v.at }));
+    const main = versions[0];
+    const live = versions.length ? Math.max(...versions.map(v => v.at)) : null;
+    return { id, name: h.name, at: h.at, made: h.made, versions, address: main?.address ?? null, url: main?.url ?? null, live, listed: h.listed ?? null, changed: !!live && h.at > live };
+  }
   async function list() {
     const t = await table("sites");
-    const all = t.rows().filter(r => r.value && /^[0-9a-f]{16}$/.test(r.key)).map(r => ({ ...shown(r.key, JSON.parse(r.value)), left: owing(r.key).length })).sort((a, b) => b.at - a.at);
+    const all = t.rows().filter(isSite).map(r => ({ ...shown(t, r.key), left: owing(r.key).length })).sort((a, b) => Math.max(b.at, b.live) - Math.max(a.at, a.live));
     ctx.background("sites: put back", look());
     return all;
   }
@@ -110,9 +128,11 @@ export async function start(ctx) {
   const look = () => (looked ??= (async () => {
     const t = await table("sites");
     let all = true;
-    for (const r of t.rows().filter(r => r.value && /^[0-9a-f]{16}$/.test(r.key) && JSON.parse(r.value).live)) {
-      await node.idle();
-      await ctx.optional("sites: put back", putBack(r.key), () => (all = false));
+    for (const { key: id } of t.rows().filter(isSite)) {
+      for (const v of V.versions(t.rows(), id, headOf(t, id))) {
+        await node.idle();
+        await ctx.optional("sites: put back", putBack(id, v), () => (all = false));
+      }
     }
     return (await onNode()) && all;
   })().catch(e => ((looked = null), Promise.reject(e))));
@@ -120,7 +140,7 @@ export async function start(ctx) {
   // a node lets go first of what nobody reads. The published site alone; its large pictures are Freenet's to hold.
   async function onNode() {
     const t = await table("sites");
-    const ids = t.rows().filter(r => r.value && /^[0-9a-f]{16}$/.test(r.key)).map(r => JSON.parse(r.value)).filter(h => h.live && h.address).map(h => hex(Core.id_bytes(h.address)));
+    const ids = t.rows().filter(isSite).flatMap(r => V.versions(t.rows(), r.key, headOf(t, r.key))).map(v => hex(Core.id_bytes(v.address)));
     return (await (await ctx.require("identity")).keepOnNode("sites", ids))?.kept === true || !ids.length;
   }
   const nameIn = units => (units.site ? String(JSON.parse(units.site).name || "My site").slice(0, 100) : null);
@@ -131,14 +151,15 @@ export async function start(ctx) {
     await Promise.all(Object.entries(pictures).map(([name, blob]) => keepPicture(id, name, blob, Object.hasOwn(added, name) ? added[name] : null)));
     return id;
   }
-  async function load(id, { live = false } = {}) {
+  // (`live`: a version, as it was last published.)
+  async function load(id, { live = null } = {}) {
     const t = await table("sites");
     const from = `${id}/m/`;
-    const units = unitsOf(t, id, live ? "p" : "d");
+    const units = unitsOf(t, id, live === null ? "d" : V.textOf(live));
     const here = t.rows().filter(r => r.value && r.key.startsWith(from)).map(r => r.key.slice(from.length));
     const mine = owing(id).map(o => o.picture);
     const pictures = [...new Set([...here, ...mine])];
-    return { left: mine.length, ...shown(id, headOf(t, id)), units, pictures, missing: build.named(units).filter(p => !pictures.includes(p)) };
+    return { left: mine.length, ...shown(t, id), units, pictures, missing: build.named(units).filter(p => !pictures.includes(p)) };
   }
   async function keepDraft(id, { units = {}, gone = [] }) {
     const t = await table("sites");
@@ -353,92 +374,177 @@ export async function start(ctx) {
   }
 
   // ── PUBLISHING ──
-  async function seedOf(id) {
+  async function seedOf(id, v) {
     const t = await table("site-keys");
-    const had = t.rows().find(r => r.key === id)?.value;
+    const had = t.rows().find(r => r.key === V.keyOf(id, v))?.value;
     if (had) return bytes(JSON.parse(had).seed);
     const seed = crypto.getRandomValues(new Uint8Array(32));
-    await t.put(id, JSON.stringify({ seed: hex(seed) }));
+    await t.put(V.keyOf(id, v), JSON.stringify({ seed: hex(seed) }));
     return seed;
   }
-  async function send(id, list, seq) {
-    const seed = await seedOf(id);
-    const params = F.params(Core.public_of(seed));
-    const state = F.state({ web: X.xz(F.tar(list)), params, seq, hash, sign: m => Core.sign_with(seed, m) });
-    if (state.length > MOST) throw refused(`This site is ${(state.length / 1048576).toFixed(1)} MB, and a site can be at most 3 MB. Take out a picture or a font, or use smaller ones.`);
-    const [address, frames] = core.frames_put_as(await ctx.require("site-wasm"), params, state);
+  async function put([address, frames]) {
     const said = await ask(Array.from(frames), x => (x.kind === "put" && x.key === address) || x.kind === "refused", "a website put", 120000);
     if (said.kind !== "put") throw Object.assign(new Error(`Your node did not take the site: ${said.said}`), { kind: "refused" });
-    return { address, bytes: state.length };
+    return address;
   }
-  const nextSeq = h => Math.max((h.seq ?? 0) + 1, Math.floor(Date.now() / 1000));
+  const fits = state => {
+    if (state.length > MOST) throw refused(`This site is ${(state.length / 1048576).toFixed(1)} MB, and a site can be at most 3 MB. Take out a picture or a font, or use smaller ones.`);
+    return state;
+  };
+  async function send(id, v, list, seq) {
+    const seed = await seedOf(id, v);
+    const params = F.params(Core.public_of(seed));
+    const state = fits(F.state({ web: X.xz(F.tar(list)), params, seq, hash, sign: m => Core.sign_with(seed, m) }));
+    return { address: await put(core.frames_put_as(await ctx.require("site-wasm"), params, state)), bytes: state.length };
+  }
+  // A PERMANENT COPY: its address is the hash of these bytes. They are kept in the account too, as they can't be made again
+  // for sure (a picture gone, another Builder): with them anyone can put the copy back at the address it had.
+  const copyFrames = async state => core.frames_put_as(await ctx.require("webapp-wasm"), hash(state), state);
+  async function sendCopy(t, id, list) {
+    const state = fits(F.plain(X.xz(F.tar(list))));
+    const frames = await copyFrames(state);
+    const had = V.versions(t.rows(), id, headOf(t, id)).find(v => v.address === frames[0]);
+    const file = had?.file ?? (await twice(() => files.put(new File([state], "copy", { type: "application/octet-stream" }), { app: "builder", inline: false, passing: true })));
+    return { address: await put(frames), bytes: state.length, file, had };
+  }
+  const nextSeq = v => Math.max((v?.seq ?? 0) + 1, Math.floor(Date.now() / 1000));
+  const versionOf = (t, id, v) => {
+    const had = V.versions(t.rows(), id, headOf(t, id)).find(x => x.id === v);
+    if (!had) throw refused("This version is not here. If it was published on another device, it may still be arriving.", "not-yet");
+    return had;
+  };
+  const record = ({ kind, name, address, at, made, seq, file }) => ({ kind, name, address, at, made, ...(file ? { file } : { seq }) });
+  const named = name => String(name ?? "").trim().slice(0, 60) || "Untitled";
+  // (A new address is written down before it is used: cut off, the next try goes on with its key, and none is left online
+  // that nothing here knows of.)
+  async function place(t, id, name) {
+    if (!headOf(t, id).address) return { id: V.FIRST };
+    const again = V.begun(t.rows(), id);
+    const v = again ?? newHex(8);
+    if (!again) await t.put(`${id}/v/${v}`, JSON.stringify({ kind: "normal", name }));
+    return { id: v };
+  }
+  async function sent(t, id, list, { to, kind, name }) {
+    if (kind === "permanent") {
+      const { had, ...copy } = await sendCopy(t, id, list);
+      return { kind, made: Date.now(), ...had, id: had?.id ?? newHex(8), name, ...copy };
+    }
+    const v = to ? versionOf(t, id, to) : { kind, name, made: Date.now(), ...(await place(t, id, name)) };
+    const seq = nextSeq(v);
+    return { ...v, ...(await send(id, v.id, list, seq)), seq };
+  }
   const publish = (...a) => ahead(() => published(...a));
-  async function published(id, onProgress = () => {}, { list: onList = null } = {}) {
+  async function published(id, onProgress = () => {}, { to = null, kind = "normal", name = null, pin = false, list: onList = null } = {}) {
     const t = await table("sites");
+    if (to && versionOf(t, id, to).kind !== "normal") throw refused("A permanent copy can’t be changed. Publish a new one.");
     const { units, pictures } = await load(id);
     const site = whole(units, pictures);
     // (Each page keeps the file name it is first published under.)
-    site.names = Object.fromEntries([...build.fileNames(site)].slice(1).map(([p, name]) => [p.id, name]).filter(([pid]) => pid !== site.pages[0].id));
+    site.names = Object.fromEntries([...build.fileNames(site)].slice(1).map(([p, n]) => [p.id, n]).filter(([pid]) => pid !== site.pages[0].id));
     const list = await filesOf(id, site, onProgress);
     onProgress({ said: "Sending it to your node", p: 0.7 });
-    const seq = nextSeq(headOf(t, id));
-    const { address, bytes: size } = await send(id, list, seq);
+    const { bytes: size, ...v } = await sent(t, id, list, { to, kind, name: named(name) });
     onProgress({ said: "Saving", p: 0.95 });
-    const now = Date.now();
     const kept = { ...units, site: JSON.stringify({ ...JSON.parse(units.site), names: site.names }) };
-    const gone = Object.keys(unitsOf(t, id, "p")).filter(u => !Object.hasOwn(kept, u)).flatMap(u => leftOver(t, id, "p", u, 0));
-    await t.putRows([...written(t, id, "p", kept), ...gone, ...written(t, id, "d", { site: kept.site }), [id, JSON.stringify({ ...headOf(t, id), address, seq, live: now, at: now })]]);
+    const part = V.textOf(v.id);
+    const gone = Object.keys(unitsOf(t, id, part)).filter(u => !Object.hasOwn(kept, u)).flatMap(u => leftOver(t, id, part, u, 0));
+    const h = headOf(t, id);
+    const main = pin ? v.id : V.pinOf(h);
+    await t.putRows([...written(t, id, part, kept), ...gone, ...written(t, id, "d", { site: kept.site }), ...V.said(id, h, v.id, record({ ...v, at: Date.now() }), main)]);
     ctx.background("sites: read by this node", onNode());
-    // (Published is published: a list that could not be changed is said, no more.)
+    // (Published is published: a list that could not be changed is said, no more. Another version than the one everyone
+    // sees leaves the list as it is.)
     let unsaid = null;
-    if (onList !== null) {
+    if (onList !== null && (onList ? main === v.id || !h.listed : h.listed)) {
       onProgress({ said: "Listing it", p: 0.98 });
       await show(id, onList).catch(async e => (unsaid = (await ctx.say(e)) ?? "It was stopped."));
     }
-    return { address, url: url(address), bytes: size, names: site.names, listed: headOf(t, id).listed ?? null, unsaid };
+    return { ...shown(t, id), version: v.id, address: v.address, url: url(v.address), bytes: size, names: site.names, unsaid };
   }
   // PUT BACK where the network no longer has it: as it was last published, never the draft of today. (Under the number it
   // had: a newer one, published on another device and not read here yet, stays the newer one.)
-  async function putBack(id) {
-    const t = await table("sites");
-    const h = headOf(t, id);
-    if (!h.address || (await node.read(Core.id_bytes(h.address), "a website of yours"))) return false;
-    const { units, pictures } = await load(id, { live: true });
-    await send(id, await filesOf(id, whole(units, pictures), () => {}), h.seq);
-    ctx.log("sites", { what: "a website of this person's was not on the network: put back" });
+  async function putBack(id, v) {
+    if (await node.read(Core.id_bytes(v.address), "a website of yours")) return false;
+    if (v.kind === "permanent") await put(await copyFrames(await read(await files.get(v.file))));
+    else {
+      const { units, pictures } = await load(id, { live: v.id });
+      await send(id, v.id, await filesOf(id, whole(units, pictures), () => {}), v.seq);
+    }
+    ctx.log("sites", { what: `a website of this person's (${v.kind}) was not on the network: put back` });
     return true;
   }
+  // (The one in the account, else the one the network has: the same bytes.)
+  async function copyFile(id, version) {
+    const t = await table("sites");
+    const v = versionOf(t, id, version);
+    const blob = await files.get(v.file).catch(async e => {
+      if (!(await node.read(Core.id_bytes(v.address), "a permanent copy"))) throw e;
+      return new Blob([core.held_state(hex(Core.id_bytes(v.address)))]);
+    });
+    return { name: `${headOf(t, id).name}, ${v.name}, ${v.address}.bin`, blob };
+  }
 
-  // LISTED for everyone, as it was last published (never the draft of today), or no longer.
+  // LISTED for everyone: the site, opening the version its maker pinned as that was last published (never the draft of
+  // today); or no longer.
   const listing = () => ctx.require("site-listing");
   const isShown = async id => (ref => !!ref && listing().then(l => l.has(ref)))(headOf(await table("sites"), id).listed);
   async function show(id, on) {
     const t = await table("sites");
     const h = headOf(t, id);
-    if (!on && !h.listed) return null;
+    if (!on && !h.listed) return shown(t, id);
     const l = await listing();
-    if (!on) return await l.remove(h.listed), await setHead(t, id, { listed: null }), null;
-    const { units, pictures } = await load(id, { live: true });
+    if (!on) return await l.remove(h.listed), await setHead(t, id, { listed: null, pin: V.pinOf(h) }), shown(t, id);
+    const main = V.pinOf(h);
+    if (!main) throw refused("Pin a version first: it is the one everyone opens.");
+    const { units, pictures } = await load(id, { live: main });
     const thin = async name => {
       const blob = await picture(id, name);
       const s = /^image\//.test(blob.type) && (await build.lighter(blob))?.blob;
       return s?.type === "image/webp" && s.size < blob.size ? s : blob;
     };
-    const listed = await l.put({ site: whole(units, pictures), address: h.address, picture: thin, had: h.listed });
-    await setHead(t, id, { listed });
-    return listed;
+    const listed = await l.put({ site: whole(units, pictures), address: versionOf(t, id, main).address, picture: thin, had: h.listed });
+    await setHead(t, id, { listed, pin: main });
+    return shown(t, id);
+  }
+  async function pin(id, version) {
+    const t = await table("sites");
+    versionOf(t, id, version);
+    await setHead(t, id, { pin: version });
+    return headOf(t, id).listed ? show(id, true) : shown(t, id);
+  }
+  async function rename(id, version, name) {
+    const t = await table("sites");
+    await t.putRows(V.said(id, headOf(t, id), version, record({ ...versionOf(t, id, version), name: named(name) })));
+    return shown(t, id);
   }
 
   // TAKEN DOWN: its address shows an empty page from now on (what is on the network can be replaced, not called back).
   const EMPTY = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Taken down</title></head><body style="font:18px system-ui;display:grid;place-items:center;min-height:90vh;margin:0"><p>This site was taken down by its owner.</p></body></html>`;
+  const empty = (id, v) => send(id, v.id, [{ name: "index.html", bytes: new TextEncoder().encode(EMPTY) }], nextSeq(v));
+  const under = (t, from) => t.rows().filter(r => r.value && r.key.startsWith(from)).map(r => [r.key, null]);
+  async function takeDown(id, version, { pin: next = null } = {}) {
+    const t = await table("sites");
+    const v = versionOf(t, id, version);
+    if (v.kind !== "normal") throw refused("A permanent copy can’t be taken down.");
+    if (v.pinned && next) await pin(id, next);
+    else if (v.pinned) await show(id, false);
+    await empty(id, v);
+    const { first: _f, address: _a, live: _l, seq: _s, ...h } = headOf(t, id);
+    const head = { ...(version === V.FIRST ? h : headOf(t, id)), pin: v.pinned ? next : V.pinOf(headOf(t, id)) };
+    await t.putRows([...under(t, `${id}/${V.textOf(version)}/`), ...(version === V.FIRST ? [] : [[`${id}/v/${version}`, null]]), [id, JSON.stringify(head)]]);
+    await (await table("site-keys")).remove(V.keyOf(id, version));
+    ctx.background("sites: read by this node", onNode());
+    return shown(t, id);
+  }
   async function remove(id) {
     const t = await table("sites");
     const h = headOf(t, id);
     if (h.listed) await (await listing()).remove(h.listed);
-    if (h.address) await send(id, [{ name: "index.html", bytes: new TextEncoder().encode(EMPTY) }], nextSeq(h));
+    for (const v of V.versions(t.rows(), id, h)) if (v.kind === "normal") await empty(id, v);
     for (const o of owing(id)) owed.delete(`${id}/${o.picture}`);
-    await t.putRows(t.rows().filter(r => r.value && (r.key === id || r.key.startsWith(`${id}/`))).map(r => [r.key, null]));
-    await (await table("site-keys")).remove(id);
+    await t.putRows([[id, null], ...under(t, `${id}/`)]);
+    const keys = await table("site-keys");
+    await keys.putRows([[id, null], ...under(keys, `${id}/`)]);
     ctx.background("sites: read by this node", onNode());
     return true;
   }
@@ -464,5 +570,5 @@ export async function start(ctx) {
     if (added) uploads.push({ id: null, ref: { ...ref, pub: true }, name: ref.name, blob }), ctx.background("sites: listed in Drive", inDrive());
     return plain(ref);
   }
-  return { list, look, make, load, keepDraft, keepPicture, saved, picture, weigh, publish, isShown, urlOf, remove, linkOf, openly };
+  return { list, look, make, load, keepDraft, keepPicture, saved, picture, weigh, publish, isShown, show, pin, rename, copyFile, takeDown, urlOf, remove, linkOf, openly };
 }

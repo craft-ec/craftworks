@@ -1,5 +1,5 @@
-// WEBSITES ON BUILDER'S EVERYONE PAGE (`site-listing`, `builder-everyone`): a new site published is listed unless its maker
-// says no; a visitor on the other node (17692) sees it drawn, opens its page and the site itself; its name changed and
+// WEBSITES ON BUILDER'S EVERYONE PAGE (`site-listing`, `builder-everyone`): a new site published is listed only if its maker
+// ticks it (12-30: the first is often a test), and is their pinned version then; a visitor on the other node (17692) sees it drawn, opens its page and the site itself; its name changed and
 // published again, it is the same entry, with what was said about it kept; unticked, it is gone from the list and still
 // published; one published before there was a list is not ticked; one taken down is gone from the list too.
 //   node k166-listed-sites.mjs <fresh>
@@ -58,8 +58,8 @@ const publish = async (tick, first) => {
 const listed = () => A.page().evaluate(async () => (await (await app.require("items")).feed({ yours: true }, { kinds: ["website"], sort: "new", window: "all" })).map(x => ({ ref: x.ref, title: x.title, body: x.body, meta: x.meta, files: x.files.map(f => f.size) })));
 const mine = async name => (await listed()).filter(x => x.title === name);
 
-const one = await publish(null, true);
-check("a new one is ticked, and said to be listed", one.was && /Everyone page too/.test(one.said), one);
+const one = await publish(true, true);
+check("a new one is not ticked by itself; ticked, it is said to be listed", !one.was && /Everyone page too/.test(one.said), one);
 const [it] = await mine(NAME);
 check("it is an item, with a small picture", !!it?.meta.address && it.files[0] < 250000, it);
 

@@ -6,6 +6,7 @@
 //   f.tar([{ name, bytes }])                                    // the files as one (`site-xz` presses it: `web`)
 //   f.params(publicKey)                                         // the contract's parameters: with its code, the address
 //   f.state({ web, params, seq, hash, sign })                   // the whole state, signed: a higher `seq` replaces a lower
+//   f.plain(web)                                                // the state of a PERMANENT copy: nobody's, no version
 //   f.seqOf(state)                                              // the version a state holds
 const E = new TextEncoder();
 export function join(...parts) {
@@ -53,6 +54,7 @@ export function state({ web, params: p, seq, hash, sign }) {
   const meta = join(RULE, [1, 0], u64(seq, true), [32, 0], value, sig);
   return join(u64(meta.length), meta, u64(web.length), web);
 }
+export const plain = web => join(u64(0), u64(web.length), web);
 export const seqOf = s => (s?.length > 22 ? Number(new DataView(s.buffer, s.byteOffset).getBigUint64(14, true)) : 0);
 // WHAT A STATE HOLDS after who signed it (a record of our own kept in the same contract: `site-agent`).
 export const webOf = s => s.slice(16 + Number(new DataView(s.buffer, s.byteOffset).getBigUint64(0)));

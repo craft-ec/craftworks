@@ -6,7 +6,8 @@
 //   builder-canvas    the pointer and the keys on the page: choose, drag, resize, write
 //   builder-left      Site, Page, Layers, Blocks          builder-right   what is chosen: its style, its content
 //   builder-master    the master and the layouts, and what a page changes of them for itself
-//   builder-insert    pictures, fonts, and what is in Craftworks        builder-do   the buttons, and publishing
+//   builder-insert    pictures, fonts, and what is in Craftworks        builder-do   the buttons
+//   builder-publish   publishing: where to, and what it weighs           builder-versions   what was published from it
 //   builder-agent     an AI agent let into this draft       builder-templates   what is open kept as a template, and one put in
 //
 //   const editor = await (await ctx.require("builder-editor")).open(host, id)     // host: an element that fills the app
@@ -137,7 +138,7 @@ export async function start(ctx) {
       $(".lp [data-layer][aria-current=true]")?.scrollIntoView({ block: "nearest" });
     }
     Object.assign(our, { M, nextNumber: () => B.count.next++, partsOf, page, isRoot, find, node, design, styled, partOf, nameOf, own, val, free, change, step, setStyle, at, select, viewing });
-    const parts = await Promise.all(["builder-save", "builder-draw", "builder-tree", "builder-canvas", "builder-left", "builder-right", "builder-insert", "builder-master", "builder-do", "builder-agent", "builder-templates"].map(n => ctx.require(n)));
+    const parts = await Promise.all(["builder-save", "builder-draw", "builder-tree", "builder-canvas", "builder-left", "builder-right", "builder-insert", "builder-master", "builder-do", "builder-publish", "builder-versions", "builder-agent", "builder-templates"].map(n => ctx.require(n)));
     for (const part of parts) part(our);
     host.replaceChildren(root);
     let absent = saved.missing.length; // (said once it is on the screen: a dialog cannot open before)

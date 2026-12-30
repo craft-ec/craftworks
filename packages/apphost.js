@@ -454,11 +454,13 @@ export async function start(ctx) {
       // (12-27: what people ask for, `requests`: whether it is asked for or here already, one by its reference.)
       "same", "one",
       // (12-29: a Drive's folders, and the Drives one may pick from, `drive-store`.)
-      "folders", "drives"]);
+      "folders", "drives",
+      // (12-30: a permanent copy's file, `sites`: the person's own, to save.)
+      "copyFile"]);
     // THE WRITES (the person's gesture): every call an app's frame makes that is not a READ is named here — the build's
     // frame rules (`tools/app-check.mjs`) fail a call on neither list, so a read is never refused for want of a name
     // (10-30: \`share.groups\`, \`editions.section\` were). The gate itself: anything not a READ.
-    const WRITES_DECLARED = new Set(["appPage", "playAll", "rename", "approve", "publish", "saveDraft", "setFront", "create", "mark", "set", "splice", "cancelJoin", "joinLevel", "joinOpen", "adopt", "put", "attach", "comment", "editItem", "remove", "signal", "submit", "vote", "watched", "session", "open", "openMention", "moveTo", "track", "trackItem", "make", "createPoll", "setOpen", "copyToMine", "propose", "begin", "retry", "forget", "play", "toggle", "step", "seek", "enqueue", "ask", "withdraw", "notThis", "setAudience", "edit", "seen", "add", "note", "upload", "mkdir", "move", "openly", "letIn"]);
+    const WRITES_DECLARED = new Set(["appPage", "playAll", "rename", "approve", "publish", "saveDraft", "setFront", "create", "mark", "set", "splice", "cancelJoin", "joinLevel", "joinOpen", "adopt", "put", "attach", "comment", "editItem", "remove", "signal", "submit", "vote", "watched", "session", "open", "openMention", "moveTo", "track", "trackItem", "make", "createPoll", "setOpen", "copyToMine", "propose", "begin", "retry", "forget", "play", "toggle", "step", "seek", "enqueue", "ask", "withdraw", "notThis", "setAudience", "edit", "seen", "add", "note", "upload", "mkdir", "move", "openly", "letIn", "show", "pin", "takeDown"]);
     void WRITES_DECLARED;
     const WRITES = { test: name => !READS.has(name) };
     // The files this frame READ through its door (by their root), and the calls that read one.

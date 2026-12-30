@@ -278,6 +278,9 @@ fn builder(app: &Path, built: &Path, contracts: &Path) -> Vec<(&'static str, &'s
         ("site-listing", "service", app.join("packages/site-listing.js")),
         ("site-samples", "bytes", app.join("packages/site-samples.json")),
         ("site-wasm", "bytes", contracts.join("site.wasm")),
+        // (Its permanent copies are in the contract every package's pieces are in.)
+        ("webapp-wasm", "bytes", contracts.join("webapp.wasm")),
+        ("site-versions", "module", app.join("packages/site-versions.js")),
         // …its editor, in parts.
         ("builder-look", "module", app.join("packages/builder-look.js")),
         ("builder-editor", "service", app.join("packages/builder-editor.js")),
@@ -290,6 +293,8 @@ fn builder(app: &Path, built: &Path, contracts: &Path) -> Vec<(&'static str, &'s
         ("builder-insert", "service", app.join("packages/builder-insert.js")),
         ("builder-master", "service", app.join("packages/builder-master.js")),
         ("builder-do", "service", app.join("packages/builder-do.js")),
+        ("builder-publish", "service", app.join("packages/builder-publish.js")),
+        ("builder-versions", "service", app.join("packages/builder-versions.js")),
         ("builder-agent", "service", app.join("packages/builder-agent.js")),
         ("builder-templates", "service", app.join("packages/builder-templates.js")),
         // …a site, a layout or a section kept for others to begin from, how one looks, and using one.

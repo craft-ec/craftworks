@@ -1,7 +1,7 @@
 // BUILDER DO, a part of `builder-editor`: THE BUTTONS — each does one thing, by its name (`data-do`) or by what it is of —
-// the small windows, and publishing.
+// the small windows. (Publishing: `builder-publish`, `builder-versions`.)
 export const start = async ctx => {
-  const [B, kit, sites] = await Promise.all(["site-build", "site-kit", "sites"].map(n => ctx.require(n)));
+  const [B, kit] = await Promise.all(["site-build", "site-kit"].map(n => ctx.require(n)));
   const { N, esc, under, count } = B;
   const { P, H, STYLES, family } = kit;
   return our => {
@@ -88,55 +88,6 @@ export const start = async ctx => {
       else o.hide = "no";
     });
 
-    // ── PUBLISHING: what it does is said first; then done, its address is there to open and to give ──
-    // (LISTED for everyone: ticked for a new one; one published before is listed only by its maker's own tick.)
-    async function publish() {
-      const on = our.info.live ? !!our.info.listed && (await ctx.optional("builder: is it listed", sites.isShown(our.id), () => true)) : true;
-      const pages = our.site.pages.length;
-      const lists = B.everyPage(our.site).length - pages; // (made at Publish, one for each category and tag)
-      const text = our.info.live ? "The published site is replaced by the draft as it is now. Its address stays the same." : "Your site gets an address of its own on Freenet. Anyone can open it, and you can publish again whenever you change it.";
-      dialog(`<h2>Publish ${esc(our.site.name)}</h2><p>${text}</p><p class="note">${pages} ${pages === 1 ? "page" : "pages"}${lists ? ` and ${lists} ${lists === 1 ? "list" : "lists"} of pages, one for each category and tag` : ""}. Each has “Built with Craftworks” at its foot.</p><div class="weight" role="status"><p class="note">Working out its size…</p></div><label class="tick"><input type="checkbox" id="listed"${on ? " checked" : ""}> List it on Builder’s Everyone page</label><p class="note">People see it there with your name, and can vote and comment. If not, only those you give the address know of it.</p><div class="acts"><button class="go" data-do="publishnow">Publish</button><button data-do="close">Not now</button></div>`);
-      const at = dlg.querySelector(".weight");
-      // (Not known, it says why: a picture that is gone stops the publishing too.)
-      const unknown = async e => ((at.innerHTML = `<p class="bad" role="alert">${esc((await ctx.say(e)) ?? "Its size could not be worked out.")}</p>`), Promise.reject(e));
-      ctx.background("builder: its size", weight().then(html => (at.innerHTML = html), unknown));
-    }
-    // WHAT IT WEIGHS: a visitor's node downloads the whole site before its first page shows. (Freenet's own advice: 500 KB
-    // is a good size, 3 MB the most.)
-    async function weight() {
-      await our.flush();
-      const { bytes, of, pictures, missing } = await sites.weigh(our.id);
-      const kb = n => (n < 1e6 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`);
-      const parts = [[pictures === 1 ? "1 picture" : `${pictures} pictures`, of.pictures], ["fonts", of.fonts], ["showing films, songs and large pictures from Craftworks", of.reader], ["the pages", of.pages]];
-      const most = parts.filter(p => p[1] > 1024).sort((a, b) => b[1] - a[1]).map(([what, n]) => `${what} ${kb(n)}`).join(", ");
-      const hint = bytes > 500 * 1024 ? `<p>It opens faster under 500 KB. Use fewer or smaller ${of.fonts > of.pictures ? "fonts" : "pictures"}.</p>` : "";
-      const less = missing ? `<p class="bad">${esc(our.absent(missing))} Published now, it is without them.</p>` : "";
-      return `${less}<p><b>${kb(bytes)}</b> to download for each visitor.</p><p class="note">${most[0].toUpperCase()}${most.slice(1)}.</p>${hint}`;
-    }
-    // (Published is published: a list that could not be changed is said, no more.)
-    const listSaid = (was, { listed, unsaid }) =>
-      unsaid ? `<p class="bad" role="alert">${esc(`Its place on the Everyone page was not changed. ${unsaid} Publish again to try once more.`)}</p>`
-        : listed ? '<p>It is on <a href="#/discover/builder">Builder’s Everyone page</a> too.</p>' : was ? "<p>It is no longer on Builder’s Everyone page.</p>" : "";
-    async function publishnow() {
-      const wanted = $("#listed").checked;
-      dialog(`<h2>Publishing ${esc(our.site.name)}</h2><p role="status">Saving</p><progress max="1" value="0.05"></progress>`);
-      const shown = ({ said, p }) => dlg.querySelector("progress") && ((dlg.querySelector("p").textContent = said), (dlg.querySelector("progress").value = p));
-      try {
-        await our.refreshNewest();
-        await our.flush();
-        const done = await sites.publish(our.id, shown, { list: wanted });
-        our.site.names = done.names;
-        our.info = { ...our.info, address: done.address, url: done.url, live: Date.now(), changed: false };
-        our.resaved();
-        const said = listSaid(our.info.listed, done);
-        our.info.listed = done.listed;
-        dialog(`<h2>${esc(our.site.name)} is published</h2><p>Its address:</p><code>${esc(done.url)}</code><p class="note">${(done.bytes / 1024).toFixed(0)} KB. Opened right after a change, it can show the version before for up to half a minute.</p>${said}<div class="acts"><a class="cw-btn primary" href="${esc(done.url)}">Open it</a><button data-do="copyaddress">Copy the address</button><button data-do="close">Close</button></div>`);
-        left();
-      } catch (e) {
-        const text = await ctx.say(e);
-        dialog(`<h2>Not published</h2><p class="bad" role="alert">${esc(text ?? "It was stopped.")}</p><div class="acts"><button data-do="close">Close</button></div>`);
-      }
-    }
     async function preview(b) {
       b.textContent = our.root.classList.toggle("view") ? "Back to editing" : "Preview";
       our.sel = null;
@@ -145,8 +96,7 @@ export const start = async ctx => {
 
     const DO = {
       close: () => dlg.close(), undo: () => our.step(our.past, our.future), redo: () => our.step(our.future, our.past),
-      preview, publish, publishnow, newpage, copypage, delpage, part, unpart, newlayout: () => our.newLayout(), savesite: () => our.saveSite(), savelayout: () => our.saveLayout(), savething: () => our.saveThing(), sectionfrom: () => our.chooseTemplate("section"), layoutfrom: () => our.chooseTemplate("layout"), dellayout: () => our.delLayout(), dellayoutnow: () => our.delLayout(true), delnow: () => our.remove(true), origin: () => our.toOrigin(), pageback: () => our.pageBack(), keeplook, keepnow,
-      copyaddress: async b => (await ctx.copy(our.info.url), (b.textContent = "Copied")),
+      preview, publish: () => our.publish(), publishnow: () => our.publishnow(), versions: () => our.versions(), newpage, copypage, delpage, part, unpart, newlayout: () => our.newLayout(), savesite: () => our.saveSite(), savelayout: () => our.saveLayout(), savething: () => our.saveThing(), sectionfrom: () => our.chooseTemplate("section"), layoutfrom: () => our.chooseTemplate("layout"), dellayout: () => our.delLayout(), dellayoutnow: () => our.delLayout(true), delnow: () => our.remove(true), origin: () => our.toOrigin(), pageback: () => our.pageBack(), keeplook, keepnow,
       copy: () => our.dup(), del: () => our.remove(), clearbp: () => change(() => delete node()[our.bp]),
       insert: () => our.insert(), insertpic: () => our.insertPicture(), newest: () => our.newest(), fresh: () => our.freshen(),
       picfile: () => $("#pf").click(), fontfile: () => $("#ff").click(),
@@ -165,6 +115,7 @@ export const start = async ctx => {
       layer: v => (select(v), our.at(v)?.scrollIntoView({ block: "center" })), page: v => (Object.assign(our, { cur: v, sel: null }), draw()), pageup: pageUp,
       look: v => wear(Number(v)), hide, back: v => our.backTo(v), show: v => our.showAs(v === "card"), lay: v => our.layOut(node(), v),
       state: v => ((our.hovering = v === "h"), right()), src: v => change(() => Object.assign(node(), { src: v, ref: undefined })),
+      link: async (v, b) => (await ctx.copy(v), (b.textContent = "Copied")), ver: (v, b) => our.version(v, b),
       sw: (k, b) => our.keepFocus(() => our.setStyle(k, b.dataset.v)),
       sheet(v) {
         const on = our.root.classList.contains(v);

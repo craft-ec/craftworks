@@ -23,6 +23,14 @@ function fromFile(ctx, h, start, begin) {
   return [make, input];
 }
 
+// (What goes with a draft, and what can't: nobody can take a permanent copy down.)
+function goneWith({ name, versions }) {
+  const [open, kept] = ["normal", "permanent"].map(k => versions.filter(v => v.kind === k).length);
+  const down = open ? ` ${open === 1 ? "Its address" : `Its ${open} addresses`} will show that the site was taken down.` : "";
+  const stays = kept ? ` ${kept === 1 ? "Its permanent copy stays" : `Its ${kept} permanent copies stay`} on Freenet, but the list with ${kept === 1 ? "its address and file" : "their addresses and files"} goes too: save what you need first.` : "";
+  return `Delete “${name}”?${down} The draft and its pictures are deleted.${stays}`;
+}
+
 const CSS = `<style>@layer apps {
     .bl { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--cw-space-5); padding: var(--cw-space-5) var(--cw-gutter); max-width: var(--cw-page); margin-inline: auto; box-sizing: border-box; width: 100%; }
     .bl.on { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 0; max-width: none; gap: 0; height: 100%; }
@@ -84,11 +92,11 @@ export async function mount(ctx, el) {
 
   // ── THE LIST ──
   function one(s) {
-    const now = s.live ? (s.changed ? "Published, with changes not published yet" : `Published ${theme.when(s.live)}`) + (s.listed ? ", listed for everyone" : "") : `Not published yet, changed ${theme.when(s.at)}`;
+    const now = s.live ? (s.changed ? "Published, with changes not published yet" : `Published ${theme.when(s.live)}`) + (s.versions.length > 1 ? `, ${s.versions.length} versions` : "") + (s.listed ? ", listed for everyone" : "") : `Not published yet, changed ${theme.when(s.at)}`;
     const open = s.url ? h("a", { className: "cw-btn", href: s.url, textContent: "Open the site" }) : null;
     const del = h("button", { type: "button", className: "cw-btn danger", textContent: "Delete" });
     del.onclick = async () => {
-      const yes = await theme.ask(del, { text: s.live ? `Delete “${s.name}”? Its address will show that the site was taken down. The draft and its pictures are deleted.` : `Delete “${s.name}”? The draft and its pictures are deleted.`, ok: "Delete it" });
+      const yes = await theme.ask(del, { text: goneWith(s), ok: "Delete it" });
       if (yes) await theme.action(del, async () => (await sites.remove(s.id), view.refresh()), { busy: "Deleting…", done: "Deleted ✓" })().then(null, fail);
     };
     return h("div", { className: "site" }, h("a", { href: `#/builder/p/${s.id}`, textContent: s.name }), h("small", { textContent: now + notYet(s.left) }), h("span", { className: "acts" }, h("a", { className: "cw-btn", href: `#/builder/p/${s.id}`, textContent: "Edit" }), open, del));
