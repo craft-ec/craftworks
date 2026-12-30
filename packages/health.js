@@ -3,8 +3,6 @@
 // PUBLIC (anyone writes a report) but each report is SEALED, whole, to SUPPORT's public key (`support-config`:
 // `{ support }`) — its prefixes (reporter, space, member) would otherwise tell anyone who shares which space with whom;
 // only support opens one (tools/health-watch). No support key: nothing is reported (never in the clear).
-// A KEY OF ITS OWN (12-30, `support-config`'s `health`; none: `support`): what watches these every day needs to open
-// these alone, never what a PERSON reported (`report`), which may name spaces, files and people.
 //
 // NO LOGIN NEEDED (12-25): it waits for the node alone. As a part of `index` it waited for the login build, so a page
 // stuck on a busy one (12-24: 75 s waits, "Could not load") sent nothing until that was over, and nothing at all once
@@ -28,8 +26,7 @@ export async function start(ctx) {
   const support = () =>
     (supportKey ??= ctx.optional("health: support-config", ctx
       .require("support-config")
-      .then(b => JSON.parse(new TextDecoder().decode(b)))
-      .then(c => c.health ?? c.support)
+      .then(b => JSON.parse(new TextDecoder().decode(b)).support)
       .then(h => (/^[0-9a-f]{64}$/.test(h ?? "") ? bytes(h) : null)), () => null));
 
   // WHO reports (the account's id, its first 8 hex: reports from one account told apart, and its other reports read

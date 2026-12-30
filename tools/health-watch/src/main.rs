@@ -9,8 +9,8 @@
 //!   health-watch <ws url> <contracts/bag.wasm> --json [YYYY-MM-DD …] (every report opened, one a line: to keep, to query)
 //!   health-watch <ws url> <contracts/bag.wasm> --post '<json>'      (a report, sealed as a page's `index.health` seals it)
 //!
-//! The keys (`support::health_seeds`; 64 hex, an X25519 secret seed; never in the repo): the one for the pages' own reports
-//! alone (AUTO_KEY, else ~/.config/craftworks/auto.key), and the support key (HEALTH_KEY, else …/health.key).
+//! The support key: the file HEALTH_KEY names, else ~/.config/craftworks/health.key (64 hex: the X25519 secret seed).
+//! Never in the repo.
 use anyhow::{bail, Context, Result};
 use futures::{SinkExt, StreamExt};
 use std::collections::BTreeMap;
@@ -55,11 +55,11 @@ async fn main() -> Result<()> {
     if a.len() < 3 {
         bail!("health-watch <ws url> <contracts/bag.wasm> [YYYY-MM-DD …]  |  health-watch keygen [key file]");
     }
-    let seeds = health_seeds()?;
+    let seed = read_key(&key_path(None))?;
     let bag_code = std::fs::read(&a[2]).context("bag.wasm")?;
     if a.get(3).map(String::as_str) == Some("--post") {
         let address = pointer_address(&format!("health {}", day(0)));
-        let sealed = craftworks_identity::seal_to(&public_of(&seeds[0]), a.get(4).context("the report's json")?.as_bytes(), random32()?);
+        let sealed = craftworks_identity::seal_to(&public_of(&seed), a.get(4).context("the report's json")?.as_bytes(), random32()?);
         let item = craftworks_bag_contract::grind(&address, &sealed);
         let state = craftworks_bag_contract::encode(&address, &[item]);
         let (_, c, _) = wire::puts::contract(&bag_code, &address, &[]);
@@ -96,7 +96,7 @@ async fn main() -> Result<()> {
         let all: Vec<serde_json::Value> = items
             .iter()
             .filter_map(|p| {
-                seeds.iter().find_map(|seed| open_report(seed, p)).or_else(|| serde_json::from_slice::<serde_json::Value>(p).ok().filter(|v| v.get("k").is_some()).inspect(|_| plain += 1))
+                open_report(&seed, p).or_else(|| serde_json::from_slice::<serde_json::Value>(p).ok().filter(|v| v.get("k").is_some()).inspect(|_| plain += 1))
             })
             .collect();
         let unopened = items.len() - all.len();

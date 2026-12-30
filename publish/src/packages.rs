@@ -257,9 +257,8 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         // VOUCHES (docs/REPUTATION.md): an account's public vouches, its table `vouches`.
         ("vouch", "service", app.join("packages/vouch.js")),
         ("reputation", "service", app.join("packages/reputation.js")),
-        // SUPPORT (`{ support, health? }`: X25519 public keys, hex; SUPPORT_CONFIG names the file): `report` seals what a
-        // person reports to `support`, `health` the pages' own reports to `health` (none: `support`) — the bags are public,
-        // only who holds the secret (tools/health-watch) reads one.
+        // SUPPORT (`{ support }`: its X25519 public key, hex; SUPPORT_CONFIG names the file): `index.health` seals each
+        // report to it — the health bag is public, only support (tools/health-watch, its secret) reads a report.
         ("support-config", "bytes", std::env::var("SUPPORT_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|_| app.join("packages/support-config.json"))),
     ];
     all.extend(builder(app, built, &contracts));

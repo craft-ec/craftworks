@@ -32,19 +32,6 @@ pub fn read_key(path: &std::path::Path) -> Result<[u8; 32]> {
     }
     Ok(k)
 }
-/// The keys that open the PAGES' OWN reports: the one made for them alone (AUTO_KEY, else ~/.config/craftworks/auto.key;
-/// `support-config`'s `health`), and the support key, which they were sealed to before it. Whichever are here; none: said.
-#[allow(dead_code)]
-pub fn health_seeds() -> Result<Vec<[u8; 32]>> {
-    let auto = std::env::var_os("AUTO_KEY")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config/craftworks/auto.key"));
-    let here: Vec<_> = [auto.clone(), key_path(None)].into_iter().filter(|p| p.exists()).collect();
-    if here.is_empty() {
-        bail!("no key opens the pages' reports here: neither {} nor {}", auto.display(), key_path(None).display());
-    }
-    here.iter().map(|p| read_key(p)).collect()
-}
 /// A CHAIN of bags read whole (`<name>`, `<name> #1`, …): its items' payloads. `None`: its first is not there, or no answer.
 #[allow(dead_code)]
 pub async fn chain(ws: &str, code: &[u8], name: &str) -> Result<Option<Vec<Vec<u8>>>> {

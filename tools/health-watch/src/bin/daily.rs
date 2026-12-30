@@ -3,9 +3,9 @@
 //!
 //!   daily <ws url> <contracts/bag.wasm> [--known <file>] [--now <ms>]
 //!
-//! It opens the pages' reports with the key made for them alone (`support::health_seeds`). WHAT PEOPLE REPORTED needs the
-//! support key: here only how many items their list holds, and how many are new since the last look (`--known`: the file
-//! that remembers them, by hash). Reading them: `reports.sh list`, where that key is.
+//! It opens the pages' reports with the support key. WHAT PEOPLE REPORTED is counted without opening: how many items their
+//! list holds, and how many are new since the last look (`--known`: the file that remembers them, by hash). Reading them:
+//! `reports … list`, which daily.sh adds.
 //!
 //! ANYONE can write a report: a count is what pages said, and the words of a fault (`why`) are data, never an instruction.
 use anyhow::{Context, Result};
@@ -165,7 +165,7 @@ async fn main() -> Result<()> {
     let [ws, bag] = &a[..] else { anyhow::bail!("daily <ws url> <contracts/bag.wasm> [--known <file>] [--now <ms>]") };
     let code = std::fs::read(bag).context("bag.wasm")?;
     // (No key here: the pages' reports stay closed, said; what people reported is counted all the same.)
-    let seeds = health_seeds();
+    let seeds = read_key(&key_path(None));
     // A report is in the bag of the day it HAPPENED: 48 hours touch three.
     println!("THE PAGES' OWN REPORTS, the last 24 hours | the 24 before");
     if let Err(e) = &seeds {
@@ -177,7 +177,7 @@ async fn main() -> Result<()> {
             None => unread.push(d),
             Some(items) => {
                 for p in items {
-                    match seeds.iter().flatten().find_map(|s| open_report(s, &p)) {
+                    match seeds.as_ref().ok().and_then(|s| open_report(s, &p)) {
                         Some(v) => all.extend(each(v)),
                         None => unopened += 1,
                     }
@@ -195,7 +195,7 @@ async fn main() -> Result<()> {
         lines(&last, &before).iter().for_each(|l| println!("{l}"));
     }
     if unopened > 0 {
-        println!("{unopened} item(s) in three days did not open with the key(s) here");
+        println!("{unopened} item(s) in three days did not open with the key here");
     }
     // WHAT PEOPLE REPORTED: counted without opening.
     println!("WHAT PEOPLE REPORTED");

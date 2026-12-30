@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # THE DAILY LOOK, on the machine the publishing node runs on: the node's own state, then the pages' reports, the last 24
 # hours beside the 24 before. It only reads. No tunnel and no shared lock: it asks its own machine's node.
-#   tools/health-watch/daily.sh [out dir]      (NODE_UNIT, NODE_WS, NODE_LOGS, HOLD_DIR, STATE, AUTO_KEY: below)
+#   tools/health-watch/daily.sh [out dir]      (NODE_UNIT, NODE_WS, NODE_LOGS, HOLD_DIR, STATE, HEALTH_KEY: below)
 # Written to <out dir>/<date>.txt (default $STATE/daily) and printed. Each part says so when it could not look: a part
-# that is silent is a fault, never good news. Build first: cargo build --release --bin daily (here).
+# that is silent is a fault, never good news. Build first: cargo build --release (here).
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 UNIT=${NODE_UNIT:-freenet-blob} WS=${NODE_WS:-127.0.0.1:7509} LOGS=${NODE_LOGS:-$HOME/.local/state/freenet} HOLD=${HOLD_DIR:-/root/hold}
@@ -41,6 +41,8 @@ PY
   free -h | awk '/^Mem/ { print "memory: " $7 " available of " $2 } /^Swap/ { print "swap: " $3 " used of " $2 }'
   df -h / | awk 'NR == 2 { print "disk: " $4 " free of " $2 ", " $5 " used" }'
   if [ -d "$HOLD" ]; then [ -e "$HOLD/ALERT" ] && { echo "FAULT: following had stopped:"; tail -3 "$HOLD/ALERT"; } || echo "following what must be kept: no alert"; else echo "NOT READ: no $HOLD"; fi
-  "$here/target/release/daily" "ws://$WS/v1/contract/command?encodingProtocol=native" "${BAG_WASM:-$here/../../contracts/bag.wasm}" --known "$STATE/reports-known" 2>&1 || echo "NOT READ: the reports"
+  ws="ws://$WS/v1/contract/command?encodingProtocol=native" bag=${BAG_WASM:-$here/../../contracts/bag.wasm}
+  "$here/target/release/daily" "$ws" "$bag" --known "$STATE/reports-known" 2>&1 || echo "NOT READ: the reports"
+  "$here/target/release/reports" "$ws" "$bag" list 2>&1 || echo "NOT READ: the problems waiting"
 }
 look | tee "$out/$(date -u +%F).txt"
