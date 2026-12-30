@@ -209,6 +209,8 @@ export async function mount(ctx, el) {
       setTimeout(() => box.isConnected && box.say("Still loading this space's channels. They open here by themselves; you can leave this page meanwhile."), SLOW_MS);
       return;
     }
+    const s = server;
+    ctx.background("chat: channels that cannot be opened", where.unread(s).then(said => said && server === s && !channel && !list().length && !roomEl.querySelector(":scope > [data-arriving]") && roomEl.replaceChildren(said)));
     const add = may("channels") ? theme.h("button", { type: "button", className: "cw-btn primary", onclick: addChannel }, theme.icon("plus"), "Add a channel") : null;
     roomEl.replaceChildren(theme.state("No channels to show yet. If you just joined, or just logged in here, they appear by themselves once another member's device has sent this one the space's keys. That can take a few minutes.", { act: add }));
   }

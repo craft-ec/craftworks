@@ -27,6 +27,7 @@
 //   where.onMove(el, draw)   // the app drawn again for each new address of its own, while `el` is on the page
 //   where.missing(text)  // an item that is not there, said (a visitor: that it may be private, and Log in)
 //   where.opening(build) // an item opened by its address: its page, or "still looking" until every place it may be in answered
+//   where.unread(sp, { table }) // an empty page: what is there and cannot be opened here, said (null: nothing such)
 //   where.arriving(sp) // a space just joined, its keys still on their way: the line that says so (null: nothing awaited)
 //   where.notListed() // a space that is not on the public list, said (its page looks on by itself)
 //   where.placeKey()  // the PLACE as a key (yours, a space, a person, Discover): another place, the app opened afresh
@@ -260,6 +261,12 @@ export async function start(ctx) {
     ctx.every(box, 2000, () => left > 0 && ctx.background("where: a space just joined", look()));
     return box;
   }
+  // NOTHING TO SHOW, AND SOMETHING THERE THAT CANNOT BE OPENED (`space.lost`), said in the empty page's place — never "none"
+  // for what may be there; null otherwise. Only an empty page asks: an old key nobody needs is never spoken of.
+  async function unread(sp, { table } = {}) {
+    if (!sp || sp.outside || (await space.awaited(sp)) || !(await space.lost(sp, table))) return null;
+    return (await ctx.require("theme")).state(`Some of what was written in ${space.shown(sp)} can't be opened on this device. It is locked with a key that none of its members' devices has sent. If one of them still has it, it opens here by itself.`);
+  }
   // AN ITEM OPENED BY ITS ADDRESS: `build()` makes its page (its reads strict). While a place it may be in has not answered
   // it says that it is still looking, and looks again as they do (`ctx.view`); one said to be not there is drawn if it comes.
   // Once drawn it is left alone: a comment being written or a film playing is never built again.
@@ -299,5 +306,5 @@ export async function start(ctx) {
     addEventListener("craftworks:route", moved);
     return () => removeEventListener("craftworks:route", moved); // (stop: an app mounted again in the same element)
   }
-  return { of, menu, missing, notListed, arriving, arrivingIn, opening, spacesPage, spacesFor, opensFromOutside, personOf, onMove, key, placeKey: () => `${ctx.space ?? ""}|${personOf() ?? ""}` };
+  return { of, menu, missing, notListed, arriving, arrivingIn, unread, opening, spacesPage, spacesFor, opensFromOutside, personOf, onMove, key, placeKey: () => `${ctx.space ?? ""}|${personOf() ?? ""}` };
 }

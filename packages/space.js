@@ -183,6 +183,9 @@ export async function start(ctx) {
     return !madeBy(sp, mine) && (life.state("group", sp.id).s !== "HELD" || storage.lockedIn(sp.id) > 0);
   }
 
+  // SOMETHING IN IT NOBODY CAN OPEN HERE (`storage.lostIn`): in `table` (default: where its posts and channels are).
+  const lost = async (sp, table = tableOf(sp, "board")) => (await ctx.require("storage")).lostIn(sp.id, table);
+
   // A space as it would be listed, before it is (to join its group first).
   const describe = async (id, v) => made(id, v, await account());
 
@@ -253,5 +256,5 @@ export async function start(ctx) {
 
   // A GROUP (a person's circle, a channel's readers — `groups`): a space of its own, never listed as one.
   // SHARED: a space others are in (every kind but the account's own).
-  return { shared, isGroup, account: ctx.total("space.account", () => null, account), me: ctx.total("space.me", () => null, me), loginNeeded, tables, mine: ctx.total("space.mine", () => [], mine), find: ctx.total("space.find", () => null, find), awaited: ctx.total("space.awaited", () => false, awaited), create, record, describe, idOf, madeBy, tableOf, channel, board, owner: ctx.total("space.owner", () => null, owner), leave, forget, left, shown };
+  return { shared, isGroup, account: ctx.total("space.account", () => null, account), me: ctx.total("space.me", () => null, me), loginNeeded, tables, mine: ctx.total("space.mine", () => [], mine), find: ctx.total("space.find", () => null, find), awaited: ctx.total("space.awaited", () => false, awaited), lost: ctx.total("space.lost", () => false, lost), create, record, describe, idOf, madeBy, tableOf, channel, board, owner: ctx.total("space.owner", () => null, owner), leave, forget, left, shown };
 }

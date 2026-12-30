@@ -342,6 +342,8 @@ export async function start(ctx) {
       if (!items.length) {
         if (!settled) return;
         msgs.replaceChildren(el("li", { className: "empty", textContent: title ? `This is the start of ${title}.` : "This is the start of your conversation." }));
+        // (Empty here, but not for those who hold its key: said, never "the start of it".)
+        if (!source && conversation.scope) ctx.background("room: what cannot be opened", ctx.require("where").then(w => w.unread(conversation.scope, { table: conversation.messages })).then(said => said && open && !room.list().length && msgs.querySelector(":scope > .empty")?.replaceChildren(said)));
         return;
       }
       // (Where the person has gone to stays where it is as the room is drawn again; at the end, the end.)

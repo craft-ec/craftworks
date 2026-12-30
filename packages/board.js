@@ -206,7 +206,7 @@ export async function mount(ctx, el) {
         return w.saved ? at.read() : w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...opts() })) : bar.reorder(await posts.list(w.discover ? { discover: true } : outside ? { outside } : w.board ? { board: w.board } : w.feed ? { feed: true } : { by: w.by }, bar.sort(), "post", opts()));
       },
       draw: list => (tags.saw(`board ${root}`, list), drawChips(), h("div", {}, wallOf(cardsOf(list, p => postCard(p))), w.saved ? null : bar.older("Older posts", list.length))),
-      looks: { empty: () => h("div", { style: "display:contents" }, theme.state(empty(), { icon: "board", act: bar.sort() === "new" && create.length ? h("a", { className: "cw-btn primary", href: create[0].getAttribute("href") }, theme.icon("plus"), "Create post") : null }), w.saved ? null : bar.older("Older posts", 0)), loading: () => theme.loading("Reading the posts…") },
+      looks: { empty: async () => h("div", { style: "display:contents" }, (await whereCap.unread(sp)) ?? theme.state(empty(), { icon: "board", act: bar.sort() === "new" && create.length ? h("a", { className: "cw-btn primary", href: create[0].getAttribute("href") }, theme.icon("plus"), "Create post") : null }), w.saved ? null : bar.older("Older posts", 0)), loading: () => theme.loading("Reading the posts…") },
     });
     return [head, coming, chips, rows, w.saved ? null : sortBar(), host].filter(Boolean);
   }

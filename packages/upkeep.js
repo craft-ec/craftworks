@@ -96,7 +96,7 @@ export async function start(ctx) {
         // 613ba1e: B's page, joined and waiting on its history, asked its node to decide 522 times in 8 minutes for its
         // description, refused every 150 s and begun again each tick; fy skipped its wake-ups meanwhile, so A's history
         // answer sat unread in B's inbox until after the kick — B never placed by its own page).
-        if (!self.why && self.placed === true && !self.u?.length) describeIn(sp, me);
+        if (!self.why && self.placed === true && !self.u) describeIn(sp, me);
         // ITS GROUP HERE, as a lifecycle state (FOUNDATION.md §3: `group`): HELD when its tree places this account and
         // nothing here is unreadable, UNREADABLE when something is, NOT_HELD when the tree does not place it (K8.6: the
         // tree's word — no MLS epoch, branch or self-entry).
@@ -130,7 +130,7 @@ export async function start(ctx) {
     }
   }
   const lifecycle = await ctx.require("lifecycle");
-  const stands = (sp, self) => !self.why && self.placed != null && lifecycle.become("group", sp.id, !self.placed ? "not-held" : self.u?.length ? "unreadable" : "held", { e: self.e, u: self.u });
+  const stands = (sp, self) => !self.why && self.placed != null && lifecycle.become("group", sp.id, !self.placed ? "not-held" : self.u ? "unreadable" : "held", { e: self.e, u: self.u });
   // WHAT THE NODE DID: each group it moved (its removals), loaded; its decisions, moves of the lifecycle.
   // (One look at a time: two at once would record each of its steps twice.)
   let absorbing = null;

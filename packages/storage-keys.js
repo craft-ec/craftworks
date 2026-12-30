@@ -97,6 +97,15 @@ export const start = async ctx => our => {
       gapsKept ??= ctx.background("storage: keys asked for in vain", keepGaps(all)).finally(() => (gapsKept = null));
       return true;
     });
+  // WHAT NOBODY GAVE (`lostIn(space, table)`): that table, or a writer's list of tables, sealed with an epoch's key asked
+  // for more than once, 10 minutes apart at least, and not come — what a page left empty says (`where.unread`).
+  async function lostIn(sp, table) {
+    const k = spaceKey(sp), all = (await gaps) ?? {};
+    return [...(problems.get(k)?.keys() ?? [])].some(w => {
+      const [, app, epoch] = /^(\S+): no key for epoch (\d+)/.exec(w) ?? [];
+      return !!app && (app === table || app === CATALOG || app.endsWith(`-${CATALOG}`)) && (all[`${k.slice(0, 16)}|${epoch}`]?.[0] ?? 0) > 1;
+    });
+  }
   // `kind`: "key" (this device holds no key for the table at all — its keys UNREADABLE here), "history" (an earlier
   // epoch's key not given: its node asks the members), "sealed", "feed" (another member's feed failing: theirs).
   const problem = (sp, what, spObj = null, table = null, kind = "sealed") => {
@@ -290,7 +299,7 @@ export const start = async ctx => our => {
   ctx.background("storage: ctx.require", ctx.require("lifecycle").then(l => l.on("account", (_, to) => to === "MEMBER" && reopenSoon())));
 
   Object.assign(our, {
-    unkeyed, keepAlternates, alternates, problems, problemKinds, spaceKey, problem, solved, epochKeys, sealOwn,
+    unkeyed, keepAlternates, alternates, problems, problemKinds, spaceKey, problem, solved, lostIn, epochKeys, sealOwn,
     sealNewest, tails, waiting, mergedNow, reopenSoon,
   });
 };

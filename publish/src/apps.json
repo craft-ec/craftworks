@@ -51,7 +51,7 @@
       "publishing.begin", "publishing.check", "publishing.forget", "publishing.list", "publishing.onChange",
       "publishing.one", "publishing.remove", "publishing.result", "publishing.retry", "publishing.saveDraft",
       "roles.mayWrite", "roles.of", "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button",
-      "share.isShared", "share.open", "space.account", "space.awaited", "space.find", "space.loginNeeded",
+      "share.isShared", "share.open", "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost",
       "space.madeBy", "space.me", "space.mine", "space.shown", "usage.level", "usage.mayOpen", "usage.opened",
       "usage.played", "usage.reaches", "usage.reading", "usage.track", "usage.trackItem", "usage.watch",
       "video-studio.MANIFEST", "video-studio.make", "video-studio.probe", "video-studio.progress"
@@ -75,7 +75,7 @@
       "publishing.forget", "publishing.list", "publishing.onChange", "publishing.one", "publishing.remove",
       "publishing.result", "publishing.retry", "publishing.saveDraft", "requests.one", "roles.mayWrite", "roles.of",
       "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open",
-      "share.people", "share.setAudience", "space.account", "space.awaited", "space.find", "space.loginNeeded",
+      "share.people", "share.setAudience", "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost",
       "space.madeBy", "space.me", "space.mine", "space.shown", "usage.trackItem", "video-studio.make",
       "video-studio.probe"
     ],
@@ -98,7 +98,7 @@
       "publishing.list", "publishing.onChange", "publishing.one", "publishing.remove", "publishing.result",
       "publishing.retry", "publishing.saveDraft", "roles.mayWrite", "roles.of", "roles.ofPublic",
       "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open", "space.account",
-      "space.awaited", "space.find", "space.loginNeeded", "space.madeBy", "space.me", "space.mine", "space.shown",
+      "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine", "space.shown",
       "usage.trackItem", "video-studio.make", "video-studio.probe"
     ],
     "builder": [
@@ -125,7 +125,7 @@
       "sites.arrived", "sites.copyFile", "sites.isShown", "sites.keepDraft", "sites.keepPicture", "sites.linkOf",
       "sites.list", "sites.load", "sites.make", "sites.openly", "sites.picture", "sites.pin", "sites.publish",
       "sites.remove", "sites.rename", "sites.saved", "sites.show", "sites.takeDown", "sites.underway", "sites.urlOf",
-      "sites.weigh", "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.madeBy", "space.me",
+      "sites.weigh", "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me",
       "space.mine", "space.shown", "usage.level", "usage.mayOpen", "usage.opened", "usage.played", "usage.reaches",
       "usage.reading", "usage.track", "usage.trackItem", "usage.watch", "video-studio.MANIFEST", "video-studio.make",
       "video-studio.probe", "video-studio.progress", "vote-tally.pollView", "wiki-pages.of"
@@ -149,7 +149,7 @@
       "publishing.list", "publishing.onChange", "publishing.one", "publishing.remove", "publishing.result",
       "publishing.retry", "publishing.saveDraft", "roles.mayWrite", "roles.of", "roles.ofPublic",
       "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open", "space.account",
-      "space.awaited", "space.find", "space.loginNeeded", "space.madeBy", "space.me", "space.mine", "space.shown",
+      "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine", "space.shown",
       "usage.trackItem", "video-studio.make", "video-studio.probe"
     ],
     "docs": [
@@ -171,7 +171,7 @@
       "publishing.list", "publishing.onChange", "publishing.one", "publishing.remove", "publishing.result",
       "publishing.retry", "publishing.saveDraft", "roles.mayWrite", "roles.of", "roles.ofPublic",
       "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open", "space.account",
-      "space.awaited", "space.find", "space.loginNeeded", "space.madeBy", "space.me", "space.mine", "space.shown",
+      "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine", "space.shown",
       "usage.trackItem", "video-studio.make", "video-studio.probe"
     ],
     "vote": [
@@ -179,7 +179,7 @@
       "directory.levelOf", "directory.name", "directory.nameEl", "directory.shown", "directory.vouchedOf",
       "edge.people", "items.feed", "items.get", "items.inPlaces", "items.linkOf", "items.pageOf", "items.publicIn",
       "items.publicSpace", "items.publicSpaces", "items.submit", "node.newHex", "roles.mayWrite", "roles.of",
-      "roles.ofPublic", "roles.personalPolicy", "space.awaited", "space.loginNeeded", "space.madeBy", "space.me",
+      "roles.ofPublic", "roles.personalPolicy", "space.awaited", "space.loginNeeded", "space.lost", "space.madeBy", "space.me",
       "space.mine", "space.shown", "vote-tally.CHOICES", "vote-tally.DEPTH", "vote-tally.createPoll",
       "vote-tally.delegationChains", "vote-tally.graphOf", "vote-tally.inSpace", "vote-tally.normalizePoll",
       "vote-tally.outcomeText", "vote-tally.participation", "vote-tally.pollView", "vote-tally.setOpen",
@@ -204,7 +204,7 @@
       "publishing.onChange", "publishing.one", "publishing.remove", "publishing.result", "publishing.retry",
       "publishing.saveDraft", "roles.allows", "roles.credToCite", "roles.mayWrite", "roles.of", "roles.ofPublic",
       "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open", "space.account",
-      "space.awaited", "space.find", "space.loginNeeded", "space.madeBy", "space.me", "space.mine", "space.shown",
+      "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine", "space.shown",
       "usage.trackItem", "video-studio.make", "video-studio.probe"
     ],
     "wiki": [
@@ -225,7 +225,7 @@
       "publishing.list", "publishing.onChange", "publishing.one", "publishing.remove", "publishing.result",
       "publishing.retry", "publishing.saveDraft", "roles.mayWrite", "roles.of", "roles.ofPublic",
       "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open", "space.account",
-      "space.awaited", "space.find", "space.loginNeeded", "space.madeBy", "space.me", "space.mine", "space.shown",
+      "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine", "space.shown",
       "usage.trackItem", "video-studio.make", "video-studio.probe", "wiki-pages.backlinks", "wiki-pages.cleanTitle",
       "wiki-pages.copyToMine", "wiki-pages.joinSections", "wiki-pages.linkify", "wiki-pages.normTitle",
       "wiki-pages.of", "wiki-pages.planSection", "wiki-pages.planWhole", "wiki-pages.propose", "wiki-pages.tree"
@@ -250,7 +250,7 @@
       "publishing.one", "publishing.remove", "publishing.result", "publishing.retry", "publishing.saveDraft",
       "roles.allows", "roles.mayWrite", "roles.of", "roles.ofPublic", "roles.personalPolicy", "send-panel.open",
       "share.button", "share.isShared", "share.open", "space.account", "space.awaited", "space.find",
-      "space.loginNeeded", "space.madeBy", "space.me", "space.mine", "space.shown", "usage.level", "usage.mayOpen",
+      "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine", "space.shown", "usage.level", "usage.mayOpen",
       "usage.opened", "usage.played", "usage.reaches", "usage.reading", "usage.track", "usage.trackItem",
       "usage.watch", "video-studio.MANIFEST", "video-studio.make", "video-studio.probe", "video-studio.progress"
     ],
@@ -274,7 +274,7 @@
       "publishing.check", "publishing.forget", "publishing.list", "publishing.onChange", "publishing.one",
       "publishing.remove", "publishing.result", "publishing.retry", "publishing.saveDraft", "roles.mayWrite",
       "roles.of", "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared",
-      "share.open", "space.account", "space.awaited", "space.board", "space.find", "space.loginNeeded",
+      "share.open", "space.account", "space.awaited", "space.board", "space.find", "space.loginNeeded", "space.lost",
       "space.madeBy", "space.me", "space.mine", "space.shown", "usage.level", "usage.mayOpen", "usage.opened",
       "usage.played", "usage.reaches", "usage.reading", "usage.track", "usage.trackItem", "usage.watch",
       "video-studio.MANIFEST", "video-studio.make", "video-studio.probe", "video-studio.progress"
@@ -302,7 +302,7 @@
       "publishing.begin", "publishing.check", "publishing.forget", "publishing.list", "publishing.onChange",
       "publishing.one", "publishing.remove", "publishing.result", "publishing.retry", "publishing.saveDraft",
       "roles.mayWrite", "roles.of", "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button",
-      "share.isShared", "share.open", "space.account", "space.awaited", "space.find", "space.loginNeeded",
+      "share.isShared", "share.open", "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost",
       "space.madeBy", "space.me", "space.mine", "space.shown", "usage.level", "usage.mayOpen", "usage.opened",
       "usage.played", "usage.reaches", "usage.reading", "usage.track", "usage.trackItem", "usage.watch",
       "video-studio.MANIFEST", "video-studio.make", "video-studio.probe", "video-studio.progress"
@@ -328,7 +328,7 @@
       "publishing.one", "publishing.remove", "publishing.result", "publishing.retry", "publishing.saveDraft",
       "requests.ask", "requests.list", "requests.notThis", "requests.one", "requests.same", "requests.withdraw",
       "roles.mayWrite", "roles.of", "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button",
-      "share.isShared", "share.open", "space.account", "space.awaited", "space.find", "space.loginNeeded",
+      "share.isShared", "share.open", "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost",
       "space.madeBy", "space.me", "space.mine", "space.shown", "usage.level", "usage.mayOpen", "usage.opened",
       "usage.played", "usage.reaches", "usage.reading", "usage.track", "usage.trackItem", "usage.watch",
       "video-studio.MANIFEST", "video-studio.make", "video-studio.probe", "video-studio.progress"
@@ -353,7 +353,7 @@
       "publishing.begin", "publishing.check", "publishing.forget", "publishing.list", "publishing.onChange",
       "publishing.one", "publishing.remove", "publishing.result", "publishing.retry", "publishing.saveDraft",
       "roles.mayWrite", "roles.of", "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button",
-      "share.isShared", "share.open", "space.account", "space.awaited", "space.find", "space.loginNeeded",
+      "share.isShared", "share.open", "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost",
       "space.madeBy", "space.me", "space.mine", "space.shown", "usage.level", "usage.mayOpen", "usage.opened",
       "usage.played", "usage.reaches", "usage.reading", "usage.track", "usage.trackItem", "usage.watch",
       "video-studio.MANIFEST", "video-studio.make", "video-studio.probe", "video-studio.progress"
@@ -376,7 +376,7 @@
       "publishing.list", "publishing.onChange", "publishing.one", "publishing.remove", "publishing.result",
       "publishing.retry", "publishing.saveDraft", "roles.mayWrite", "roles.of", "roles.ofPublic",
       "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open", "space.account",
-      "space.awaited", "space.find", "space.loginNeeded", "space.madeBy", "space.me", "space.mine", "space.shown",
+      "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine", "space.shown",
       "usage.trackItem", "video-studio.make", "video-studio.probe"
     ],
     "bookmarks": [
@@ -398,7 +398,7 @@
       "publishing.begin", "publishing.check", "publishing.forget", "publishing.list", "publishing.onChange",
       "publishing.one", "publishing.remove", "publishing.result", "publishing.retry", "publishing.saveDraft",
       "roles.mayWrite", "roles.of", "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button",
-      "share.isShared", "share.open", "space.account", "space.awaited", "space.find", "space.loginNeeded",
+      "share.isShared", "share.open", "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost",
       "space.madeBy", "space.me", "space.mine", "space.shown", "usage.level", "usage.mayOpen", "usage.opened",
       "usage.played", "usage.reaches", "usage.reading", "usage.track", "usage.trackItem", "usage.watch",
       "video-studio.MANIFEST", "video-studio.make", "video-studio.probe", "video-studio.progress"
@@ -422,7 +422,7 @@
       "publishing.begin", "publishing.check", "publishing.forget", "publishing.list", "publishing.onChange",
       "publishing.one", "publishing.remove", "publishing.result", "publishing.retry", "publishing.saveDraft",
       "roles.mayWrite", "roles.of", "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button",
-      "share.isShared", "share.open", "space.account", "space.awaited", "space.find", "space.loginNeeded",
+      "share.isShared", "share.open", "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost",
       "space.madeBy", "space.me", "space.mine", "space.shown", "usage.level", "usage.mayOpen", "usage.opened",
       "usage.played", "usage.reaches", "usage.reading", "usage.track", "usage.trackItem", "usage.watch",
       "video-studio.MANIFEST", "video-studio.make", "video-studio.probe", "video-studio.progress"
