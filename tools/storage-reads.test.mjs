@@ -108,16 +108,19 @@ test("a page already being read is joined, not asked again; another page is its 
   const b = t.page({ lo: "r-a", hi: "r-b", limit: 50 });
   const c = t.page({ lo: "r-a", hi: "r-b", limit: 50 });
   await tick();
-  assert.equal(keyAsks - before, 1, "three identical asks while the first is open: one key ask");
+  // (`epochKeys` names each epoch's key twice: all of them at once, then each as it fills it in. `identity.heldKey` makes the
+  // two one ask; this stand-in counts both.)
+  const ONE = 2;
+  assert.equal(keyAsks - before, ONE, "three identical asks while the first is open: one page's key asks");
   const other = t.page({ lo: "r-c", hi: "r-d", limit: 50 });
   await tick();
-  assert.equal(keyAsks - before, 2, "another range: its own ask");
+  assert.equal(keyAsks - before, 2 * ONE, "another range: its own ask");
   letKeys();
   const got = await Promise.all([a, b, c, other]);
   assert.deepEqual(got[0], { rows: [], next: null });
   // ASKED AGAIN once answered: the core holds the key now — answered from it, nothing asked of the identity.
   await t.page({ lo: "r-a", hi: "r-b", limit: 50 });
-  assert.equal(keyAsks - before, 2, "a page asked after its answer: answered from what the core holds");
+  assert.equal(keyAsks - before, 2 * ONE, "a page asked after its answer: answered from what the core holds");
 });
 
 // 11-05, v457: a space's key check read a listed account's card FRESH each pass; the read of the held card fired its

@@ -169,7 +169,7 @@ test("node.js and storage.js as they were before 3c/3d.6 (c32cb9e): no read rule
 });
 
 test("a mutant reading a versioned copy outside the door fails the build", () => {
-  const r = run(d => edit(d, "storage.js", s => s.replace("  const QUIET_MS", "  const sneak = id => nodeDoor.core.versioned_wanted(id, 1);\n  const QUIET_MS")));
+  const r = run(d => edit(d, "storage.js", s => s.replace("  const filedAfter", "  const sneak = id => nodeDoor.core.versioned_wanted(id, 1);\n  const filedAfter")));
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /storage\.js:\d+: a versioned copy asked outside the one read rule/);
 });
