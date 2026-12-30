@@ -1,0 +1,63 @@
+// A SPACE's KEY NOBODY GIVES (storage-keys.js `gapDue`): asked for and reported once, then later and later, across page
+// loads — and a key that comes is used whatever was asked before.
+//   node --test tools/keys-gaps.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+const { start } = await import(new URL("../packages/storage-keys.js", import.meta.url));
+
+const SPACE = "ab".repeat(32), TAIL = "cd".repeat(32);
+globalThis.CustomEvent ??= class { constructor(t, o) { this.type = t; this.detail = o?.detail; } };
+const bytes = h => Uint8Array.from(h.match(/../g), x => parseInt(x, 16)), hex = b => Buffer.from(b).toString("hex");
+// One page: the account's directory (`marks`) outlives it.
+async function page(marks, held = {}) {
+  const out = { asked: [], reports: [], given: [] };
+  globalThis.addEventListener = () => {};
+  globalThis.dispatchEvent = e => (e.type === "craftworks:key-missing" && out.asked.push(e.detail.epoch), true);
+  const caps = {
+    space: { me: async () => "did:me" }, node: { idle: async () => {}, bytes, hex },
+    members: { group: () => ({ generationNumbers: async () => [], placed: () => true }) },
+    access: { keyAt: async (_, e) => (held[e] ? { key: held[e] } : { why: "NoEpoch" }) },
+    lifecycle: { on: () => {} },
+    index: { health: async r => out.reports.push(r.why) },
+  };
+  const jobs = [];
+  const ctx = {
+    require: async n => caps[n], log: () => {}, failed: () => {},
+    background: (_, p) => (jobs.push(Promise.resolve(p)), Promise.resolve(p)),
+    optional: async (_, p, f) => { try { return await p; } catch { return f?.(); } },
+    cache: (m, k, make) => (m.has(k) || m.set(k, Promise.resolve().then(make)), m.get(k)),
+  };
+  const our = {
+    ctx, access: caps.access, bytes, hex, CATALOG: "tables", core: { tail_epoch_key: (_, e, k) => k.length && out.given.push(e) }, glue: {}, space: { tableOf: () => "x" },
+    spaceOfTail: new Map([[TAIL, SPACE]]), unkeyed: new Map(), openTables: new Map(), waiting: new Set(), tables: new Map(), node: caps.node,
+    upkeepMark: async k => structuredClone(marks[k] ?? null), setUpkeepMark: async (k, v) => void (marks[k] = structuredClone(v)),
+  };
+  const made = (await start(ctx))(our);
+  Object.assign(our, made ?? {});
+  const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); };
+  await our.epochKeys(TAIL, [136, 169], "x-tables");
+  await settle();
+  return out;
+}
+
+test("asked for and reported once, then later and later; a key that came is used", async () => {
+  const real = Date.now;
+  let now = 1.8e12;
+  Date.now = () => now;
+  try {
+    const marks = {};
+    const a = await page(marks);
+    assert.deepEqual(a.asked.sort(), [136, 169]);
+    assert.equal(a.reports.length, 2);
+    now += 60000;
+    const b = await page(marks);
+    assert.deepEqual([b.asked, b.reports], [[], []], "a visit a minute later asks nothing");
+    let asks = 0;
+    for (let v = 0; v < 24 * 14; v++) (now += 3600000), (asks += (await page(marks)).asked.length ? 1 : 0); // two weeks, a visit an hour
+    assert.ok(asks >= 5 && asks <= 11, `asked ${asks} times in two weeks`);
+    const c = await page(marks, { 136: "11".repeat(32) });
+    assert.deepEqual(c.given, [136], "a key that came is used at once");
+  } finally {
+    Date.now = real;
+  }
+});

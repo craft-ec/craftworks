@@ -69,6 +69,34 @@ export const start = async ctx => our => {
     }
     return d;
   }
+  // A SPACE's EPOCH NOBODY GAVE (its key asked for before, and never come): asked for again later and later, 10 minutes
+  // doubling to a week, on the account's directory (`upkeepMark`) — never on every visit. (12-30, live: four epochs of an
+  // old space, two from before its tree, asked for and reported on nearly every visit for days: whoever held them is gone.)
+  // This is the ASK and the REPORT alone: the identity is still read each time, and keys that come are told and used
+  // (`craftworks:keys`), whenever that is.
+  const GAP_MIN = 10 * 60000, GAP_MAX = 7 * 86400000, GAPS = "gaps";
+  let gaps = null, gapsKept = null, gapsMoved = false;
+  // (Written down together once the page is quiet, the hundred due last.)
+  async function keepGaps(all) {
+    while (gapsMoved) {
+      await (await ctx.require("node")).idle(undefined, 30000);
+      gapsMoved = false;
+      await our.setUpkeepMark(GAPS, Object.fromEntries(Object.entries(all).sort((a, b) => b[1][1] - a[1][1]).slice(0, 100)));
+    }
+  }
+  const gapsNow = new Map(); // `${space}|${epoch}` → whether it is due, once a page
+  const gapDue = (space, epoch) =>
+    ctx.cache(gapsNow, `${space}|${epoch}`, async () => {
+      if (!(await (await ctx.require("space")).me())) return true;
+      gaps ??= our.upkeepMark(GAPS).then(v => ({ ...(v ?? {}) }));
+      const all = await gaps, key = `${space.slice(0, 16)}|${epoch}`;
+      const [n, next] = all[key] ?? [0, 0];
+      if (next > Date.now()) return false;
+      all[key] = [n + 1, Date.now() + Math.min(GAP_MIN * 2 ** n, GAP_MAX)];
+      gapsMoved = true;
+      gapsKept ??= ctx.background("storage: keys asked for in vain", keepGaps(all)).finally(() => (gapsKept = null));
+      return true;
+    });
   // `kind`: "key" (this device holds no key for the table at all — its keys UNREADABLE here), "history" (an earlier
   // epoch's key not given: its node asks the members), "sealed", "feed" (another member's feed failing: theirs).
   const problem = (sp, what, spObj = null, table = null, kind = "sealed") => {
@@ -79,10 +107,13 @@ export const start = async ctx => our => {
     const w = String(what).slice(0, 160);
     // New here: also into the day's public health bag (`index.health`, once a kind per space per hour), with what
     // settles its cause.
+    // (An epoch's key asked for in vain before: reported when it is asked for again, `gapDue`.)
+    const epoch = kind === "feed" ? null : (/epoch (\d+)/.exec(w) ?? [])[1];
+    const due = () => (epoch == null ? true : ctx.optional("storage: a key asked for before", gapDue(k, epoch), () => true));
     if (!m.has(w))
-      ctx.background("storage: diagnose", diagnose(spObj, table, w)
+      ctx.background("storage: diagnose", Promise.resolve(due()).then(yes => yes && diagnose(spObj, table, w)
         .catch(e => ({ diag: String(e?.message ?? e).slice(0, 60) }))
-        .then(d => ctx.require("index").then(ix => ix.health({ k: "cannot-read", s: k.slice(0, 6), why: w, d }))));
+        .then(d => ctx.require("index").then(ix => ix.health({ k: "cannot-read", s: k.slice(0, 6), why: w, d })))));
     m.set(w, Date.now());
     problems.set(k, m);
   };
@@ -107,7 +138,9 @@ export const start = async ctx => our => {
         // (`craftworks:keys`).
         // (An ACCOUNT table's epoch — a generation of the account's tree its node has not reached yet — asked the same
         // way, `space: null`: G2c 3d, the page holds no account tree to tell its tables.)
-        dispatchEvent(new CustomEvent("craftworks:key-missing", { detail: { space: spaceId ? spaceKey(spaceId) : null, epoch: e } }));
+        const said = () => dispatchEvent(new CustomEvent("craftworks:key-missing", { detail: { space: spaceId ? spaceKey(spaceId) : null, epoch: e } }));
+        if (!spaceId) said();
+        else ctx.background("storage: a space's key asked for", ctx.optional("storage: a key asked for before", gapDue(spaceKey(spaceId), e), () => true).then(due => due && said()));
       }
       if (u.epochs.size) unkeyed.set(idHex, u);
       else unkeyed.delete(idHex);
