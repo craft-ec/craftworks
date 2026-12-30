@@ -378,7 +378,10 @@ export async function start(ctx) {
     const had = read(t.rows().find(r => r.key === me && r.value) ?? { value: "null" });
     if (had?.by === identity.build && Date.now() - had.at < TABLE_EVERY) return;
     await node.idle();
-    if (await (await ctx.require("sites")).look()) await t.put(me, JSON.stringify({ by: identity.build, at: Date.now() }));
+    const sites = await ctx.require("sites");
+    if (!(await sites.look())) return;
+    await t.put(me, JSON.stringify({ by: identity.build, at: Date.now() }));
+    await sites.lookOutside();
   }
 
   let running = false;

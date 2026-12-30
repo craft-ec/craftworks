@@ -305,7 +305,7 @@ export async function start(ctx) {
   // `bare`: its PIECES only — no row in the files table, no upload progress (a key operation stored as a file, from
   // inside its group's own queue: those tables are sealed by that group, and the write would wait on the queue making
   // the tree clean — 10-29 inventory; a public piece set its row names in full needs neither).
-  async function put(file, { space: sp = null, public: pub = false, app = null, inline = true, made = false, of = null, draft = null, bare = false, passing = false, onProgress = () => {} } = {}) {
+  async function put(file, { space: sp = null, public: pub = false, app = null, inline = true, made = false, of = null, draft = null, bare = false, passing = false, again = false, onProgress = () => {} } = {}) {
     const size = file.size;
     const name = file.name ?? "file";
     const type = file.type || "application/octet-stream";
@@ -328,7 +328,8 @@ export async function start(ctx) {
     // (A bare put's progress: this page's own, in memory — nothing written. `passing` the same: many small files whose
     // bytes only this page holds — a website's pictures — can't go on in another one, and five saves of `uploads` each
     // took longer than the files: 12-29, live, 20 minutes for 17. Put again here, it goes on from what is stored.)
-    const noRow = { read: () => inPage.get(keyHex) ?? null, write: v => inPage.set(keyHex, v), done: () => inPage.delete(keyHex) };
+    // (`again`: looked for and not there, so what this page noted as stored is no help: all of it is sent.)
+    const noRow = { read: () => (again ? null : inPage.get(keyHex)) ?? null, write: v => inPage.set(keyHex, v), done: () => inPage.delete(keyHex) };
     const root = await store(key, size, name, type, (a, b) => file.slice(a, b).arrayBuffer().then(x => new Uint8Array(x)), onProgress, bare || passing ? noRow : null, burn, kept);
     const id = root;
     // The person's own row keeps the BURN SECRET (`x`): whichever of their nodes re-keys the file burns these pieces with

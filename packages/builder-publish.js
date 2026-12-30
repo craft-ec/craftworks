@@ -66,6 +66,7 @@ export const start = async ctx => {
     const listSaid = (was, { listed, unsaid }) =>
       unsaid ? `<p class="bad" role="alert">${esc(`Its place on the Everyone page was not changed. ${unsaid} Publish again to try once more.`)}</p>`
         : listed ? '<p>It is on <a href="#/discover/builder">Builder’s Everyone page</a> too.</p>' : was ? "<p>It is no longer on Builder’s Everyone page.</p>" : "";
+    const lackSaid = n => (n ? `<p class="bad" role="alert">${n === 1 ? "One large picture" : `${n} large pictures`} did not stay on your node, so visitors see a smaller copy instead. Publish again later to send ${n === 1 ? "it" : "them"} once more.</p>` : "");
     async function publishnow() {
       const old = normal().find(v => v.id === to());
       const how = { ...(old ? { to: old.id } : { kind: to(), name: $("#vn").value }), pin: $("#pin").checked, list: $("#listed").checked };
@@ -75,7 +76,7 @@ export const start = async ctx => {
         await our.refreshNewest();
         await our.flush();
         const done = await sites.publish(our.id, shown, how);
-        const said = listSaid(our.info.listed, done);
+        const said = lackSaid(done.lacking) + listSaid(our.info.listed, done);
         our.site.names = done.names;
         our.info = { ...our.info, ...done };
         our.resaved();

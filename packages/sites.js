@@ -140,8 +140,28 @@ export async function start(ctx) {
     }
     return (await onNode()) && all;
   })().catch(e => ((looked = null), Promise.reject(e))));
+  // THE LARGE PICTURES of published ones, once a day (`keep`): each read, so that Freenet sees it used and gets back the
+  // pieces that were missing; one that is gone is sent again. Only as the same file: the published site names it.
+  async function lookOutside() {
+    const t = await table("sites");
+    await known(t);
+    for (const { key: id } of t.rows().filter(isSite)) {
+      if (!V.versions(t.rows(), id, headOf(t, id)).length) continue;
+      const from = `${id}/l/`;
+      for (const r of t.rows().filter(r => r.value && r.key.startsWith(from))) {
+        await node.idle();
+        const [name, ref] = [r.key.slice(from.length), JSON.parse(r.value)];
+        await ctx.optional("sites: a large picture put back", putBackOpen(id, name, ref), () => null);
+      }
+    }
+  }
+  async function putBackOpen(id, name, ref) {
+    if (!(await goneOf([[name, ref]])).length) return;
+    const now = await sendOpen(name, await picture(id, name), true);
+    ctx.log("sites", { what: `a large picture of a published website was gone: ${now.root === ref.root ? "put back" : "sent, and not as the same file"}` });
+  }
   // READ ONCE A DAY BY THIS NODE ITSELF, with Craftworks closed too (`identity.keepOnNode`, as `keep` has the tables read):
-  // a node lets go first of what nobody reads. The published site alone; its large pictures are Freenet's to hold.
+  // a node lets go first of what nobody reads. The published site alone: a page reads its large pictures (`lookOutside`).
   async function onNode() {
     const t = await table("sites");
     if (!(await known(t))) return false; // (a list cut short would end the reading of the others)
@@ -323,6 +343,7 @@ export async function start(ctx) {
   // `send`: those not outside yet are put there; without it (a site only weighed) they are taken as if they were.
   async function light(id, site, send, onProgress = () => {}) {
     const large = [];
+    if (send) lacking.delete(id);
     for (const name of build.usedMedia(site)) {
       const blob = await picture(id, name);
       const s = await build.lighter(blob);
@@ -332,27 +353,41 @@ export async function start(ctx) {
     const t = await table("sites");
     site.links = {};
     const outside = Object.fromEntries(large.map(({ name }) => [name, JSON.parse(t.rows().find(r => r.key === `${id}/l/${name}`)?.value || "null")]));
-    // (One put outside before may be there no more, as nobody opened the site for long: its visitors would have the small
-    // one for good. No answer is not gone.)
-    if (send) {
-      onProgress({ said: "Looking for the large pictures", p: 0.05 });
-      await Promise.all(large.filter(p => outside[p.name]).map(({ name }) => files.get(outside[name]).catch(e => e.kind === "gone" && (outside[name] = null))));
-    }
-    // (Several at a time: one slow save holds back no other.)
-    const todo = send ? large.filter(p => !outside[p.name]) : [];
-    const all = todo.length;
-    let done = 0;
-    const tell = () => all && onProgress({ said: `Uploading large pictures: ${done} of ${all} done`, p: 0.05 + (0.25 * done) / all });
-    tell();
-    await Promise.all(Array.from({ length: AT_ONCE }, async () => {
-      for (let p; (p = todo.shift()); done++, tell()) {
-        outside[p.name] = plain(await twice(() => putOpen(new File([p.whole], `${p.name}.webp`, { type: p.whole.type }))));
-        await row(`${id}/l/${p.name}`, JSON.stringify(outside[p.name]));
-      }
-    }));
+    if (send) await allOutside(id, large, outside, onProgress);
     for (const { name, whole: blob, w, h } of large) site.links[name] = { ...(outside[name] ?? { key: newHex(32), root: newHex(32), size: blob.size, name, type: blob.type }), w, h };
     return new Map(large.map(p => [p.name, p.blob]));
   }
+  // EACH ONE READ, not believed: one put outside before may be there no more, as nobody opened the site for long, and one
+  // just sent may be gone at once, as a node that is full answers "stored" and lets go of it (12-30: three pages with the
+  // small ones only, on three nodes). Sent, read back, sent once more; one still not there is told (`lacking`). No answer
+  // is not gone. (`b`: a public file's burn hash, so that a read puts back the pieces it did without.)
+  const goneOf = async refs => (await Promise.all(refs.map(([name, r]) => files.get({ ...r, b: "0".repeat(64) }).then(() => null, e => (e.kind === "gone" ? name : null))))).filter(Boolean);
+  const sendOpen = async (name, blob, again) => plain(await twice(() => putOpen(new File([blob], `${name}.webp`, { type: blob.type }), undefined, again)));
+  async function allOutside(id, large, outside, onProgress) {
+    const look = names => (onProgress({ said: "Looking for the large pictures", p: 0.05 }), goneOf(names.map(n => [n, outside[n]])));
+    const lost = new Set(await look(large.map(p => p.name).filter(n => outside[n])));
+    let todo = large.filter(p => !outside[p.name] || lost.has(p.name));
+    for (let n = 0; n < 2 && todo.length; n++) {
+      const all = todo.length;
+      const queue = [...todo];
+      let done = 0;
+      const tell = () => onProgress({ said: `${n ? "Sending large pictures again" : "Uploading large pictures"}: ${done} of ${all} done`, p: 0.05 + (0.25 * done) / all });
+      tell();
+      // (Several at a time: one slow save holds back no other.)
+      await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+        for (let p; (p = queue.shift()); done++, tell()) {
+          const [was, key] = [JSON.stringify(outside[p.name]), `${id}/l/${p.name}`];
+          outside[p.name] = await sendOpen(p.name, p.whole, n > 0 || lost.has(p.name));
+          if (JSON.stringify(outside[p.name]) !== was) await row(key, JSON.stringify(outside[p.name]));
+        }
+      }));
+      const not = new Set(await look(todo.map(p => p.name)));
+      todo = todo.filter(p => not.has(p.name));
+    }
+    lacking.set(id, todo.length);
+    if (todo.length) ctx.log("sites", { what: `${todo.length} large pictures sent twice and not kept` });
+  }
+  const lacking = new Map(); // website → how many of its large pictures were not there after its last Publish
   async function filesOf(id, site, onProgress, sending = true) {
     const out = [];
     await allThere(id, site);
@@ -467,7 +502,7 @@ export async function start(ctx) {
       onProgress({ said: "Listing it", p: 0.98 });
       await show(id, onList).catch(async e => (unsaid = (await ctx.say(e)) ?? "It was stopped."));
     }
-    return { ...shown(t, id), version: v.id, address: v.address, url: url(v.address), bytes: size, names: site.names, unsaid };
+    return { ...shown(t, id), version: v.id, address: v.address, url: url(v.address), bytes: size, names: site.names, unsaid, lacking: lacking.get(id) ?? 0 };
   }
   // PUT BACK where the network no longer has it: as it was last published, never the draft of today. (Under the number it
   // had: a newer one, published on another device and not read here yet, stays the newer one.)
@@ -567,7 +602,7 @@ export async function start(ctx) {
     return !!h && hex(glue.file_key(h, new Uint8Array(0))) === r.key;
   }
   const linkOf = async ref => ((await isPublic(ref)) ? plain(ref) : null);
-  const putOpen = (file, onProgress = () => {}) => files.put(file, { public: true, inline: false, app: "builder", onProgress, passing: file.size < SMALL_FILE });
+  const putOpen = (file, onProgress = () => {}, again = false) => files.put(file, { public: true, inline: false, app: "builder", again, onProgress, passing: file.size < SMALL_FILE });
   async function openly(what, onProgress = () => {}) {
     const streams = what.type === (await ctx.require("video-studio")).MANIFEST;
     if (what.size > OPENLY) throw refused("This file is private and too large to copy here. Make it public in its own app first, then put it in the site.");
@@ -578,5 +613,5 @@ export async function start(ctx) {
     if (added) uploads.push({ id: null, ref: { ...ref, pub: true }, name: ref.name, blob }), ctx.background("sites: listed in Drive", inDrive());
     return plain(ref);
   }
-  return { list, look, make, load, keepDraft, keepPicture, saved, picture, weigh, publish, isShown, show, pin, rename, copyFile, takeDown, urlOf, remove, linkOf, openly };
+  return { list, look, lookOutside, make, load, keepDraft, keepPicture, saved, picture, weigh, publish, isShown, show, pin, rename, copyFile, takeDown, urlOf, remove, linkOf, openly };
 }
