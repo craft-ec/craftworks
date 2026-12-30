@@ -65,7 +65,11 @@ export async function start(ctx) {
   await feed.default({ module_or_path: await ctx.require("feed-wasm") });
   const nodeDoor = await ctx.require("node");
   const { bytes, hex } = nodeDoor;
-  const QUIET_MS = 60000; // a tail with rows flushes after this long with no write
+  // A tail with rows is filed into its tree (`flush`) after this long to twice as long with no write. THE PAGE's OWN NOTES wait
+  // longer (12-30, live: 1 to 6 rows filed at a time cost 9 to 23 blocks each, three quarters of what an open page saved): each row
+  // is in the tail, followed and copied, from its write on, and 32 are filed at once (`flush_due`). Not `river`: a room's key
+  // may be in its row alone.
+  const filedAfter = name => (/^(reads|usage|unsent|moves-\d{8})$/.test(name) ? 7 : 1) * 60000 * (1 + Math.random());
   const enc = new TextEncoder();
   const dec = new TextDecoder();
   // The account's own CHANNELS: one shared tail each, outside the catalog's feeds (the MLS group's, which `membership`
@@ -142,7 +146,7 @@ export async function start(ctx) {
   }
   Object.assign(our, {
     HISTORY, daysFor, rootFirst, rowFacts, fault, Fault, auth, space, access, core, glue, ask, WAIT, within, contract,
-    onContract, wrote, dataChanged, tailCode, Core, blocks, feed, nodeDoor, bytes, hex, QUIET_MS, enc, dec, CATALOG,
+    onContract, wrote, dataChanged, tailCode, Core, blocks, feed, nodeDoor, bytes, hex, filedAfter, enc, dec, CATALOG,
     CHANNEL, CHANNELS, UNGROUPED, ANY_GRANT, progress, settle, pageOf, table,
   });
   keysPart(our);

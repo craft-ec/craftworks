@@ -3,7 +3,7 @@
 export const start = async ctx => our => {
   const {
     HISTORY, daysFor, rootFirst, rowFacts, fault, Fault, auth, space, access, WAIT, core, within, wrote, contract,
-    onContract, dataChanged, ask, tailCode, Core, blocks, feed, bytes, QUIET_MS, enc, CATALOG, CHANNELS, UNGROUPED,
+    onContract, dataChanged, ask, tailCode, Core, blocks, feed, bytes, filedAfter, enc, CATALOG, CHANNELS, UNGROUPED,
     progress, settle, pageOf, unkeyed, alternates, spaceKey, problem, solved, epochKeys, sealOwn, tails, waiting,
     reopenSoon, live, spaceOfTail, ownKeys, opening, opensLog, byNameTable, blinded, whenListed,
   } = our;
@@ -673,7 +673,7 @@ export const start = async ctx => our => {
       clearTimeout(quiet);
       quiet = setTimeout(() => {
         if (core.tail_pending(id) > 0) queue = ctx.background("storage: queue", queue).then(() => core.tail_pending(id) > 0 && flush(true)).catch(e => ctx.failed("flush failed", e, `${app}: ${e?.message ?? e}`));
-      }, QUIET_MS + Math.random() * QUIET_MS); // spread: tables quiet together do not flush together
+      }, filedAfter(app)); // spread: tables quiet together do not flush together
     }
     // ONE STEP of this tail, the one way a tail moves: the prepared step signed by the identity delegate, sent (the
     // first as a PUT, then one delta each), and confirmed. Refused anywhere — by the identity or by the node — it never
