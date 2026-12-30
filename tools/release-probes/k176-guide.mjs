@@ -38,8 +38,11 @@ try {
   const phone = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
   const [A, V, P, D] = await Promise.all([open(17691, "17691"), open(17692, "17692"), open(17692, "phone", phone), open(17692, "dark", { colorScheme: "dark" })]);
   const FIRST = [["Utilities", ["Builder", "Make your own website without code, step by step.", "/v1/contract/web/FDoZfSQC3XiwxiEEtJ7EDyCMMAUFWjMoqiArYvVT658/"]]];
+  const start = key => ["Start here", ["Craftworks", "What Craftworks is, and what you can do with it.", `/v1/contract/web/${key}/`]];
+  // (The website itself is on the network, not on a node of these two: its address first, then the list in the code.)
+  const { SITE: GUIDE } = await import(new URL("../../packages/guide.js", import.meta.url));
   await V.guide();
-  check("a visitor: the list in the code", same(await V.list(), FIRST), await V.list());
+  check("a visitor: the guide website, then the list in the code", same(await V.list(), [start(GUIDE), ...FIRST]), await V.list());
   check("…and its tabs", (await V.f.locator(".cw-viewer .tabs").innerText()).split(/\s+/).join(" ") === "Apps Guide");
   await V.shot("guide-first");
   await P.guide();
@@ -71,9 +74,9 @@ try {
   say("published", bare.key);
   await V.from(bare.key);
   await V.guide();
-  const START = ["Start here", ["Craftworks", "What Craftworks is, and what you can do with it.", `/v1/contract/web/${bare.key}/`]];
+  const START = start(bare.key);
   await V.p.waitForTimeout(3000);
-  check("a website without the page: the list in the code stays, with it first", same(await V.list(), [START, ...FIRST]), await V.list());
+  check("a website without the page: the list in the code stays, after it", same(await V.list(), [START, ...FIRST]), await V.list());
 
   const at = `http://127.0.0.1:7509/v1/contract/web/${bare.key}/`;
   const long = "word ".repeat(80);

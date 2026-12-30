@@ -10,8 +10,8 @@
 // (its name), a paragraph (a line about it) and a button to it. Everything else on it is passed over.
 // NOTHING OF IT IS TRUSTED: names and lines are taken as plain words, and only Freenet addresses are links.
 
-// THE GUIDE WEBSITE's address, once it is published; null: only the list below.
-export const SITE = null;
+// THE GUIDE WEBSITE's address (published by onlyabrak, 12-30); null: only the list below.
+export const SITE = "By2wiSwSXUP2mue4BPopoDQ5xeBZY3ELpw2L32W1PB7o";
 const PAGE = "/guides.html";
 // THE LIST UNTIL ONE IS READ, or where the website cannot be found: the websites there are.
 export const FIRST = [
