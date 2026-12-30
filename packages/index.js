@@ -299,7 +299,7 @@ export async function start(ctx) {
   // is taken out of one), so what a page from before adds to a full one ends no chain.
   const discoverAddress = domain => (month, k) => refAddress(k ? `${discoverBag(domain, month)} #${k}` : discoverBag(domain, month));
   const discoverPoint = (domain, at, ptr) => chained(discoverAddress(domain), monthOf(at), enc.encode(JSON.stringify(ptr)), "listing a public item", { strict: true });
-  const discoverPointers = async (domain, months, { strict = false } = {}) => (await Promise.all(months.map(async m => parse(await chain(discoverAddress(domain), m, `the bag of ${discoverBag(domain, m)}`, { strict }))))).flat();
+  const discoverPointers = async (domain, months, { strict = false } = {}) => (await Promise.all(months.map(async m => parse(await chain(discoverAddress(domain), m, `the bag of ${discoverBag(domain, m)}`, { strict, seldom: m < monthOf() }))))).flat();
   // The months a window covers (newest first): `since` ms to now.
   const monthsSince = since => {
     const out = [];

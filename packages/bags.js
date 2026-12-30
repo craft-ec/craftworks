@@ -84,12 +84,13 @@ export async function start(ctx) {
   // what members announced since).
   // `strict`: NO ANSWER throws ("no answer: …") instead of reading as empty — for what must not be decided over a bag
   // that did not answer (a statement, an assignment, a scan cursor): silence is not "nothing there".
+  // `seldom`: most likely never made (a month gone by with nothing listed): "not there" is believed for 10 min and longer.
   // Through the DOOR (`node.contract`, FOUNDATION §2 R6): read once and followed — every bag, so its copy is never
   // stale; a held bag answers from the copy with no GET (`follow` kept for its callers: every read follows now).
-  async function read(address, what, { show = false, follow = false, strict = false, absent = false } = {}) {
+  async function read(address, what, { show = false, follow = false, strict = false, absent = false, seldom = false } = {}) {
     const id = Core.bag_id(bagCode, address);
     const full = (async () => {
-      const said = await ctx.optional("index: ask", contract(id, what, { frames: () => core.frames_follow(bytes(id))[1], match: x => (x.kind === "got" || x.kind === "get-failed") && x.id === id, ms: WAIT.answer }), () => ({ kind: "silent" }));
+      const said = await ctx.optional("index: ask", contract(id, what, { frames: () => core.frames_follow(bytes(id))[1], match: x => (x.kind === "got" || x.kind === "get-failed") && x.id === id, ms: WAIT.answer, seldom }), () => ({ kind: "silent" }));
       if (said.held || said.kind === "got") {
         there.add(id);
         return held(address, id);
@@ -136,10 +137,10 @@ export async function start(ctx) {
     }
     throw new Error(`${what}: its bags are full`);
   }
-  async function chain(addressOf, epoch, what, { strict = false } = {}) {
+  async function chain(addressOf, epoch, what, { strict = false, seldom = false } = {}) {
     const out = [];
     for (let k = 0; k < 64; k++) {
-      const items = await read(await addressOf(epoch, k), what, { strict });
+      const items = await read(await addressOf(epoch, k), what, { strict, seldom });
       out.push(...items);
       if (!full(items)) break;
     }

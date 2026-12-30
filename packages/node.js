@@ -30,6 +30,7 @@ export async function start(ctx) {
   // (below) follows each contract again, read once; the page stays.
   const waiters = [];
   const listeners = [];
+  const notThere = new Map(); // id → { at, n }: what the node said is not there, the last time and how often (`get`); put, it is there
   const late = []; // (what the main connection was asked and nobody waits for any more: its answer may still come)
   let ws = null;
   let up = null; // a promise: the socket open now
@@ -57,6 +58,7 @@ export async function start(ctx) {
       if (!w || (w.lost = (w.lost ?? 0) + 1) > LOST_TRIES) return;
       return void setTimeout(() => waiters.includes(w) && sendOn(w), 100 * 2 ** w.lost);
     }
+    if (said.kind === "put" && notThere.size) notThere.delete(glue.hex_of(glue.CraftworksCore.id_bytes(said.key)));
     const i = waiters.findIndex(w => w.side === side && w.match(said));
     // (THE ANSWER TO AN EARLIER ASKING of the same: no sign of how soon the later one was begun, `overtook`.)
     const gone = side ? -1 : late.findIndex(match => said.kind === "put" && match(said));
@@ -506,12 +508,19 @@ export async function start(ctx) {
       check();
     });
 
+  // ASKED ONLY FOR WHAT IS THERE (onlyabrak, 12-30: "asking for things that have been created only"; a page left open an hour had
+  // asked 149 addresses 2,988 times and got "not there" each time, 21 of them about a hundred times): an answer "not there"
+  // is remembered, each one longer than the last — 30 s, 1, 2, 4 … 30 min — and what may be made any time (`standing`) is
+  // looked for as rarely, once nothing else is asked, nobody waiting for it.
+  const RARELY = (n, first = 30e3, most = 30 * 60e3) => Math.min(first * 2 ** Math.max(n, 0), most);
+  const lately = (at, ms) => Date.now() - at < ms;
+
   // THE DOOR (FOUNDATION §2 R6): every contract that can change is read here, ONCE, and then FOLLOWED — the first GET
   // subscribes, the node pushes each change, the core keeps the copy (`held_state`, a tail's view). Its read state, per
   // contract: UNKNOWN (not asked, or silent) → ASKED → HELD; ABSENT (the node answered not found); STALE (the
   // connection was lost: what it followed may have moved). A read of a HELD contract answers `{ held: true }` with no
-  // GET — whatever the caller calls the read. ABSENT is asked again only here, on the one backoff (5 s doubling to
-  // 5 min), and only while someone follows it (`onContract`). Every GET is said in the trace with its reason (`first`,
+  // GET — whatever the caller calls the read. ABSENT is asked again only here, on the one backoff (5 s, each
+  // three times the last, to 15 min), and only while someone follows it (`onContract`). Every GET is said in the trace with its reason (`first`,
   // `stale`, `absent again`): a page's reads are counted where they are made.
   //   contract(hexId, what, { frames, match, ms }) → `{ held: true }` | the node's answer (`get-failed`: absent)
   //   onContract(hexId, fn)   fn(said) on each push, and when an absent one appears
@@ -519,7 +528,10 @@ export async function start(ctx) {
   // A GET that does not follow (an immutable contract's; a changing one read past the follow budget): its frames.
   const plainGet = idHex => core.frames_get(bytes(idHex))[1];
   const reads = new Map(); // hexId → { s, p, said, n, at, fns, timer, frames, match, what, followed }
-  const AGAIN = n => Math.min(5000 * 2 ** n, 300000);
+  const AGAIN = n => Math.min(5000 * 3 ** n, 900000);
+  // (`seldom`: read again and again by whoever shows it, and most likely never made — asked again after 10 min, then twice that, to 2 h.)
+  // (NO ANSWER is not "not there": 5 s doubling to 5 min.)
+  const askAgainAfter = r => (r.silent ? RARELY(r.n, 5000, 300e3) : r.seldom ? RARELY(r.n, 600e3, 2 * 3600e3) : AGAIN(r.n));
   // THE FOLLOW BUDGET (10-24): the node lets one connection follow at most 500 contracts, and has no unsubscribe — past
   // it every subscription is refused, the page's own included (fx, measured: 150–635 refused a minute). Followed BY
   // INTENT: what a member reads (its account's, its spaces') is followed; what is read from OUTSIDE (Discover, a public
@@ -530,17 +542,17 @@ export async function start(ctx) {
   const FRESH = 60e3;
   let following = 0;
   const isAbsent = said => said.kind === "get-failed";
-  function contract(hexId, what, { frames, match, ms = WAIT.ask, follow: wanted = true }) {
+  function contract(hexId, what, { frames, match, ms = WAIT.ask, follow: wanted = true, seldom = false }) {
     let r = reads.get(hexId);
     if (!r) reads.set(hexId, (r = { s: "UNKNOWN", n: 0, fns: new Set() }));
-    Object.assign(r, { frames, match, what });
+    Object.assign(r, { frames, match, what, seldom });
     if (r.s === "HELD") return Promise.resolve({ held: true });
     // (READ, not followed: fresh enough answers from the copy — unless a reader now wants it FOLLOWED and the budget
     // allows: then read again, following.)
     const upgrade = r.s === "READ" && wanted && following < FOLLOW_BUDGET;
     if (r.s === "READ" && !upgrade && Date.now() - r.at < FRESH) return Promise.resolve({ held: true });
     if (r.s === "ASKED") return r.p;
-    if (r.s === "ABSENT" && Date.now() - r.at < AGAIN(r.n)) return Promise.resolve(r.said);
+    if (r.s === "ABSENT" && Date.now() - r.at < askAgainAfter(r)) return Promise.resolve(r.said);
     const why = r.s === "UNKNOWN" ? (r.silent ? "not answered, asked again" : "first") : r.s === "STALE" ? "stale" : upgrade ? "followed now" : r.s === "READ" ? "not followed, read again" : "absent again";
     r.n = r.s === "ABSENT" || r.silent ? r.n + 1 : 0;
     r.s = "ASKED";
@@ -578,7 +590,7 @@ export async function start(ctx) {
       if (!r.fns.size || !askedAgain(r)) return;
       const said = await ctx.optional("node: contract again", contract(hexId, r.what, r), () => null);
       if (said && !isAbsent(said)) for (const f of r.fns) f(said);
-    }, AGAIN(r.n));
+    }, askAgainAfter(r));
   }
   function onContract(hexId, fn) {
     let r = reads.get(hexId);
@@ -628,15 +640,14 @@ export async function start(ctx) {
   // door: read once, then followed. `absent: true`: a contract the node does not have is marked "read, not there"
   // (`core.not_there`), so the core's steps tell it from "not read yet".
   // ONE GET of an IMMUTABLE contract (a tree block, a file's piece) — the one door: ONE request per id however many ask
-  // at once, through the one cap on gets (`slot`); a "not there" remembered `forget` ms (nothing looked up twice that
-  // is known not to be there — a wait that ran out is not remembered). `match`: which answer is its (default: its id's).
+  // at once, through the one cap on gets (`slot`); a "not there" remembered `forget` ms, or `forget(n)` ms after the n-th
+  // (nothing looked up twice that is known not to be there — a wait that ran out is not remembered; put from here, it is there). `match`: which answer is its (default: its id's).
   // `wanted()`: still needed as its turn comes (a tree block's race may be won by then); needed by none who asked, it is
   // not sent, and answers as one not answered. Asked URGENT while it waits its turn, it goes among the urgent ones.
   const oneGets = new Map(); // id → { p, asks: [wanted], up, dropped }
-  const notThere = new Map();
   function get(idHex, what, { match = null, forget = 0, urgent = false, wanted = () => true } = {}) {
     const no = notThere.get(idHex);
-    if (no && Date.now() - no < forget) return Promise.resolve({ kind: "get-failed", id: idHex });
+    if (no && lately(no.at, typeof forget === "function" ? forget(no.n) : forget)) return Promise.resolve({ kind: "get-failed", id: idHex });
     const had = oneGets.get(idHex);
     // (Joined: sent if any of them still needs it.)
     if (had && !had.dropped) {
@@ -650,7 +661,7 @@ export async function start(ctx) {
     e.p = ctx
       .optional("node: get", slot(send, { urgent, of: what, wanted: still, moved: up => (e.up = up) }), () => null)
       .then(a => a ?? { kind: "get-failed", id: idHex, waited: true })
-      .then(a => (a.kind === "get-failed" && !a.waited && notThere.set(idHex, Date.now()), a))
+      .then(a => (a.kind !== "get-failed" ? notThere.delete(idHex) : a.waited || notThere.set(idHex, { at: Date.now(), n: (notThere.get(idHex)?.n ?? 0) + 1 }), a))
       .finally(() => oneGets.get(idHex) === e && oneGets.delete(idHex));
     oneGets.set(idHex, e);
     return e.p;
@@ -671,13 +682,13 @@ export async function start(ctx) {
   // the node's `versioned::want` the same rule): tail `idHex` held here below a step `named` some record names — its
   // COPY V(id, named) read (a plain GET: never held, so the network answers, never this node's stale copy) and, got,
   // taken into the tail here and UPDATEd on this page's node (merged there by the tail's contract, its subscribers told:
-  // its delegate too). Not there: asked again on the one backoff (5 s doubling), `TRIES` times, then said and let go —
+  // its delegate too). Not there: asked again on the one backoff (5 s doubling), `TRIES` times, then said and let go (after that asked once at a time) —
   // freenet's own heal (its summary heartbeat) is then what is left. Evidence-driven only: nothing behind, nothing asked.
   const wantedCopies = new Map(); // tail id hex (a set's: `id|element`) → { named, n, timer }
   // A COPY LET GO (not there after its asks): not asked again for `COPY_GONE_MS` — a step nobody had made when it was
   // asked may be made later; evidence that stands (a writers check every 20 s) would otherwise ask it on a loop, each
-  // ask a network search (the node's `versioned::GONE_FOR`, 8 wake-ups).
-  const goneCopies = new Map(); // `key@named` → when let go
+  // ask a network search (the node's `versioned::GONE_FOR`, 8 wake-ups). Let go again, twice as long, to 2 h.
+  const goneCopies = new Map(); // `key@named` → { at, n }: when let go, how often
   const COPY_TRIES = 4;
   const COPY_GONE_MS = 8 * 60000;
   // A COPY TAKEN (a copy read's, a standing wait's): this page's node's copy UPDATEd with it, and its listeners and
@@ -708,8 +719,9 @@ export async function start(ctx) {
   function copyRead(key, named, why, label, copy, take) {
     const w = wantedCopies.get(key);
     if (w && (typeof named !== "number" || w.named >= named)) return;
-    if (Date.now() - (goneCopies.get(`${key}@${named}`) ?? -Infinity) < COPY_GONE_MS) return;
-    const e = { named, n: 0, timer: null };
+    const gone = goneCopies.get(`${key}@${named}`);
+    if (gone && lately(gone.at, RARELY(gone.n - 1, COPY_GONE_MS, 2 * 3600e3))) return;
+    const e = { named, n: gone ? COPY_TRIES - 1 : 0, timer: null };
     wantedCopies.set(key, e);
     ctx.log("read", { what: `${label}: held without ${why} — its copy ${copy.slice(0, 8)} read` });
     const attempt = async () => {
@@ -724,29 +736,40 @@ export async function start(ctx) {
       e.n += 1;
       if (e.n >= COPY_TRIES) {
         wantedCopies.delete(key);
-        goneCopies.set(`${key}@${named}`, Date.now());
-        ctx.log("read", { what: `${label}: its copy not there after ${e.n} asks — left to freenet's own heal` });
+        goneCopies.set(`${key}@${named}`, { at: Date.now(), n: (gone?.n ?? 0) + 1 });
+        ctx.log("read", { what: `${label}: its copy not there after ${gone ? "one more ask" : `${e.n} asks`} — left to freenet's own heal` });
         return;
       }
-      e.timer = setTimeout(() => ctx.background("node: a copy asked again", attempt()), AGAIN(e.n - 1));
+      e.timer = setTimeout(() => ctx.background("node: a copy asked again", attempt()), RARELY(e.n - 1, 5000));
     };
     ctx.background("node: a copy read", attempt());
   }
-  // A STANDING WAIT (`data::standing_again_ms`, the node's `versioned::want` with `standing` the same rule — G2c
-  // 3c/3d.7, live k90 r5 #2 on 8476bff: B's page asked A's catalog's next step once, not there, let it go for 8 min; A
-  // listed its public acts in that step just after — B was never placed by its own page): a wait on a tail's NEXT step
-  // that nobody may have made yet. `stands()`: the step it waits on now (the tail's next), or null — the wait ended (what
-  // it waited for is read). Its copy asked at once, then again 2, 4, 8, 16, then every 30 s after each "not there" —
-  // never let go while it stands; ONE wait a tail however many wait on it (their `stands` together: it stands while any
-  // does). Ended — nothing asked again: zero cost when nothing waits.
-  const standingCopies = new Map(); // tail id hex → { fns, named, n, timer }
-  function standing(idHex, why, stands) {
+  // A STANDING WAIT (G2c 3c/3d.7; the node's `versioned::want` with `standing` has a faster rule of its own,
+  // `data::standing_again_ms`): a wait on a tail's NEXT step, which nobody may have made. The tail is FOLLOWED, so a step
+  // made is pushed here; this is only for a push that was lost (live k90 r5 #2 on 8476bff: A listed its public acts just
+  // after B's one ask, the push lost, and B was never placed by its own page). So it LOOKS RARELY (`RARELY`: at once, then
+  // 30 s, 1, 2, 4 … 30 min after each "not there"), only while the node has nothing else to do (`idle`) — and soon again
+  // when its writer `of` is SEEN WRITING elsewhere (`stir`, each at most every `STIR_MS`). Until 12-30 it looked every 30 s
+  // for ever: a device that never writes a table that is open here has nothing to list, and was asked a hundred times an hour.
+  // `stands()`: the step it waits on now (the tail's next), or null — the wait ended (what it waited for is read). ONE
+  // wait a tail however many wait on it (their `stands` together: it stands while any does).
+  const standingCopies = new Map(); // tail id hex → { fns, named, n, timer, of, step, stirred }
+  const STIR_MS = 5 * 60e3;
+  const stir = owner => {
+    for (const e of standingCopies.values())
+      if (e.of === owner && e.n > 1 && e.timer && !lately(e.stirred, STIR_MS)) {
+        clearTimeout(e.timer);
+        Object.assign(e, { n: 0, stirred: Date.now(), timer: setTimeout(e.again, 2000) });
+      }
+  };
+  function standing(idHex, why, stands, of) {
     const had = standingCopies.get(idHex);
     if (had) return void had.fns.add(stands);
-    const e = { fns: new Set([stands]), named: null, n: 0, timer: null };
+    const e = { fns: new Set([stands]), named: null, n: 0, timer: null, of, stirred: 0, again: () => ((e.timer = null), ctx.background("node: a standing wait", step())) };
     standingCopies.set(idHex, e);
     const label = `${idHex.slice(0, 8)} (a standing wait ${why})`;
     const step = async () => {
+      await idle();
       if (standingCopies.get(idHex) !== e) return;
       let named = null;
       for (const f of [...e.fns]) {
@@ -776,11 +799,11 @@ export async function start(ctx) {
           e.n = 0;
           await tookCopy(idHex, `${label} seq ${named}`, frames);
           // (Its waiters judge the step taken at once: listing what they wait for, the wait ends; else the next step.)
-          return void (e.timer = setTimeout(() => ctx.background("node: a standing wait", step()), 0));
+          return void (e.timer = setTimeout(e.again, 0));
         }
         e.n += 1;
       }
-      if (standingCopies.get(idHex) === e) e.timer = setTimeout(() => ctx.background("node: a standing wait", step()), core.standing_again_ms(Math.max(e.n - 1, 0)));
+      if (standingCopies.get(idHex) === e) e.timer = setTimeout(e.again, RARELY(e.n - 1));
     };
     ctx.background("node: a standing wait", step());
   }
@@ -790,8 +813,8 @@ export async function start(ctx) {
     const copy = core.versioned_wanted(bytes(idHex), named);
     return { copy, take: () => core.versioned_take(bytes(idHex), copy, named) };
   }
-  function versioned(idHex, named, why, stands = null) {
-    if (stands) return standing(idHex, why, stands);
+  function versioned(idHex, named, why, stands = null, of = null) {
+    if (stands) return standing(idHex, why, stands, of);
     const { copy, take } = tailCopy(idHex, named);
     if (!copy) return;
     copyRead(idHex, named, `seq ${named} ${why}`, `${idHex.slice(0, 8)} seq ${named}`, copy, take);
@@ -831,5 +854,5 @@ export async function start(ctx) {
   // `drop()`: close the connection as a sleep or a network change does (to see the recovery work).
   // WHAT IS IN FLIGHT now — each request's label and how long it has waited (ms): to see what a page waits on.
   const inFlight = () => waiters.map(w => ({ what: w.what, ms: Math.round(performance.now() - w.at) })).sort((a, b) => b.ms - a.ms);
-  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, whole, holding, HOLD, letGo, read, versioned, versionedElement, setCopies, contract, onContract, onItsWay: f => onWay.push(f), changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits, answers };
+  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, whole, holding, HOLD, letGo, read, versioned, stir, versionedElement, setCopies, contract, onContract, onItsWay: f => onWay.push(f), changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits, answers };
 }

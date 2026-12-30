@@ -32,13 +32,17 @@ export async function start(ctx) {
 
   // ONE GET PER BLOCK, through the node's one door (`node.get`): a request stays until the node answers it (the block —
   // then HELD by the core for every table — or "not there"), and every race that wants that block joins it. A block
-  // the node answered "not there" is not asked again for LOST_FOR: nothing is looked up twice known not to be there.
+  // the node answered "not there" is not asked again for LOST_FOR, twice that after the next, to an hour: nothing is looked up
+  // over and over known not to be there.
   const LOST_FOR = 5 * 60 * 1000;
+  const lostFor = n => Math.min(LOST_FOR * 2 ** (n - 1), 3600e3);
   // (`afresh`: asked again whatever was answered — a tree its writer has just named, its blocks still on their way:
-  // `storage`'s `openAgain`, a few tries on a backoff.)
+  // `storage`'s `openAgain`, a few tries on a backoff. THE BLOCK ITSELF a run of them, its group once more: what is on its way
+  // lands whole. 12-30: each of 7 rounds, of every new root, asked all 9 pieces of every block long lost.)
+  const [AFRESH, AFRESH_GROUP] = [6, 2];
   // (THE BLOCK ITSELF FIRST: urgent, what a page waits for; its group behind it, in the places left, and only while the
   // race is on. 12-29, a visitor's Home: one queue for both, 935 gets waited in it up to 56 s, most for races won already.)
-  const get = (b, what, afresh = false, how = {}) => nodeGet(b, what, { ...how, match: x => x.block === b || (x.kind === "get-failed" && x.id === b), forget: afresh ? 0 : LOST_FOR });
+  const get = (b, what, afresh = 0, how = {}) => nodeGet(b, what, { ...how, match: x => x.block === b || (x.kind === "get-failed" && x.id === b), forget: n => (n <= afresh ? 0 : lostFor(Math.max(n - afresh, 1))) });
 
   // (A block LOST — neither it nor enough of its group came back — is remembered ONCE, by the door: each "not there"
   // above, for LOST_FOR. A race of it again answers at once from that; no second memory of the loss here — R4.)
@@ -128,7 +132,7 @@ export async function start(ctx) {
         settle(); // (enough of it may be here already: brought by other races, or by an earlier read)
         if (done) return;
         for (const g of group)
-          get(g, what, afresh, { wanted: () => !done }).then(a => {
+          get(g, what, afresh && AFRESH_GROUP, { wanted: () => !done }).then(a => {
             open--;
             if (a?.kind !== "get-failed" && a?.kind !== "tail-unreadable") (answered += 1), came(g);
             settle();
@@ -137,7 +141,7 @@ export async function start(ctx) {
       for (const g of group) (waiting.get(g) ?? waiting.set(g, new Set()).get(g)).add(settle);
       const late = setTimeout(askGroup, lateAfter());
       const t0 = performance.now();
-      get(b, what, afresh, { urgent: true, wanted: () => !done }).then(a => {
+      get(b, what, afresh && AFRESH, { urgent: true, wanted: () => !done }).then(a => {
         open--;
         if (a.kind !== "get-failed" && a.kind !== "tail-unreadable" && taken.push(performance.now() - t0) > 16) taken.shift();
         if (a.kind === "get-failed" && !a.waited) absent = true;

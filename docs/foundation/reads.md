@@ -260,7 +260,7 @@ t.onState(fn)
     a copy not there is asked `data::VERSIONED_TRIES` (4)
     times on the backoff (1, 2, 4 wake-ups; the page 5 s doubling), an ask unanswered 3 wake-ups is a miss, then SAID
     ("its copy not there after N asks — left to freenet's own heal") and not asked again for that step for `GONE_FOR` (8)
-    wake-ups (the page: 8 minutes) — and when that runs out the rounds that read X judge again (`versioned::woke`): the
+    wake-ups (the page: 8 minutes, then twice that, one ask each, to 2 h) — and when that runs out the rounds that read X judge again (`versioned::woke`): the
     evidence, if it stands, asks it again (sim self-enter seed 305 at 1000 seeds: a copy let go mid-round, its four asks
     unanswered, was never asked again — the node held a feed one step behind at rest). With a page open the page gets what the node lacks (§2 "THE PAGE ASKS THE NETWORK").
   - THIS NODE's OWN COPY: the state a node wrote, once its write is ANSWERED TAKEN (`node::put`/`updated` ok), is never
@@ -320,13 +320,21 @@ t.onState(fn)
   `answered()` check): computed again at each layer and dropped by one, it drew "no posts" for a list still arriving
   (`tools/read-check.mjs` fails one).
 - **Defaults deny.** A policy, card or role not read is `unknown` and treated as the narrowest choice, never "anyone".
+- **ASK ONLY FOR WHAT IS THERE (onlyabrak, 12-30: "asking for things that have been created only").** For every app: a read
+  names something some record says was made. What may be made any time (a list's next version) is PUSHED to whoever follows
+  it; it is looked for only against a lost push, rarely (`node.standing`: at once, then 30 s, 1, 2 … 30 min; soon after its
+  writer is seen writing), when the node is idle. A "not there" is remembered, each longer than the last (`node.get`
+  `forget`), across tables and rounds, until this page puts the piece. Nothing a person does waits for such a read. Live, one
+  page in an hour: 2,988 reads answered "not there", 21 addresses about 100 times each. A page left open 12 minutes: 397
+  before, 125 after; in its last six, 154 and 18.
 - **R6 — Read once, then followed (owner 10-15: "we should not be making unnecessary calls … not using the same data
   already available").** Every contract that can change (a tail, a bag, a key log, a register) is read through ONE door,
   `node.contract(id)`, which keeps its read state per contract: `UNKNOWN → ASKED → HELD`, `ABSENT`, `STALE`. The first
   read SUBSCRIBES; a push keeps the core's copy current (`HeadChanged` stores the state for every contract, not only
   tails) and fires `node.onContract(id)`. A read of a `HELD` contract answers from that copy — no GET, whatever the
   caller calls it (`fresh`, `strict`, a re-read on an event). `ABSENT` — and a read the node left UNANSWERED (12-05, G2c 3c/3d.5:
-  `UNKNOWN`, never "not there") — is asked again only by the door, on its one backoff (5 s doubling to 5 min) while
+  `UNKNOWN`, never "not there") — is asked again only by the door (not there: 5 s, each
+  three times the last, to 15 min; no answer: 5 s doubling to 5 min) while
   someone follows it — a TAIL so read is read again when it answers (`storage` `read`), as an absent one is. ONE COPY
   PER CONTRACT (12-06, G2c 3c/3d.5): the core kept a contract's state in a TAIL when one was open and else as a plain
   read (`got`); a tail opened after a plain read of the same contract (a read its node holds, followed for it —

@@ -1,11 +1,9 @@
-// A STANDING WAIT ASKS ITS STEP WHILE IT STANDS (`packages/node.js` `standing`, `data::standing_again_ms`, G2c 3c/3d.7 —
-// live k90 r5 #2 on 8476bff: B's page asked A's catalog's next step ONCE, not there yet, let it go for 8 minutes; A
-// listed its public acts in that step just after, and B was never placed by its own page). A wait on a tail's next step
-// (`node.versioned(id, next, why, stands)`, `storage`'s "a writer's catalog does not list this table yet") asks its copy
-// at once, then 2, 4, 8, 16, then every 30 s after each "not there" — never let go while it stands — and stops the
-// moment it is read or the wait ends. Run with no node:
+// A STANDING WAIT LOOKS RARELY (`packages/node.js` `standing`; onlyabrak, 12-30: "asking for things that have been created
+// only"). A tail's next step nobody may have made is pushed here once it is; looked for only against a lost push (live k90 r5
+// #2 on 8476bff): once the node is idle, then 30 s, 1, 2, 4 … 30 min after each "not there", and soon after its writer is
+// seen writing (`stir`). And a piece "not there" is remembered (`get`'s `forget`), until it is put from here. No node needed:
 //   node --test tools/node-copy-standing.test.mjs
-// `NODE_JS`: another copy of the file (the negative control: 8476bff's — a copy made after its four asks is never read).
+// `NODE_JS`: another copy of the file (the control: 4dabdb5a's asks 7 times in the first minute, then 2 a minute for ever).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
@@ -34,7 +32,7 @@ globalThis.WebSocket = class {
   send(f) {
     const id = String(f);
     sent.set(id, (sent.get(id) ?? 0) + 1);
-    const said = id.startsWith("UPD") ? { kind: "updated", key: id.slice(4) } : { kind: Date.now() >= (madeAt.get(id) ?? Infinity) ? "got" : "get-failed", id };
+    const said = id.startsWith("PUT") ? { kind: "put", key: id.slice(4) } : id.startsWith("UPD") ? { kind: "updated", key: id.slice(4) } : { kind: Date.now() >= (madeAt.get(id) ?? Infinity) ? "got" : "get-failed", id };
     setTimeout(() => this.onmessage?.({ data: new TextEncoder().encode(JSON.stringify(said)).buffer }), 2);
   }
   close() {}
@@ -52,6 +50,9 @@ const glue = {
     static id_name(b) {
       return hexOf(b);
     }
+    static id_bytes(k) {
+      return new Uint8Array(Buffer.from(k, "hex"));
+    }
     take(data) {
       return new TextDecoder().decode(data);
     }
@@ -60,9 +61,6 @@ const glue = {
     }
     frames_follow(id) {
       return [0, [hexOf(id)]];
-    }
-    standing_again_ms(n) {
-      return [2000, 4000, 8000, 16000, 30000][Math.min(n, 4)];
     }
     versioned_wanted(id, named) {
       return (held.get(hexOf(id)) ?? 3) >= named ? null : copyOf(hexOf(id));
@@ -94,42 +92,59 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // `ended()`.
 const waiter = (x, ended = () => false) => () => (ended() || (held.get(x) ?? 3) >= 4 ? null : (held.get(x) ?? 3) + 1);
 
-test("a standing wait asks its next step while it stands — a step made after four asks is read — and stops once read", { timeout: 120000 }, async () => {
+test("a standing wait looks rarely while it stands — a step made later is read — and stops once read", { timeout: 120000 }, async () => {
   const X = "ab".repeat(32);
   const C = copyOf(X);
   const t0 = Date.now();
-  madeAt.set(C, t0 + 40000); // made AFTER the old rule's four asks (0, 5, 15, 35 s)
-  const w = waiter(X);
-  node.versioned(X, 4, "(test: a table not listed yet)", w);
+  madeAt.set(C, t0 + 40000); // made AFTER its first two looks (once idle, 30 s after), its push lost
+  node.versioned(X, 4, "(test: a table not listed yet)", waiter(X));
   // (ONE wait a tail however many wait on it: a second waiter adds no ask.)
   node.versioned(X, 4, "(test: another table)", waiter(X));
-  await sleep(2500);
-  const early = asks(C);
-  await sleep(62500 - 2500);
+  await sleep(50000);
+  assert.equal(asks(C), 2, "looked for once idle and 30 s later — one wait for both waiters");
+  await sleep(50000);
   assert.equal(held.get(X), 4, `the step made at 40 s is read while the wait stands (asked ${asks(C)} times)`);
-  assert.equal(early, 2, "asked at once and at 2 s — one wait for both waiters");
-  const n = asks(C);
-  // THE COST (a count, printed): GETs of one standing wait — 0, 2, 6, 14, 30, 60 s, then 2 a minute while it stands.
-  console.log(`STANDING COST: ${n} GET(s) of one wait's copy in its first 62 s (both waiters together); then 2 a minute while it stands, 0 once read or ended`);
-  assert.ok(n >= 6 && n <= 7, `asks at 0, 2, 6, 14, 30, 60 s: ${n}`);
-  await sleep(3000);
-  assert.equal(asks(C), n, "read: nothing asked after");
+  assert.equal(asks(C), 3, "the third look, a minute after the second, reads it; then nothing is asked");
 });
 
-test("a standing wait that ends asks nothing after; CONTROL: no wait, no ask", { timeout: 30000 }, async () => {
+test("its writer seen writing, it is looked for soon; another's writing, or a second sign at once, asks nothing", { timeout: 60000 }, async () => {
+  const W = "a7".repeat(32);
+  const C = copyOf(W);
+  node.versioned(W, 4, "(test: a quiet writer)", waiter(W), "writer-1");
+  await sleep(36000);
+  assert.equal(asks(C), 2, "its first two looks");
+  madeAt.set(C, Date.now());
+  node.stir("writer-2");
+  await sleep(4500);
+  assert.equal(asks(C), 2, "another writer's push says nothing of it");
+  node.stir("writer-1");
+  node.stir("writer-1");
+  await sleep(4500);
+  assert.equal(held.get(W), 4, "its writer's push: looked for 2 s after, and read");
+  assert.equal(asks(C), 3);
+});
+
+test("a piece not there is remembered, longer each time, and asked at once when it was put from here", { timeout: 20000 }, async () => {
+  const P = "5e".repeat(32);
+  const forget = n => (n < 2 ? 0 : 60000);
+  for (let i = 0; i < 6; i++) assert.equal((await node.get(P, "(test: a piece)", { forget })).kind, "get-failed");
+  assert.equal(asks(P), 2, "asked twice, then answered from memory");
+  madeAt.set(P, Date.now());
+  assert.equal((await node.get(P, "(test: a piece)", { forget })).kind, "get-failed", "still remembered: nobody said it is there");
+  await node.ask([`PUT ${P}`], x => x.kind === "put", "(test: put back)");
+  assert.equal((await node.get(P, "(test: a piece)", { forget })).kind, "got", "put from here: there");
+});
+
+test("a standing wait that ends asks nothing after; CONTROL: no wait, no ask", { timeout: 60000 }, async () => {
   const Y = "cd".repeat(32);
   const C = copyOf(Y);
   let over = false;
   node.versioned(Y, 4, "(test: a wait that ends)", waiter(Y, () => over));
-  await sleep(2500);
-  const n = asks(C);
-  assert.equal(n, 2, "asked while it stood");
-  over = true;
-  await sleep(14000);
-  assert.ok(asks(C) <= n + 1, `ended: at most the ask already due (asked ${asks(C)})`);
-  const after = asks(C);
   await sleep(4000);
-  assert.equal(asks(C), after, "nothing asked after it ended");
+  assert.equal(asks(C), 1, "looked for while it stood");
+  over = true;
+  await sleep(34000);
+  assert.equal(asks(C), 1, "nothing asked after it ended");
   // CONTROL: a waiter that does not stand — no ask at all.
   const Z = "ef".repeat(32);
   node.versioned(Z, 4, "(test: nothing waits)", () => null);

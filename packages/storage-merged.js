@@ -216,14 +216,14 @@ export const start = async ctx => our => {
         if (!opened.has(o) && !lists(c, name) && !(pub && namedOpen(o))) {
           ctx.log("writer catalog", { what: `${who} (seq ${(() => { try { return c.tailNext() - 1; } catch { return "?"; } })()}) does not list ${name} yet: opened when it does` });
           // A TABLE OPEN HERE A CURRENT WRITER's CATALOG DOES NOT LIST YET — a STANDING WAIT (the node's `versioned::next`
-          // too): the catalog's NEXT step read from its copy while the wait stands — re-asked 2, 4, 8, 16, then every 30 s
-          // (`data::standing_again_ms`), ONE wait a catalog however many tables wait on it; ended the moment the catalog
+          // too): the catalog's NEXT step looked for while the wait stands, rarely, and as its writer is seen writing
+          // (`node.standing`: a lost push is all it is for), ONE wait a catalog however many tables wait on it; ended the moment the catalog
           // lists it (or the list names it open). Live, 12-07: k90 #3 / k92 #1 on c366b24 (the step listing it pushed and
           // lost — held behind for minutes); k90 r5 #2 on 8476bff (asked ONCE, not there yet, let go 8 min — A listed its
           // public acts in that step just after; B never placed by its own page).
           if (c.id)
             try {
-              nodeDoor.versioned(hex(c.id), c.tailNext(), `(${name.slice(-12)} not listed yet — open here)`, () => (opened.has(o) || lists(c, name) || (pub && namedOpen(o)) ? null : c.tailNext()));
+              nodeDoor.versioned(hex(c.id), c.tailNext(), `(${name.slice(-12)} not listed yet — open here)`, () => (opened.has(o) || lists(c, name) || (pub && namedOpen(o)) ? null : c.tailNext()), o);
             } catch {}
         }
         await open();

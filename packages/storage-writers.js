@@ -330,7 +330,7 @@ export const start = async ctx => our => {
   }
 
   // A writer's catalog not there yet (a device that has not written here): asked again, soon at first (it may be
-  // writing now), then less and less often, to every 5 min — each ask of a missing contract is a whole network search
+  // writing now), then less and less often, to every 15 min — each ask of a missing contract is a whole network search
   // (6 s to over a minute on the node). ONE poll per catalog, however many tables wait on it (each follows its changes).
   // Followed through the door (R6): the door alone asks again on its backoff, and says when it appears.
   const polled = new Set();

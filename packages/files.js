@@ -639,7 +639,8 @@ export async function start(ctx) {
     const late = core.take_got(idHex);
     if (late) return fetched(root, late), raw ? late : livePiece(late);
     // Through the node's one door for an immutable read (`node.get`: one request per piece, its one cap on gets).
-    const said = await nodeGet(idHex, what, { urgent });
+    // (NOT THERE three times — a read's rounds — it is not asked for again for 30 s, then 1, 2 … 10 min.)
+    const said = await nodeGet(idHex, what, { urgent, forget: n => (n < 3 ? 0 : Math.min(30e3 * 2 ** (n - 3), 600e3)) });
     const st = said.kind === "got" ? core.take_got(idHex) : null;
     said.waited ? silent.add(idHex) : silent.delete(idHex);
     fetched(root, st);
