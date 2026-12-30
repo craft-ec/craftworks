@@ -110,3 +110,45 @@ test("a few blocks of one table do not wait behind the many of another asked for
   [0, 1].forEach(n => answer(id("c", n)));
   assert.ok((await Promise.all([...all, ...few])).every(x => x.kind === "got"));
 });
+
+test("a connection that neither opens nor fails: closed after 5 s and begun anew", async t => {
+  const Real = globalThis.WebSocket;
+  const socks = [];
+  globalThis.WebSocket = class {
+    readyState = 0;
+    constructor() {
+      socks.push(this);
+    }
+    send() {}
+    close() {
+      this.closed = true;
+    }
+  };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const turn = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+  try {
+    let up = false;
+    const p = nodeMod.start(ctx).then(n => ((up = true), n));
+    await turn();
+    assert.equal(socks.length, 1);
+    t.mock.timers.tick(4999);
+    assert.equal(socks.length, 1);
+    t.mock.timers.tick(1);
+    assert.equal(socks.length, 2);
+    assert.ok(socks[0].closed, "never two at once: a browser opens one at a time to a host");
+    socks[1].readyState = 1;
+    socks[1].onopen();
+    await p;
+    assert.ok(up);
+    assert.ok(socks[0].closed && !socks[1].closed);
+    t.mock.timers.tick(60000);
+    assert.equal(socks.length, 2, "no more begun");
+    // Failed at once: said at once, as before.
+    const q = nodeMod.start(ctx);
+    await turn();
+    socks[2].onerror();
+    await assert.rejects(q, /could not connect/);
+  } finally {
+    globalThis.WebSocket = Real;
+  }
+});

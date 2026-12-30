@@ -68,17 +68,31 @@ export async function start(ctx) {
     else if (listeners.length) for (const f of listeners) f(said);
     else ctx.log("node said", { what: JSON.stringify(said).slice(0, 160) });
   };
+  // ONE THAT DOES NOT OPEN (a line or a gateway that swallowed its first packets: neither open nor failed for up to minutes, and
+  // all the page waited for it) is not waited out: closed after SLOW_OPEN_MS and begun anew, the last with no end. (Never one
+  // beside it: a browser opens one connection at a time to a host, so the second only waits behind the first.)
+  const SLOW_OPEN_MS = [5000, 10000, 20000];
   const open = (side = null) =>
     new Promise((resolve, reject) => {
-      // (The first: the one the loader opened while this was still coming, `ctx.earlySocket`; one from before has none.)
-      const s = (!side && ctx.earlySocket?.(url)) || new WebSocket(url);
-      s.binaryType = "arraybuffer";
-      if (side) side.ws = s;
-      const take = heard(side);
-      s.onmessage = side ? ev => ((side.heard = performance.now()), take(ev)) : take;
-      s.onopen = () => resolve(s);
-      s.onerror = () => reject(new Error(`could not connect to ${url}`));
-      if (s.readyState === 1) resolve(s);
+      const begin = n => {
+        // (The first: the one the loader opened while this was still coming, `ctx.earlySocket`; one from before has none.)
+        const s = (!side && !n && ctx.earlySocket?.(url)) || new WebSocket(url);
+        s.binaryType = "arraybuffer";
+        if (side) side.ws = s;
+        const take = heard(side);
+        s.onmessage = side ? ev => ((side.heard = performance.now()), take(ev)) : take;
+        const wait = side ? null : SLOW_OPEN_MS[n];
+        const timer = wait && setTimeout(() => {
+          s.onopen = s.onerror = null;
+          s.close();
+          ctx.log("node", { what: `the connection did not open in ${wait / 1000} s: begun anew` });
+          begin(n + 1);
+        }, wait);
+        s.onopen = () => (clearTimeout(timer), resolve(s));
+        s.onerror = () => (clearTimeout(timer), reject(new Error(`could not connect to ${url}`)));
+        if (s.readyState === 1) s.onopen();
+      };
+      begin(0);
     });
   let lost = false;
   function watch(s) {
