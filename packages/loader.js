@@ -7,7 +7,7 @@
 // edited by publishing the app, never the loader. Only the current page's packages are fetched; everything else
 // loads the first time something asks for it (`ctx.require(name)`), once. The node's code is loaded after the first
 // page is up even where the page needs none: to FOLLOW the app's and the loader's sites (below).
-const VERSION = "34";
+const VERSION = "35";
 
 // THE APPS, as a phone lists them: by NAME (A–Z), each with its CATEGORY (the manifest's) — every list of apps (Home,
 // the header's menus, the spaces panel) in this one order.
@@ -511,6 +511,7 @@ export async function run(boot) {
   // the node for nothing it already holds. The package's hash is checked after decoding anyway; a mismatch asks the
   // node again, bypassing the copy.
   // ONE FETCH PER PACKAGE HASH: fetched once a page, when the page first requires it (a failure kept for nobody: `ctx.cache`).
+  const SPARE_MS = 700;
   const fetched = new Map();
   const packageBytes = (p, name) => ctx.cache(fetched, p.sha256, () => fetchPackage(p, name));
 
@@ -563,11 +564,20 @@ export async function run(boot) {
       m: p.m,
       pieces: p.pieces.map(x => ({ url: new URL(`/v1/contract/web/${x.address}/piece`, location.href).href, sha256: x.sha256 })),
     };
+    // THE SPARE PIECES A MOMENT LATER (SPARE_MS), or at once when the node has not got one of the others: a browser runs six requests
+    // at a time to a host, so the spares of one pack went ahead of what the next needs, and a first visit brought 4 MB for the
+    // 2.6 it used (12-30: 21 s on a line of 1.5 Mbit/s, all of it before the page could reach its node).
+    const spare = new Set(p.k > 1 ? spec.pieces.slice(p.k).map(x => x.url) : []);
+    let lacking = null;
+    const held = Promise.race([new Promise(r => (lacking = r)), new Promise(r => setTimeout(r, SPARE_MS))]);
     const raced = await raceK(spec, {
       // The browser's copy only when it is the piece: a FAILED answer it kept (a "not found" from before the node
       // served it) is asked for again from the node, which replaces it — never replayed on every load.
       fetch: async (u, init) => {
-        const r = await fetch(u, { ...(init ?? {}), cache });
+        if (spare.has(u)) await held;
+        init?.signal?.throwIfAborted();
+        const r = await fetch(u, { ...(init ?? {}), cache }).catch(e => (lacking(), Promise.reject(e)));
+        if (!r.ok) lacking();
         const given = r.ok || cache === "reload" ? r : await fetch(u, { ...(init ?? {}), cache: "reload" });
         if (given.ok) onPiece?.();
         return given;
