@@ -161,6 +161,21 @@ test("a registration whose key log the node refuses is sent again, twice at most
 // THE READS ITS DELEGATE WAITS ON, told in the same message as an answer this page waits for (`FIRST_ID`): a message a
 // question took reaches no listener, so they were got only when asked for again, up to 10 s later (12-25, 0.2.160: a
 // newcomer's old messages after 26 s, 11 s on v472). Got at once, and said THERE.
+// 12-30: every page asked "who is logged in" twice, one round trip after the other: whether the build is here is the same question.
+test("the start's answer serves the first who is logged in: once, never after another ask of the build", async () => {
+  const w = world(here);
+  const id = await (await load(IDENTITY)).start(w.ctx);
+  assert.deepEqual(await id.who(), { refused: "NoSession" });
+  assert.deepEqual(w.sent.map(x => x.call), ["frames_who"], "asked once");
+  await id.who();
+  assert.deepEqual(w.sent.map(x => x.call), ["frames_who", "frames_who"], "asked again the second time");
+  const v = world(here);
+  const other = await (await load(IDENTITY)).start(v.ctx);
+  await other.lock();
+  await other.who();
+  assert.deepEqual(v.sent.map(x => x.call), ["frames_who", "frames_lock", "frames_who"], "a session that may have moved is asked for");
+});
+
 test("the reads told with an answer are got at once", async () => {
   let told = false;
   const w = world(f => {
@@ -169,6 +184,7 @@ test("the reads told with an answer are got at once", async () => {
     return { kind: "identity", answers };
   });
   const id = await (await load(IDENTITY)).start(w.ctx);
+  await id.who(); // (the start's own answer)
   told = true;
   await id.who();
   await new Promise(r => setTimeout(r, 50));

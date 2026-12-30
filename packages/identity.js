@@ -184,6 +184,16 @@ export async function start(ctx) {
   ctx.log("identity", { what: `asking the node whether it holds this build (${thisKey.slice(0, 16)}…)` });
   let silent = 0;
   let refused = 0;
+  // THE FIRST ANSWER SERVES THE FIRST "WHO IS LOGGED IN" (12-30): it is the same question, and every page asked it twice, one
+  // after the other. Once only, and never where the session may have moved since: another ask of the build, or the page
+  // shown again (a login made in another tab: `auth`'s own rule).
+  let first = null;
+  for (const e of ["focus", "visibilitychange"]) addEventListener(e, () => (first = null));
+  const takeFirst = () => {
+    const a = first;
+    first = null;
+    return a;
+  };
   // Whether the node LACKS it, asked: `false`, `"said"` by the node, or `"silent"`.
   async function lacks() {
     // (Silent through two whole waits: registered all the same — a node that answers nothing to a build it lacks.)
@@ -193,6 +203,7 @@ export async function start(ctx) {
     });
     ctx.log("identity", { what: held?.answer ? `the node answered "identity" after ${secs()}` : held ? `the node answered "delegate-missing" after ${secs()}` : `no answer (${secs()}): registering` });
     silent = 0;
+    first = held?.answer ?? null;
     return held?.answer ? false : held ? "said" : "silent";
   }
   // (`sure`: the node said it lacks it.)
@@ -421,7 +432,7 @@ export async function start(ctx) {
     counts.set(k, (counts.get(k) ?? 0) + 1);
   };
   const call = (make, what, ms, { once = false, key = false } = {}) =>
-    (counted(what), fault.attempt("identity", what, async () => {
+    (counted(what), (first = null), fault.attempt("identity", what, async () => {
       if (!here) await opened();
       const [id, frames] = typeof make === "function" ? make() : make;
       if (key) return askKey([id, frames], what);
@@ -715,6 +726,8 @@ export async function start(ctx) {
     // (A build the node lacks: nobody.)
     who: async () => {
       if (!here) return NOBODY;
+      const known = takeFirst();
+      if (known) return known;
       const what = "asking who is logged in";
       counted(what);
       return patiently(what, async () => {
