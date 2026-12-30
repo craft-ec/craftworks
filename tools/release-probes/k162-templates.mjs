@@ -64,9 +64,10 @@ const save = async (name, who = null) => {
 await a.locator(".canvas").locator("img").first().click();
 await a.locator("[data-side=content]").click();
 const photo = await p.evaluate(async () => {
+  // (Larger than what `sites` takes out of a site at all, WORTH: at 6,000 it was by chance 288 bytes too small once.)
   const c = Object.assign(document.createElement("canvas"), { width: 1500, height: 1000 });
   const x = c.getContext("2d");
-  for (let i = 0; i < 6000; i++) (x.fillStyle = `hsl(${Math.random() * 360} 70% 50%)`), x.fillRect(Math.random() * 1500, Math.random() * 1000, 60, 40);
+  for (let i = 0; i < 9000; i++) (x.fillStyle = `hsl(${Math.random() * 360} 70% 50%)`), x.fillRect(Math.random() * 1500, Math.random() * 1000, 60, 40);
   return c.toDataURL("image/jpeg", 0.9).split(",")[1];
 });
 await a.locator("#pf").setInputFiles({ name: "photo.jpg", mimeType: "image/jpeg", buffer: Buffer.from(photo, "base64") });
