@@ -186,8 +186,8 @@ export async function start(ctx) {
   // the one panel (`insert-panel`: this person's uploads, what they wrote or saved, a file from this device, something new),
   // drawn by the page. What is chosen goes where the cursor was, DISPLAYED or ATTACHED (`text-card`: its Markdown says which):
   // `put(md)`, a file's once it is there. `text()`: the text now — a file is kept as long as it is in it. `opening()`: the
-  // panel about to open (the editor keeps its cursor).
-  function inserter({ pick = null, put, text = null, opening = () => {} }) {
+  // panel about to open (the editor keeps its cursor). `closed()`: it closed (…and gets it back).
+  function inserter({ pick = null, put, text = null, opening = () => {}, closed = () => {} }) {
     pick?.onReady?.((ref, _file, attached) => put(card.fileMd(markdown.keyOf(ref), ref, attached)));
     if (text) pick?.within?.(ref => markdown.inlined(text()).has(markdown.keyOf(ref)));
     // NEW: an item made in the one composer (`publisher.dialog`) where this text goes, then put here.
@@ -208,6 +208,7 @@ export async function start(ctx) {
         const w = pick?.where?.() ?? { space: null, public: false };
         const place = w.space && w.space.kind !== "account" ? { id: w.space.id, name: w.space.name } : null;
         const got = await (await ctx.require("insert-panel")).open({ files: !!pick, isPublic: !!w.public, place, make: kinds.written() });
+        closed();
         if (got?.files) pick.addFiles(got.files, got.attached);
         else if (got?.ref) pick.take(got.ref, got.asked, got.attached);
         else if (got?.item) put(card.itemMd(got.item, got.title, got.page, got.attached));
@@ -316,6 +317,15 @@ export async function start(ctx) {
         s.removeAllRanges();
         s.addRange(saved);
       }
+    };
+    // A dialog closed gives the text its focus back WITHOUT a cursor: it looks ready, and what is typed is lost (12-30: a
+    // message's words, typed after its file was picked). Its cursor back where it was, or at the end.
+    const cursorBack = () => {
+      const s = getSelection();
+      if (mode !== "rich" || rich.getRootNode().activeElement !== rich || (s.rangeCount && rich.contains(s.anchorNode))) return;
+      if (saved && rich.contains(saved.startContainer)) return restore();
+      s.selectAllChildren(rich);
+      s.collapseToEnd();
     };
     const exec = (cmd, arg = null) => (restore(), document.execCommand(cmd, false, arg), keep());
     const wrapIn = (tag, cls = "", hint = "text") => {
@@ -430,7 +440,7 @@ export async function start(ctx) {
     ];
 
     // ＋ INSERT (`inserter`): its choice put where the cursor was.
-    const insertGroup = inserter({ pick, opening: () => mode === "rich" && keep(), put: md => (mode !== "rich" ? insertText(md) : insertRich(chipOf(md)), changed()), text: () => value_() });
+    const insertGroup = inserter({ pick, opening: () => mode === "rich" && keep(), closed: cursorBack, put: md => (mode !== "rich" ? insertText(md) : insertRich(chipOf(md)), changed()), text: () => value_() });
     const changed = () => (mode === "rich" ? rich : ta).dispatchEvent(new Event("input", { bubbles: true }));
     // PRESSED: how it goes in, changed there.
     rich.addEventListener("click", e => {

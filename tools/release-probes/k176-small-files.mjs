@@ -83,10 +83,13 @@ for (const [i, list] of say3.entries()) {
   const input = A.f.locator("dialog.cw-insert input[type=file]");
   await input.waitFor({ state: "attached", timeout: 30000 });
   await input.setInputFiles(await Promise.all(list.map(async n => ({ name: `c${n}.bin`, mimeType: "application/octet-stream", buffer: Buffer.from(await A.ev(n => btoa(Array.from(bytesOf(n, 3), c => String.fromCharCode(c)).join("")), n), "base64") }))));
-  await A.p.waitForTimeout(6000);
-  await A.f.locator(".cw-room .compose .rich").focus();
+  // (While a file is on its way the box says so and keeps the message: Enter again until it is taken.)
+  const box = A.f.locator(".cw-room .compose .rich");
+  await until("the files in the message", async () => (await box.locator("[data-md]").count()) >= list.length || (await A.f.locator(".cw-room .compose .cw-att-chip").count()) >= list.length, 60000).catch(() => null);
+  await box.focus();
+  await A.p.keyboard.press("Control+End");
   await A.p.keyboard.type(`files ${i}`);
-  await A.p.keyboard.press("Enter");
+  await until("the box empty", async () => (await A.p.keyboard.press("Enter"), await A.p.waitForTimeout(1500), !(await box.textContent()).includes(`files ${i}`)), 90000, { every: 1500 }).catch(() => null);
   const ok = await until("the message saved", async () => (await A.f.locator(".cw-unsent").count()) === 0 && (await A.f.locator(".cw-room", { hasText: `files ${i}` }).count()) > 0, 60000).catch(() => null);
   check(`a message with files of ${list}`, !!ok, { sent, says: await A.f.locator(".cw-unsent").allTextContents() });
 }
