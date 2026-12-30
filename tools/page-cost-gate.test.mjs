@@ -169,6 +169,7 @@ async function livePage(mods = {}, { owner = false, newGeneration = false, write
       if (said.kind === "got") held.add(said.id);
       return s;
     },
+    frames_together: asks => [frame({ op: "together", of: asks.map(f => JSON.parse(dec.decode(f))) })],
     frames_follow: id => [0, [frame({ op: "get", id: hexOf(id) })]],
     frames_get: id => [0, [frame({ op: "get", id: hexOf(id) })]],
     devices_put: (_c, _i, did) => {
@@ -227,8 +228,13 @@ async function livePage(mods = {}, { owner = false, newGeneration = false, write
   // THE NODE: a socket whose every answer comes late.
   let socket = null;
   const reply = said => socket?.onmessage?.({ data: frame(said).buffer });
-  function handle(f) {
+  function handle(f, answered = reply) {
     const m = JSON.parse(dec.decode(f));
+    // (Several questions in one message, `frames_together`: each its own ask, all answered in one.)
+    if (m.op === "together") {
+      const got = [];
+      return m.of.forEach(x => handle(frame(x), a => (got.push(...a.answers), got.length === m.of.length && reply({ kind: "identity", answers: got }))));
+    }
     if (m.op === "put") {
       made.set(m.id, made.get(m.id) ?? {});
       return void setTimeout(() => reply({ kind: "put", key: m.id }), GET_MS);
@@ -275,7 +281,7 @@ async function livePage(mods = {}, { owner = false, newGeneration = false, write
         answer = { decided: { seq: 0, placed: true, writing: writing.get(at) ?? null, why: "", wanted: [] } };
         if (a[2] === "write" && marksOnDecide.has(at)) writing.set(at, marksOnDecide.get(at));
       }
-      return void setTimeout(() => (done(), reply({ kind: "identity", answers: [{ id: m.n, answer }] })), m.n ? (owner ? OWNER_IDENTITY_MS : IDENTITY_MS) : 0);
+      return void setTimeout(() => (done(), answered({ kind: "identity", answers: [{ id: m.n, answer }] })), m.n ? (owner ? OWNER_IDENTITY_MS : IDENTITY_MS) : 0);
     }
   }
   const flat = (f, out = []) => (f instanceof Uint8Array ? out.push(f) : Array.isArray(f) ? f.forEach(x => flat(x, out)) : null, out);

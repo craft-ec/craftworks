@@ -9,6 +9,11 @@ impl CraftworksCore {
             .into_iter()
             .collect())
     }
+    /// Several identity requests, each framed already (one frame each), as ONE message: its frames.
+    pub fn frames_together(&mut self, asks: js_sys::Array) -> Result<js_sys::Array, JsValue> {
+        let asks: Vec<Vec<u8>> = asks.iter().map(|f| js_sys::Uint8Array::new(&f).to_vec()).collect();
+        Ok(frames(vec![self.0.frames_together(&asks).map_err(err)?]))
+    }
     /// `[id, frames]` for each identity request.
     /// `data`: the account's seeds (`Seeds::bytes`), or empty; `first`: its key log's first event (`first_event`), or
     /// empty — given, it proves the seeds are the account's.

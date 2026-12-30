@@ -10,6 +10,8 @@ description = "The page's core wasm: the node's framing (wire), the identity del
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+# Several questions to the login build put in one message (`frames_together`); the wire crate has it already.
+bincode = "1"
 wire = { workspace = true }
 craftec-register-contract = { workspace = true }
 serde_json = "1"

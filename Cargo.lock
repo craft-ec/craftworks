@@ -630,6 +630,7 @@ dependencies = [
 name = "craftworks-core"
 version = "0.1.0"
 dependencies = [
+ "bincode",
  "bip39",
  "blake3",
  "bs58",

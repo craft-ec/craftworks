@@ -17,14 +17,13 @@ export async function start(ctx) {
   // (What this build tells unasked — the reads it waits on, `FIRST_ID` — may come in the message of an answer, and a
   // message a question took reaches no listener: heard here, `toldFirst`.)
   let toldFirst = () => {};
-  const laneAsk = (key, ...args) => {
+  const inLane = (key, f) => {
     const l = lanes.get(key) ?? (lanes.set(key, { n: 0, q: [] }), lanes.get(key));
     return new Promise((res, rej) => {
       const run = () => {
         l.n += 1;
         Promise.resolve()
-          .then(() => ask(...args))
-          .then(said => (key === "this" && toldFirst(said), said))
+          .then(f)
           .then(res, rej)
           .finally(() => {
             l.n -= 1;
@@ -35,6 +34,35 @@ export async function start(ctx) {
       else l.q.push(run);
     });
   };
+  const laneAsk = (key, ...args) => inLane(key, () => ask(...args).then(said => (key === "this" && toldFirst(said), said)));
+  // THE KEYS OF TABLES, ASKED FOR TOGETHER: what waits for a place goes in the next message, up to `MOST_KEYS` of them.
+  // (12-30, 20 spaces and 238 ms an answer: 80 keys, one a message and four messages at a time, held each page's
+  // opening up for 5 s. The node keeps few messages for a busy build, and does not mind how much one asks.)
+  const MOST_KEYS = 16;
+  const keyAsks = []; // { id, frames, what, res, rej }
+  const isAnswered = id => s => s.kind === "identity" && s.answers.some(a => a.id === id);
+  const askKeys = async () => {
+    const some = keyAsks.splice(0, MOST_KEYS);
+    if (!some.length) return; // (gone with those before)
+    try {
+      const one = some.length === 1;
+      const said = await ask(one ? some[0].frames : core.frames_together(some.flatMap(x => [...x.frames])), isAnswered(some[0].id), one ? some[0].what : `the keys of ${some.length} tables`);
+      toldFirst(said);
+      // (Each its own answer; one without is asked again by itself: `call`'s policy.)
+      for (const x of some) {
+        const a = said.answers.find(a => a.id === x.id);
+        if (a) x.res(a.answer);
+        else x.rej(new fault.Fault("transient", x.what, { message: `${x.what}: not answered with the others` }));
+      }
+    } catch (e) {
+      some.forEach(x => x.rej(e));
+    }
+  };
+  const askKey = ([id, frames], what) =>
+    new Promise((res, rej) => {
+      keyAsks.push({ id, frames, what, res, rej });
+      inLane("this", askKeys);
+    });
   // Ask an EARLIER build (`<key>:<code hash>`) one of the handover questions: its answer, or null (a build from before
   // the question answers nothing readable; a node that never ran it answers nothing at all).
   async function askPrior(prior, [id, frames], what, as = x => x) {
@@ -392,11 +420,12 @@ export async function start(ctx) {
     const k = String(what).replace(/“[^”]*”/g, "“…”").slice(0, 48);
     counts.set(k, (counts.get(k) ?? 0) + 1);
   };
-  const call = (make, what, ms, { once = false } = {}) =>
+  const call = (make, what, ms, { once = false, key = false } = {}) =>
     (counted(what), fault.attempt("identity", what, async () => {
       if (!here) await opened();
       const [id, frames] = typeof make === "function" ? make() : make;
-      const said = await laneAsk("this", frames, s => s.kind === "identity" && s.answers.some(a => a.id === id), what, ms);
+      if (key) return askKey([id, frames], what);
+      const said = await laneAsk("this", frames, isAnswered(id), what, ms);
       return said.answers.find(a => a.id === id).answer;
     }, { policy: once ? ONCE : AGAIN }));
   // THE KEYS THIS PAGE HOLDS (FOUNDATION §2 R2 "a read already asked is not asked twice", for keys): the ONE holder of
@@ -704,7 +733,7 @@ export async function start(ctx) {
     grants: () => call(() => core.frames_grants(), "listing the apps with access"),
     // The key that seals a table (generation 0): only for a site the person allowed that table.
     // (HELD here once asked: `heldKey`.)
-    tableKey: table => heldKey("", table, "g0", () => call(() => core.frames_table_key(table, 0), `the key of “${table}”`)),
+    tableKey: table => heldKey("", table, "g0", () => call(() => core.frames_table_key(table, 0), `the key of “${table}”`, undefined, { key: true })),
     // The account's SAVED MLS STATE on this node (its pre-tree history, home only — K8.6 6c: nothing writes one any
     // more but the hand-over below): a device from before the tree reads its credential from it (`keys.ready`).
     // `space`: a space's id (bytes) — its own group — or none: the account's.
@@ -731,7 +760,7 @@ export async function start(ctx) {
     writing: (space = NONE, marked = d => d?.writing != null, wait) => writing(space, marked, wait),
     // A table's key in an MLS epoch (-1: the newest this node holds).
     // (HELD here once asked, its "no key" too: `heldKey` — asked again only once its space's keys can have changed.)
-    tableKeyAt: (table, epoch = -1, space = NONE) => heldKey(spaceOf(space), table, epoch, () => call(() => core.frames_table_key_at(table, epoch, space), `the key of “${table}”`)),
+    tableKeyAt: (table, epoch = -1, space = NONE) => heldKey(spaceOf(space), table, epoch, () => call(() => core.frames_table_key_at(table, epoch, space), `the key of “${table}”`, undefined, { key: true })),
     // KEYS MOVED where this page did not move them (the node's upkeep kept a space's history, decided for a group):
     // that space's held keys dropped (`space`: hex; none: every key).
     keysMoved: space => moved(space == null ? null : String(space).toLowerCase()),

@@ -1,5 +1,6 @@
 //! Questions to the identity delegate, framed: this release's build, and earlier ones by name.
 use super::*;
+use freenet_stdlib::prelude::{DelegateKey, InboundDelegateMsg, Parameters};
 
 impl Core {
     /// REGISTER this release's build, on a node that lacks it, from its code (`identity-wasm`).
@@ -77,6 +78,27 @@ impl Core {
         }
         let s = self.stream();
         wire::frame_register_delegate(d, s)
+    }
+
+    /// SEVERAL QUESTIONS IN ONE MESSAGE: each as it was framed for the same build (`frames_identity`), its id kept. The
+    /// node hands them to the build one after another and answers them all together. (The node keeps few messages for a
+    /// build that is busy and refuses the rest, so a page never sends many: 80 tables' keys, four messages at a time and
+    /// one key in each, were 20 round trips.)
+    pub fn frames_together(&self, asks: &[Vec<u8>]) -> Result<Vec<u8>, String> {
+        use freenet_stdlib::client_api::{ClientRequest, DelegateRequest};
+        let mut all: Option<(DelegateKey, Parameters<'static>, Vec<InboundDelegateMsg<'static>>)> = None;
+        for f in asks {
+            let Ok(ClientRequest::DelegateOp(DelegateRequest::ApplicationMessages { key, params, inbound })) = bincode::deserialize::<ClientRequest>(f) else {
+                return Err("not one whole question to a delegate".into());
+            };
+            match &mut all {
+                None => all = Some((key, params.into_owned(), inbound.into_iter().map(|m| m.into_owned()).collect())),
+                Some((k, _, msgs)) if *k == key => msgs.extend(inbound.into_iter().map(|m| m.into_owned())),
+                Some(_) => return Err("questions to two builds".into()),
+            }
+        }
+        let (key, params, inbound) = all.ok_or("no question")?;
+        bincode::serialize(&ClientRequest::DelegateOp(DelegateRequest::ApplicationMessages { key, params, inbound })).map_err(|e| e.to_string())
     }
 
     pub(crate) fn frames_identity_at(

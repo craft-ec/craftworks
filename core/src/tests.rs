@@ -56,6 +56,24 @@ fn identity_requests_frame_and_ids_advance() {
     assert!(c.frames_register_identity(b"\0asm\x01\0\0\0another").is_err());
 }
 
+/// Several questions go in one message, in their order, each with its own id; control: a registration is not a question.
+#[test]
+fn questions_go_together_in_one_message() {
+    use freenet_stdlib::client_api::{ClientRequest, DelegateRequest};
+    let mut c = Core::new(a_build());
+    let (_, a) = c.frames_identity(&Request::Lock).unwrap();
+    let (_, b) = c.frames_identity(&Request::Who).unwrap();
+    let one = c.frames_together(&[a[0].clone(), b[0].clone()]).unwrap();
+    let of = |f: &[u8]| match bincode::deserialize::<ClientRequest>(f).unwrap() {
+        ClientRequest::DelegateOp(DelegateRequest::ApplicationMessages { key, inbound, .. }) => (key, inbound.iter().map(|m| format!("{m:?}")).collect::<Vec<_>>()),
+        other => panic!("not a question: {other:?}"),
+    };
+    assert_eq!(of(&one), (a_build(), [of(&a[0]).1, of(&b[0]).1].concat()));
+    let register = c.frames_register_identity(A_BUILD).unwrap();
+    assert!(c.frames_together(&[a[0].clone(), register[0].clone()]).is_err());
+    assert!(c.frames_together(&[]).is_err());
+}
+
 /// An earlier build is asked for a space's EPOCH SECRETS (10-18: what its handover left behind) — framed to it;
 /// and to close its session (12-24); control: anything else (a grant, a forget) still refused there.
 #[test]
