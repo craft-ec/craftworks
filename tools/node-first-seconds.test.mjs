@@ -92,3 +92,21 @@ test("a loader from before opens none, one that failed is not given: the page op
     assert.equal(made - before, 1);
   }
 });
+
+test("a few blocks of one table do not wait behind the many of another asked for before", async () => {
+  const node = await nodeMod.start(ctx);
+  sent.length = 0;
+  const all = Array.from({ length: 80 }, (_, n) => node.get(id("b", n), "reading a big table", { urgent: true }));
+  await settled();
+  assert.equal(sent.length, 32, "as many at once as ever");
+  const few = [0, 1].map(n => node.get(id("c", n), "reading a small table", { urgent: true }));
+  await settled();
+  for (const n of [0, 1, 2]) answer(id("b", n));
+  await settled();
+  assert.deepEqual(sent.slice(32), [id("c", 0), id("c", 1), id("b", 32)], "a free place goes to the one with the fewest under way");
+  assert.equal(new Set(sent).size, 35, "none asked twice");
+  // (All of them come in the end.)
+  for (let n = 0; n < 80; n++) (answer(id("b", n)), await settled());
+  [0, 1].forEach(n => answer(id("c", n)));
+  assert.ok((await Promise.all([...all, ...few])).every(x => x.kind === "got"));
+});

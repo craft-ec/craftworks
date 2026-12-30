@@ -105,6 +105,14 @@ one hides, one's own list, Home's list of this month): the feed joins those read
 reads that say who writes it, and stay held when the account's node looked and changed nothing. Checks: `k113-by-number`,
 `tools/identity-held.test.mjs`.
 
+**A page's first seconds are round trips, not work** (12-30, 238 ms an answer: 14 questions one after another, 5 s before a
+page's own tables were open). So the loader opens the connection to the node while the code still comes, and `node` takes
+it (`ctx.earlySocket`; a loader from before has none, and `node` opens its own); whether the node has the login build and
+who is logged in are one question; a table is asked for WITH its keys (`storage-tail.js`: its address is known, the read
+joins the ask); one's private posts are asked for beside the public ones. What a table needs next never waits behind the
+many blocks of another: the places for gets go round (`node.js` `places`). Checks: `tools/node-first-seconds.test.mjs`,
+`tools/identity-held.test.mjs`.
+
 **Behind the page, every space the person is in** (12-25): what is unread first (`activity.scan`), five spaces at once,
 each five when the node is idle; one slow to answer holds the next five for WAIT.show at most. Then the page's rounds
 (`upkeep`: each space's state here, its health, public copies), one space at a time. The newest key of every open table,

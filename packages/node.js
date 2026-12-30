@@ -296,6 +296,9 @@ export async function start(ctx) {
   // is free. URGENT (what a page needs NOW: the fragment playback reaches next) goes first and may use every place;
   // the rest (prefetch, keeping) at most half — so what is needed never waits behind a queue of what is merely wanted.
   // `wanted()`: asked as its turn comes; no longer (a race already won), it gives its turn up unsent.
+  // THE URGENT IN TURNS (`of`: what each is for, a table or a file): a free place goes to the one with the fewest under way,
+  // of those the one that waited longest. (12-30: a tree's few blocks are asked for level by level, and each level stood
+  // behind the hundred of another table asked for just before.)
   // (`max(urgent)`, `maxBackground()`: how many now.)
   const places = (kind, max, maxBackground) => {
     let running = 0;
@@ -304,17 +307,25 @@ export async function start(ctx) {
     const backgroundQ = [];
     const can = urgent => running < max(urgent) && (urgent || (!urgentQ.length && background < maxBackground()));
     const take = urgent => (running++, urgent || background++);
+    const under = new Map(); // `of` → how many of it are under way
+    const next = () => urgentQ.splice(urgentQ.reduce((a, w, i) => ((under.get(w.of) ?? 0) < (under.get(urgentQ[a].of) ?? 0) ? i : a), 0), 1)[0];
+    const begun = of => under.set(of, (under.get(of) ?? 0) + 1);
+    const over = of => (under.get(of) > 1 ? under.set(of, under.get(of) - 1) : under.delete(of));
     const grant = () => {
-      while (urgentQ.length && can(true)) (take(true), urgentQ.shift()());
-      while (backgroundQ.length && can(false)) (take(false), backgroundQ.shift()());
+      while (urgentQ.length && can(true)) {
+        const w = next();
+        (take(true), begun(w.of), w());
+      }
+      while (backgroundQ.length && can(false)) (take(false), begun(backgroundQ[0].of), backgroundQ.shift()());
     };
-    const place = async (f, { urgent = false, wanted = () => true, moved = null } = {}) => {
-      if (can(urgent) && !(urgent ? urgentQ : backgroundQ).length) take(urgent);
+    const place = async (f, { urgent = false, wanted = () => true, moved = null, of = "" } = {}) => {
+      if (can(urgent) && !(urgent ? urgentQ : backgroundQ).length) (take(urgent), begun(of));
       else {
         // QUEUED behind the cap: how long, recorded as its own wait (what blocks, not what the node is slow at).
         const q0 = performance.now();
         // (`moved(up)`: given what puts it among the urgent ones, should somebody come to need it now.)
         await new Promise(r => {
+          r.of = of;
           (urgent ? urgentQ : backgroundQ).push(r); // `grant` took the place for it
           if (!urgent)
             moved?.(() => {
@@ -332,6 +343,7 @@ export async function start(ctx) {
         return wanted() ? await f() : undefined;
       } finally {
         running--;
+        over(of);
         if (!urgent) background--;
         grant();
       }
@@ -567,7 +579,7 @@ export async function start(ctx) {
     const send = () => ask(plainGet(idHex), match ?? (x => (x.kind === "got" || x.kind === "get-failed") && x.id === idHex), what, WAIT.ask);
     const still = () => e.asks.some(w => w()) || ((e.dropped = true), false);
     e.p = ctx
-      .optional("node: get", slot(send, { urgent, wanted: still, moved: up => (e.up = up) }), () => null)
+      .optional("node: get", slot(send, { urgent, of: what, wanted: still, moved: up => (e.up = up) }), () => null)
       .then(a => a ?? { kind: "get-failed", id: idHex, waited: true })
       .then(a => (a.kind === "get-failed" && !a.waited && notThere.set(idHex, Date.now()), a))
       .finally(() => oneGets.get(idHex) === e && oneGets.delete(idHex));
