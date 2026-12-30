@@ -139,13 +139,14 @@ const kept = (u, old = false) => u.ev(async ([id, old]) => {
   const all = await (await app.require("keep")).now();
   return { of: all.length, errors: all.filter(x => x.error).map(x => `${x.name}: ${x.error}`), table: all.filter(x => x.name === name) };
 }, [sid, old]);
-const whole = r => r.table?.length === 1 && !r.table[0].error && r.table[0].history > 0 && ["lost", "unkeyed", "damaged"].every(k => r.table[0][k] === 0);
+// (The button copies a table as it is now; its old versions are the daily keeping's: `old`.)
+const whole = (r, old = false) => r.table?.length === 1 && !r.table[0].error && (!old || r.table[0].history > 0) && ["lost", "unkeyed", "damaged"].every(k => r.table[0][k] === 0);
 const k = await step("A keeps its tables", kept(A), 900000).catch(e => ({ ERR: e.message }));
 check("kept by the page that wrote it: lost 0, unkeyed 0, damaged 0", whole(k), k);
 await A.p.close();
 const A2 = await open(17691);
 const k2 = await step("A keeps its tables, on a page opened afresh", kept(A2, true), 900000).catch(e => ({ ERR: e.message }));
-check("kept by a page opened afresh: lost 0, unkeyed 0, damaged 0", whole(k2), k2);
+check("kept by a page opened afresh: lost 0, unkeyed 0, damaged 0", whole(k2, true), k2);
 say("RESULT", fails.length ? "FAIL " + fails.join("; ") : "PASS");
 await b.close();
 process.exit(0);
