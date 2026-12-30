@@ -5,8 +5,9 @@
 //
 //   const activity = await ctx.require("activity");
 //   activity.unread(id)          // unread items in a container (a conversation, a channel)
-//   activity.total("chat")       // across this person's own conversations (direct, group): personal Chat's
-//   activity.of(serverId, kind?) // across one space's channels and board (kind "chat" | "board": only those)
+//   activity.total("chat")       // how many of this person's own conversations (direct, group, River's) hold something unread
+//   activity.of(serverId, kind?) // one space's: its channels with something unread, its board's new posts and comments
+//                                // (kind "chat" | "board": only those)
 //   activity.showing(container)  // on screen now: a container, or several (a board's two tables); null: nothing
 // A space's BOARD is watched too (its members' and its public table): a new post or comment by someone else counts,
 // and notifies ("sam posted in b/Makers#30fe18: …").
@@ -69,7 +70,9 @@ export async function start(ctx) {
   const newIn = w => (w?.room && me ? now().lists.get(w).filter(m => m.at > readAt(w.container.id) && !(w.kind === "board" && openedAt(keyOf(w, m)) >= m.at)) : []);
   const unread = id => newIn(watched.get(alias.get(id) ?? id)).length;
   // (A public post is in both of its space's tables: counted once.)
-  const unreadOf = ws => new Set(ws.flatMap(w => newIn(w).map(m => m.id))).size;
+  // ABOVE THE ROOMS (the Chat icon, a space's name) a conversation, channel or River room counts ONE, as in the bell; how
+  // many messages is said beside the room (`unread`). (Owner 12-30.)
+  const unreadOf = ws => new Set(ws.flatMap(w => (w.kind === "chat" ? (newIn(w).length ? [w.container.id] : []) : newIn(w).map(m => m.id)))).size;
   async function markRead(id) {
     const w = watched.get(id);
     if (!w?.room || !reads) return;
