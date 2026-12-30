@@ -132,6 +132,15 @@ export async function mount(ctx, el) {
   el.replaceChildren(style, h("div", { className: `rps${open ? " reading" : ""}` }, h("div", { className: "side" }, h("div", { className: "top" }, theme.head("Reports"), chips), list), read));
   const people = x => new Set(x.reports.map(r => r.r ?? r.id)).size;
   const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+  // What is on screen is looked at (a phone shows one problem, or the list): the bell lets it go.
+  let onList = [];
+  const lookedAt = () => {
+    if (!el.isConnected || document.visibilityState !== "visible") return;
+    const seen = onList.filter(x => list.offsetParent || x.g === open).map(x => [x.g, x.n]);
+    ctx.background("reports: looked at", desk.looked(seen));
+  };
+  const back = () => (el.isConnected ? lookedAt() : document.removeEventListener("visibilitychange", back));
+  document.addEventListener("visibilitychange", back);
   const listView = ctx.view(list, {
     read: async () => {
       const all = await desk.all();
@@ -139,6 +148,8 @@ export async function mount(ctx, el) {
     },
     empty: () => false,
     draw: ({ counts, rows }) => {
+      onList = rows;
+      setTimeout(lookedAt); // (once it is on the page)
       chips.replaceChildren(...counts.map(([k, n]) => {
         const b = h("button", { type: "button", className: "cw-btn chip", textContent: `${GROUPS[k][0]} ${n}`, onclick: () => ((shown = k), listView.refresh()) });
         b.setAttribute("aria-pressed", String(k === shown));
