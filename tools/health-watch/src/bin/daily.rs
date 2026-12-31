@@ -46,6 +46,9 @@ struct Span {
     saves: u64,
     lost: u64,
     /// A fault's kind → how many, from which accounts, and its words (each once, the first few).
+    /// PIECES a page did not get (packages/blocks.js), by its words: the old ones (pages before e42b628f), and what they
+    /// became: the node did not answer in time, or did not find it.
+    pieces: [u64; 3],
     faults: BTreeMap<String, (u64, BTreeSet<String>, BTreeSet<String>)>,
 }
 
@@ -59,6 +62,8 @@ fn words(v: &Value) -> String {
     let t: Vec<String> = t.split_whitespace().map(|w| if w.chars().any(|c| c.is_ascii_digit()) || w.len() > 24 || (w.len() >= 8 && w.bytes().all(|b| b.is_ascii_hexdigit())) { "…".into() } else { w.to_string() }).collect();
     t.join(" ").chars().filter(|c| c.is_ascii_graphic() || *c == ' ' || *c == '…').take(90).collect()
 }
+
+const PIECES: [&str; 3] = ["is not on the network, and", "has not come: this node did not answer", "was not found by this node"];
 
 fn span<'a>(all: impl Iterator<Item = &'a Value>) -> Span {
     let mut s = Span::default();
@@ -86,7 +91,12 @@ fn span<'a>(all: impl Iterator<Item = &'a Value>) -> Span {
             "account-recovery" if v["why"].as_str().is_some_and(|w| w.starts_with("credentialed")) => {}
             _ => {
                 let f = s.faults.entry(k).or_default();
-                f.0 += 1 + v["again"].as_u64().unwrap_or(0);
+                let n = 1 + v["again"].as_u64().unwrap_or(0);
+                f.0 += n;
+                let has = |w: &str| [&v["why"], &v["d"]["said"]].iter().any(|x| x.as_str().is_some_and(|t| t.contains(w)));
+                if let Some(i) = PIECES.iter().position(|w| has(w)) {
+                    s.pieces[i] += n;
+                }
                 if !who.is_empty() {
                     f.1.insert(who);
                 }
@@ -138,6 +148,10 @@ fn lines(now: &Span, before: &Span) -> Vec<String> {
         row("pages stuck, late or failed", &|s| of(s.bad as u64, s.opened as u64)),
         row("answers over 3 s or never", &|s| of(s.slow, s.answers)),
         row("saves refused or unanswered", &|s| of(s.lost, s.saves)),
+        row("pieces a page did not get", &|s| {
+            let [old, silent, missing] = s.pieces;
+            format!("{} ({silent} not answered in time, {missing} not found by the node, {old} in the old words for both)", old + silent + missing)
+        }),
     ];
     let mut faults: Vec<_> = now.faults.iter().collect();
     faults.sort_by_key(|(k, f)| (before.faults.contains_key(*k), std::cmp::Reverse(f.0)));
@@ -238,8 +252,11 @@ mod tests {
             json!({"k":"account-recovery","r":"bbbbbbbb","why":"registered: member 12ab","d":{"fresh":true}}),
             json!({"k":"stuck","r":"aaaaaaaa","why":"waits for Ann's list 77 deadbeef","again":2}),
             json!({"k":"cannot-read","r":"bbbbbbbb","why":"no key for epoch 7"}),
+            json!({"k":"stuck","r":"aaaaaaaa","why":"a table: block 12ab… has not come: this node did not answer in time for 3 of the 9 pieces that could give it","again":1}),
+            json!({"k":"stuck","r":"aaaaaaaa","why":"reading","d":{"said":"a table: block 12ab… was not found by this node, nor enough of its group to rebuild it"}}),
+            json!({"k":"stuck","r":"aaaaaaaa","why":"the account's key log is not on the network"}),
         ];
-        let before = [json!({"k":"stuck","r":"aaaaaaaa","why":"x"}), json!({"k":"lost","r":"aaaaaaaa","why":"x"})];
+        let before = [json!({"k":"stuck","r":"aaaaaaaa","why":"a: block 12… is not on the network, and too little of its group is to rebuild it"}), json!({"k":"lost","r":"aaaaaaaa","why":"x"})];
         let l = lines(&span(now.iter()), &span(before.iter()));
         assert_eq!(l[0], "page loads: 2 (1 logged in, 1 visitors) | before: 0 (0 logged in, 0 visitors)");
         assert_eq!(l[1], "accounts seen: 2 | before: 1");
@@ -247,9 +264,10 @@ mod tests {
         assert_eq!(l[4], "pages stuck, late or failed: 1 of 2 (50.0%) | before: none");
         assert_eq!(l[5], "answers over 3 s or never: 2 of 10 (20.0%) | before: none");
         assert_eq!(l[6], "saves refused or unanswered: 2 of 4 (50.0%) | before: none");
-        assert_eq!(l[8], "  NEW cannot-read: 1 from 1 account(s) | before: 0  “no key for epoch …”");
-        assert_eq!(l[9], "  stuck: 3 from 1 account(s) | before: 1  “waits for Ann's list … …”");
-        assert_eq!(l[10], "  no longer seen: lost");
+        assert_eq!(l[7], "pieces a page did not get: 3 (2 not answered in time, 1 not found by the node, 0 in the old words for both) | before: 1 (0 not answered in time, 0 not found by the node, 1 in the old words for both)");
+        assert_eq!(l[9], "  NEW cannot-read: 1 from 1 account(s) | before: 0  “no key for epoch …”");
+        assert!(l[10].starts_with("  stuck: 7 from 1 account(s) | before: 1  “"), "{}", l[10]);
+        assert_eq!(l[11], "  no longer seen: lost");
         assert!(!l.join("\n").contains("aaaaaaaa"));
     }
 
