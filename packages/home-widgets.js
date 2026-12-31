@@ -195,7 +195,8 @@ const toDo = k => {
       read: async () => {
         const half = (await (await ctx.require("now-playing")).recent()).slice(0, 10);
         const got = await Promise.all(half.map(x => ctx.optional("home: left half way", items.get(x.ref), () => null).then(it => it && { it, at: x.at, of: x.of })));
-        return got.filter(Boolean);
+        const covers = await items.rule();
+        return got.filter(x => x && !covers(x.it));
       },
       draw: list => rows(list.map(({ it, at, of }) => {
         const pic = pictureOf(it);

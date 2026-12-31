@@ -24,7 +24,7 @@ export async function start(ctx) {
       if (it?.kind === "template") return (location.hash = items.pageOf(ref, "template")), theme.loading("Opening Templates…"); // (they were here for a while)
       const page = await (await ctx.require("item-page")).show(ref, { app: "builder", back: at.base, discover: at.who === "discover", outside, item: it });
       const way = back(at.base, nameOf(at));
-      if (it?.kind !== "website" || (items.isNsfw(it) && it.by !== at.me && !(await items.nsfwShown()))) return h("div", { style: "display:contents" }, way, page);
+      if (it?.kind !== "website" || (await items.covered(it))) return h("div", { style: "display:contents" }, way, page);
       const url = await sites.urlOf(it.meta?.address);
       const mine = it.by === at.me ? (await sites.list()).find(s => s.listed === ref) : null;
       const acts = [mine && h("a", { className: "cw-btn", href: `#/builder/p/${mine.id}`, textContent: "Edit in Builder" }), url && h("a", { className: "cw-btn primary", href: url, textContent: "Open the website" })].filter(Boolean);

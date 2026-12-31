@@ -10,7 +10,7 @@
 //                                              // reference, or null (turned down)
 //   view.members(item, { outside })            // its members: played, and (its author's) moved, taken out
 export async function start(ctx) {
-  const [items, kinds, theme, bundles, directory, now, playRow, cards, links] = await Promise.all(["items", "kinds", "theme", "bundles", "directory", "now-playing", "play-row", "cards", "links"].map(n => ctx.require(n)));
+  const [items, kinds, theme, bundles, directory, now, playRow, cards, links, rating] = await Promise.all(["items", "kinds", "theme", "bundles", "directory", "now-playing", "play-row", "cards", "links", "rating"].map(n => ctx.require(n)));
   const { h, icon, row } = theme;
   const style = document.createElement("style");
   style.textContent = `@layer components {
@@ -94,7 +94,9 @@ export async function start(ctx) {
         const b = (await items.get(ref, { outside })) ?? first;
         const refs = refsOf(b);
         const [me, got] = await Promise.all([(await ctx.require("space")).me(), Promise.all(refs.map(read))]);
-        return { b, refs, got, mine: !outside && !!me && b.by === me };
+        // (What this person's settings hide keeps its place, unnamed: opened, its page asks first.)
+        const covered = await Promise.all(got.map(it => (it ? items.covered(it) : null)));
+        return { b, refs, got, covered, mine: !outside && !!me && b.by === me };
       },
       looks: { loading: () => theme.loading("Reading what is in it…") },
       draw: d => draw(d),
@@ -108,9 +110,9 @@ export async function start(ctx) {
         small("Move down", "arrowdown", () => bundles.move(ref, refs[i], 1), i === refs.length - 1),
         later ? small("Done: take it out", "check", () => bundles.drop(ref, refs[i])) : small("Take out", "close", () => bundles.drop(ref, refs[i])));
     };
-    function draw({ b, refs, got, mine }) {
+    function draw({ b, refs, got, covered, mine }) {
       plays.clear();
-      const files = got.map(plays.fileOf);
+      const files = got.map((it, i) => (covered[i] ? null : plays.fileOf(it)));
       playable = refs.filter((_, i) => files[i]);
       if (!refs.length) return theme.state(mine ? isFolder(b) ? "Nothing in it yet. Save a link here, or press Save on anything and tick this folder." : isPlaylist(b) ? "Nothing in it yet. Press Save on a song, a podcast or a video, and tick this playlist." : "Nothing in it yet. Open any item, and choose “Add to a bundle” from its ⋯ menu." : "Nothing in it yet.");
       const start = shuffle => e => {
@@ -125,6 +127,7 @@ export async function start(ctx) {
         const it = got[i];
         const own = mine ? tools(refs, i, b.meta?.later === true) : null;
         if (!it) return h("li", {}, row({ pic: icon("lock"), name: "Not available to you" }), own);
+        if (covered[i]) return h("li", {}, row({ pic: icon("hide"), name: `${kinds.RATINGS[covered[i]].name} content`, sub: ["Hidden by your content settings"], href: items.pageOf(r, it.kind) }), own);
         const pic = coverOf(it);
         const label = kinds.of(it.kind)?.label ?? it.kind;
         const from = it.meta?.artist ?? it.meta?.show ?? it.meta?.author ?? null;
@@ -136,7 +139,7 @@ export async function start(ctx) {
           name: it.title || String(it.body ?? "").slice(0, 60) || "Untitled",
           sub: [it.kind === "link" ? `${links.shown(links.parse(it.meta?.url)) || "This address cannot be opened"} · ` : `${label} · `, from ?? directory.nameEl(it.by), alone],
           href: items.pageOf(r, it.kind),
-          end: f?.duration ? [h("span", { textContent: cards.clock(f.duration) })] : [],
+          end: [rating.mark(it, { alone: true }), f?.duration ? h("span", { textContent: cards.clock(f.duration) }) : null].filter(Boolean),
         });
         // (A link opens where it goes; its own page is a step further.)
         if (it.kind === "link") return h("li", {}, links.anchor(it, { className: "cw-row" }, ...x.childNodes), own);

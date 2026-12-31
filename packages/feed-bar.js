@@ -19,7 +19,7 @@
 const PAGE = 20;
 const STALL = 5;
 export async function start(ctx) {
-  const [{ h, icon }, { dated, newer }] = await Promise.all([ctx.require("theme"), ctx.require("kinds")]);
+  const [{ h, icon }, { dated, newer }, rating] = await Promise.all([ctx.require("theme"), ctx.require("kinds"), ctx.require("rating")]);
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
@@ -46,11 +46,22 @@ export async function start(ctx) {
   // more as its end is scrolled to — no period); the RANKED feeds have their period; an app's sub-kinds are the bar's
   // own KIND filter (`kinds`: e.g. movie, episode, short), never chips of its own.
   function create({ onChange = () => {}, onMore = onChange, kinds = [] } = {}) {
-    const st = { arriving: false, looking: false, sort: "new", window: "week", by: "votes", reorder: "ranked", desc: true, count: PAGE, more: false, counts: [], kind: null };
+    const st = { arriving: false, looking: false, sort: "new", window: "week", by: "votes", reorder: "ranked", desc: true, count: PAGE, more: false, counts: [], kind: null, hidden: 0 };
     const again = () => ((st.count = PAGE), (st.counts = []));
     const changed = () => onChange(st);
     const pick = (ariaLabel, options, value, set) => h("select", { ariaLabel, onchange: e => (set(e.target.value), again(), changed()) }, ...options.map(([v, t]) => h("option", { value: v, textContent: t, selected: v === value })));
     let on = null; // the controls last drawn: gone while there is nothing at all to choose from or to order (12-27)
+    function next(label, shown) {
+      // (Some of the lists it is made from have not answered: said under what is here, and it is drawn again when they do.)
+      if (st.looking && shown) return h("p", { className: "cw-feedbar-looking", role: "status", textContent: "Still looking for more…" });
+      if (!st.more) return null;
+      const page = st.count / PAGE;
+      st.counts[page] = shown;
+      const b = h("button", { type: "button", className: "cw-feedbar-older", textContent: label, onclick: () => ((st.count += PAGE), onMore(st)) });
+      b.dataset.page = page;
+      if (!st.arriving && (page <= STALL || shown > (st.counts[page - STALL] ?? 0))) new IntersectionObserver((es, io) => es.some(e => e.isIntersecting) && (io.disconnect(), b.click()), { rootMargin: "300px" }).observe(b);
+      return b;
+    }
     return {
       state: st,
       sort: () => st.sort,
@@ -75,6 +86,7 @@ export async function start(ctx) {
         st.more = !!list.state?.more;
         st.arriving = !!list.state?.arriving;
         st.looking = list.state?.s === "unknown";
+        st.hidden = list.state?.hidden ?? 0;
         if (on) on.hidden = !list.length && st.sort === "new" && !st.kind && !st.more && !st.arriving && (list.state?.s ?? "present") !== "unknown";
         const key = { time: p => dated(p.at), votes: p => p.score ?? 0, comments: p => p.comments ?? 0, views: p => p.counts?.view ?? 0 }[st.reorder];
         const out = key ? [...list].sort((a, b) => (st.desc ? key(b) - key(a) : key(a) - key(b)) || newer(a, b)) : [...list];
@@ -83,16 +95,10 @@ export async function start(ctx) {
       // THE NEXT PAGE — on a click, or as the end comes into view. (While some of this page is still arriving
       // it waits: it is drawn again when it has. What is listed may be fewer than were asked for: an app
       // shows only some of them. A few pages in a row that add nothing, and it waits for a click.)
+      // (Under it all: how many this person's settings hide, `rating.left`.)
       older: (label = "Older", shown = 0) => {
-        // (Some of the lists it is made from have not answered: said under what is here, and it is drawn again when they do.)
-        if (st.looking && shown) return h("p", { className: "cw-feedbar-looking", role: "status", textContent: "Still looking for more…" });
-        if (!st.more) return null;
-        const page = st.count / PAGE;
-        st.counts[page] = shown;
-        const b = h("button", { type: "button", className: "cw-feedbar-older", textContent: label, onclick: () => ((st.count += PAGE), onMore(st)) });
-        b.dataset.page = page;
-        if (!st.arriving && (page <= STALL || shown > (st.counts[page - STALL] ?? 0))) new IntersectionObserver((es, io) => es.some(e => e.isIntersecting) && (io.disconnect(), b.click()), { rootMargin: "300px" }).observe(b);
-        return b;
+        const [left, on] = [rating.left(st.hidden), next(label, shown)];
+        return left && on ? h("div", { style: "display:contents" }, left, on) : left ?? on;
       },
       span: () => (st.sort === "new" ? "yet" : { day: "today", week: "this week", month: "this month" }[st.window]),
     };

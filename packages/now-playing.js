@@ -255,7 +255,7 @@ export async function start(ctx) {
     const out = {
       title: (whole && it.title) || kinds.fileTitle(file) || "Untitled",
       sub: (whole && (it.meta?.artist ?? it.meta?.show ?? it.meta?.author)) || t.artist || (whole ? (kinds.of(it.kind)?.label ?? "") : it?.title ? `In “${it.title}”` : ""),
-      cover: pictureOf(file.preview), href: it ? await items.pageOf(item, it.kind) : null, kind: whole ? it.kind : null, by: it?.by ?? null,
+      cover: pictureOf(file.preview), href: it ? await items.pageOf(item, it.kind) : null, kind: whole ? it.kind : null, by: it?.by ?? null, rating: it ? kinds.ratingOf(it) : null,
     };
     if (it) names.set(`${item}|${keyOf(file)}`, out);
     return out;
@@ -438,7 +438,7 @@ export async function start(ctx) {
     const it = await ctx.optional("now-playing: next", items.get(e.item, { outside }), () => null);
     const file = e.file ?? fileIn(it);
     if (mine !== turn) return true; // (something else was chosen meanwhile)
-    if (!it || !file || it.meta?.gate || (it.meta?.level && !(await usage.mayOpen(it.meta.level, it.by))) || (items.isNsfw(it) && it.by !== (await space.me()) && !(await items.nsfwShown()))) return false;
+    if (!it || !file || it.meta?.gate || (it.meta?.level && !(await usage.mayOpen(it.meta.level, it.by))) || (await items.covered(it))) return false;
     await play({ file, item: e.item, outside }, { entry: e });
     return true;
   }

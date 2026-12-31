@@ -8,10 +8,10 @@
 //                                               // more of the page's own, saved with it; saved(ref): done
 //   … { apply(refs, change, told) }             // who writes them (`bulk`, in the page: a frame's click is 16 writes)
 //   await D.change(ref, change)                 // one of one's own changed: { title, body, kind, set: { field: value }, tags,
-//                                               // addTags, cover, write } — only what is given
+//                                               // addTags, rating (null: none), cover, write } — only what is given
 //   D.offered(input, "genre", "audio")          // an input with its field's usual answers offered (`kinds.choices`)
 export async function start(ctx) {
-  const [kinds, items, catalog, theme, space] = await Promise.all(["kinds", "items", "media-catalog", "theme", "space"].map(n => ctx.require(n)));
+  const [kinds, items, catalog, theme, space, rating] = await Promise.all(["kinds", "items", "media-catalog", "theme", "space", "rating"].map(n => ctx.require(n)));
   const { h, blank } = theme;
   const style = h("style", { textContent: `@layer components {
     .cw-mdet { width: min(620px, calc(100vw - 24px)); max-height: calc(100dvh - 40px); box-sizing: border-box; overflow: auto; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); color: var(--cw-fg); padding: var(--cw-space-5); }
@@ -71,6 +71,7 @@ export async function start(ctx) {
       else delete meta[f];
     if (c.tags) meta.tags = c.tags;
     if (c.addTags?.length) meta.tags = [...new Set([...items.tagsOf(it), ...c.addTags])];
+    if (c.rating !== undefined) meta.tags = kinds.rated(c.rating, kinds.wordTags(meta.tags));
     const main = shownFile(it);
     const files = c.cover && main ? it.files.map(f => (f === main ? { ...f, preview: c.cover } : f)) : null;
     await items.editItem(it.ref, c.body ?? it.body ?? "", { meta, ...(files ? { files } : {}), ...(c.title ? { title: c.title } : {}), ...(kind !== it.kind ? { kind } : {}) });
@@ -117,9 +118,11 @@ export async function start(ctx) {
     } }), theme.icon("image"), "Change cover"));
     if (coverBox) pictured();
     // ITS TAGS (the one pair of fields: `publisher.tagFields`); for many, some added to each one's own.
-    const tg = many ? null : (await ctx.require("publisher")).tagFields(items.tagsOf(one), { text: () => body.value, domain });
+    const tg = many ? null : (await ctx.require("publisher")).tagFields(items.tagsOf(one), { text: () => body.value, domain, fold: false });
     if (tg) body.addEventListener("input", tg.look);
     const add = many ? h("input", { name: "addTags", placeholder: "cooking, travel", autocomplete: "off" }) : null;
+    const theirs = many ? common(list.map(i => kinds.ratingOf(i))) : null;
+    const rated = many ? rating.picker(theirs === SAME ? { value: undefined, leave: true } : { value: theirs }) : null;
     const save = h("button", { type: "submit", className: "cw-btn primary", textContent: "Save" });
     const left = new Set(list.map(i => i.ref));
     const each = async (refs, c, told) => { for (const ref of refs) await change(ref, c), told(ref); };
@@ -130,7 +133,7 @@ export async function start(ctx) {
         const v = i.value.trim();
         if (!many || v !== i.was) set[f] = v;
       }
-      const c = { kind: kindSel.value || null, set, ...(many ? { addTags: items.normalTags(add.value) } : { title: title.value.trim(), body: body.value.trim(), tags: tg.value(), cover }) };
+      const c = { kind: kindSel.value || null, set, ...(many ? { addTags: items.normalTags(add.value), ...(rated.value() === theirs ? {} : { rating: rated.value() }) } : { title: title.value.trim(), body: body.value.trim(), tags: tg.value(), cover }) };
       // (One saved is not written again: a second try goes on from the one that was not.)
       await (apply ?? each)([...left], c, ref => left.delete(ref));
       return also ? also.run(one.ref) : one?.ref;
@@ -143,6 +146,7 @@ export async function start(ctx) {
       ks.length > 1 ? h("label", { className: "f" }, "What it is", kindSel) : null,
       two,
       many ? h("label", { className: "f" }, "Add tags", add) : h("div", { className: "tags" }, h("b", { textContent: "Tags" }), tg.el),
+      many ? h("div", { className: "tags" }, h("b", { textContent: "Content rating" }), rated.el) : null,
       also?.el ?? null,
       said,
       h("div", { className: "foot" }, also?.seen ?? null, save, cancel ? h("button", { type: "button", className: "cw-btn", textContent: "Cancel", onclick: () => cancel(left.size < list.length) }) : null),

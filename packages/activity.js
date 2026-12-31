@@ -61,7 +61,17 @@ export async function start(ctx) {
       return {};
     }
   };
-  const news = (w, m) => !m.mine && !w.place?.muted && m.by !== me?.id && !QUIET.has(m.kind) && (w.kind !== "board" || m.kind === "comment" || !!kinds.of(m.kind));
+  const news = (w, m) => !m.mine && !w.place?.muted && m.by !== me?.id && !QUIET.has(m.kind) && (w.kind !== "board" || m.kind === "comment" || !!kinds.of(m.kind)) && (!coveredIn(w, m) || toMe(m));
+  // WHAT THIS PERSON's SETTINGS HIDE (`items.rule`) is no news — a post, and what is said under it — but where they are
+  // named themselves: that is told, without its words. (Until the settings are read: Adult is hidden.)
+  let covers = it => (kinds.ratingOf(it) === "adult" ? "adult" : null);
+  ctx.background("activity: what is hidden", (async () => {
+    const [items, prefs] = await Promise.all([ctx.require("items"), ctx.require("edge").then(e => e.prefs())]);
+    const read = async () => ((covers = await items.rule()), fire());
+    prefs.onChange(() => ctx.background("activity: what is hidden", read()));
+    await read();
+  })());
+  const coveredIn = (w, m) => (w.kind !== "board" ? null : covers(m.kind === "comment" && m.in ? (w.room.list().find(x => x.id === m.in) ?? m) : m));
   const now = () => (held ??= work());
   // (A River room's: `river` keeps it, in `reads` too.)
   const readAt = id => watched.get(id)?.place?.readAt ?? (Number(now().rows.get(id)?.at) || 0);
@@ -316,8 +326,9 @@ export async function start(ctx) {
   const itemOf = (w, m) => {
     const root = rootOf(w, m);
     const post = w.kind === "board" ? w.room.list().find(x => root.endsWith(`/${x.id}`)) : null;
-    const at = w.kind === "board" ? { ref: refOf(w, m), root, kind: post?.kind, on: m.kind === "comment" ? markdown.plain(post?.title ?? "").slice(0, 60) : "" } : {};
-    return { key: keyOf(w, m), id: m.id, at: m.at, by: m.by, ...(m.name ? { name: m.name } : {}), text: said(m), where: whereOf(w), route: w.route, scope: w.scope, marks: w.marks, ...at };
+    const hides = coveredIn(w, m);
+    const at = w.kind === "board" ? { ref: refOf(w, m), root, kind: post?.kind, on: m.kind === "comment" && !hides ? markdown.plain(post?.title ?? "").slice(0, 60) : "" } : {};
+    return { key: keyOf(w, m), id: m.id, at: m.at, by: m.by, ...(m.name ? { name: m.name } : {}), text: hides ? `${kinds.RATINGS[hides].name} content, hidden by your settings` : said(m), where: whereOf(w), route: w.route, scope: w.scope, marks: w.marks, ...at };
   };
   // EVERYTHING READ NOW: the rows of `reads`, each place's news, and the two lists.
   function work() {

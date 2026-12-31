@@ -16,7 +16,7 @@
 //       //            with nothing here for them; `about`: too many to open, reckoned from some of them; `mine`: this
 //       //            person's own request
 //   await requests.same({ of, title, whole, meta })   // { group, here }: asked already; uploads that may be it
-//   await requests.ask({ of, title, whole, meta, body, nsfw, not })   // this person asks too: their request's reference
+//   await requests.ask({ of, title, whole, meta, body, rating, not })   // this person asks too: their request's reference
 //   await requests.withdraw(ref)   await requests.notThis(ref, answers)   await requests.one(ref)
 //   // (What a group is called: `media-catalog.wantName`.)
 const CAP = { groups: 24, asks: 16, answers: 12, rounds: 5 };
@@ -172,7 +172,7 @@ export async function start(ctx) {
     const had = (await own()).find(x => alike(claimOf(x), mine));
     if (had) return had.ref;
     const not = (o.not ?? []).filter(r => typeof r === "string").slice(0, 32);
-    const ref = await items.submit({ kind: "request", title: it.title, body: String(o.body ?? "").trim().slice(0, 2000), audience: "public", meta: { ...it.meta, ...(o.nsfw ? { tags: ["nsfw"] } : {}), ...(not.length ? { not } : {}) } });
+    const ref = await items.submit({ kind: "request", title: it.title, body: String(o.body ?? "").trim().slice(0, 2000), audience: "public", meta: { ...it.meta, ...(o.rating ? { tags: kinds.rated(o.rating, []) } : {}), ...(not.length ? { not } : {}) } });
     return ref;
   }
   const one = async ref => (await items.feed.strict({ refs: [ref] }, { kinds: ["request"], sort: "new", window: "all" }))[0] ?? null;

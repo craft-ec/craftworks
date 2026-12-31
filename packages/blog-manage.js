@@ -9,7 +9,7 @@
 //
 //   (await ctx.require("blog-manage")).page({ at, sub, articles, front, pageOf, draw })   // an element for `manage/<sub>`
 export async function start(ctx) {
-  const [items, press, theme, space, cards, markdown, directory, roles] = await Promise.all(["items", "blog-press", "theme", "space", "cards", "markdown", "directory", "roles"].map(n => ctx.require(n)));
+  const [items, press, theme, space, cards, markdown, directory, roles, kinds] = await Promise.all(["items", "blog-press", "theme", "space", "cards", "markdown", "directory", "roles", "kinds"].map(n => ctx.require(n)));
   const mdEditor = await ctx.require("md-editor");
   const attachments = await ctx.require("attachments");
   const h = theme.h;
@@ -252,7 +252,7 @@ export async function start(ctx) {
     // CATEGORIES: in the order the menu shows them; each a tag, so what already carries it is in it.
     const cats = front.categories.map(c => ({ ...c }));
     const counts = new Map();
-    for (const it of await articles()) for (const t of items.tagsOf(it)) if (t !== "nsfw") counts.set(t, (counts.get(t) ?? 0) + 1);
+    for (const it of await articles()) for (const t of kinds.wordTags(it)) counts.set(t, (counts.get(t) ?? 0) + 1);
     const catBox = h("div", { style: "display:grid;gap:var(--cw-space-3)" });
     const drawCats = () => {
       const free = [...counts].filter(([t]) => !cats.some(c => c.tag === t)).sort((a, b) => b[1] - a[1]).slice(0, 8);

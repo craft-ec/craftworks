@@ -120,7 +120,7 @@ export function frontOf(v = {}) {
   const seen = new Set();
   const categories = (Array.isArray(v?.categories) ? v.categories : [])
     .map(c => ({ name: words_(c?.name, 40).trim(), tag: categoryTag(c?.tag || c?.name) }))
-    .filter(c => c.name && c.tag && c.tag !== "nsfw" && !seen.has(c.tag) && seen.add(c.tag))
+    .filter(c => c.name && c.tag && c.tag !== "nsfw" && c.tag !== "nsfw-mature" && !seen.has(c.tag) && seen.add(c.tag))
     .slice(0, LIMIT.categories);
   const cover = typeof v?.cover === "string" && v.cover.length <= LIMIT.cover && /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(v.cover) ? v.cover : null;
   return { title: words_(v?.title, LIMIT.title).trim(), tagline: words_(v?.tagline, LIMIT.tagline).trim(), about: words_(v?.about, LIMIT.about), theme: THEMES.includes(v?.theme) ? v.theme : THEMES[0], categories, cover, posts: v?.posts === true };

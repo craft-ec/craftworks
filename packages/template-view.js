@@ -11,7 +11,7 @@
 //   await view.one(it, { acts: [elements] })   // all of it: its name, votes, what it is for, itself large, its comments
 //   view.wellLiked(list)                       // the same list, the best liked first
 export async function start(ctx) {
-  const [theme, kinds, directory, items] = await Promise.all(["theme", "kinds", "directory", "items"].map(n => ctx.require(n)));
+  const [theme, kinds, directory, items, rating] = await Promise.all(["theme", "kinds", "directory", "items", "rating"].map(n => ctx.require(n)));
   const { h, icon, head } = theme;
   const LOOKS = { builder: () => ctx.require("site-preview") };
   const css = document.createElement("style");
@@ -60,7 +60,7 @@ export async function start(ctx) {
     const app = Object.keys(kinds.templates()).length > 1;
     return h("div", { className: "cw-templates" }, ...list.map(it => h("div", {},
       h(pick ? "button" : "a", { className: "pick", ...(pick ? { type: "button", onclick: () => pick(it) } : { href: href(it) }) },
-        small(it), h("b", { textContent: it.title || "Untitled" }), h("small", {}, label(it, app), ...(by ? [" by ", directory.nameEl(it.by)] : []), it.private ? " · only you" : ""),
+        small(it), h("b", {}, it.title || "Untitled", rating.mark(it)), h("small", {}, label(it, app), ...(by ? [" by ", directory.nameEl(it.by)] : []), it.private ? " · only you" : ""),
         it.body ? h("small", { className: "for", textContent: String(it.body).replace(/[*_#`>]/g, "").slice(0, 200) }) : null, numbers(it)),
       tools ? h("div", { className: "tools" }, ...tools(it)) : null)));
   }

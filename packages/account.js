@@ -1,7 +1,7 @@
 // ACCOUNT, a PRIVATE page: it shows nothing until someone is logged in. It asks `login`, which shows its dialog if
 // nobody is; closing the dialog goes home. It is the personal space's SETTINGS (`settings`: `#/settings/<sub>`). Its
 // SUB-PAGES are in the top bar, one shown at a time:
-// Card, Nodes, Security (how the keys stand), Storage, Apps, Content (adult content shown or not), Recovery (the words,
+// Card, Nodes, Security (how the keys stand), Storage, Apps, Content (what is shown of each content rating), Recovery (the words,
 // and a passphrase carrying them), Moderation; Log out is the bar's action.
 export async function mount(ctx, el) {
   const [auth, login, grantsOf, membership, keys, storage, blocks] = await Promise.all(
@@ -577,20 +577,15 @@ export async function mount(ctx, el) {
     lists.onChange(draw);
     box.append(sec);
   };
-  // CONTENT: what this person chooses to see — adult content (items tagged NSFW), off unless turned on; kept with the
-  // account (`edge.prefs`: every device).
+  // CONTENT: what this person chooses to see of each content rating (`kinds.RATINGS`; the rule: `items.rule`); kept with
+  // the account (`edge.prefs`: every device).
   sections.content = async () => {
-    const prefs = await (await ctx.require("edge")).prefs();
-    const sec = document.createElement("section");
-    const box_ = Object.assign(document.createElement("input"), { type: "checkbox", className: "cw-switch", checked: !!prefs.get("nsfw") });
-    const said = Object.assign(document.createElement("span"), { className: "note" });
-    box_.onchange = async () => {
-      box_.disabled = true;
-      await prefs.set("nsfw", box_.checked).then(() => (said.textContent = box_.checked ? " · shown" : " · hidden"), e => (said.textContent = ` Not saved: ${ctx.say(e)}`));
-      box_.disabled = false;
-    };
-    sec.append(h("div", {}, theme.setting(h("span", {}, "Show adult content", said), "Off: hidden in lists, and asked about before it opens. Your own is always shown.", box_)));
-    box.append(sec);
+    const [prefs, rating] = await Promise.all([ctx.require("edge").then(e => e.prefs()), ctx.require("rating")]);
+    box.append(h("section", {},
+      h("p", { className: "note", textContent: "What you see in lists, search and players, on all your devices. Your own uploads are always shown." }),
+      h("div", {},
+        rating.choice("mature", prefs.get("mature") !== "hide", on => prefs.set("mature", on ? "show" : "hide")),
+        rating.choice("adult", !!prefs.get("nsfw"), on => prefs.set("nsfw", on)))));
   };
   // FOR DEVELOPERS: what helps to find a fault, out of everyone's way: the trace, the diagnostics, this node's key.
   sections.developers = async () => {

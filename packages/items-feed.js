@@ -2,7 +2,7 @@
 // what is shown of it.
 export const start = async ctx => our => {
   const {
-    spaceIdOf, tagsOf, normalTags, isNsfw, itemRef, edge, space, index, Fault, dated, kindsFor, me, following,
+    spaceIdOf, tagsOf, normalTags, itemRef, edge, space, kinds: K, index, Fault, dated, kindsFor, me, following,
     followedSpaces, boards, boardOf, boardRoom, pointersIn, pointersSoon, profileRoom, profilesSoon, whereOf, sinceOf, nodeDoor,
     within, WAIT, roomItems, profilePosts, sorter, publicSpace, outsideOf, publicSpaces, spacesSoon, pointedPosts,
     namedPosts,
@@ -10,19 +10,28 @@ export const start = async ctx => our => {
 
   // HOW MUCH: a `count` (New: the newest so many, whenever made), or a WINDOW, bounded unless asked for "all": New the last
   // 30 days, a rank the last week.
-  // TAGS: an item's own (its author's: `meta.tags`, lowercase) — what it is, for everyone; `nsfw` marks adult content,
-  // shown only to whoever chose to see it (`edge.prefs` "nsfw"), and always to its author.
-  const nsfwShown = async () => !!(await edge.prefs()).get("nsfw");
-  // What a list shows of what it read: its TAG (`where.tag`), and NSFW only where chosen.
-  async function shownOf(out, where) {
-    const self = await me();
-    const nsfw = await nsfwShown();
+  // TAGS: an item's own (its author's: `meta.tags`, lowercase) — what it is, for everyone.
+  // THE ONE RULE of what a person's settings hide, by its content rating (`kinds.ratingOf`): Adult unless they chose to see it
+  // (`edge.prefs` "nsfw"), Mature only where they chose not to ("mature": "hide"); their own always shown. Every list, page,
+  // player and the bell ask this: → the rating it is hidden for, or null.
+  async function rule() {
+    const [prefs, self] = await Promise.all([edge.prefs(), me()]);
+    return it => {
+      const r = K.ratingOf(it);
+      return r && !(self && it.by === self) && (r === "adult" ? !prefs.get("nsfw") : prefs.get("mature") === "hide") ? r : null;
+    };
+  }
+  // What a list shows of what it read: its TAG (`where.tag`), and what this person's settings show. `hid`: given what they
+  // hide of it, so a list can say so.
+  async function shownOf(out, where, hid = null) {
+    const covers = await rule();
     // A tag its author put, or others did (the tag signal).
-    return out.filter(p => (!where.tag || tagsOf(p).includes(where.tag) || !!p.counts?.tag?.[where.tag]) && (nsfw || p.by === self || !isNsfw(p)));
+    const its = where.tag ? out.filter(p => tagsOf(p).includes(where.tag) || !!p.counts?.tag?.[where.tag]) : out;
+    return its.filter(p => !covers(p) || (hid?.push(p), false));
   }
   // THE ONE FEED (owner 10-20: "all app and capability need to use the single feed for all"): a feed is a history of
   // items composed from its SOURCE — what it covers, nothing else; reading, what is shown (the moderation lists this
-  // person applies, NSFW, a tag), the window and the order are this one pipeline for every feed of every app.
+  // person applies, content ratings, a tag), the window and the order are this one pipeline for every feed of every app.
   //   { home }              the global public items (what public spaces and people list)
   //   { refs }              these items, by reference (a catalog's page), where this person may open them
   //   { open }              those, and this person's own feed: all they may open (Audio's and Video's Home)
@@ -258,7 +267,7 @@ export const start = async ctx => our => {
   // newest `count` whenever they were made, only what holds them read (`spanOf`); a ranked feed is still its period's, the
   // first `count` of it. `withVotes: false`: for a place that shows neither votes nor comments (Home): nobody who answered
   // is read. The list's `state.more`: there are more (the feed bar asks for them as the end comes into view).
-  async function feed(src = { home: true }, { kinds: kind = "post", sort = "hot", window = sort === "new" ? 30 : "week", by = "votes", tag = null, count = null, behind = false, withVotes = true, partly = false } = {}) {
+  async function feed(src = { home: true }, { kinds: kind = "post", sort = "hot", window = sort === "new" ? 30 : "week", by = "votes", tag = null, count = null, behind = false, withVotes = true, partly = false, hidden = false } = {}) {
     const kinds = kindsFor(kind);
     const home = !!src.open && !tag && !!count && sort === "new" && !!(await me());
     if (home && !behind) {
@@ -266,41 +275,46 @@ export const start = async ctx => our => {
       if (kept) return kept;
     }
     const t0 = performance.now();
-    // ONE PIPELINE: each item once, in its window, as the moderation lists this person applies leave it, NSFW and a tag.
+    // ONE PIPELINE: each item once, in its window, as the moderation lists this person applies leave it, what their settings show, and a tag.
     const listsP = ctx.require("moderation").then(m => m.lists());
     ctx.optional("items: lists", listsP, () => null); // (awaited with what is read: a failure is said there)
     const seenSince = async (since, soon = false) => {
-      if (since === Infinity) return { shown: [], arriving: true, bare: new Set() };
+      if (since === Infinity) return { shown: [], arriving: true, bare: new Set(), hid: [] };
       const [read, lists] = await Promise.all([fromSource(src, kinds, since, { soon, known: true, tag, withVotes, partly }), listsP]);
       // NOTHING READ YET from a place still arriving: said as arriving (the view's "still arriving", drawn again when it
       // answers) — never "no posts" (R4; 10-22: a space's public post hidden for minutes on its first read).
       if (read?.state?.s === "unknown" && !read.length) throw new Fault("not-yet", "still arriving", { message: "its posts are still arriving" });
       const once = new Set();
       const kept = read.filter(p => p && !p.meta?.movedTo && !once.has(p.ref) && once.add(p.ref) && (since === 0 || dated(p.at) >= since) && !lists.flagged({ by: p.by, id: p.id, ref: p.ref, space: p.board?.id }));
-      return { shown: await shownOf(kept, { tag }), state: read.state, arriving: !!read.arriving, bare: read.bare ?? new Set() };
+      const hid = [];
+      return { shown: await shownOf(kept, { tag }, hid), hid, state: read.state, arriving: !!read.arriving, bare: read.bare ?? new Set() };
     };
+    // HOW MANY THEIR SETTINGS HIDE (`state.hidden`), and which, asked for (`hidden: true`: `state.hid`).
+    const left = hid => (hid.length ? { hidden: hid.length, ...(hidden ? { hid } : {}) } : {});
     const slow = () => performance.now() - t0 > WAIT.hint && ctx.log("posts", { what: `the feed ${Object.keys(src).join("+")}: read slowly`, ms: Math.round(performance.now() - t0) });
     if (count && sort === "new" && !src.saved) {
       // (Some of them removed, hidden or without the tag: as many more looked at, a few times; then what there is.)
       for (let want = count, i = 0; ; want *= 2, i++) {
         const listed = src.yours && (await me()) ? await ctx.optional("items: your list", (await ctx.require("yours")).newest(kinds, want), () => null) : null;
         const { since, more, late = false } = listed && our.readBack(kinds) > listed.since ? listed : await spanOf(src, kinds, want, tag);
-        const { shown, state, arriving, bare } = await seenSince(since, true);
+        const { shown, state, arriving, bare, hid } = await seenSince(since, true);
         if (shown.length < count && more && !arriving && !late && i < 4) continue;
         slow();
         const list = [...shown, ...(late && src.home ? await ownPublic(shown, { kinds, count, tag, withVotes }) : [])].sort(sorter("new"));
         if (home && !(late && !list.length)) our.homeSaw(kinds, list);
-        return ctx.stated(withVotes ? await withAnswers(list.slice(0, count), bare, kinds) : list.slice(0, count), { ...((src.yours && state) || { s: late ? "unknown" : list.length ? "present" : "absent" }), more: (more && !(late && !list.length)) || list.length > count, arriving: arriving || late });
+        // (Hidden among those shown: older ones are said with their own page.)
+        const end = list.length > count ? dated(list[count - 1].at) : 0;
+        return ctx.stated(withVotes ? await withAnswers(list.slice(0, count), bare, kinds) : list.slice(0, count), { ...left(hid.filter(p => dated(p.at) >= end)), ...((src.yours && state) || { s: late ? "unknown" : list.length ? "present" : "absent" }), more: (more && !(late && !list.length)) || list.length > count, arriving: arriving || late });
       }
     }
     // SAVED IS NOT A WINDOW OF A FEED (12-24: a track made over 30 days ago was saved, and never on Audio's Saved: each app
     // passed its feed's window and rank): everything saved, in the order it was saved, whatever the app asks.
-    const { shown, state, bare } = await seenSince(src.saved ? 0 : (sinceOf(window) ?? 0));
+    const { shown, state, bare, hid } = await seenSince(src.saved ? 0 : (sinceOf(window) ?? 0));
     slow();
-    if (src.saved || src.refs) return ctx.stated(shown, state);
+    if (src.saved || src.refs) return ctx.stated(shown, state || hid.length ? { ...(state ?? { s: shown.length ? "present" : "absent" }), ...left(hid) } : state);
     const list = (await withAnswers(shown, bare, kinds)).sort(sorter(sort, by));
-    if (count) return ctx.stated(list.slice(0, count), { ...((src.yours && state) || { s: list.length ? "present" : "absent" }), more: list.length > count });
-    return src.yours ? ctx.stated(list, state) : list;
+    if (count) return ctx.stated(list.slice(0, count), { ...((src.yours && state) || { s: list.length ? "present" : "absent" }), more: list.length > count, ...left(hid) });
+    return src.yours ? ctx.stated(list, state && { ...state, ...left(hid) }) : hid.length ? ctx.stated(list, { s: list.length ? "present" : "absent", ...left(hid) }) : list;
   }
   // A LIST, as it was asked before the one feed (`where`, every app): the same feed, its source named the old way.
   function list(where = {}, sort = "hot", kind = "post", opts = {}) {
@@ -308,5 +322,5 @@ export const start = async ctx => our => {
     return (src.person === null ? me().then(by => feed({ person: by }, { kinds: kind, sort, tag: where.tag, ...opts })) : feed(src, { kinds: kind, sort, tag: where.tag, ...opts }));
   }
 
-  Object.assign(our, { nsfwShown, shownOf, feed, list });
+  Object.assign(our, { rule, shownOf, feed, list });
 };

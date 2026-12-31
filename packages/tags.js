@@ -64,12 +64,12 @@ export async function start(ctx) {
     .cw-tagdlg .foot { display: flex; justify-content: flex-end; gap: var(--cw-space-2); }
 }` });
   document.head.append(style);
-  const NSFW = "nsfw";
-  const own = it => (items.isNsfw(it) ? [] : items.tagsOf(it));
+  const isWord = t => kinds.wordTags([t]).length > 0; // (a rating is no tag to follow or suggest)
+  const own = it => (kinds.ratingOf(it) === "adult" ? [] : kinds.wordTags(it));
 
   // ---- YOURS
   const prefs = () => edge.prefs();
-  const listOf = xs => items.normalTags((Array.isArray(xs) ? xs : []).filter(t => typeof t === "string").join(" ")).filter(t => t !== NSFW);
+  const listOf = xs => items.normalTags((Array.isArray(xs) ? xs : []).filter(t => typeof t === "string").join(" ")).filter(isWord);
   const yours = async () => listOf(await (await prefs()).get("tags"));
   const save = async list => (await prefs()).set("tags", listOf(list));
   async function follow(tag, on) {
@@ -108,7 +108,7 @@ export async function start(ctx) {
     const [word = ""] = items.normalTags(q);
     if (String(q).trim() && !word) return [];
     const key = M.norm(word);
-    const no = new Set([...not, ...(whole ? [] : [word]), NSFW]); // (what is written whole already is no suggestion; `whole`: it is, a search)
+    const no = new Set([...not, ...(whole ? [] : [word])]); // (what is written whole already is no suggestion; `whole`: it is, a search)
     // It starts as what is typed; or what is typed is it and a little more ("recipes": "recipe").
     const fits = t => {
       const k = M.norm(t);
@@ -227,7 +227,7 @@ export async function start(ctx) {
         const free = h("div", { className: "cw-tagin" });
         const add = t => {
           said.textContent = "";
-          for (const x of t.filter(x => x !== NSFW)) if (!list.includes(x)) list.length < MOST ? list.push(x) : (said.textContent = `${MOST} is the most: take one off first.`);
+          for (const x of t.filter(isWord)) if (!list.includes(x)) list.length < MOST ? list.push(x) : (said.textContent = `${MOST} is the most: take one off first.`);
           draw();
         };
         const typed = () => (add(items.normalTags(input.value)), (input.value = ""), input.focus());

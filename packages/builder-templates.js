@@ -1,7 +1,7 @@
 // BUILDER TEMPLATES, a part of `builder-editor`: what is open kept as a template — the whole site, the layout or the thing
 // chosen — with who may see it, and what goes in it said first; and one put into this site, from a list of them.
 export const start = async ctx => {
-  const [B, T, sites, theme, look] = await Promise.all(["site-build", "site-template", "sites", "theme", "template-view"].map(n => ctx.require(n)));
+  const [B, T, sites, theme, look, kinds] = await Promise.all(["site-build", "site-template", "sites", "theme", "template-view", "kinds"].map(n => ctx.require(n)));
   const { h, field } = theme;
   const WORDS = { site: "this website", layout: "this layout", section: "this" };
   return our => {
@@ -47,7 +47,7 @@ export const start = async ctx => {
       over.onchange = () => {
         const it = chosen();
         for (const x of [who.seen, who.more]) x.style.display = it ? "none" : "";
-        if (it) (name.value = it.title), (about.value = it.body ?? ""), (tags.tags.value = (it.meta?.tags ?? []).filter(t => t !== "nsfw").join(", ")), (tags.nsfw.checked = !!it.meta?.tags?.includes("nsfw")), (go.textContent = "Replace it");
+        if (it) (name.value = it.title), (about.value = it.body ?? ""), (tags.tags.value = kinds.wordTags(it).join(", ")), tags.rating.set(kinds.ratingOf(it)), (go.textContent = "Replace it");
         else words = theme.publishes(go, who);
       };
       if (mine.some(it => it.ref === of)) (over.value = of), over.onchange();

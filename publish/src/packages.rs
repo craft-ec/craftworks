@@ -221,6 +221,8 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("circles", "service", app.join("packages/circles.js")),
         ("feed-bar", "service", app.join("packages/feed-bar.js")),
         ("tags", "service", app.join("packages/tags.js")),
+        // CONTENT RATINGS (Mature, Adult): chosen, marked, and what they hide said, the same in every app.
+        ("rating", "service", app.join("packages/rating.js")),
         ("video-player", "service", app.join("packages/video-player.js")),
         ("player-chrome", "service", app.join("packages/player-chrome.js")),
         ("video-studio", "service", app.join("packages/video-studio.js")),

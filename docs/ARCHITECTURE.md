@@ -280,6 +280,13 @@ uses the tokens, never its own colours or sizes — so a new look, or a second t
   in their order, are one list of their account (`edge.prefs` "tags", 20 at most): first over Board's and Blog's front
   pages, each of the first four with a row, and read into Following, where a followed tag's public items stand beside
   those of who is followed. Tags in use are drawn from what a page has read, so they carry no count.
+- **Content ratings** (`kinds.RATINGS`, `rating`; 12-31): what an item is said to hold, by its uploader. Mature (strong
+  language, graphic violence, gambling, alcohol, drugs) is shown with an "18+" mark; Adult (explicit sexual acts, nudity,
+  erotic media) is hidden from whoever has not chosen to see it. Kept as tags, first among the item's: `nsfw` for both and
+  `nsfw-mature` beside it for Mature, so a page that knows only the first hides both. They are no words: on no list of tags,
+  never offered or followed. One rule says what a person is shown (`items.rule`, from `edge.prefs` "nsfw" and "mature";
+  one's own is always shown), and every feed, page, player, playlist and the bell ask it. A feed says how many it hid
+  (`state.hidden`), and the list says so with a way to the setting. Hate and crimes are not a rating: they are reported.
 - **Titles: several uploads of one film, book or comic** (`media-catalog` `titles`). The lists `film`, `work` and `comic`
   are by the title's name, so a title's page finds every upload of it. The key is the name without its edition or year
   ("Tide (Director's Cut)" → "tide": `nameOfTitle`), which is part of the ADDRESS as `norm` is. Nothing records which

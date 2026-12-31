@@ -8,7 +8,7 @@
 //
 //   (await ctx.require("player-window")).mount(el)   // by the dock (`footer`): the room it takes on a phone
 export async function start(ctx) {
-  const [now, theme, chrome] = await Promise.all(["now-playing", "theme", "player-chrome"].map(n => ctx.require(n)));
+  const [now, theme, chrome, rating] = await Promise.all(["now-playing", "theme", "player-chrome", "rating"].map(n => ctx.require(n)));
   const { h, icon } = theme;
   const style = document.createElement("style");
   style.textContent = `@layer components {
@@ -176,7 +176,7 @@ export async function start(ctx) {
         if (!rows.has(e.id)) {
           const [pic, title, sub] = [h("span", { className: "pic" }, icon("audio")), h("b", { textContent: "…" }), h("small")];
           rows.set(e.id, h("button", { type: "button", className: "what", onclick: () => now.jump(e.id) }, pic, h("span", { className: "name" }, title, sub)));
-          ctx.background("player-window: queue", now.called(e).then(x => ((title.textContent = x.title), (sub.textContent = x.sub), x.cover && pic.replaceChildren(h("img", { src: x.cover, alt: "" })))));
+          ctx.background("player-window: queue", now.called(e).then(x => (title.replaceChildren(x.title, rating.mark(x.rating) ?? ""), (sub.textContent = x.sub), x.cover && pic.replaceChildren(h("img", { src: x.cover, alt: "" })))));
         }
         return h("li", { className: i === pos ? "now" : "" }, rows.get(e.id), h("span", { className: "cw-np-more" }, small("Earlier", "up", () => now.move(e.id, -1), i === 0), small("Later", "down", () => now.move(e.id, 1), i === es.length - 1), i === pos ? null : small("Take out", "close", () => now.drop(e.id))));
       }));
@@ -269,7 +269,7 @@ export async function start(ctx) {
       cover.replaceChildren(...(here ? [] : x.cover ? [h("img", { className: "under", src: x.cover, alt: "" }), h("img", { src: x.cover, alt: "" })] : [icon(x.video ? "video" : "audio")]));
       cover.onclick = open;
       const about_ = ways();
-      about.replaceChildren(h("h2", {}, x.href ? h("a", { href: x.href, title: "Open its page", textContent: x.title }) : x.title), x.sub ? h("p", { className: "sub", textContent: x.sub }) : "", h("div", { className: "cw-np-more" }, about_.shuffle, about_.repeat, about_.queue));
+      about.replaceChildren(h("h2", {}, x.href ? h("a", { href: x.href, title: "Open its page", textContent: x.title }) : x.title, rating.mark(x.rating)), x.sub ? h("p", { className: "sub", textContent: x.sub }) : "", h("div", { className: "cw-np-more" }, about_.shuffle, about_.repeat, about_.queue));
       // (The picture stays where it is in the page: a video taken out and put back would stop.)
       for (const c of [...win.children]) if (c !== shot && c !== q) c.remove();
       const el = win;
@@ -277,7 +277,7 @@ export async function start(ctx) {
       shot.before(down);
       shot.after(
         h("div", { className: "top" },
-          h(x.href ? "a" : "span", { className: "name", ...(x.href ? { href: x.href, title: "Open its page" } : {}) }, h("b", { textContent: x.title }), sub),
+          h(x.href ? "a" : "span", { className: "name", ...(x.href ? { href: x.href, title: "Open its page" } : {}) }, h("b", {}, x.title, rating.mark(x.rating)), sub),
           h("button", { type: "button", className: "big-open", title: "Open the full player", ariaLabel: "Open the full player", onclick: open }, icon("up"))),
         h("div", { className: "ctl line" }, at, line, of),
         h("div", { className: "ctl play" }, w.shuffle, prev, ten[0], go, ten[1], next, w.repeat),
@@ -342,7 +342,7 @@ export async function start(ctx) {
       const v = (await ctx.require("media-view")).create({ file: x.file, item: x.item, kind: "audio", itemKind: x.kind, outside: x.outside, cover: true });
       if (opened !== page || page.key !== x.key) return;
       const w = ways();
-      const title = h("h2", {}, x.href ? h("a", { href: x.href, title: "Open its page", textContent: x.title }) : x.title);
+      const title = h("h2", {}, x.href ? h("a", { href: x.href, title: "Open its page", textContent: x.title }) : x.title, rating.mark(x.rating));
       page.replaceChildren(h("div", { className: "in" },
         h("button", { type: "button", className: "cw-btn down", onclick: () => page.shut() }, icon("down"), "Close"),
         h("div", { className: "left" }, v.el, title, x.sub ? h("p", { className: "sub", textContent: x.sub }) : null, h("div", { className: "cw-np-more" }, w.shuffle, w.repeat, w.queue)),

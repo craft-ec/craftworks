@@ -69,8 +69,8 @@ export async function mount(ctx, el) {
     const outside = await items.outsideOf(ref);
     const it = await items.get.strict(ref, { outside });
     const page = await (await ctx.require("item-page")).show(ref, { app: "templates", back: at.base, discover: at.who === "discover", outside, item: it });
-    // (Adult content, hidden: the page asks first, and how it looks is not shown above it.)
-    const hidden = it && items.isNsfw(it) && it.by !== at.me && !(await items.nsfwShown());
+    // (Hidden by its reader's settings: the page asks first, and how it looks is not shown above it.)
+    const hidden = it && (await items.covered(it));
     if (!it || hidden) return h("div", { style: "display:contents" }, backTo(), page);
     return h("div", { style: "display:contents" }, backTo(), head(it.title || "Untitled", { sub: view.label(it), acts: [...(it.by === at.me ? [editing(it)] : []), ...using(it)] }), said, view.facts(it), view.large(it), page);
   }

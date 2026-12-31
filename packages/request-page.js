@@ -14,7 +14,7 @@ const sections = (h, gs, row) => {
 };
 
 export async function start(ctx) {
-  const [requests, M, kinds, theme, directory, details, items, audience] = await Promise.all([ctx.require("requests"), ctx.require("media-catalog"), ctx.require("kinds"), ctx.require("theme"), ctx.require("directory"), ctx.require("media-details"), ctx.require("items"), ctx.require("audience")]);
+  const [rating, requests, M, kinds, theme, directory, details, audience] = await Promise.all([ctx.require("rating"), ctx.require("requests"), ctx.require("media-catalog"), ctx.require("kinds"), ctx.require("theme"), ctx.require("directory"), ctx.require("media-details"), ctx.require("audience")]);
   const { h, icon } = theme;
   document.head.append(h("style", { textContent: `@layer components {
     .cw-req { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-4); }
@@ -113,7 +113,7 @@ export async function start(ctx) {
       // (Theirs: the whole of what the one shown says, in their own request.)
       const copy = async g => {
         const it = await requests.one(g.ref);
-        return requests.ask({ ...asksFor(g), meta: it?.meta ?? {}, nsfw: !!it && items.isNsfw(it) });
+        return requests.ask({ ...asksFor(g), meta: it?.meta ?? {}, rating: it ? kinds.ratingOf(it) : null });
       };
       const NONE = { most: "Nothing is asked for yet.", new: "Nothing is asked for yet.", here: "Nothing asked for has been uploaded yet.", mine: "You have not asked for anything." }[show];
       const ask = () => h("a", { className: "cw-btn primary", href: at.href("requests/ask") }, icon("plus"), "Make a request");
@@ -151,7 +151,7 @@ export async function start(ctx) {
       const now = () => kindBox.querySelector("input:checked").value;
       const title = h("input", { name: "title", maxLength: 300, autocomplete: "off" });
       const body = h("textarea", { name: "body", rows: 3, maxLength: 2000 });
-      const nsfw = h("input", { type: "checkbox", name: "nsfw", className: "cw-switch" });
+      const rated = rating.picker({ fold: true });
       const whole = h("input", { type: "checkbox", name: "whole", className: "cw-switch" });
       const held = new Map();
       const input = f => held.get(f) ?? held.set(f, h("input", { name: `meta.${f}`, autocomplete: "off", ...(kinds.numeric(f) ? { inputMode: "numeric" } : {}) })).get(f);
@@ -171,7 +171,7 @@ export async function start(ctx) {
       let sure = null; // what was shown to be here already, and is not it
       const send = h("button", { type: "submit", className: "cw-btn primary big", textContent: "Ask for it" });
       const seen = audience.fixed("public").seen; // (a request is everyone's)
-      const o = () => ({ of: now(), title: isWhole() ? "" : title.value, whole: isWhole(), meta: Object.fromEntries(fields().map(f => [f, input(f).value])), body: body.value, nsfw: nsfw.checked });
+      const o = () => ({ of: now(), title: isWhole() ? "" : title.value, whole: isWhole(), meta: Object.fromEntries(fields().map(f => [f, input(f).value])), body: body.value, rating: rated.value() });
       const run = theme.action(send, async () => {
         if (!sure) {
           // (Not to be read now: asked all the same.)
@@ -200,12 +200,12 @@ export async function start(ctx) {
         top,
         two,
         field("Anything that helps to find it", body, "Which edition, which language, where you heard of it."),
-        theme.setting("Adult content", "Shown only to people who chose to see it.", nsfw),
+        rated.el,
         h("p", { className: "s", textContent: "Everyone can see that you asked, under your name. You can withdraw it whenever you like." }),
         found,
         said,
         h("div", { style: "display:flex;flex-wrap:wrap;gap:var(--cw-space-3);align-items:center" }, seen, send));
-      f.oninput = e => e.target !== body && e.target !== nsfw && sure && ((sure = null), (found.hidden = true));
+      f.oninput = e => e.target !== body && !rated.el.contains(e.target) && sure && ((sure = null), (found.hidden = true));
       draw();
       el.append(theme.back(at.href("requests"), "Requests"), theme.head("Make a request", { sub: `Ask for ${ones[domain]} that is not here yet.` }), f);
       return { el, stop() {} };

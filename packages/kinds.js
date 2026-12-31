@@ -78,7 +78,7 @@ const CATALOGS = {
   license: { label: "License", plural: "Licenses", parts: [{ of: ["license"], as: "text" }], split: true },
   camera: { label: "Camera", plural: "Cameras", parts: [{ of: ["camera"], as: "text" }] },
   // A TAG (`items.normalTags`): the label any item may have, whatever its fields — what a post, which has none, is found by.
-  // An adult item is in none: neither it nor its tags are offered to anyone. The first ten of an item's.
+  // An adult item is in none: neither it nor its tags are offered to anyone; a mature one is, and its rating is no word. The first ten of an item's.
   tag: { label: "Tag", plural: "Tags", parts: [{ of: ["tags"], as: "tags" }], split: true },
   medium: { label: "Medium", plural: "Media", parts: [{ of: ["medium"], as: "list" }] },
   // WHAT IS ASKED FOR (`requests`): one list for each kind of thing — every request for a movie — and, in it, the uploads
@@ -107,6 +107,24 @@ function templateOf(it) {
   const a = Object.hasOwn(TEMPLATES, app) ? TEMPLATES[app] : null;
   return a && Object.hasOwn(a.types, what) ? { app, appName: a.name, what, ...a.types[what] } : null;
 }
+// CONTENT RATINGS: what an item is said to hold, by who made it. KEPT AS TAGS of the item (`meta.tags`), first among them, so
+// every form that carries its tags carries it: `nsfw` for both, and `nsfw-mature` beside it for Mature. (A page from before
+// 12-31 knows the first alone: it hides both, never shows one unmarked. One that holds only `nsfw` is Adult, as it was.)
+// `mark`: said beside its name. `prefs` (`items.rule`) say what a person is shown: Mature unless they hide it, Adult if they
+// chose to. Hate and crimes are no rating: nobody says that of their own.
+const [ADULT, MATURE] = ["nsfw", "nsfw-mature"];
+const RATINGS = Object.freeze({
+  mature: { name: "Mature", mark: "18+", holds: "Strong language, graphic violence, gambling, alcohol or drugs", shown: "Shown with an 18+ tag." },
+  adult: { name: "Adult", mark: "Adult", holds: "Explicit sexual acts, nudity or erotic media", shown: "Hidden from everyone who has not chosen to see it." },
+});
+const listOfTags = x => { const t = Array.isArray(x) ? x : x?.meta?.tags; return Array.isArray(t) ? t : []; };
+function ratingOf(x) {
+  const t = listOfTags(x);
+  return !t.includes(ADULT) ? null : t.includes(MATURE) ? "mature" : "adult";
+}
+// Its tags that are words, for people; and a list of tags with this rating (null: as they say themselves, one typed).
+const wordTags = x => listOfTags(x).filter(t => t !== ADULT && t !== MATURE);
+const rated = (rating, tags) => [...((rating ?? ratingOf(tags)) ? [ADULT, ...((rating ?? ratingOf(tags)) === "mature" ? [MATURE] : [])] : []), ...wordTags(tags)].slice(0, 20);
 // WHAT CAN BE ASKED FOR, and when two people ask for the same thing (`media-catalog` `wants`): its name, and —
 // - `by`: the field that says who made it, `year`: when. One that leaves it out may be any of that name.
 // - `part`: which one of several of that name (an issue, an episode). Left out, it is another thing: the whole of it.
@@ -275,6 +293,10 @@ export async function start() {
   const sentTo = k => SENT.has(byKind.get(k)?.domain ?? k);
   return {
     sentTo,
+    RATINGS,
+    ratingOf,
+    wordTags,
+    rated,
     templates: () => TEMPLATES,
     templateOf,
     LEVELS_OPEN,

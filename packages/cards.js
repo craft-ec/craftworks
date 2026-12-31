@@ -15,7 +15,7 @@
 //                             // read with its own access; a video or an audio plays where it is, the rest is its card
 //   cards.ago(at)   cards.clock(seconds)   cards.counted(item)   // "3 hours ago", "1:02:03", " · 3 views · 1 save" — one wording everywhere
 export async function start(ctx) {
-  const [kinds, items, directory, signals, labelUI, links] = await Promise.all(["kinds", "items", "directory", "signals", "label-menu", "links"].map(n => ctx.require(n)));
+  const [kinds, items, directory, signals, labelUI, links, rating] = await Promise.all(["kinds", "items", "directory", "signals", "label-menu", "links", "rating"].map(n => ctx.require(n)));
   const MANIFEST = "application/vnd.craftworks.video+json";
   const style = document.createElement("style");
   style.textContent = `@layer components {
@@ -72,10 +72,9 @@ export async function start(ctx) {
     .cw-note .corner { position: absolute; top: 6px; right: 6px; }
     .cw-note .below { margin-top: var(--cw-space-2); }
     .cw-marks { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-    .cw-marks:not(:has(.nsfw, .tag, .cw-chip)) { display: none; }
+    .cw-marks:not(:has(.cw-rated, .tag, .cw-chip)) { display: none; }
     .cw-marks .tag { border: 0; background: none; color: var(--cw-accent); font: inherit; font-size: var(--cw-text-xs); padding: 0 2px; cursor: pointer; }
     .cw-marks .tag:hover { text-decoration: underline; }
-    .cw-marks .nsfw { font-size: var(--cw-text-xs); }
     .cw-embed { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: var(--cw-space-2) 0; }
     .cw-file { border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); overflow: hidden;
       grid-template-rows: 120px auto; cursor: pointer; position: relative; gap: 0; }
@@ -393,7 +392,7 @@ export async function start(ctx) {
     );
   }
 
-  // ITS MARKS, the same on every look: 🔞 (tagged NSFW — shown because this person chose to see it, or theirs), its
+  // ITS MARKS, the same on every look: its content rating (`rating`: 18+, Adult), its
   // TAGS (public, its author's: each opens every item with it, `#/tag/<tag>`) and this person's LABELS on it (private:
   // `label-menu`, one key for every kind). `labels: false`: the look shows them already (Notes' own chips).
   function marks(it, { labels = true } = {}) {
@@ -403,8 +402,8 @@ export async function start(ctx) {
       "div",
       // A click on its marks never follows the card's own link (a video's, a book's).
       { className: "cw-marks", onclick: e => (e.stopPropagation(), e.preventDefault()) },
-      items.isNsfw(it) ? h("span", { className: "nsfw", title: "Adult content (NSFW)", textContent: "18+" }) : null,
-      ...tags.filter(t => t !== "nsfw").map(t => h("button", { type: "button", className: "tag", textContent: `#${t}`, title: `Everything tagged #${t}`, onclick: go(t) })),
+      rating.mark(it, { alone: true }),
+      ...kinds.wordTags(it).map(t => h("button", { type: "button", className: "tag", textContent: `#${t}`, title: `Everything tagged #${t}`, onclick: go(t) })),
       // Tags OTHERS put on it (the tag signal: each with how many put it), beside its author's.
       ...Object.entries(it.counts?.tag ?? {})
         .filter(([t]) => !tags.includes(t))
@@ -507,9 +506,9 @@ export async function start(ctx) {
           if (!it) return none();
           shown = true;
           waiting.delete(w);
-          // ADULT CONTENT someone chose not to see: said, shown on asking (as its page asks).
-          if (items.isNsfw(it) && !(await items.nsfwShown()) && !(await items.visible([it])).length)
-            return ph.replaceChildren(h("button", { type: "button", className: "s", textContent: "Adult content, show it", onclick: e => (e.preventDefault(), e.stopPropagation(), show(it)) }));
+          // ONE ITS READER's SETTINGS HIDE: said, shown on asking (as its page asks).
+          if (await items.covered(it))
+            return ph.replaceChildren(rating.gate(it, () => ctx.background("cards: shown on asking", show(it))));
           await show(it);
         })
         .catch(none));

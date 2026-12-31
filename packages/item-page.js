@@ -134,17 +134,10 @@ export async function start(ctx) {
     outside ??= await items.outsideOf(ref); // (its space's public side, where this person is not in it)
     const it = item ?? (await items.get.strict(ref, { outside }));
     if (!it) return (await ctx.require("where")).missing("This is not here: removed, or not found.");
-    // ADULT CONTENT (tagged NSFW) for someone who did not choose to see it: said, and shown only on asking.
-    if (!shown && items.isNsfw(it) && !(await items.nsfwShown())) {
-      const space = await ctx.require("space");
-      if (it.by !== (await space.me.strict())) {
-        const gate = h(
-          "div",
-          { className: "cw-page" },
-          h("div", { className: "about" }, h("p", { textContent: "Adult content (NSFW), hidden by your setting." }), h("button", { type: "button", textContent: "Show anyway", onclick: async () => gate.replaceWith(await show(ref, { outside, app, back, discover, item: it, shown: true, list })) })),
-        );
-        return gate;
-      }
+    // ONE THIS PERSON's SETTINGS HIDE (`items.covered`): said, and shown only on asking.
+    if (!shown && (await items.covered(it))) {
+      const gate = h("div", { className: "cw-page" }, (await ctx.require("rating")).gate(it, () => ctx.background("item page: shown on asking", show(ref, { outside, app, back, discover, item: it, shown: true, list }).then(x => gate.replaceWith(x)))));
+      return gate;
     }
     // A SEALED LEVEL'S ITEM (rewards §5a: a teaser naming where it is sealed): a member of its level group reads it
     // there; one at the level ASKS in (once: any member, or the creator's node with no page open, lets them in); one

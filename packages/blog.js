@@ -14,8 +14,8 @@
 //   LISTS      `#/discover/blog` public articles, and Following, Friends, Saved, Shared (`where`'s): one row each
 // UI only. Its look is `theme`'s tokens; what an item is, `items`'; who may, `roles`'.
 export async function mount(ctx, el) {
-  const [items, press, theme, space, cards, markdown, attachments, directory, person] = await Promise.all(
-    ["items", "blog-press", "theme", "space", "cards", "markdown", "attachments", "directory", "person"].map(n => ctx.require(n)),
+  const [items, press, theme, space, cards, markdown, attachments, directory, person, kinds, rating] = await Promise.all(
+    ["items", "blog-press", "theme", "space", "cards", "markdown", "attachments", "directory", "person", "kinds", "rating"].map(n => ctx.require(n)),
   );
   const me = await space.me();
   const whereCap = await ctx.require("where");
@@ -210,7 +210,7 @@ export async function mount(ctx, el) {
     const src = picOf(it);
     return src ? h("a", { className: "pic", href, tabIndex: -1, ariaHidden: "true" }, h("img", { src, alt: "", loading: "lazy" })) : null;
   };
-  const heading = (it, href) => h("h3", {}, h("a", { href, textContent: it.title || "Untitled" }));
+  const heading = (it, href) => h("h3", {}, h("a", { href, textContent: it.title || "Untitled" }), rating.mark(it));
   // (Its opening words: what stands before its first heading, else all of it.)
   const excerpt = it => {
     const opening = String(it.body ?? "").split(/^#{1,6}\s/m).find(x => markdown.plain(x).trim()) ?? "";
@@ -325,8 +325,8 @@ export async function mount(ctx, el) {
     const outside = await items.outsideOf(ref);
     const it = await items.get.strict(ref, { outside });
     if (!it) return whereCap.missing("This article is not there: removed, or not found.");
-    // GATED (adult content not chosen, a level's item): the one item page decides what shows.
-    if (it.meta?.gate || it.meta?.level || (items.isNsfw(it) && it.by !== me && !(await items.nsfwShown())))
+    // GATED (hidden by its reader's settings, a level's item): the one item page decides what shows.
+    if (it.meta?.gate || it.meta?.level || (await items.covered(it)))
       return (await ctx.require("item-page")).show(ref, { outside, app: "blog", back: at.base, discover: at.who === "discover", item: it });
     const b = blogOf(it);
     const home = placeBase(it);
@@ -346,7 +346,7 @@ export async function mount(ctx, el) {
     if (cover) col.append(h("div", { className: "cover" }, markdown.fileView(cover, { item: it.ref, alt: it.title })));
     const cat = inCat(it, front);
     if (cat) col.append(cat);
-    col.append(h("h1", { textContent: it.title || "Untitled" }));
+    col.append(h("h1", {}, it.title || "Untitled", rating.mark(it)));
     col.append(
       h(
         "div",
@@ -372,7 +372,7 @@ export async function mount(ctx, el) {
     const contents = () => h("ol", {}, ...toc.map(x => h("li", { style: `padding-left:${(x.level - Math.min(...toc.map(y => y.level))) * 12}px` }, h("button", { type: "button", textContent: x.text, onclick: () => md.querySelector(`#h-${CSS.escape(x.slug)}`)?.scrollIntoView({ behavior: "smooth", block: "start" }) }))));
     const nav = toc.length >= 3 ? h("nav", { className: "toc", ariaLabel: "Contents" }, h("h4", { textContent: "Contents" }), contents()) : null;
     if (nav) col.querySelector(".by").after(h("details", { className: "toc in-text" }, h("summary", { textContent: "Contents" }), contents()));
-    const tags = items.tagsOf(it).filter(t => t !== "nsfw" && !front.categories.some(c => c.tag === t));
+    const tags = kinds.wordTags(it).filter(t => !front.categories.some(c => c.tag === t));
     if (tags.length) col.append(h("div", { className: "chips" }, ...tags.map(t => h("a", { href: `${home}/t/${encodeURIComponent(t)}`, textContent: `#${t}` }))));
     // ITS ACTIONS (`actions`: votes, share, save … edit, delete) and ITS COMMENTS (`comments`: the one thread).
     let threadAt = null;

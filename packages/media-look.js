@@ -105,7 +105,7 @@ export async function start(ctx) {
       const next = await items.get(ref, { outside: await items.outsideOf(ref) });
       if (v.ref !== was) return; // (turned again meanwhile)
       // (One with a gate before it is opened on its page, where it is asked for.)
-      const gated = !next || next.meta?.gate || next.meta?.level || (items.isNsfw(next) && !(await items.nsfwShown()));
+      const gated = !next || next.meta?.gate || next.meta?.level || (await items.covered(next));
       if (gated) return (follow = false), await document.exitFullscreen(), turnTo(ref, around);
       v = next;
       f = fileIn(v);

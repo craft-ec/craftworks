@@ -22,7 +22,7 @@
 //   browse.reads(sub)                       // this address (after the place's) is one of its pages
 //   const b = browse.open({ at, app, domain, yours });   host.append(b.el);   b.stop()
 export async function start(ctx) {
-  const [M, theme, kinds, cards, directory, catalog] = await Promise.all(["media-catalog", "theme", "kinds", "cards", "directory", "catalog"].map(n => ctx.require(n)));
+  const [M, theme, kinds, cards, directory, catalog, rating] = await Promise.all(["media-catalog", "theme", "kinds", "cards", "directory", "catalog", "rating"].map(n => ctx.require(n)));
   const { h, icon, blank } = theme;
   const style = h("style", { textContent: `@layer components {
     .cw-lib { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-5); }
@@ -238,7 +238,8 @@ export async function start(ctx) {
       w.style.setProperty("--of", tintOf(g.key));
       return w;
     };
-    // An item itself, as a tile.
+    // An item itself, as a tile. (Its name with its content rating beside it.)
+    const markedName = it => h("b", {}, it.title, rating.mark(it));
     const by = it => {
       const d = lib.details(it);
       const name = d.artist || d.show || d.book || d.author;
@@ -251,7 +252,7 @@ export async function start(ctx) {
       const f = fileOf(it);
       const d = lib.details(it);
       const line = it.kind === "movie" ? [d.year, d.genres[0]].filter(Boolean).join(" · ") : it.kind === "episode" && d.show ? [d.show, numbered(d)].filter(Boolean).join(" · ") : null;
-      return h("a", { className: "tile", href: pageOf(it) }, art(coverOf(it), { film: video, len: f?.duration, done }), h("b", { textContent: it.title }), h("span", { className: "s" }, line || by(it)));
+      return h("a", { className: "tile", href: pageOf(it) }, art(coverOf(it), { film: video, len: f?.duration, done }), markedName(it), h("span", { className: "s" }, line || by(it)));
     };
     const versions = t => plural(t.versions.length, "version");
     function titleTile(t) {
@@ -261,7 +262,7 @@ export async function start(ctx) {
         (c.querySelector(".in") ?? c).append(h("span", { className: "s", textContent: versions(t) }));
         return c;
       }
-      return h("a", { className: "tile", href: placeOf(it, t.path) }, art(t.cover, { film: true, len: fileOf(it)?.duration }), h("b", { textContent: t.name }), h("span", { className: "s", textContent: [t.year, versions(t)].filter(Boolean).join(" · ") }));
+      return h("a", { className: "tile", href: placeOf(it, t.path) }, art(t.cover, { film: true, len: fileOf(it)?.duration }), h("b", {}, t.name, rating.mark(it)), h("span", { className: "s", textContent: [t.year, versions(t)].filter(Boolean).join(" · ") }));
     }
     // Items as their tiles, one for each title.
     const tilesOf = its => M.titles(its, { lib }).map(x => itemTile(x.item, { title: x.title }));
@@ -290,10 +291,10 @@ export async function start(ctx) {
       const len = f?.duration ? h("span", { className: "len", textContent: cards.clock(f.duration) }) : h("span");
       const name = `Play ${it.title}`;
       if (video)
-        return h("div", { className: "track film" }, h("a", { href: pageOf(it), ariaLabel: it.title }, art(coverOf(it), { film: true })), h("a", { className: "n", href: pageOf(it) }, h("b", { textContent: it.title }), h("span", {}, line ?? by(it)), it.body ? h("span", { textContent: it.body.slice(0, 200) }) : null), len);
+        return h("div", { className: "track film" }, h("a", { href: pageOf(it), ariaLabel: it.title }, art(coverOf(it), { film: true })), h("a", { className: "n", href: pageOf(it) }, markedName(it), h("span", {}, line ?? by(it)), it.body ? h("span", { textContent: it.body.slice(0, 200) }) : null), len);
       const src = coverOf(it);
       const at_ = no !== undefined ? h("button", { type: "button", className: "at no", ariaLabel: name, onclick: () => start(it, list) }, no != null ? h("span", { textContent: no }) : null, icon("play")) : h("button", { type: "button", className: "at", ariaLabel: name, onclick: () => start(it, list) }, src ? h("img", { src, alt: "", loading: "lazy" }) : blank("audio"), h("span", { className: `go${src ? "" : " bare"}` }, icon("play")));
-      const row = h("div", { className: "track" }, at_, h("a", { className: "n", href: pageOf(it) }, h("b", { textContent: it.title }), line === "" ? null : h("span", {}, line ?? by(it))), len);
+      const row = h("div", { className: "track" }, at_, h("a", { className: "n", href: pageOf(it) }, markedName(it), line === "" ? null : h("span", {}, line ?? by(it))), len);
       const k = keyOf(f);
       if (k) (rows.get(k) ?? rows.set(k, []).get(k)).push(row), row.classList.toggle("on", k === playing);
       return row;
@@ -320,7 +321,7 @@ export async function start(ctx) {
     const readAll = async window => {
       const items = await ctx.require("items");
       // (HOME: what is public, and — logged in — what your spaces, whom you follow and you have.)
-      return at.who === "discover" ? items.feed({ open: true }, { kinds: kinds.inDomain(domain), sort: "new", window }) : at.read({ window });
+      return at.who === "discover" ? items.feed({ open: true }, { kinds: kinds.inDomain(domain), sort: "new", window, hidden: true }) : at.read({ window, hidden: true });
     };
 
     // ---- READ FROM THE PUBLIC CATALOGS
@@ -336,9 +337,15 @@ export async function start(ctx) {
     // (What stands in an order is read whole; of the rest, the newest, and more on asking.)
     const WHOLE = new Set(["album", "show", "book", "film", "work", "comic"]);
     const [PAGE, MOST] = [60, 1500];
+    // WHAT THIS PERSON's SETTINGS HIDE of what is on this page: said under it (`rating.left`), never gone without a word.
+    const hid = new Map();
+    const covered = its => its?.forEach(it => hid.set(it.ref, it));
+    const isUnder = it => M.placesOf(it).some(p => p.by === one.by && p.key === M.keyOf(one.names));
+    const leftOut = () => rating.left([...hid.values()].filter(it => !one || isUnder(it)));
     async function more() {
       const page = await catalog.read.strict(one.by, one.names, { kinds: kindsOf(one.by), n: PAGE, from: next ?? null });
       for (const it of page.items) got.set(it.ref, it);
+      covered(page.hidden);
       page.missing.forEach(ref => missing.add(ref));
       next = page.next;
       arriving = page.arriving;
@@ -361,11 +368,13 @@ export async function start(ctx) {
       const its = await catalog.check.strict(one.by, one.names, [...missing], { kinds: kindsOf(one.by) });
       arriving = its.state?.s === "unknown";
       for (const it of its) missing.delete(it.ref), got.set(it.ref, it);
+      covered(its.state?.hid);
+      its.state?.hid?.forEach(it => missing.delete(it.ref));
     }
     async function fromCatalog() {
       if (!at.guest && !ownRead) {
         const ks = one ? kindsOf(one.by) : kinds.inDomain(domain);
-        ownRead = ctx.background("media browse: your places", ctx.require("items").then(items => items.feed({ feed: true }, { kinds: ks, sort: "new", window: "all" })).then(its => (its?.length && ((own = its), view.refresh()))));
+        ownRead = ctx.background("media browse: your places", ctx.require("items").then(items => items.feed({ feed: true }, { kinds: ks, sort: "new", window: "all", hidden: true })).then(its => (covered(its?.state?.hid), its?.length && ((own = its), view.refresh()))));
       }
       if (one) {
         makers ??= ctx.background("media browse: its maker's list", fromMaker());
@@ -381,7 +390,7 @@ export async function start(ctx) {
         if (its.length) return its;
         // (Looked for a few times, then drawn as it is: its place may be closed for good. What comes later is still drawn.)
         if (arriving && looks < 6) return setTimeout(() => view.refresh(), 1500 * ++looks), ctx.stated([], { s: "unknown", why: "its items are arriving" });
-        return missing.size ? [] : null; // (what was listed is gone: nothing here. Nothing listed: read as before the catalogs)
+        return missing.size || hid.size ? [] : null; // (what was listed is gone: nothing here. Nothing listed: read as before the catalogs)
       }
       if (!known.parts) await moreNames();
       return known.names.length || own.length ? { own, names: known.names.length } : null;
@@ -854,7 +863,7 @@ export async function start(ctx) {
       const few = g.sources.some(s => s.trusted) ? g.sources.filter(s => s.trusted).length : SHOWN;
       return h("section", { className: "part" }, bar("Versions"), h("div", { className: "vers" }, ...lines.slice(0, few), lines.length > few ? h("details", { className: "vers-more", open: !!on && g.sources.indexOf(on) >= few }, h("summary", { textContent: `Other uploads (${lines.length - few})` }), h("div", { className: "vers" }, ...lines.slice(few))) : null));
     }
-    const redraw_ = () => (rows.clear(), body.replaceChildren(h("div", { className: "cw-lib-in" }, ...single().filter(Boolean))));
+    const redraw_ = () => (rows.clear(), body.replaceChildren(h("div", { className: "cw-lib-in" }, ...[...single(), leftOut()].filter(Boolean))));
 
     function single() {
       if (M.titled(one.by)) return titlePage() ?? [theme.state(`Nothing here for “${one.names[0]}” now.`), moreButton(!!next && fromLists, more)];
@@ -947,6 +956,7 @@ export async function start(ctx) {
         going = await ctx.optional("media browse: begun", begun(), () => []);
         if (!whole) {
           const got = await readAll(LATELY);
+          covered(got.state?.hid);
           // (Nothing lately, or not the one asked for: the whole is waited for, never "nothing here" from a part.)
           if (got.length && (one ? M.of(got).find(one.by, one.names) : !sub || got.length > 40)) {
             if (!behind) behind = ctx.background("media browse: the rest", readAll("all").then(() => ((whole = true), view.refresh())));
@@ -954,6 +964,7 @@ export async function start(ctx) {
           }
         }
         const all = await readAll("all");
+        covered(all.state?.hid);
         whole = true;
         return all;
       },
@@ -967,11 +978,11 @@ export async function start(ctx) {
         lib = M.of(Array.isArray(got) ? got : got.own, order);
         rows.clear();
         if (one) ctx.background("media browse: its other forms", formsOf());
-        return h("div", { className: "cw-lib-in" }, ...(one ? single() : sub ? listed() : home()).filter(Boolean));
+        return h("div", { className: "cw-lib-in" }, ...[...(one ? single() : sub ? listed() : home()), one || sub ? leftOut() : null].filter(Boolean));
       },
       looks: {
         loading: () => theme.loading("Reading the library…"),
-        empty: () => theme.state(at.who === "mine" ? `Nothing in ${yours.toLowerCase()} yet.` : "Nothing here yet.", { icon: app, act: at.guest || (at.others && at.who !== "discover") ? null : h("a", { className: "cw-btn primary", href: at.who === "discover" ? `#/${app}/up` : at.href("up") }, icon("upload"), " Upload") }),
+        empty: () => h("div", {}, theme.state(at.who === "mine" ? `Nothing in ${yours.toLowerCase()} yet.` : "Nothing here yet.", { icon: app, act: at.guest || (at.others && at.who !== "discover") ? null : h("a", { className: "cw-btn primary", href: at.who === "discover" ? `#/${app}/up` : at.href("up") }, icon("upload"), " Upload") }), leftOut()),
       },
     });
     return { el, stop: () => (view.stop(), near.disconnect(), reached.disconnect(), told.then(off => typeof off === "function" && off())) };

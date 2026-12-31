@@ -13,7 +13,7 @@ const PAGE = 50;
 const DOMAINS = ["video", "audio", "image", "book"];
 
 export async function mount(ctx, el) {
-  const [items, kinds, theme, space, cards, where, M, subs, publishing, bulk] = await Promise.all(["items", "kinds", "theme", "space", "cards", "where", "media-catalog", "caption-store", "publishing", "bulk"].map(n => ctx.require(n)));
+  const [items, kinds, theme, space, cards, where, M, subs, publishing, bulk, rating] = await Promise.all(["items", "kinds", "theme", "space", "cards", "where", "media-catalog", "caption-store", "publishing", "bulk", "rating"].map(n => ctx.require(n)));
   const { h, icon, head, blank, state, when } = theme;
   const ALL = DOMAINS.flatMap(d => kinds.inDomain(d));
   const nameOf = d => kinds.domainName(d);
@@ -182,7 +182,7 @@ export async function mount(ctx, el) {
     const found = () => {
       const q = M.norm(want.q);
       return all
-        .filter(it => (!q || M.norm([it.title, it.body, ...items.tagsOf(it), ...Object.values(it.meta ?? {}).filter(v => typeof v === "string"), kinds.of(it.kind)?.label].join(" ")).includes(q))
+        .filter(it => (!q || M.norm([it.title, it.body, ...kinds.wordTags(it), ...Object.values(it.meta ?? {}).filter(v => typeof v === "string"), kinds.of(it.kind)?.label].join(" ")).includes(q))
           && (!want.seen || isOpen(it) === (want.seen === "open")) && (!want.place || (homeOf(it) ?? "own") === want.place) && (!want.lacks || LACKS[want.lacks][1](it)))
         .sort(SORTS[want.sort][1]);
     };
@@ -231,7 +231,7 @@ export async function mount(ctx, el) {
           drawChosen();
         }),
         h("a", { className: "it", href: editHref(it.ref) }, pic(it), h("span", {},
-          h("b", { textContent: it.title || "Untitled" }),
+          h("b", {}, it.title || "Untitled", rating.mark(it)),
           h("span", { className: "s", textContent: sub }),
           h("span", { className: "s small", textContent: [`Published: ${seenBy(it)}`, when(it.at), n ? plural(n, "view") : null, it.comments ? plural(it.comments, "comment") : null].filter(Boolean).join(" · ") }))),
         h("span", { className: "cell" }, theme.status("published", seenBy(it))), h("span", { className: "cell" }, theme.time(it.at)),

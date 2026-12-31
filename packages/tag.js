@@ -1,6 +1,6 @@
 // TAG, a page: everything tagged `#<tag>` (`#/tag/<tag>`) — every kind, the same look as anywhere (`cards`), from
 // what this person reads (the spaces they are in, whom they follow) and all that is public (the tag's own list). A TAG
-// is an item's own, its author's (`items.tagsOf`: what it is, for everyone); NSFW stays hidden unless chosen
+// is an item's own, its author's (`items.tagsOf`: what it is, for everyone); what one's settings hide by its rating stays hidden
 // (`items.list`). FOLLOWED here (`tags`), its new public posts are in Following. `#/tag`: this person's tags, and a finder.
 export async function mount(ctx, el) {
   const [items, cards, actions, theme, kinds, tags, space] = await Promise.all(["items", "cards", "actions", "theme", "kinds", "tags", "space"].map(n => ctx.require(n)));
@@ -58,7 +58,7 @@ export async function mount(ctx, el) {
     if (!tag) return void (results?.stop(), (results = null), await finder());
     const on = me ? (await ctx.optional("tag: yours", tags.yours(), () => [])).includes(tag) : false;
     if (tag !== tagNow()) return;
-    top.replaceChildren(theme.head(`#${tag}`, { acts: me && tag !== "nsfw" ? [tags.followButton(tag, on)] : [] }));
+    top.replaceChildren(theme.head(`#${tag}`, { acts: me && kinds.wordTags([tag]).length ? [tags.followButton(tag, on)] : [] }));
     controls.replaceChildren(bar.el());
     results ? await results.refresh() : (results = begin());
   }

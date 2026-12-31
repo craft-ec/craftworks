@@ -35,7 +35,6 @@
 // without title and board, with `replies`.
 // AN ITEM's PURE PARTS — what a list or a card asks at once, never a read: its tags, where its page is, its link, the
 // item a text names. One implementation: `start` uses them, and an app's frame has the same (`frame`, FOUNDATION §3).
-const NSFW = "nsfw";
 const spaceIdOf = x => (String(x).startsWith("space:") ? String(x).slice(6, String(x).indexOf("/")) : null);
 const tagsOf = it => (Array.isArray(it?.meta?.tags) ? it.meta.tags : []);
 // A TAG as it is kept: one word, lower case, in any script — its vowel signs with it (Tamil, Hindi: before 12-27 they were
@@ -48,7 +47,6 @@ const tagOf = word => {
   return /[\p{L}\p{N}\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(t) ? [...t].slice(0, 40).join("") : "";
 };
 const normalTags = text => [...new Set(String(text ?? "").replace(/#+(?=[^\s,#])/g, " ").split(/[,\s]+/).map(tagOf).filter(Boolean))].slice(0, 20);
-const isNsfw = it => tagsOf(it).includes(NSFW);
 // (`site()`: this site's address, before its `#`.)
 function pure(kinds, site) {
   const APP_OF = { video: "video", audio: "audio", image: "image", book: "book", note: "note", file: "drive", document: "drive", form: "form", wiki: "wiki", vote: "vote", doc: "docs", sheet: "sheets", slides: "slides", bundle: "bundle", request: "request", link: "bookmarks", template: "templates", website: "builder" };
@@ -83,7 +81,7 @@ function pure(kinds, site) {
 // A GROUP KEY's home space (`item:<space>/…`, `audience:<space>/…`): the one parser — a frame helper too.
 const homeIdOf = key => /^(?:item|audience):([0-9a-f]{64})\//.exec(String(key ?? ""))?.[1] ?? null;
 export async function frame(cap, ctx) {
-  return { ...pure(await ctx.require("kinds"), () => ctx.site), spaceIdOf, tagsOf, normalTags, isNsfw, homeIdOf };
+  return { ...pure(await ctx.require("kinds"), () => ctx.site), spaceIdOf, tagsOf, normalTags, homeIdOf };
 }
 
 // AN ITEM's REFERENCE — the one builder: `<writer>/<id>` (its writer's DID or node, its id in their feed). (Not
@@ -166,7 +164,7 @@ export async function start(ctx) {
       .filter(d => d?.id && d.governance?.owner);
   };
   Object.assign(our, {
-    spaceIdOf, tagsOf, normalTags, isNsfw, homeIdOf, itemRef, content, index, space, edge, Fault, TAIL, signals,
+    spaceIdOf, tagsOf, normalTags, homeIdOf, itemRef, content, index, space, edge, Fault, TAIL, signals,
     kinds, dated, newer, TOP, ANY, kindsFor, domainOf, listPublic, fire, me, following, circle, followedSpaces,
   });
   await roomsPart(our);
@@ -176,7 +174,7 @@ export async function start(ctx) {
   await readPart(our);
   const { boardPosts, roomItems, profilePosts, publicSpace, outsideOf, publicSpaces, pointedPosts } = our;
   feedPart(our);
-  const { nsfwShown, shownOf, feed, list } = our;
+  const { rule, shownOf, feed, list } = our;
   yoursPart(our);
   const { yoursWhole, noteYours } = our;
   frontPart(our);
@@ -251,7 +249,7 @@ export async function start(ctx) {
     return out;
   };
   // WHAT THE PAGE's FEED WILL ASK, on its way while the page is still being drawn (each asked again by the feed itself, and
-  // joined there): whom this person hides, whether they see NSFW, and — by the address — an app's Home, a person's posts,
+  // joined there): whom this person hides, which content ratings they see, and — by the address — an app's Home, a person's posts,
   // or this person's own.
   ctx.background("items: asked ahead", (async () => {
     const self = await me();
@@ -292,5 +290,7 @@ export async function start(ctx) {
     rank: (list, sort = "new", by = null) => [...list].sort(sorter(sort, by)),
     // THE FILES of this person's own comments kept in their profile (`uploaded`: on people's items, their own too).
     saidFiles: async () => (await (await profileRoom(await me())).said()).filter(x => x.kind === "comment").flatMap(x => (x.files ?? []).map(ref => ({ ref, at: x.at }))),
-    yoursWhole, room: roomOf, route, placeOf, homeIdOf, uploadPlace, setAudienceHere: listing(setAudienceHere), mayWriteOn: ctx.total("items.mayWriteOn", () => false, mayWriteOn), pageOf, linkOf, refOf, appOf, list: ctx.total("items.list", () => [], list), feed: ctx.total("items.feed", () => [], feed), front: ctx.total("items.front", () => [], front), get: ctx.total("items.get", () => null, get), setFiles: listing(setFiles), attach, attached: ctx.total("items.attached", () => [], attached), history, publicIn: ctx.total("items.publicIn", () => [], publicIn), inPlaces: ctx.total("items.inPlaces", () => [], inPlaces), following, thread: ctx.total("items.thread", () => [], threadShown), lookFor, vote, remove: async ref => { const out = await remove(ref); noteYours(ref, true); return out; }, boards: ctx.total("items.boards", () => [], boards), boardOf: ctx.total("items.boardOf", () => null, boardOf), spaceIdOf, publicSpaces: ctx.total("items.publicSpaces", () => [], publicSpaces), publicSpace: ctx.total("items.publicSpace", () => null, publicSpace), outsideOf: ctx.total("items.outsideOf", () => null, outsideOf), syncPublic, settleSaid, settleAll, refsAbout, signal, view, used, tagsOf, normalTags, isNsfw, nsfwShown, visible: (list, where = {}) => shownOf(list, where), onChange: f => changed.push(f) };
+    // WHAT THIS PERSON'S SETTINGS HIDE (`kinds.RATINGS`): `rule()` a check to keep, `covered(it)` one item: its rating, or null.
+    rule, covered: async it => (await rule())(it),
+    yoursWhole, room: roomOf, route, placeOf, homeIdOf, uploadPlace, setAudienceHere: listing(setAudienceHere), mayWriteOn: ctx.total("items.mayWriteOn", () => false, mayWriteOn), pageOf, linkOf, refOf, appOf, list: ctx.total("items.list", () => [], list), feed: ctx.total("items.feed", () => [], feed), front: ctx.total("items.front", () => [], front), get: ctx.total("items.get", () => null, get), setFiles: listing(setFiles), attach, attached: ctx.total("items.attached", () => [], attached), history, publicIn: ctx.total("items.publicIn", () => [], publicIn), inPlaces: ctx.total("items.inPlaces", () => [], inPlaces), following, thread: ctx.total("items.thread", () => [], threadShown), lookFor, vote, remove: async ref => { const out = await remove(ref); noteYours(ref, true); return out; }, boards: ctx.total("items.boards", () => [], boards), boardOf: ctx.total("items.boardOf", () => null, boardOf), spaceIdOf, publicSpaces: ctx.total("items.publicSpaces", () => [], publicSpaces), publicSpace: ctx.total("items.publicSpace", () => null, publicSpace), outsideOf: ctx.total("items.outsideOf", () => null, outsideOf), syncPublic, settleSaid, settleAll, refsAbout, signal, view, used, tagsOf, normalTags, visible: (list, where = {}) => shownOf(list, where), onChange: f => changed.push(f) };
 }

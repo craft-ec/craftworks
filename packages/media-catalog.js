@@ -133,8 +133,8 @@ const READ = {
   list: s => several(s, /\s*[;,]\s*/),
   text: s => (clean(s) ? [clean(s)] : []),
   title: s => (clean(s) ? [nameOfTitle(s).name] : []),
-  // (An item's tags as they are kept, a list: `entriesOf`. Of an adult item, none.)
-  tags: xs => (Array.isArray(xs) && !xs.includes("nsfw") ? xs.filter(t => typeof t === "string" && norm(t)).slice(0, 10) : []),
+  // (An item's tags as they are kept, a list: `entriesOf`.)
+  tags: xs => (Array.isArray(xs) ? xs.filter(t => typeof t === "string" && norm(t)).slice(0, 10) : []),
   year: s => (yearOf(s) ? [String(yearOf(s))] : []),
 };
 // Every entry a catalog has for it: each its parts' names ([["Nina Simone", "Pastel Blues"]]).
@@ -225,7 +225,7 @@ export function make(kinds) {
   function entriesOf(by, it, d = null) {
     if (!kinds.catalogsOf(it?.kind).includes(by)) return [];
     const f = fieldOf(it);
-    return namesIn(SPECS[by], name => (name === "tags" ? it.meta?.tags : name === "title" ? clean(it.title) : name === "albumArtist" && d?.albumArtist ? d.albumArtist : f(name)));
+    return namesIn(SPECS[by], name => (name === "tags" ? (kinds.ratingOf(it) === "adult" ? [] : kinds.wordTags(it)) : name === "title" ? clean(it.title) : name === "albumArtist" && d?.albumArtist ? d.albumArtist : f(name)));
   }
 
   const TITLED = Object.keys(SPECS).filter(by => SPECS[by].title);

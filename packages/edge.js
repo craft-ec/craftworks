@@ -16,7 +16,7 @@
 // PEOPLE: table `people`, a row `<relation>/<did>` per link (one table: the relations are one mechanism).
 // PINS: table `pins`, a row per pinned ref. PREFS: the account's own settings (every device), rows `pref:<name>` of
 //   the same table (`edge.prefs()`: `prefs.get(name)`, `await prefs.set(name, value)`, `prefs.onChange(fn)`) — e.g.
-//   `nsfw`: show items tagged NSFW. LABELS: table `tags` (its name from before; private tags):
+//   `nsfw`: Adult items shown; `mature`: "hide": Mature ones not (`items.rule`). LABELS: table `tags` (its name from before; private tags):
 //   `l/<id>` { name } a label;  `a/<id>/<ref>` { at } that label on a thing.
 // EACH KIND OVER ITS TABLE (`t`: the account's table — { rows(), put(k, v), remove(k), onChange(fn), settled }).
 function pinsOver(t) {

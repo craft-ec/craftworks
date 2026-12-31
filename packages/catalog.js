@@ -25,7 +25,7 @@
 //
 //   const catalog = await ctx.require("catalog");
 //   await catalog.names("artist", "audio", { part })      // { names: [[name]], parts, part }: one part's (none: the first; `at`: the one names like that are in)
-//   await catalog.read("artist", ["Nina Simone"], { kinds, n, from })   // { items, missing, next }: the newest n entries' items, checked; `missing`: entries whose
+//   await catalog.read("artist", ["Nina Simone"], { kinds, n, from })   // { items, hidden, missing, next }: the newest n entries' items, checked; `missing`: entries whose
 //                                                         // item is not there (`arriving`: yet — `check` asks again); `next`: the next `from`
 //   await catalog.known()                               // whom this reader knows (`ref`s begin with one): opened first
 //   await catalog.wanted("movie")                       // { claims, more }: that list's entries, unopened, the newest first
@@ -360,17 +360,21 @@ export async function start(ctx) {
     // (None of them there yet is said, not thrown: there may be more to open.)
     const its = await check(by, names, refs, { kinds: ks }).catch(e => (e?.kind === "not-yet" ? ctx.stated([], { s: "unknown", why: e.message }) : Promise.reject(e)));
     const there = new Set(its.map(it => it.ref));
+    // (Theirs, and hidden by this person's settings: no missing ones, and said as what they are.)
+    const hidden = its.state?.hid ?? [];
+    hidden.forEach(it => there.add(it.ref));
     const missing = refs.filter(r => !there.has(r));
-    return { items: its, missing, arriving: !!missing.length && its.state?.s === "unknown", next: next.length ? next : null };
+    return { items: its, hidden, missing, arriving: !!missing.length && its.state?.s === "unknown", next: next.length ? next : null };
   }
   // THE CHECK: these items opened, and those kept that say of themselves they are under that name. (An album by several is
   // one only among its songs: `media-catalog`.)
   async function check(by, names, refs, { kinds: ks = ALL } = {}) {
     if (!refs.length) return [];
-    const its = await (await ctx.require("items")).feed.strict({ refs }, { kinds: ks, sort: "new", window: "all" });
+    const its = await (await ctx.require("items")).feed.strict({ refs }, { kinds: ks, sort: "new", window: "all", hidden: true });
     const key = M.keyOf(names);
     const album = by === "album" && M.norm(names[0]) === "various artists" ? M.norm(names.at(-1)) : null;
-    return ctx.stated(its.filter(it => M.placesOf(it).some(p => p.by === by && (p.key === key || (album !== null && M.norm(p.names.at(-1)) === album)))), its.state);
+    const under = it => M.placesOf(it).some(p => p.by === by && (p.key === key || (album !== null && M.norm(p.names.at(-1)) === album)));
+    return ctx.stated(its.filter(under), its.state?.hid ? { ...its.state, hid: its.state.hid.filter(under) } : its.state);
   }
-  return { due, run, wanted: ctx.total("catalog.wanted", () => ({ claims: [], more: false }), wanted), known: async () => [...(await known())], names: ctx.total("catalog.names", () => ({ names: [], parts: [], part: null }), names), read: ctx.total("catalog.read", () => ({ items: [], missing: [], arriving: true, next: null }), read), check: ctx.total("catalog.check", () => [], check) };
+  return { due, run, wanted: ctx.total("catalog.wanted", () => ({ claims: [], more: false }), wanted), known: async () => [...(await known())], names: ctx.total("catalog.names", () => ({ names: [], parts: [], part: null }), names), read: ctx.total("catalog.read", () => ({ items: [], hidden: [], missing: [], arriving: true, next: null }), read), check: ctx.total("catalog.check", () => [], check) };
 }
