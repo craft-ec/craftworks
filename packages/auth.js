@@ -104,13 +104,84 @@ export async function start(ctx) {
       const who = did ?? glue.did_of(hexBytes(r.unlocked.did));
       // (Read already, as a rule: the dialog lists the accounts of every build. One slow to say is not waited for: the
       // housekeeping reads it, and says so if it holds this account.)
+      const missing = ctx.optional("auth: keys missing", missingKeys(), () => null);
       await bounded(readAll("the earlier builds still holding this account"), READ_WAIT_MS, "reading the earlier builds");
       if (r.movedFrom || ctx.identityPrior.some(p => holdsStill(p, who))) {
         tell("Your PIN is right. Bringing your keys over from the version before");
         await bounded(retireEarlier(pin, r.movedFrom ?? null, r.movedWhole ?? false, who), 120_000, "the retirement walk");
+      } else {
+        // (Not known within a second: the next login's.)
+        let sought = null;
+        await bounded(missing.then(m => (sought = m)), 1000, "whether a key is missing");
+        if (sought) {
+          tell("Your PIN is right. Looking for an older key on your node");
+          await bounded(seekKeys(pin, who, sought), SEEK_MS, "a missing key looked for in the earlier builds");
+        }
       }
     }
     return r;
+  }
+  // A KEY THIS ACCOUNT ASKED FOR IN VAIN (`storage`'s gaps), LEFT WITH THE ENTRY A WORDS LOGIN REPLACED (12-30: before the
+  // words took its keys over, `keysBefore`): an earlier build still knows that entry. Looked for once for each newest
+  // earlier build and each key more that is missing (SOUGHT, on the account's directory; cut off at SEEK_MS or closed half-way: twice more), at a PIN login:
+  // the one moment the account's secret can be read, and the page forgets it as it loads again. Nothing missing: nothing asked.
+  const SEEK_MS = 10_000, SEEK_BUILDS = 3, SOUGHT = "sought";
+  async function missingKeys() {
+    const storage = await ctx.require("storage"), newest = ctx.identityPrior[0];
+    if (!newest) return null;
+    const gaps = Object.keys((await storage.upkeepMark("gaps")) ?? {});
+    const [build, n, of] = gaps.length ? ((await storage.upkeepMark(SOUGHT)) ?? []) : [];
+    const before = build === keyOf(newest) && of === gaps.length ? n : 0;
+    return gaps.length && before < 3 ? { gaps, note: n => storage.setUpkeepMark(SOUGHT, [keyOf(newest), n, gaps.length]), before } : null;
+  }
+  // Newest build first, until every missing key is found. Proven by the account's own secret (`memberByWords`): never another
+  // account's entry, and no PIN tried there. That entry's PIN there becomes the present one (never an older one again),
+  // in one write: closed at any moment, the build is as a login with the words leaves it.
+  async function seekKeys(pin, did, { gaps, note, before }) {
+    await note(before + 1);
+    const here = new TextDecoder().decode(await ctx.require("identity-build"));
+    const me = (await id.handoverFrom(here, pin, did))?.handed;
+    if (!me?.data) return;
+    const names = (await id.namesFrom(here, pin, did))?.names;
+    const data = hexBytes(names ? names + me.data : me.data);
+    const nameOf = (space, e) => `${hex(space).slice(0, 16)}|${e}`, lacks = new Set(gaps);
+    for (const [space, epochs] of await id.keysOfMember(null, did, pin, null, here)) for (const [e] of epochs) lacks.delete(nameOf(space, e));
+    let whole = true;
+    for (const prior of ctx.identityPrior.slice(0, SEEK_BUILDS)) {
+      if (!lacks.size) break;
+      const got = await seekIn(prior, me.seed, did, pin, data);
+      if (!got) {
+        whole = false;
+        continue;
+      }
+      const found = got.flatMap(([space, epochs]) => epochs.filter(([e]) => lacks.has(nameOf(space, e))));
+      if (found.length) await handOver({ keys: got });
+      ctx.log("earlier build", { what: `${keyOf(prior).slice(0, 12)}…: ${lacks.size} missing key(s) looked for with the entry before: ${found.length} there` });
+      for (const [space, epochs] of got) for (const [e] of epochs) lacks.delete(nameOf(space, e));
+    }
+    // (One did not answer, a build the node is still loading: the next PIN login looks again.)
+    if (whole || !lacks.size) await note(3);
+  }
+  // One build: registered again for this only where it was put away, and put away again after. Null: it did not answer.
+  async function seekIn(prior, mine, did, pin, data) {
+    await going.get(prior);
+    let r = await id.memberByWords(did, data, prior);
+    let open = false;
+    const away = !!r?.missing && (await id.archived()).has(prior);
+    const back = away && !!(await id.registerPrior(prior)).registered;
+    try {
+      if (back) r = await id.memberByWords(did, data, prior);
+      if (r?.silent || (away && r?.missing)) return null;
+      const seed = r?.handed?.seed;
+      if (!seed || seed === mine) return [];
+      open = true;
+      if (!(await id.setPinFrom(prior, hexBytes(seed), did, pin, data))) return null;
+      const got = await id.keysOfMember(null, did, pin, null, prior);
+      return got.whole ? got.filter(([, epochs]) => epochs.length) : null;
+    } finally {
+      if (open) await ctx.optional("auth: its session closed", id.lockFrom(prior), () => null);
+      if (back) await id.unregisterPrior(prior);
+    }
   }
   // Work on the earlier builds a login waits for, `ms` at most: what is left past it, and what failed, is said.
   async function bounded(work, ms, what) {
