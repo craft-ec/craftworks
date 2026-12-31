@@ -577,6 +577,8 @@ how "global" works depends on its shape:
   space's: its `edit` policy on the `wiki` domain (Settings → Wiki); others suggest. [[links]] (missing ones to create),
   what links here, an index tree, history and restore (storage's per-item history), copy with lineage, propose back.
   GLOBAL commons: NOT built — `wiki-pages.of` refuses that scope by name (after Vote).
+  Its look is `wiki-look` (12-31): a search box on every page (titles and text, `wiki-pages.search`), a front page that leads
+  in (where to start, every page by letter, pages linked to and not written), a page's contents beside it.
 
 **Shared items** (the foundation under Docs, Sheets, Slides — and usable by Notes, Wiki pages, Drive files): an item is
 yours alone, a SPACE's (edited under its roles — built), or SHARED WITH CHOSEN PEOPLE: its own small group (a tiny space

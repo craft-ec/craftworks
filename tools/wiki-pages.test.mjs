@@ -273,3 +273,33 @@ test("what links here, and the index as a tree", () => {
   assert.equal(t[2].page.key, "d");
   assert.deepEqual(t[2].children.map(x => [x.name, x.page.key]), [["Bread", "c"]]);
 });
+
+// ── the front page, the contents, the search ──
+const made = (title, text, more = {}) => ({ title, key: normTitle(title), text, at: 1, updated: 1, ...more });
+test("its first words: the lead, or what is under its first heading", () => {
+  assert.equal(W.leadOf("Hello\n\n# One\na"), "Hello");
+  assert.equal(W.leadOf("# One\n\n# Two\nb"), "b");
+  assert.equal(W.leadOf(""), "");
+});
+test("its contents: each heading's place and depth, the lead counted and not named", () => {
+  const s = splitSections("Lead\n\n## One\na\n\n### Under\nb\n\n## Two\nc");
+  assert.deepEqual(W.contentsOf(s), [{ i: 1, heading: "One", depth: 0 }, { i: 2, heading: "Under", depth: 1 }, { i: 3, heading: "Two", depth: 0 }]);
+  assert.deepEqual(W.contentsOf([]), []);
+});
+test("pages to write: linked to and not there, the most linked first", () => {
+  const ps = [made("A", "[[B]] [[Bees]] [[Hens]] [[hens]]"), made("B", "[[Bees]] [[a]]")];
+  assert.deepEqual(W.wanted(ps).map(w => [w.title, w.from.length]), [["Bees", 2], ["Hens", 1]]);
+});
+test("the page it opens with: one named so, else the most linked to, else the first", () => {
+  assert.equal(W.frontOf([made("A", "[[B]]"), made("B", ""), made("Main page", "", { at: 9 })]).title, "Main page");
+  assert.equal(W.frontOf([made("A", "[[B]]"), made("B", "[[B]]"), made("C", "[[b]]")]).title, "B");
+  assert.equal(W.frontOf([made("A", "", { at: 5 }), made("B", "", { at: 2 })]).title, "B");
+  assert.equal(W.frontOf([]), null);
+});
+test("search: every word, in the title or the text, the nearest titles first", () => {
+  const ps = [made("Compost", "for potatoes in wind"), made("Potatoes", "wind"), made("Sweet potatoes", "x"), made("Bees", "")];
+  assert.deepEqual(W.search(ps, "potatoes").map(p => p.title), ["Potatoes", "Sweet potatoes", "Compost"]);
+  assert.deepEqual(W.search(ps, "  WIND potatoes ").map(p => p.title).sort(), ["Compost", "Potatoes"]);
+  assert.deepEqual(W.search(ps, "bicycle"), []);
+  assert.deepEqual(W.search(ps, " "), []);
+});

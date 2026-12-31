@@ -460,7 +460,9 @@ export async function start(ctx) {
       // (12-30: whether a space just joined still waits for its keys, `space`.)
       "awaited", "lost",
       // (12-30: a space refused from outside, looked at again by the page, `roles`.)
-      "openLater"]);
+      "openLater",
+      // (12-31: what wiki pages listed from many wikis say, `wiki-pages`.)
+      "texts"]);
     // THE WRITES (the person's gesture): every call an app's frame makes that is not a READ is named here — the build's
     // frame rules (`tools/app-check.mjs`) fail a call on neither list, so a read is never refused for want of a name
     // (10-30: \`share.groups\`, \`editions.section\` were). The gate itself: anything not a READ.

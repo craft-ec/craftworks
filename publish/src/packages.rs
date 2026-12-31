@@ -151,8 +151,6 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         // FORMS (ARCHITECTURE §7): a form as an item, its responses sealed to its owners; its fields' pure logic.
         ("form", "module", app.join("packages/form.js")),
         ("form-fields", "service", app.join("packages/form-fields.js")),
-        // WIKI (ARCHITECTURE §7): pages by title, as sections over items; personal and a space's.
-        ("wiki", "module", app.join("packages/wiki.js")),
         // DOCS: documents written together, live (`codoc`: each editor's changes merged — `doc`, Automerge).
         ("codoc", "service", app.join("packages/codoc.js")),
         ("docs", "module", app.join("packages/docs.js")),
@@ -167,7 +165,6 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("office-shell", "service", app.join("packages/office-shell.js")),
         // What is open in them as a file to keep: Word, Excel, PowerPoint, Markdown, CSV.
         ("office-copy", "service", app.join("packages/office-copy.js")),
-        ("wiki-pages", "service", app.join("packages/wiki-pages.js")),
         // VOTE (ARCHITECTURE §7): polls, proposals with delegation; its records and their one tally.
         ("vote", "module", app.join("packages/vote.js")),
         ("vote-tally", "service", app.join("packages/vote-tally.js")),
@@ -267,7 +264,17 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("support-config", "bytes", std::env::var("SUPPORT_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|_| app.join("packages/support-config.json"))),
     ];
     all.extend(builder(app, built, &contracts));
+    all.extend(wiki(app));
     all
+}
+
+fn wiki(app: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
+    vec![
+        // WIKI (ARCHITECTURE §7): pages by title, as sections over items; personal and a space's.
+        ("wiki", "module", app.join("packages/wiki.js")),
+        ("wiki-look", "service", app.join("packages/wiki-look.js")),
+        ("wiki-pages", "service", app.join("packages/wiki-pages.js")),
+    ]
 }
 
 fn builder(app: &Path, built: &Path, contracts: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {

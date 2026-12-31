@@ -227,8 +227,10 @@
       "send-panel.open", "share.button", "share.isShared", "share.open", "space.account", "space.awaited",
       "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine", "space.shown",
       "usage.trackItem", "video-studio.make", "video-studio.probe", "wiki-pages.backlinks", "wiki-pages.cleanTitle",
-      "wiki-pages.copyToMine", "wiki-pages.joinSections", "wiki-pages.linkify", "wiki-pages.normTitle",
-      "wiki-pages.of", "wiki-pages.planSection", "wiki-pages.planWhole", "wiki-pages.propose", "wiki-pages.tree"
+      "wiki-pages.contentsOf", "wiki-pages.copyToMine", "wiki-pages.frontOf", "wiki-pages.joinSections",
+      "wiki-pages.leadOf", "wiki-pages.linkify", "wiki-pages.normTitle", "wiki-pages.of", "wiki-pages.planSection",
+      "wiki-pages.planWhole", "wiki-pages.propose", "wiki-pages.search", "wiki-pages.texts",
+      "wiki-pages.titleProblem", "wiki-pages.tree", "wiki-pages.wanted"
     ],
     "note": [
       "app-settings.href", "catalog.names", "catalog.read", "conversation.asked", "conversation.cancelJoin",
