@@ -8,7 +8,9 @@
 //
 //   const codoc = await ctx.require("codoc");
 //   const ref = await codoc.create({ board, title, audience })   // the item, and its maker's first change
-//   await codoc.state(ref)                     // { text, marks, mayEdit, v, title } — `v` grows with every change seen
+//   await codoc.state(ref)                     // { text, marks, mayEdit, v, title, saving } — `v` grows with every change seen
+//       // `saving`: { left, how, why } — how many of this page's changes are not saved yet; "saved", "saving" or "unsaved" (refused,
+//       // or slow: kept and sent again); why the last try failed
 //   await codoc.splice(ref, pos, del, insert)  // an edit (positions: UTF-16 units, a text field's) → { text, v }
 //   await codoc.mark(ref, start, end, name, value, on)
 //   await codoc.set(ref, key, value)   // a cell (a sheet's `c:A1`, a slide's `s:<id>:title`; null: cleared); state's `cells`
@@ -67,8 +69,9 @@ export async function start(ctx) {
             r.onWriters?.(() => t.admit(admitted));
           }
           const rowsNow = () => t.rows().map(x => ({ key: x.key, c: parse(x.value)?.c })).filter(x => typeof x.c === "string");
-          const all = rowsNow();
-          const o = { doc: glue.Doc.load(actor, all.map(x => unb64(x.c))), t, seen: new Set(all.map(x => x.key)), v: 1, it, r, sp, pending: [], timer: null };
+          const had = rowsNow();
+          const o = { doc: glue.Doc.load(actor, had.map(x => unb64(x.c))), t, seen: new Set(had.map(x => x.key)), v: 1, it, r, sp, me: await space.me.strict(), pending: [], slow: false, late: null, why: null, failed: 0, sending: null, timer: null };
+          all.add(o);
           t.onChange(() => {
             const fresh = rowsNow().filter(x => !o.seen.has(x.key));
             if (!fresh.length) return;
@@ -82,26 +85,62 @@ export async function start(ctx) {
   }
 
   // A BURST of changes written as ONE row (its bytes concatenated: `doc` loads them as each alone): 400 ms after the
-  // last, or at once when the page goes.
-  async function flush(o) {
+  // last, or at once when the page goes. A CHANGE IS KEPT HERE UNTIL ITS SAVE IS ANSWERED: refused, or no answer, it is sent again by itself (5 s, then
+  // twice as long each time, a minute at most), those made since with it. (12-31: it was let go when it was sent. One refused was then
+  // missing for good, and as every change of a page builds on the one before, nobody could read any that page made after it: k190.)
+  // One row at a time, in the order made; what landed though its answer never came is harmless, sent again (a change known is passed over).
+  const [ROW_BYTES, PIECE, SLOW_MS, AGAIN_MS, AGAIN_MOST_MS] = [24_000, 6000, 15_000, 5000, 60_000]; // (PIECE: letters, 3 bytes each at most)
+  const flush = o => {
     clearTimeout(o.timer);
     o.timer = null;
-    if (!o.pending.length) return;
-    const parts = o.pending.splice(0);
-    const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-    let at = 0;
-    for (const p of parts) bytes.set(p, at), (at += p.length);
-    const key = await keyOf(bytes);
-    o.seen.add(key);
-    await o.t.put(key, JSON.stringify({ at: Date.now(), c: b64(bytes) }));
+    return (o.sending ??= flushAll(o).finally(() => (o.sending = null)));
+  };
+  async function flushAll(o) {
+    while (o.pending.length) {
+      // (The account changed under this page: its changes are nobody else's to write.)
+      if ((await space.me.strict()) !== o.me) throw new Error("not saved: another account is logged in now");
+      let [n, size] = [1, o.pending[0].length];
+      while (n < o.pending.length && size + o.pending[n].length <= ROW_BYTES) size += o.pending[n++].length;
+      const bytes = new Uint8Array(size);
+      let at = 0;
+      for (const p of o.pending.slice(0, n)) bytes.set(p, at), (at += p.length);
+      try {
+        const key = await keyOf(bytes);
+        o.seen.add(key);
+        await o.t.put(key, JSON.stringify({ at: Date.now(), c: b64(bytes) }));
+      } catch (e) {
+        o.why = ctx.say(e) ?? String(e?.message ?? e);
+        clearTimeout(o.timer);
+        o.timer = setTimeout(() => ctx.background("codoc: write again", flush(o)), Math.min(AGAIN_MS * 2 ** o.failed++, AGAIN_MOST_MS));
+        throw e;
+      }
+      o.pending.splice(0, n);
+      Object.assign(o, { why: null, failed: 0 });
+      lateFrom(o);
+    }
   }
+  // SLOW: nothing of what waits was answered for SLOW_MS.
+  const lateFrom = o => {
+    clearTimeout(o.late);
+    o.slow = false;
+    if (o.pending.length) o.late = setTimeout(() => (o.slow = true), SLOW_MS);
+  };
   const write = (o, change) => {
     o.pending.push(change);
+    if (o.pending.length === 1) lateFrom(o);
     o.v += 1;
+    // (One that is being tried again waits for its turn: typing on never hurries it.)
+    if (o.failed) return;
     clearTimeout(o.timer);
     o.timer = setTimeout(() => ctx.background("codoc: write", flush(o)), 400);
   };
+  const standing = o => ({ left: o.pending.length, how: !o.pending.length ? "saved" : o.why || o.slow ? "unsaved" : "saving", why: o.why });
   addEventListener("pagehide", () => open_.forEach(p => ctx.background("codoc: flush on leaving", p.then(o => flush(o)))));
+  // NOT SAVED YET: the browser asks before the page closes, and an update of the app waits (`drafts.holds`).
+  const all = new Set(); // every document opened here
+  const owing = () => [...all].some(o => o.pending.length > 0);
+  (await ctx.require("drafts")).holds(owing);
+  addEventListener("beforeunload", e => owing() && (e.preventDefault(), (e.returnValue = "Your last changes to a document are not saved yet, and are lost if you leave.")));
 
   async function mayEdit(o) {
     const me = await space.me.strict();
@@ -139,13 +178,21 @@ export async function start(ctx) {
     } catch {
       // (Its maker's first change not read yet: empty, said by `ready`.)
     }
-    return { text, marks, cells, v: o.v, ready: o.seen.size > 0, mayEdit: await mayEdit(o), title: o.it.title, kind: o.it.kind };
+    return { text, marks, cells, v: o.v, ready: o.seen.size > 0, mayEdit: await mayEdit(o), title: o.it.title, kind: o.it.kind, saving: standing(o) };
   }
 
   async function splice(ref, pos, del, insert = "") {
     const o = await open(ref);
     if (!(await mayEdit(o))) throw new Error("you may read this document, not edit it");
-    write(o, o.doc.splice(pos, del, insert));
+    // (A long paste goes as several changes: one has to fit in a row, 64 KB.)
+    let text = String(insert);
+    for (let first = true, at = pos; first || text; first = false) {
+      let n = Math.min(PIECE, text.length);
+      if (n < text.length && /[\uD800-\uDBFF]/.test(text[n - 1])) n -= 1; // (never between the two halves of one character)
+      write(o, o.doc.splice(at, first ? del : 0, text.slice(0, n)));
+      at += n;
+      text = text.slice(n);
+    }
     return { text: o.doc.text(), v: o.v };
   }
 

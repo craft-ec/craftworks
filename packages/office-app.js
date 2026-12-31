@@ -83,14 +83,8 @@ export async function open(ctx, el, spec) {
     if (!it) return box.replaceChildren(state(`This ${noun} is not there, or not yours to read.`, { act: h("a", { className: "cw-btn", href: at.base, textContent: `Back to ${nouns}` }) }), said);
     const first = await codoc.state(ref).catch(e => (fail(e), null));
     let v = first?.v ?? 0;
-    let queued = 0;
-    let sending = Promise.resolve();
     let shell = null;
-    const send = f => {
-      queued += 1;
-      shell?.status("saving");
-      sending = sending.then(f).then(() => ((queued -= 1), queued || shell?.status("saved")), e => ((queued -= 1), fail(e), shell?.status("Not saved")));
-    };
+    const { send, waiting, stand } = changesOf(fail, (s, why) => shell?.status(s, why));
     const ed = (await EDITORS[kind]()).create({
       text: first?.text ?? "",
       marks: first?.marks ?? [],
@@ -140,10 +134,11 @@ export async function open(ctx, el, spec) {
     box.replaceChildren(said, shell.el);
     const tick = async () => {
       if (!shell.el.isConnected) return;
-      if (!queued && !ed.busy()) {
+      if (!waiting()) {
         const s = await codoc.state(ref).catch(e => (fail(e), null));
         arrived ||= s?.ready === true;
-        if (s && s.v !== v && !queued && !ed.busy()) {
+        if (s) stand(s.saving);
+        if (s && s.v !== v && !waiting() && !ed.busy()) {
           v = s.v;
           ed.set(s);
           ed.readOnly(!s.mayEdit);
@@ -205,4 +200,26 @@ export async function open(ctx, el, spec) {
     },
     hold: () => !!editing(),
   });
+}
+
+// THIS PAGE's CHANGES to the open document, made in order (`send`), and HOW THEY STAND by its own word (`codoc.state`: `saving`), never
+// before a save is answered: "Saving…", then "All changes saved"; refused, or slow, "Not saved yet" until it is.
+// (12-31: "All changes saved" stood over changes that had been refused: k190.)
+function changesOf(fail, status) {
+  let queued = 0; // not made yet
+  let owing = false; // made, and not known to be saved
+  let sending = Promise.resolve();
+  const send = f => {
+    if (!owing) status("saving");
+    queued += 1;
+    owing = true;
+    // (One that could not be made at all, not the person's to make: said until the next.)
+    sending = sending.then(f).then(() => (queued -= 1), e => ((queued -= 1), (owing = queued > 0), fail(e), status("Not saved")));
+  };
+  const stand = saving => {
+    if (!owing || queued) return;
+    owing = saving.left > 0;
+    status(saving.how, saving.why);
+  };
+  return { send, waiting: () => queued > 0, stand };
 }
