@@ -99,6 +99,7 @@ export async function start(ctx) {
     return new Promise((resolve, reject) => {
       let open = 1 + group.length;
       let answered = 0; // of its group: how many came
+      let silent = 0; // of it and its group: how many the node gave no answer for (never "not there")
       let done = false;
       let asked = false; // its group
       const end = () => {
@@ -121,8 +122,10 @@ export async function start(ctx) {
           end();
           rec.end = "lost";
           // In FULL — the node's address (base58) too — and its group: what can be followed in the node's log.
-          ctx.log("block lost", { what: `${what}: block ${b} (node: ${base58(b)}) — ${named ? `its group: ${group.length} asked, ${answered} answered` : "no group names it (asked alone)"}; ${group.map(g => base58(g)).join(", ")}` });
-          reject(new Error(`${what}: block ${b.slice(0, 12)}… is not on the network, and too little of its group is to rebuild it`));
+          ctx.log(silent ? "block not answered" : "block not found", { what: `${what}: block ${b} (node: ${base58(b)}) — ${silent ? `${silent} of ${1 + group.length} not answered; ` : ""}${named ? `its group: ${group.length} asked, ${answered} answered` : "no group names it (asked alone)"}; ${group.map(g => base58(g)).join(", ")}` });
+          // (WHAT IS KNOWN, no more: 12-31, live: "not on the network" was said of pieces two other nodes had, by a page whose own node
+          // answered nothing in time. This node alone was asked; it may come later.)
+          reject(new Error(`${what}: block ${b.slice(0, 12)}… ${silent ? `has not come: this node did not answer in time for ${silent} of the ${1 + group.length} pieces that could give it` : `was not found by this node, nor enough of its group to rebuild it`}`));
         }
       };
       const askGroup = () => {
@@ -135,6 +138,7 @@ export async function start(ctx) {
           get(g, what, afresh && AFRESH_GROUP, { wanted: () => !done }).then(a => {
             open--;
             if (a?.kind !== "get-failed" && a?.kind !== "tail-unreadable") (answered += 1), came(g);
+            else if (!a || a.waited) silent += 1;
             settle();
           });
       };
@@ -144,7 +148,7 @@ export async function start(ctx) {
       get(b, what, afresh && AFRESH, { urgent: true, wanted: () => !done }).then(a => {
         open--;
         if (a.kind !== "get-failed" && a.kind !== "tail-unreadable" && taken.push(performance.now() - t0) > 16) taken.shift();
-        if (a.kind === "get-failed" && !a.waited) absent = true;
+        if (a.kind === "get-failed") a.waited ? (silent += 1) : (absent = true);
         if (done) return repair();
         // REFUSED: the node sent bytes that are not this block (the core says why) — a miss, never a win: its group
         // may still rebuild it.

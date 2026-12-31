@@ -15,6 +15,15 @@
 // counts: 0.2.160 and 1.0.0). So one that took SAID_MS or more is sent again, once more, as one not answered.
 export const SAID_MS = 25000;
 const UNNOTED_MS = 60000;
+// THE NOTES ONE SAVE AT A TIME (12-31, live: a node that answered nothing for half an hour, 95 saves of `unsent` waiting in one page, a
+// new one each second, each more for it to do): the next waits for the last one's answer, this long at most. A save of them with no
+// answer for STUCK_MS: the line says that the node is slow.
+const NOTE_MS = 120000;
+const STUCK_MS = 180000;
+// HELD BY THE PAGE TOO until another node has it (12-31): Freenet 1.0.x deletes new items nobody follows on a node that is full or
+// busy, so one that only this node had was in no node at all, and the table's root named it. Then it is sent from here. At most
+// this many bytes, the newest left out past it (a large file's pieces: 8 of each 24 may go).
+const HELD_MAX = 48 * 1024 * 1024;
 const FEW = 4;
 const TRIES = 5; // rounds in a row that nobody took anything of
 const KEPT_DAYS = 7;
@@ -24,10 +33,16 @@ export async function start(ctx) {
   const { core, ask, bytes, WAIT } = node;
   const { Fault, attempt } = await ctx.require("fault");
   const [storage, space, tasks, drafts] = await Promise.all(["storage", "space", "tasks", "drafts"].map(n => ctx.require(n)));
+  const held = new Map(); // id → its frames, as first sent
+  let heldBytes = 0;
+  const sizeOf = frames => frames.reduce((n, f) => n + (f.byteLength ?? 0), 0);
+  const hold = (id, frames) => frames && !held.has(id) && heldBytes + sizeOf(frames) <= HELD_MAX && (held.set(id, frames), (heldBytes += sizeOf(frames)));
+  const letGo = id => held.has(id) && ((heldBytes -= sizeOf(held.get(id))), held.delete(id));
   const owed = new Map(); // id → { noted, safe, long } — on its way from this page; `safe`: its row is written; `long`: UNNOTED_MS without one
   const fns = new Set();
   let task = null;
-  const words = n => `Sending what you saved to other nodes (${n} ${n === 1 ? "part" : "parts"} left). You can go on; keep this page open.`;
+  let stuck = 0; // saves of the notes unanswered for STUCK_MS
+  const words = n => (stuck ? `Your node is very slow to answer. ${n} ${n === 1 ? "part" : "parts"} of what you saved ${n === 1 ? "waits" : "wait"} for it. Keep this page open.` : `Sending what you saved to other nodes (${n} ${n === 1 ? "part" : "parts"} left). You can go on; keep this page open.`);
   const needs = () => [...owed.values()].filter(x => !x.safe);
   function tell() {
     const n = needs().filter(x => x.long).length;
@@ -40,7 +55,13 @@ export async function start(ctx) {
   // NOTED, all that came together in one write: a row for each on its way, none for those that are there. (Nobody logged in: this page alone sends it.)
   const table = async () => ((await space.account()) ? storage.table("unsent") : null);
   let noting = null;
-  const note = () => (noting ??= setTimeout(() => ((noting = null), ctx.background("sending: noted", noted())), 1000));
+  let last = Promise.resolve();
+  const note = () => (noting ??= setTimeout(async () => {
+    await Promise.race([last, new Promise(r => setTimeout(r, NOTE_MS))]);
+    noting = null;
+    ctx.background("sending: noted", (last = noted()));
+    last = last.catch(() => null);
+  }, 1000));
   let there = [];
   async function noted() {
     const t = await table();
@@ -51,6 +72,8 @@ export async function start(ctx) {
     await t.settled;
     const has = new Set(t.rows().filter(r => r.value).map(r => r.key));
     const rows = [...on.map(([id]) => [id, JSON.stringify({ since: Date.now(), next: Date.now() + PAUSES[0], n: 0 })]), ...gone.filter(id => has.has(id)).map(id => [id, null])];
+    let slow = false;
+    const timer = setTimeout(() => ((slow = true), stuck++, tell()), STUCK_MS);
     try {
       if (rows.length) await t.putRows(rows, false);
       for (const [, x] of on) x.safe = true;
@@ -59,19 +82,27 @@ export async function start(ctx) {
       there.push(...gone);
       for (const [, x] of on) x.noted = false;
       throw e;
+    } finally {
+      clearTimeout(timer);
+      if (slow) stuck--, tell();
     }
   }
 
   // SENT AGAIN as this node holds it, behind every other write, a few at a time (`node.ask` `last`: sent all at once they took
-  // the places of what is saved meanwhile, k167). true: another node has it. false: not said in time. null: not held here (nothing to send).
+  // the places of what is saved meanwhile, k167). true: another node has it. false: not said in time. null: held neither here nor by this page (nothing to send).
+  const isPut = (x, id) => node.hex(node.glue.CraftworksCore.id_bytes(x.key)) === id;
   async function again(id) {
-    if (!(await node.whole(id, "what is to be sent again"))) return null;
-    const [key, frames] = core.frames_again(bytes(id)) ?? [];
-    if (!key) return null;
+    const whole = await node.whole(id, "what is to be sent again");
+    let [key, frames] = (whole && core.frames_again(bytes(id))) || [];
+    if (!key && held.has(id)) {
+      frames = held.get(id);
+      ctx.log("sending", { what: `${id.slice(0, 8)}: no longer on this node: sent from this page` });
+    }
+    if (!frames) return null;
     // (Timed from when it is SENT, never while it waits its turn in this page: 12-30, live, beside other uploads each piece taken in a
     // second read as "late" and was sent again, 4 at a time, for as long as the page was open.)
     let t0 = performance.now();
-    const a = await ctx.optional("sending: sent again", ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", "a write sent again", WAIT.save, null, { last: true, begun: () => (t0 = performance.now()) }), () => null);
+    const a = await ctx.optional("sending: sent again", ask(frames, x => (x.kind === "put" && (key ? x.key === key : isPut(x, id))) || x.kind === "refused", "a write sent again", WAIT.save, null, { last: true, begun: () => (t0 = performance.now()) }), () => null);
     return a?.kind === "put" && performance.now() - t0 < SAID_MS;
   }
   // ROUNDS of FEW until the `queue` ({ id, done }) is empty, or `tries` of them in a row were for nothing: the rest is not taken
@@ -102,15 +133,16 @@ export async function start(ctx) {
     })(), () => false);
     if (!ok && !owed.get(id).noted) await ctx.optional("sending: noted", noted(), () => null);
     owed.delete(id);
-    if (ok) there.push(id);
+    if (ok) there.push(id), letGo(id);
     // (Not taken in all these tries: its row stays, for a later round.)
     else ctx.log("sending", { what: `${id.slice(0, 8)}: no other node has taken it yet: sent again later` });
     if (ok) note();
     tell();
     return ok;
   }
-  node.onItsWay(({ id, answer }) => {
+  node.onItsWay(({ id, frames, answer }) => {
     if (owed.has(id)) return;
+    hold(id, frames);
     const t0 = performance.now() - WAIT.own; // (sent that long ago)
     const first = answer.then(a => a.kind === "put" && performance.now() - t0 < SAID_MS);
     ctx.background("sending: a write", until(id, ctx.optional("sending: its first answer", first, () => false)));
@@ -139,6 +171,7 @@ export async function start(ctx) {
       const got = await all;
       const over = got.filter(([x, ok]) => ok === false && x.n + 1 >= PAUSES.length).map(([x]) => x.id);
       const gone = got.filter(([x, ok]) => ok || (ok === null && x.since + KEPT_DAYS * 864e5 < Date.now())).map(([x]) => x.id);
+      gone.forEach(letGo);
       if (gone.length + over.length) await t.putRows([...gone, ...over].map(id => [id, null]), false);
       if (gone.length) ctx.log("sending", { what: `${gone.length} of them taken by another node` });
       if (over.length) sayOver(over);

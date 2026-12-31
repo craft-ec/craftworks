@@ -108,13 +108,13 @@ const clock = performance.now;
 const late = ms => { const was = performance.now; performance.now = () => was.call(performance) + ms; };
 after(() => (performance.now = clock));
 // SENDING, over a node of its own: `answers`: what each time of sending again gives.
-async function sending({ rows = {}, answers = ["put"], loggedIn = true, holds = () => true, queued = 0 } = {}) {
+async function sending({ rows = {}, answers = ["put"], loggedIn = true, holds = () => true, queued = 0, put = null } = {}) {
   const st = { rows: new Map(Object.entries(rows)), sent: [], jobs: {}, tasks: [], on: null };
-  const t = { settled: Promise.resolve(), rows: () => [...st.rows].map(([key, value]) => ({ key, value })), putRows: async r => r.forEach(([k, v]) => (v === null ? st.rows.delete(k) : st.rows.set(k, v))) };
+  const t = { settled: Promise.resolve(), rows: () => [...st.rows].map(([key, value]) => ({ key, value })), putRows: async r => (await put?.(), r).forEach(([k, v]) => (v === null ? st.rows.delete(k) : st.rows.set(k, v))) };
   const parts = {
     node: {
       WAIT: { own: 8000, save: 90000 }, bytes: x => x, onItsWay: f => (st.on = f), whole: async id => holds(id),
-      core: { frames_again: id => [id, [{ id }]] },
+      core: { frames_again: id => [id, [{ id }]] }, hex: x => x, glue: { CraftworksCore: { id_bytes: x => x } },
       ask: async (_f, m, w, _ms, _s, o = {}) => (queued && late(queued), o.begun?.(), st.sent.push(_f[0].id), (answers.length > 1 ? answers.shift() : answers[0]) === "put" ? { kind: "put", key: _f[0].id } : { kind: "refused" }),
     },
     fault: { Fault: fault.Fault, attempt: async (_s, _w, f, { policy }) => { for (let n = 1; ; n++) try { return await f(); } catch (e) { if (n >= policy.transient.tries) throw e; } } },
@@ -234,3 +234,33 @@ test("a later round is noted before it is sent, its pauses grow, and after the l
   assert.equal(st.s.count(), 0);
 });
 after(() => socks.forEach(s => s.close()));
+
+test("a write this node deleted before another had it: sent from the page, which holds it until then", async () => {
+  let here = true;
+  const st = await sending({ holds: () => here, answers: ["refused", "put"] });
+  here = false;
+  st.on({ id: "x", what: "w", frames: [{ id: "x", byteLength: 10 }], answer: Promise.resolve({ kind: "refused" }) });
+  await new Promise(r => setTimeout(r, 1300));
+  assert.deepEqual(st.sent, ["x", "x"], "sent until another node had it");
+  assert.equal(st.rows.has("x"), false, "nothing left owed");
+  assert.equal(st.s.count(), 0);
+  // CONTROL: not held by the page (an earlier page's): nothing to send, its row stays.
+  st.on({ id: "y", what: "w", answer: Promise.resolve({ kind: "refused" }) });
+  await new Promise(r => setTimeout(r, 1300));
+  assert.deepEqual(st.sent, ["x", "x"]);
+  assert.equal(st.rows.has("y"), true);
+});
+
+test("the notes are saved one at a time: a save of them not answered holds the next one", async () => {
+  let n = 0, give;
+  const st = await sending({ answers: ["refused"], put: () => (n++, n === 1 ? new Promise(r => (give = r)) : null) });
+  const on = id => st.on({ id, what: "w", answer: new Promise(() => {}) });
+  on("a");
+  await new Promise(r => setTimeout(r, 1100));
+  for (const id of ["b", "c", "d"]) on(id), await new Promise(r => setTimeout(r, 1100));
+  assert.equal(n, 1, "one save while it is not answered");
+  give();
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(n, 2, "then one for the three");
+  assert.deepEqual([...st.rows.keys()].sort(), ["a", "b", "c", "d"]);
+});

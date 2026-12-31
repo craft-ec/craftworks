@@ -438,7 +438,7 @@ export async function start(ctx) {
     const send = side => ((on = side), (since = performance.now()), begun?.(), sent(), asked(frames, match, what, ms, signal, side));
     let free = null; // (gone on with, on a node without the bound: its place is given back, the node keeps no place for it)
     const freed = new Promise(r => (free = r));
-    const goOn = answer => (own ? goneOn(own, what, out, answer, () => (bounded || free(), !quiet), found => alive(on, since, found && own)) : answer);
+    const goOn = answer => (own ? goneOn(own, what, frames, out, answer, () => (bounded || free(), !quiet), found => alive(on, since, found && own)) : answer);
     if (frames.reduce((n, f) => n + (f.byteLength ?? 0), 0) <= LARGE) return goOn(send());
     large += 1;
     const answer = new Promise(give => {
@@ -462,7 +462,7 @@ export async function start(ctx) {
   const onWay = [];
   // (The answer to a GET of it, whatever read takes it in: a table open here answers with its view, a block with its table's.)
   const isIt = id => x => x.kind !== "changed" && (x.id === id || x.block === id);
-  const goneOn = (own, what, out, answer, free, alive) => {
+  const goneOn = (own, what, frames, out, answer, free, alive) => {
     const over = Promise.allSettled([answer]);
     const here = out.then(async () => {
       while ((await within(over, WAIT.own, "late")) === "late") {
@@ -476,7 +476,7 @@ export async function start(ctx) {
         if ((await within(over, 0, "late")) !== "late") break;
         notThere.delete(own); // (as an answered one: what was looked for before it was put is there now)
         ctx.log("write on its way", { what: `${what}: on this node, no other has said so yet: gone on with` });
-        if (free()) for (const f of onWay) f({ id: own, what, answer });
+        if (free()) for (const f of onWay) f({ id: own, what, frames, answer });
         return { kind: "put", onItsWay: true };
       }
       return answer;

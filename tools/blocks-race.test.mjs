@@ -16,6 +16,7 @@ async function page(answers, hint = HINT) {
     const a = answers[id] ?? "silent";
     if (a === "missing") return Promise.resolve({ kind: "get-failed", id });
     if (a === "silent") return new Promise(() => {});
+    if (a === "late") return new Promise(r => setTimeout(() => r({ kind: "get-failed", id, waited: true }), HINT)); // (given up by the door)
     return new Promise(r => setTimeout(() => (came.add(id), r({ kind: "got", id, block: id })), a));
   };
   // (As the core does: a block's group is those of it not held yet, the block itself left out.)
@@ -50,7 +51,11 @@ test("one answered not there: its group at once", async () => {
 });
 test("lost, with too little of its group: said", async () => {
   const p = await page({ [B]: "missing", [GROUP[0]]: 1, [GROUP[1]]: "missing", [GROUP[2]]: "missing", [GROUP[3]]: "missing" });
-  await assert.rejects(p.read(), /not on the network/);
+  await assert.rejects(p.read(), /was not found by this node/);
+});
+test("not answered in time: said as that, never as not there", async () => {
+  const p = await page({ [B]: "late", [GROUP[0]]: "missing", [GROUP[1]]: "late", [GROUP[2]]: "missing", [GROUP[3]]: "missing" });
+  await assert.rejects(p.read(), /did not answer in time for 2 of the 5 pieces/);
 });
 test("a tree with a lost block on each level waits for the first alone", async () => {
   const p = await page({ [GROUP[0]]: 1, [GROUP[1]]: 1 });
