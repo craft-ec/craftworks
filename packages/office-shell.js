@@ -27,7 +27,8 @@ export async function start(ctx) {
       .os .line { display: flex; align-items: center; gap: var(--cw-space-2); min-width: 0; }
       .os .name { font: inherit; font-size: var(--cw-text-lg); font-weight: 650; letter-spacing: -.01em; border: 1px solid transparent; border-radius: var(--cw-radius-sm); padding: 1px 8px; background: none; color: var(--cw-fg); min-width: 8ch; max-width: 100%; field-sizing: content; text-overflow: ellipsis; }
       .os .name:hover:not(:read-only), .os .name:focus { border-color: var(--cw-line); outline: none; }
-      .os .state { color: var(--cw-muted); font-size: var(--cw-text-xs); white-space: nowrap; }
+      .os .state { color: var(--cw-muted); font-size: var(--cw-text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .os .state.unsaved { color: var(--cw-danger); }
       .os .acts { display: flex; gap: 6px; align-items: center; }
       .os .menus { display: flex; flex-wrap: wrap; }
       .os .menus > div { position: relative; }
@@ -173,8 +174,8 @@ export async function start(ctx) {
 
     return {
       el,
-      // Where its changes are: "saving", "saved", "offline", or words of its own.
-      status: s => (state.textContent = { saving: "Saving…", saved: "All changes saved", offline: "Not saved: offline" }[s] ?? String(s ?? "")),
+      // Where its changes are: "saving", "saved", "unsaved" (kept here and sent again; `why`), "offline", or words of its own.
+      status: (s, why = "") => ((state.title = why || ""), state.classList.toggle("unsaved", s === "unsaved"), (state.textContent = { saving: "Saving…", saved: "All changes saved", unsaved: "Not saved yet, trying again", offline: "Not saved: offline" }[s] ?? String(s ?? ""))),
       readOnly: on => ((readOnly = on), el.classList.toggle("ro", on), (name.readOnly = on || !onRename)),
       tools: setTools,
       name: () => name.value.trim(),
