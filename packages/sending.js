@@ -16,9 +16,8 @@
 export const SAID_MS = 25000;
 const UNNOTED_MS = 60000;
 // THE NOTES ONE SAVE AT A TIME (12-31, live: a node that answered nothing for half an hour, 95 saves of `unsent` waiting in one page, a
-// new one each second, each more for it to do): the next waits for the last one's answer, this long at most. A save of them with no
+// new one each second, each more for it to do): the next waits for the last one's answer. A save of them with no
 // answer for STUCK_MS: the line says that the node is slow.
-const NOTE_MS = 120000;
 const STUCK_MS = 180000;
 // HELD BY THE PAGE TOO until another node has it (12-31): Freenet 1.0.x deletes new items nobody follows on a node that is full or
 // busy, so one that only this node had was in no node at all, and the table's root named it. Then it is sent from here. At most
@@ -55,13 +54,16 @@ export async function start(ctx) {
   // NOTED, all that came together in one write: a row for each on its way, none for those that are there. (Nobody logged in: this page alone sends it.)
   const table = async () => ((await space.account()) ? storage.table("unsent") : null);
   let noting = null;
-  let last = Promise.resolve();
-  const note = () => (noting ??= setTimeout(async () => {
-    await Promise.race([last, new Promise(r => setTimeout(r, NOTE_MS))]);
-    noting = null;
-    ctx.background("sending: noted", (last = noted()));
-    last = last.catch(() => null);
-  }, 1000));
+  let saving = false, more = false;
+  const note = () => {
+    if (saving) return void (more = true);
+    noting ??= setTimeout(async () => {
+      (noting = null), (saving = true);
+      await ctx.background("sending: noted", noted());
+      saving = false;
+      if (more) (more = false), note();
+    }, 1000);
+  };
   let there = [];
   async function noted() {
     const t = await table();

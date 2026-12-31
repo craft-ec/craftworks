@@ -354,7 +354,7 @@ export async function start(ctx) {
       }
       const made = inDirectory(await directory(), name);
       // (Its directory — this account's own reading — notes it before the make; the CARD, which others read by, after.)
-      return tail(owner, name, { public: true, lazy, known: made === false ? false : null, beforeCreate: () => listInDirectory(name), afterCreate: async () => notePlace(await cardOf(owner), name, "listed") });
+      return tail(owner, name, { public: true, lazy, known: made === false ? false : null, beforeCreate: () => listInDirectory(name), afterCreate: async () => notePlace(await cardOf(owner), name, "listed"), listed: async () => placeOf(await cardOf(owner), name) === "listed" });
     }
     if (name === CARD) return cardOf(owner);
     // (`listed`: something else names what is in it already, a public list's entry: it is there, and their card is not waited for.)

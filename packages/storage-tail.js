@@ -40,7 +40,7 @@ export const start = async ctx => our => {
         }
         // One of this account's own, made before the open list named public tables: named there now (once a page).
         if (pubIn && ownKeys.has(owner)) ctx.background("storage: listPublic", listPub());
-        return tailAt(owner, app, app, { ...made, listed: ownKeys.has(owner) });
+        return tailAt(owner, app, app, { ...made, listed: ownKeys.has(owner) && place !== "unknown" });
       });
     }
     const k = `${owner}|${app}`;
@@ -401,7 +401,7 @@ export const start = async ctx => our => {
     // Through the DOOR (FOUNDATION §2 R6): read once and followed; a HELD tail answers from the core's copy (its view,
     // with whatever keys are held now) — no GET. `again`: this page knows its copy is wrong (a write refused, its tail
     // reset): read from the node.
-    let absentSince = null; // when it was first said not to be there, with no other answer since
+    const gone = our.goneGuard({ app, idHex, listed, alone: catalogKey });
     const fromCopy = () => ctx.optional("storage: a lost table's copy", ctx.require("copies").then(c => c.back(idHex)), () => false);
     function askTable(ms) {
       return contract(idHex, `reading ${app}`, { follow: follows, made: app === "card", frames: () => core.tail_get(id)[1], match: x => (x.kind === "tail" || x.kind === "tail-need" || x.kind === "tail-keys" || x.kind === "tail-unreadable" || x.kind === "get-failed") && x.id === idHex, ms });
@@ -451,7 +451,7 @@ export const start = async ctx => our => {
           return undecided("its copy still being put back");
         }
         if (back) {
-          ctx.log("storage", { what: `${app}: gone from the network, put back from this device's copy` });
+          gone.putBack(), ctx.log("storage", { what: `${app}: gone from the network, put back from this device's copy` });
           return read(ms, { again: true, afresh: true, putBack: true });
         }
       }
@@ -481,8 +481,7 @@ export const start = async ctx => our => {
         }
       t.absent = said.kind !== "tail";
       st = said.kind === "tail" ? { s: "present" } : { s: "absent" };
-      waiting.delete(idHex);
-      absentSince = said.kind === "tail" ? null : (absentSince ?? Date.now());
+      waiting.delete(idHex), gone.read(t.absent);
       if (said.kind === "tail") took(said.tail);
       else {
         core.tail_absent(id);
@@ -510,32 +509,8 @@ export const start = async ctx => our => {
         .finally(() => (openingAgain = null));
     }
 
-    // How long a step the identity signed, not yet on the network as read here, is waited for before it counts as
-    // never landed (a page closed between signing and sending).
+    // How long a step signed and not read here yet is waited for before it counts as never landed (a page closed before sending it).
     const FORK_WAIT = 30000;
-    // "NOT THERE" OF A TABLE THAT WAS MADE is one node's word, and a node cut off from the others, whose own copy it deleted, says it too.
-    // Written at once, the one new row stood in the place of all there was once the others were reached again (12-31, k186: 1 row
-    // of 60 left). So it is not written until the node has said so for GONE_FOR, over reloads too (`upkeepMark`, let go after GONE_OVER unasked).
-    // MADE: its catalog lists it, or its identity signed past its first step, other than steps this page saw fail as it made it.
-    // A table never made is neither: written at once.
-    const [GONE_FOR, GONE_OVER, GONE] = [3600e3, 12 * 3600e3, "gone"];
-    let failed = 0; // the last step this page signed for it while it was not there, that did not land
-    async function notGone(step) {
-      if (!t.absent || !(listed || step > 1) || (step && step <= failed)) return;
-      const now = Date.now();
-      absentSince ??= now;
-      let since = absentSince;
-      // (The directory and the catalogs: known to this page alone, as the marks are kept in the first.)
-      if (!catalogKey) {
-        const marks = (await ctx.optional("storage: when a table was gone", our.upkeepMark(GONE), () => null)) ?? {};
-        const [at, last] = marks[idHex] ?? [];
-        if (at && now - last < GONE_OVER) since = Math.min(since, at);
-        if (now - since < GONE_FOR && !(now - last < 60000))
-          ctx.background("storage: when a table was gone", our.setUpkeepMark(GONE, Object.fromEntries([...Object.entries(marks).filter(([k, v]) => k !== idHex && now - v[1] < GONE_OVER).slice(-50), [idHex, [since, now]]])));
-      }
-      if (now - since >= GONE_FOR) return;
-      throw new Fault("not-yet", `${app}: not saved, what is there not found`, { message: `${app}: not saved — this node does not find what is already saved there${step ? ` (signed through step ${step})` : ""}: not written over`, d: { app, still: "Your node can't find what is already saved there, so nothing was written over it. It may be cut off from other nodes" } });
-    }
     // EVERY STEP of this tail (a write, a flush, a replace) signed through here. A step the identity refuses as a FORK
     // (it signed this tail further than this page holds): the network read again (`step`), the step prepared again.
     // Caught up — written on what it holds. The node ANSWERED and holds less — those signed steps never landed (or were
@@ -552,8 +527,7 @@ export const start = async ctx => our => {
         try {
           return void (await step(p, doing));
         } catch (e) {
-          if (e.forkedAt == null && t.absent) failed = Math.max(failed, Number(p.seq) || 0);
-          if (e.forkedAt == null || attempt >= 16) throw e;
+          if (e.forkedAt == null || attempt >= 16) throw (gone.failed(e.forkedAt == null ? p.seq : 0), e);
           // NOT YET SEEN is not NEVER LANDED: the other page's step is on its way to this node. Read again until it
           // arrives (10-15: going past at once wrote this page's whole state over steps that had landed — two fx pages
           // writing one table lost 41 of 97 rows, silently).
@@ -573,7 +547,7 @@ export const start = async ctx => our => {
           }
           if (past != null) throw e;
           if (!answered || copy === null) throw new Error(`${app}: your node has written this further than it can read back right now — try again in a minute`);
-          await notGone(e.forkedAt);
+          await gone.check(e.forkedAt);
           ctx.log("write", { what: `${app}: the identity signed through step ${e.forkedAt}, the network holds step ${core.tail_next(id) - 1} and nothing past it arrived in ${FORK_WAIT / 1000} s: written past it` });
           past = e.forkedAt;
         }
@@ -595,13 +569,12 @@ export const start = async ctx => our => {
     async function write(rows) {
       if (!(await allowed())) throw new Error(`this app may not change your “${app}”: allow it when your node asks`);
       if (our.refusing) throw new Error(our.refusing);
-      // R1 (FOUNDATION.md §2): written only on a DECIDED table — made only where the node answered it is not there,
-      // never over one it did not answer for (that would write over rows it could not see).
+      // R1 (FOUNDATION.md §2): written only on a DECIDED table, never over one not answered for: over rows it could not see.
       telling?.("Asking your node what is there now");
       const now = await t.decided();
       if (now.s === "unknown") throw new Fault("not-yet", `${app}: not saved, its table not read yet`, { message: `${app}: not saved — your node has not answered whether it exists yet; try again in a moment`, d: { app, still: "Your node has not answered yet what is already saved there" } });
       if (now.s === "unreadable") throw new Fault("sealed", `${app}: not saved, its table unreadable here`, { message: `${app}: not saved — ${now.why}`, d: { app } });
-      if (now.s === "absent" && listed) await read(undefined, { again: true }).then(() => notGone(0));
+      if (now.s === "absent" && (await gone.made())) await read(undefined, { again: true }).then(() => gone.check());
       sealedBelow("not saved");
       if (t.refuse) throw new Error(t.refuse);
       // NO GENERATION TO WRITE WITH (a group-sealed table): THE NODE ASKED (G2c phase 3a, FOUNDATION "ONE PICTURE, ONE

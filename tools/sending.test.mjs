@@ -260,7 +260,7 @@ test("the notes are saved one at a time: a save of them not answered holds the n
   for (const id of ["b", "c", "d"]) on(id), await new Promise(r => setTimeout(r, 1100));
   assert.equal(n, 1, "one save while it is not answered");
   give();
-  await new Promise(r => setTimeout(r, 50));
+  await new Promise(r => setTimeout(r, 1100));
   assert.equal(n, 2, "then one for the three");
   assert.deepEqual([...st.rows.keys()].sort(), ["a", "b", "c", "d"]);
 });

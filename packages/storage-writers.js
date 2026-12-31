@@ -2,7 +2,7 @@
 // catalog of its tables, a space's writers as its acts say them, and the bag its devices are listed in.
 export const start = async ctx => our => {
   const {
-    space, core, glue, onContract, Core, feed, nodeDoor, bytes, hex, enc, dec, CATALOG, CHANNEL, ANY_GRANT,
+    space, Fault, core, glue, onContract, Core, feed, nodeDoor, bytes, hex, enc, dec, CATALOG, CHANNEL, ANY_GRANT,
     whenListedIn, tail, table,
   } = our;
 
@@ -87,6 +87,38 @@ export const start = async ctx => our => {
     const v = Core.catalog_value(p, Date.now());
     return plain(cat) ? cat.put(n, v) : versioned(cat, n, v, own(cat).find(r => r.key === n)?.id);
   };
+  // "NOT THERE" OF A TABLE THAT WAS MADE is one node's word, and a node cut off from the others, whose own copy it deleted, says it too.
+  // Written at once, the one new row stood in the place of all there was once the others were reached again (12-31, k186: 1 row
+  // of 60 left). So it is not written until the node has said so for GONE_FOR, over reloads too (`upkeepMark`, let go after GONE_OVER
+  // unasked; `alone`: the directory and the catalogs, known to the page alone, as the marks are kept in the first).
+  // MADE: its catalog or this account's card LISTS it (noted once a node took it), or its identity signed MANY steps. (Not from the second on: a
+  // table whose first saves no node took, its page then loaded again, was signed that far and never made.)
+  // Never made: written at once. AN OLDER COPY PUT BACK in its place by this page (`copies`): the steps after it are the others' too.
+  const [GONE_FOR, GONE_OVER, GONE, MANY] = [3600e3, 3 * 3600e3, "gone", 8];
+  function goneGuard({ app, idHex, listed, alone }) {
+    let [absent, older, since, failed] = [false, false, null, 0]; // (`failed`: the last step this page signed while it was not there that did not land)
+    let marked = false; // by this page: taken away again once it is found
+    const mark = async at => {
+      const all = (await our.upkeepMark(GONE)) ?? {};
+      await our.setUpkeepMark(GONE, Object.fromEntries([...Object.entries(all).filter(([k, v]) => k !== idHex && Date.now() - v[1] < GONE_OVER).slice(-50), ...(at ? [[idHex, at]] : [])]));
+    };
+    const found = () => ((since = null), marked && ((marked = false), ctx.background("storage: a table found again", mark(null))));
+    const made = async () => !!(typeof listed === "function" ? await listed() : listed);
+    async function check(step = 0) {
+      if (!older && (!absent || (step && step <= failed) || !(step >= MANY || (await made())))) return;
+      const now = Date.now();
+      let from = (since ??= now);
+      if (!alone) {
+        const marks = (await ctx.optional("storage: when a table was gone", our.upkeepMark(GONE), () => null)) ?? {};
+        const [at, last = 0] = marks[idHex] ?? [];
+        if (at && now - last < GONE_OVER) (marked = true), (from = Math.min(from, at));
+        if (now - from < GONE_FOR && now - last >= 60000) (marked = true), ctx.background("storage: when a table was gone", mark([from, now]));
+      }
+      if (now - from >= GONE_FOR) return;
+      throw new Fault("not-yet", `${app}: not saved, what is there not found`, { message: `${app}: not saved — this node does not find what is already saved there${step ? ` (signed through step ${step})` : ""}: not written over`, d: { app, still: "Your node can't find what is already saved there, so nothing was written over it. It may be cut off from other nodes" } });
+    }
+    return { made, check, read: is => ((absent = is), is ? (since ??= Date.now()) : older || found()), putBack: () => ((older = true), (since ??= Date.now())), failed: seq => absent && (failed = Math.max(failed, Number(seq) || 0)) };
+  }
   // A write to a feed, as a VERSION replacing `after` (the id of the version current where it is written).
   // (`user`: the person's own save — said by the `save` machine; carried from the merged table's put.)
   const versioned = (t, key, value, after, user) => versionedRows(t, [[key, value, after]], user);
@@ -506,7 +538,7 @@ export const start = async ctx => our => {
   const tables = new Map(); // scope + name -> Promise<table>
 
   Object.assign(our, {
-    decoded, own, isPublicTable, mergedRows, listedIn, has, decided, placeOf, notePlace, versionedRows, directory,
+    decoded, own, isPublicTable, mergedRows, listedIn, has, decided, placeOf, notePlace, goneGuard, versionedRows, directory,
     inDirectory, listInDirectory, catalogOf, writers, channel, setRoster, currentWriters, writersOf, scopeOf,
     absentCatalog, writersBag, listPublic, pollBag, tables,
   });

@@ -60,6 +60,12 @@ try {
   // A list never made is saved at once, cut off or not.
   const made = await u.ev(async () => { const t0 = performance.now(), t = await (await app.require("storage")).table("k186-new"); return [await t.put("a", "b").then(() => "saved", e => `refused: ${String(e?.message ?? e).slice(0, 200)}`), Math.round(performance.now() - t0)]; });
   say("a new list:", JSON.stringify(made));
+  // The page loaded again within the hour: refused still.
+  await u.p.close();
+  u = await open();
+  await u.p.waitForTimeout(8000);
+  const again = await u.ev(async () => (await app.require("storage")).table("k186").then(t => t.put("one-more", "y")).then(() => "saved", e => `refused: ${String(e?.message ?? e).slice(0, 160)}`));
+  say("after a reload:", again);
   if (isCut) cut("-D"), (isCut = false);
   // Reached again: the same row, tried as the person would.
   const after = await u.ev(async ms => {
@@ -77,7 +83,7 @@ try {
   await u.p.waitForTimeout(20000);
   const end = await rows(u);
   say("read after the others were reached again:", JSON.stringify(end));
-  const want = 60 + (saved[0] === "saved") + (after[0] === "saved");
+  const want = 60 + (saved[0] === "saved" || again === "saved") + (after[0] === "saved");
   console.log(end.n >= want && made[0] === "saved" && after[0] === "saved" ? "RESULT PASS" : `RESULT FAIL: ${end.n ?? end} rows of ${want}, new list ${made[0]}, after ${after[0]}`);
 } catch (e) {
   say("STOPPED:", String(e?.stack ?? e).slice(0, 800));
