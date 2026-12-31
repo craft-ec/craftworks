@@ -1,6 +1,6 @@
 // WIKI, an app (`#/wiki`): pages by TITLE, written in Markdown, linked by [[Title]] (a link to a page not written yet
-// shows as one to CREATE), each with what links to it, an index as a tree ("Recipes/Bread" under "Recipes"), found by
-// the header's search (titles, as every item) and the index's own filter (titles and text). A LENS on `wiki-pages`
+// shows as one to CREATE), each with what links to it, a front page with every page as a tree ("Recipes/Bread" under "Recipes"), found by
+// the header's search (titles, as every item) and the wiki's own search box, on every page (titles and text). How it looks: `wiki-look`. A LENS on `wiki-pages`
 // (pages as sections over `items`): no store, no mechanism of its own.
 // - YOUR wiki (`#/wiki`): only you edit; who sees each page is the one choice every app has (`audience`).
 // - A SPACE's wiki (`#/s/<space>/wiki`, an app the space adds): its pages are the space's; whoever its `edit` policy
@@ -11,76 +11,15 @@
 // lineage), and on a copy, PROPOSE back to where it came from. Discover (the global wiki, an ownerless commons) is
 // not built: said where it would be.
 export async function mount(ctx, el) {
-  const [items, theme, markdown, mdEditor, directory, W, where, spaceCap] = await Promise.all(["items", "theme", "markdown", "md-editor", "directory", "wiki-pages", "where", "space"].map(n => ctx.require(n)));
-  const { h, icon, head, back: goBack } = theme;
+  const [items, theme, markdown, mdEditor, directory, W, where, spaceCap, look] = await Promise.all(["items", "theme", "markdown", "md-editor", "directory", "wiki-pages", "where", "space", "wiki-look"].map(n => ctx.require(n)));
+  const { h, icon, back: goBack } = theme;
   el.innerHTML = `
-    <style>@layer apps {
-      .wk { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); min-width: 0; }
-      .wk h2, .wk h1 { margin: 0; }
-      /* A PAGE and what is beside it: its contents, the wiki's other pages, what links here (under it on a phone). */
-      .wk .page { display: grid; gap: var(--cw-space-3); min-width: 0; align-content: start; max-width: 760px; width: 100%; }
-      .wk .page > h1 { font-family: var(--cw-font-read); font-size: 2.1rem; font-weight: 600; letter-spacing: -.01em; }
-      .wk .page .text { font-family: var(--cw-font-read); font-size: 1.0625rem; line-height: 1.7; }
-      .wk .page .text :is(h1, h2, h3) { margin: 1.1em 0 .3em; }
-      .wk .page .text :is(h1, h2) { font-size: 1.45rem; border-bottom: 1px solid var(--cw-line); padding-bottom: 6px; }
-      .wk .page .text > *:first-child, .wk .page .text > * > :first-child:not(h1, h2, h3) { margin-top: 0; }
-      .wk .page .text .sec:not(:first-child) { margin-top: 1.3em; }
-      .wk .page .text p { margin: 0 0 .7em; }
-      .wk aside { display: grid; gap: var(--cw-space-5); align-content: start; font-size: var(--cw-text-sm); min-width: 0; }
-      .wk aside h3 { font-size: var(--cw-text-sm); color: var(--cw-muted); margin: 0 0 6px; }
-      .wk aside a { display: block; padding: 4px 8px; margin-left: -8px; border-radius: var(--cw-radius-sm); color: inherit; text-decoration: none; overflow-wrap: anywhere; cursor: pointer; }
-      .wk aside a:hover { background: var(--cw-hover); }
-      .wk aside a[aria-current] { background: var(--cw-accent-soft); color: var(--cw-accent); font-weight: 600; }
-      .wk aside .none { margin: 0; }
-      @media (min-width: 1000px) { .wk .open { display: grid; grid-template-columns: minmax(0, 1fr) 230px; column-gap: calc(var(--cw-space-5) * 2); align-items: start; } .wk .open aside { position: sticky; top: var(--cw-space-3); padding-top: 6px; } }
-      @media (max-width: 999px) { .wk .open { display: grid; gap: var(--cw-space-5); } .wk .open aside { border-top: 1px solid var(--cw-line); padding-top: var(--cw-space-4); } }
-      .wk .tools { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
-      .wk .tools .end { margin-left: auto; }
-      .wk .meta { color: var(--cw-muted); font-size: var(--cw-text-sm); display: flex; flex-wrap: wrap; gap: 6px; }
-      .wk .said { color: var(--cw-danger); margin: 0; }
-      .wk .said.ok { color: var(--cw-muted); }
-      .wk .none { color: var(--cw-muted); }
-      .wk .find { width: 100%; max-width: 460px; box-sizing: border-box; padding: 9px 12px; }
-      .wk ul.tree { list-style: none; margin: 0; padding-left: 0; display: grid; }
-      .wk ul.tree ul.tree { padding-left: 1.4em; border-left: 2px solid var(--cw-line); margin-left: .5em; }
-      .wk ul.tree .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--cw-space-3); align-items: baseline; padding: 11px var(--cw-space-2); border-bottom: 1px solid var(--cw-line); color: inherit; text-decoration: none; }
-      .wk ul.tree a.row:hover { background: var(--cw-hover); }
-      .wk ul.tree .row b { font-weight: 600; }
-      .wk ul.tree .row p { grid-column: 1 / -1; margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .wk ul.tree .row .marks { display: flex; gap: 10px; }
-      .wk ul.tree .group { color: var(--cw-muted); }
-      .wk .badge { font-size: var(--cw-text-xs); color: var(--cw-muted); }
-      .wk .badge.warn { color: var(--cw-danger); }
-      .wk .hit { display: grid; gap: 2px; padding: 11px var(--cw-space-2); border-bottom: 1px solid var(--cw-line); color: inherit; text-decoration: none; }
-      .wk .hit:hover { background: var(--cw-hover); }
-      .wk .hit p { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .wk .sec { position: relative; padding: 2px 0; }
-      .wk .sec > .edit { position: absolute; top: 0; right: 0; border: 0; background: none; cursor: pointer; color: var(--cw-muted); padding: 6px; line-height: 0; border-radius: var(--cw-radius-sm); }
-      .wk .sec > .edit { top: 0; }
-      .wk .sec > .edit:hover, .wk .sec > .edit:focus-visible { background: var(--cw-hover); color: var(--cw-fg); }
-      .wk .sec > .text { padding-right: 2em; min-width: 0; }
-      .wk a.wk-missing { color: var(--cw-danger); text-decoration: underline dotted; }
-      .wk .box { border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3) var(--cw-space-4); display: grid; gap: var(--cw-space-2); background: var(--cw-surface); }
-      .wk .editing.box { border: 0; padding: 0; background: none; gap: var(--cw-space-3); }
-      .wk .box.conflict { border-color: var(--cw-danger); }
-      .wk .box h3, .wk .box h4 { margin: 0; font-size: 1rem; }
-      .wk .heads { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--cw-space-2); }
-      .wk .head { border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); padding: var(--cw-space-2); display: grid; gap: 6px; align-content: start; min-width: 0; }
-      .wk .editing { display: grid; gap: var(--cw-space-2); }
-      .wk .editing input.title { font-family: var(--cw-font-read); font-size: var(--cw-text-2xl); font-weight: 600; padding: 9px 12px; }
-      .wk .links { display: flex; flex-wrap: wrap; gap: 6px 12px; }
-      .wk details > summary { cursor: pointer; }
-      dialog.wk-history { border: 0; border-radius: var(--cw-radius); padding: var(--cw-space-3) var(--cw-space-4); width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 32px);
-        background: var(--cw-surface); color: var(--cw-fg); box-shadow: var(--cw-shadow); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--cw-space-2); }
-      dialog.wk-history:not([open]) { display: none; }
-      dialog.wk-history h3 { margin: 0; font-size: 1rem; }
-      dialog.wk-history .list { overflow-y: auto; display: grid; gap: var(--cw-space-2); }
-      dialog.wk-history .v { border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-2) var(--cw-space-3); display: grid; gap: 4px; }
-      dialog.wk-history .v .who { font-size: var(--cw-text-xs); color: var(--cw-muted); display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--cw-space-2); align-items: center; }
-      dialog.wk-history .v .b { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: hidden; font-size: var(--cw-text-sm); }
-    }</style>
-    <div class="wk"></div>`;
-  const outer = el.querySelector(".wk");
+    <style>${look.css}</style>
+    <div class="wk"><div class="wk-top" hidden></div><div class="wk-body"></div></div>`;
+  const [top, outer] = [".wk-top", ".wk-body"].map(x => el.querySelector(x));
+  // THE SEARCH BOX, over every page but the one that makes a page; kept while they change under it.
+  const bar = look.bar();
+  top.append(bar.el);
   // Where a page draws: the view's box being built (`ctx.view` render), or the page itself for the maker.
   let root = outer;
   const said = (text, ok = false) => h("p", { className: ok ? "said ok" : "said", textContent: text });
@@ -88,6 +27,7 @@ export async function mount(ctx, el) {
   const errText = e => e?.message ?? String(e);
   let editing = false; // an editor open: what changes underneath does not redraw it away
   let drawing = 0;
+  let goTo = null; // the section to show first (`t/<title>/part-3`: chosen on the front page), once
 
   async function draw() {
     const n = ++drawing;
@@ -97,9 +37,10 @@ export async function mount(ctx, el) {
     } catch (e) {
       return outer.replaceChildren(said(errText(e)));
     }
-    const sub = at.sub;
+    const [, sub, part] = /^(.*?)(?:\/part-(\d+))?$/.exec(at.sub ?? "");
+    goTo = part ? Number(part) : null;
     // A CIRCLE of yours opened as a space (an item's link): your own wiki.
-    if (at.space?.circle && spaceCap.madeBy(at.space, at.me)) return location.replace(`#/wiki${sub ? `/${sub}` : ""}`);
+    if (at.space?.circle && spaceCap.madeBy(at.space, at.me)) return location.replace(`#/wiki${sub ? `/${at.sub}` : ""}`);
     // (＋ New page always there — owner 10-22; from Discover or Saved it makes one in your wiki.)
   at.tabs([], { yoursOn: !sub, create: { label: "New page", href: at.discover || at.saved || at.shared ? "#/wiki/new" : at.href("new"), on: sub === "new" || sub.startsWith("new/") } });
     // DISCOVER: every public wiki page (people's, public spaces'), each opened in its own wiki. The global wiki — one
@@ -107,7 +48,9 @@ export async function mount(ctx, el) {
     view?.stop();
     view = null;
     // A NEW PAGE (the maker): drawn once — never again under its writer.
-    if (sub === "new" || sub.startsWith("new/")) {
+    const making = sub === "new" || sub.startsWith("new/");
+    top.hidden = making;
+    if (making) {
       root = outer;
       outer.replaceChildren(theme.loading("Opening the wiki…"));
       const wiki = await W.of(at).catch(e => (outer.replaceChildren(said(errText(e))), null));
@@ -120,17 +63,17 @@ export async function mount(ctx, el) {
       render: async () => {
         const box = h("div", { style: "display:contents" });
         root = box;
-        // DISCOVER: every public wiki page (people's, public spaces'), each opened in its own wiki.
-        if (at.discover) await pages(at, "Everyone", "No public wiki pages yet.", "Public wiki pages");
-        else if (at.saved) await pages(at, "Saved", "Nothing saved: the star on a page keeps it here.");
-        // (Theirs, of many wikis: a list. 12-27: these three opened this person's own wiki.)
-        else if (at.shared || at.following || at.friends) await pages(at, at.title, at.shared ? "Nothing shared with you." : "No wiki pages from them yet.");
+        const q = sub.startsWith("q/") ? decodeURIComponent(sub.slice(2)) : null;
+        // PAGES OF MANY WIKIS: Everyone's, Saved, Shared, Following, Friends (12-27: these opened this person's own wiki).
+        if (LISTS.some(k => at[k])) await listed(at, q);
         else {
           const wiki = await W.of(at);
           const v = { at, wiki, n };
-          if (sub.startsWith("t/")) await show(v, decodeURIComponent(sub.slice(2)));
+          searched({ at, name: scopeName(at, wiki), pages: async () => (await wiki.pages({ fresh: false })).map(p => shaped(at, p)), q });
+          if (q !== null) await results(v, q);
+          else if (sub.startsWith("t/")) await show(v, decodeURIComponent(sub.slice(2)));
           else if (sub.startsWith("p/")) await show(v, decodeURIComponent(sub.slice(2)));
-          else await index(v);
+          else await front(v);
         }
         return box;
       },
@@ -139,10 +82,17 @@ export async function mount(ctx, el) {
     });
   }
   let view = null;
+  const LISTS = ["discover", "saved", "shared", "following", "friends"];
+  const everyone = q => `#/discover/wiki/q/${encodeURIComponent(q)}`;
+  // What the search box searches now: the wiki open, or the pages listed.
+  const searched = ({ at, name, pages, q = null }) => bar.set({ page: where.key(), name, pages, q, all: x => at.href(`q/${encodeURIComponent(x)}`), everyone: at.discover ? null : everyone });
   // Where a title is read in this wiki.
   const titleHref = (at, title) => at.href(`t/${encodeURIComponent(W.cleanTitle(title))}`);
   // Whose wiki this is, for its heading.
-  const placeName = (at, wiki) => (wiki.space ? `${spaceCap.shown(wiki.space)}'s wiki` : at.who === "person" ? h("span", {}, directory.nameEl(at.person), "'s wiki") : "Your wiki");
+  const placeName = (at, wiki) => (wiki.space ? h("span", {}, ...theme.named(spaceCap.shown(wiki.space))) : at.who === "person" ? directory.nameEl(at.person) : "Your wiki");
+
+  // …and in words, where it is searched.
+  const scopeName = (at, wiki) => (wiki.space ? theme.named(spaceCap.shown(wiki.space))[0] : at.who === "person" ? "this wiki" : "your wiki");
 
   // A page's TEXT as it reads: Markdown, its [[links]] made links within this wiki — one not written yet in red, to
   // create it.
@@ -163,60 +113,82 @@ export async function mount(ctx, el) {
     return md;
   }
 
-  // ── THE INDEX ──
-  async function index({ at, wiki, n }) {
-    const pages = await wiki.pages();
-    if (n !== drawing) return;
-    const find = h("input", { type: "search", className: "find", placeholder: "Find a page (its title or text)", ariaLabel: "Find a page" });
-    const list = h("div", {});
-    const badges = p => [
+  // ── THE FRONT PAGE, and what a search found ──
+  // A page of a wiki as `wiki-look` lists it.
+  const shaped = (at, p) => ({
+    ...p,
+    // (A space's: who wrote there last. A person's own wiki is theirs alone.)
+    by: at.space && !at.space.circle ? () => directory.nameEl([...p.versions].sort((a, b) => b.at - a.at)[0]?.by ?? p.by) : null,
+    href: titleHref(at, p.title),
+    marks: [
       p.conflicts ? h("span", { className: "badge warn", textContent: `${p.conflicts} conflict${p.conflicts > 1 ? "s" : ""}` }) : null,
       p.pending.length ? h("span", { className: "badge", textContent: `${p.pending.length} suggested` }) : null,
-      p.private ? h("span", { className: "badge", title: "Only you" }, icon("lock")) : p.pub ? h("span", { className: "badge", title: "Public" }, icon("globe")) : null,
-      h("span", { className: "badge", textContent: when(p.updated) }),
-    ];
-    const branch = nodes =>
-      h(
-        "ul",
-        { className: "tree" },
-        ...nodes.map(nd =>
-          h(
-            "li",
-            {},
-            nd.page ? h("a", { className: "row", href: titleHref(at, nd.page.title) }, h("b", { textContent: nd.name }), h("span", { className: "marks" }, ...badges(nd.page)), h("p", { textContent: markdown.plain(nd.page.text.slice(0, 400)).slice(0, 180) })) : h("div", { className: "row" }, h("span", { className: "group", textContent: nd.name })),
-            nd.children.length ? branch(nd.children) : null,
-          ),
-        ),
-      );
-    find.hidden = !pages.length;
-    const fill = () => {
-      const q = find.value.trim().toLowerCase();
-      if (!pages.length) return list.replaceChildren(theme.state("No pages yet.", { icon: "wiki", act: wiki.may.edit ? h("a", { className: "cw-btn primary", href: at.href("new") }, icon("plus"), "New page") : null }));
-      if (!q) return list.replaceChildren(branch(W.tree(pages)));
-      const hits = pages.filter(p => p.title.toLowerCase().includes(q) || p.text.toLowerCase().includes(q));
-      list.replaceChildren(
-        ...(hits.length
-          ? hits.map(p => {
-              const i = p.text.toLowerCase().indexOf(q);
-              return h("a", { className: "hit", href: titleHref(at, p.title) }, h("b", { textContent: p.title }), i >= 0 ? h("p", { textContent: `…${markdown.plain(p.text.slice(Math.max(0, i - 60), i + 100))}…` }) : null);
-            })
-          : [theme.state(`No page has “${find.value.trim()}”.`)]),
-      );
-    };
-    find.oninput = fill;
-    fill();
-    const top = head("", { sub: pages.length ? `${pages.length} page${pages.length === 1 ? "" : "s"}` : null, acts: wiki.may.edit ? [h("a", { className: "cw-btn primary", href: at.href("new") }, icon("plus"), "New page")] : [] });
-    top.querySelector("h1").append(placeName(at, wiki));
-    root.replaceChildren(top, find, list);
+      p.private ? h("span", { className: "badge", title: "Only you" }, icon("lock")) : null,
+    ].filter(Boolean),
+  });
+  const newPage = (at, wiki) => (wiki.may.edit ? title => at.href(title ? `new/${encodeURIComponent(title)}` : "new") : null);
+  async function front({ at, wiki, n }) {
+    const pages = await wiki.pages();
+    if (n !== drawing) return;
+    root.replaceChildren(...look.front({ name: placeName(at, wiki), pages: pages.map(p => shaped(at, p)), make: newPage(at, wiki) }));
+  }
+  async function results({ at, wiki, n }, q) {
+    const pages = await wiki.pages();
+    if (n !== drawing) return;
+    root.replaceChildren(...look.results({ q, name: scopeName(at, wiki), list: pages.map(p => shaped(at, p)), make: wiki.may.edit && !W.titleProblem(q) ? newPage(at, wiki)(W.cleanTitle(q)) : null, everyone: everyone(q) }));
   }
 
-  // PAGES LISTED from many wikis (your Saved; Discover's public ones), each a link into its own wiki.
-  async function pages(at, title, none, sub = null) {
-    const list = (await at.read()).filter(p => p.kind === "wiki");
-    root.replaceChildren(
-      head(title, { sub }),
-      list.length ? h("div", { className: "cw-rows" }, ...list.map(p => theme.row({ pic: icon("wiki"), name: p.title || "Untitled", sub: [directory.nameEl(p.by)], end: [h("span", { textContent: when(p.edited || p.at) })], href: items.pageOf(p.ref, p.kind) }))) : theme.state(none, { icon: "wiki" }),
-    );
+  // PAGES LISTED from many wikis (Everyone's public ones, your Saved…), each a link into its own wiki. What they say is
+  // read after the list shows, and kept: a list drawn again has it at once.
+  const said_ = new Map(); // ref → { text, updated, at (the item's own time when it was read) }
+  const known = p => said_.get(p.ref);
+  async function listed(at, q) {
+    const [title, none, sub] = at.discover ? ["Everyone", "No public wiki pages yet.", "Public wiki pages"] : at.saved ? ["Saved", "Nothing saved: the star on a page keeps it here."] : [at.title, at.shared ? "Nothing shared with you." : "No wiki pages from them yet."];
+    const own = async opts => (await at.read(opts)).filter(p => p.kind === "wiki").map(p => ({ ...p, title: p.title || "Untitled", key: W.normTitle(p.title), href: items.pageOf(p.ref, p.kind), by: placed(p), text: known(p)?.text, updated: known(p)?.updated ?? (p.edited || p.at) }));
+    const list = await own();
+    // (Searched: every page, however old — a list shows its newest alone.)
+    let whole = null;
+    const all = () => (whole ??= own({ window: "all" }).then(texts));
+    searched({ at, name: at.discover ? "all public pages" : title, pages: all, q });
+    if (q !== null) return root.replaceChildren(...look.results({ q, name: at.discover ? "all public pages" : title, list: await all() }));
+    const box = root;
+    root.replaceChildren(...look.many({ title, sub, none, list, wikis: await wikisOf(list) }));
+    if (list.some(p => p.text === undefined)) ctx.background("wiki: what the pages listed say", texts(list).then(got => fillIn([box, outer], got)));
+  }
+  // Whose wiki a page listed is in: its space's name, or its writer's.
+  const names = new Map(); // a space's id → its name, once asked
+  const spaceName = sid => ctx.cache(names, sid, () => items.publicSpace(sid).then(sp => (sp ? theme.named(spaceCap.shown(sp)) : ["A space"])), ["A space"]);
+  const placed = p => {
+    const sid = items.spaceIdOf(p.ref);
+    if (!sid) return () => directory.nameEl(p.by);
+    const e = h("span", {});
+    ctx.background("wiki: a space's name", spaceName(sid).then(n => e.append(...n.map(x => x.cloneNode?.(true) ?? x))));
+    return () => e;
+  };
+  // Each page with its text (none where its wiki did not answer).
+  async function texts(list) {
+    const need = list.filter(p => !known(p) || known(p).at !== (p.edited || p.at));
+    const got = need.length ? await W.texts(need.map(p => p.ref)) : {};
+    for (const p of need) if (got[p.ref]) said_.set(p.ref, { ...got[p.ref], at: p.edited || p.at });
+    return list.map(p => ({ ...p, text: known(p)?.text ?? "", updated: known(p)?.updated ?? p.updated }));
+  }
+  const fillIn = (where_, list) => {
+    const by = new Map(list.map(p => [p.href, p]));
+    for (const a of where_.flatMap(x => [...x.querySelectorAll("a.entry:has(> .soon)")])) if (by.has(a.getAttribute("href"))) a.replaceWith(look.entry(by.get(a.getAttribute("href"))));
+  };
+  // WHOSE they are: each person's or space's wiki, by how many of these are in it.
+  async function wikisOf(list) {
+    const by = new Map();
+    for (const p of list) {
+      const place = p.ref.slice(0, p.ref.lastIndexOf("/"));
+      by.set(place, (by.get(place) ?? 0) + 1);
+    }
+    return Promise.all([...by].sort((a, b) => b[1] - a[1]).slice(0, 8).map(async ([place, n]) => {
+      const sid = items.spaceIdOf(`${place}/x`);
+      if (!sid) return { n, href: `#/wiki/u/${place}`, face: await directory.faceEl(place, 40), name: directory.nameEl(place) };
+      const name = await spaceName(sid);
+      return { n, href: `#/s/${sid}/wiki`, face: theme.face(name[0], sid, { size: 40, square: true }), name: name.map(x => x.cloneNode?.(true) ?? x) };
+    }));
   }
 
   // An EDITOR (the one `md-editor`) with Save and Cancel: `save(text)` writes; the page drawn again after.
@@ -266,23 +238,40 @@ export async function mount(ctx, el) {
   }
 
   // ── A PAGE ──
+  // WHERE IT IS: its wiki, then the titles over it ("Recipes" of "Recipes/Bread"), each a page or what one would be.
+  function crumbs(at, wiki, title, end = null) {
+    const over = W.cleanTitle(title).split("/").slice(0, -1);
+    return h("nav", { className: "crumbs", ariaLabel: "Where this page is" }, h("a", { href: at.href("") }, placeName(at, wiki)), ...over.flatMap((name, i) => [h("span", { textContent: "/", ariaHidden: "true" }), h("a", { href: titleHref(at, over.slice(0, i + 1).join("/")), textContent: name.trim() })]), end ? h("span", { className: "end" }, end) : null);
+  }
+  const linksTo = (title, at, pages, name = x => x.title) => h("section", {}, h("h2", { textContent: title }), h("div", { className: "to" }, ...pages.map(x => h("a", { href: titleHref(at, x.title), textContent: name(x) }))));
+  // UNDER IT: what links to it, and the pages nearest it — under the same title, else the newest of the wiki.
+  function after(at, p, all) {
+    const others = all.filter(x => x.key !== p.key);
+    const links = W.backlinks(all, p.key);
+    const top = p.key.split("/")[0];
+    const near = others.filter(x => x.key === top || x.key.startsWith(`${top}/`));
+    const more = (near.length ? near : [...others].sort((a, b) => b.updated - a.updated)).slice(0, 9);
+    if (!links.length && !more.length) return null;
+    return h("div", { className: "after" }, links.length ? linksTo("Links to this page", at, links) : null, more.length ? linksTo(near.length ? `More in ${W.cleanTitle(p.title).split("/")[0]}` : "More pages", at, more, near.length ? x => W.cleanTitle(x.title).split("/").slice(1).join("/") || x.title : undefined) : null);
+  }
+
   async function show(view, keyOrRef) {
     const { at, wiki, n } = view;
     const p = await wiki.page(keyOrRef);
     if (n !== drawing) return;
     const all = await wiki.pages({ fresh: false });
     const keys = new Set(all.map(x => x.key));
-    const back = goBack(at.href(""), "All pages");
     if (!p) {
       const title = /^(space:|did:)/.test(keyOrRef) ? "" : W.cleanTitle(keyOrRef);
-      // (Optional parts filtered: `replaceChildren` makes a null child the TEXT "null".)
+      const from = title ? W.backlinks(all, W.normTitle(title)) : [];
       return root.replaceChildren(
-        ...[
-          h("div", { className: "tools" }, back),
-          h("h1", { textContent: title || "Not here" }),
-          theme.state(title ? "There is no page with this title in this wiki yet." : "This page is not here, or not yours to read."),
-          title && wiki.may.edit ? h("a", { className: "cw-btn primary", href: at.href(`new/${encodeURIComponent(title)}`), textContent: "Create it" }) : null,
-        ].filter(Boolean),
+        h("div", { className: "open" },
+          h("div", { className: "top" },
+            crumbs(at, wiki, title),
+            h("h1", { textContent: title || "Not here" }),
+            h("p", { className: "none", textContent: title ? "Nobody has written this page yet." : "This page is not here, or not yours to read." }),
+            title && wiki.may.edit ? h("div", { className: "tools" }, h("a", { className: "cw-btn primary", href: at.href(`new/${encodeURIComponent(title)}`) }, icon("plus"), "Write it")) : null),
+          from.length ? h("div", { className: "after" }, linksTo("Linked from", at, from)) : null),
       );
     }
     const me = at.me;
@@ -292,14 +281,17 @@ export async function mount(ctx, el) {
     const redraw = () => show(view, p.ref).catch(e => msg.replaceChildren(said(errText(e))));
     const say = (t, ok) => msg.replaceChildren(said(t, ok));
     const sectionsEl = h("div", {});
+    let toc = null; // its contents, beside it (marks the section being read)
     // ITS SECTIONS: each as it reads, ✎ to edit it (an editor) or suggest a change (anyone else who may write).
     const drawSections = () => {
       const live = p.sections.filter(s => !s.gone || s.conflict);
       if (!live.length) return sectionsEl.replaceChildren(theme.state("This page is empty."));
       sectionsEl.replaceChildren(...live.map(s => (s.conflict ? conflictBox(s) : sectionEl(s))));
+      toc?.watch(sectionsEl);
     };
     const sectionEl = s => {
-      const box = h("div", { className: "sec" }, h("div", { className: "text" }, rendered(at, s.body, keys)));
+      const sub = /^\s*#{3,}/.test(s.body);
+      const box = h("div", { className: sub ? "sec sub" : "sec" }, h("div", { className: "text" }, rendered(at, s.body, keys)));
       if (writer)
         box.prepend(
           h("button", {
@@ -430,7 +422,7 @@ export async function mount(ctx, el) {
     const save = p.ref ? (await ctx.require("actions")).save({ ...p, kind: "wiki" }) : null;
     // WHERE IT CAME FROM (a copy).
     const lineage = lin?.from
-      ? h("span", {}, "· copied from ", h("a", { href: items.pageOf(lin.from, "wiki"), textContent: lin.title || "its original" }), lin.space ? "" : h("span", {}, " by ", directory.nameEl(lin.by)), ` · ${when(lin.at)}`)
+      ? h("span", {}, "Copied from ", h("a", { href: items.pageOf(lin.from, "wiki"), textContent: lin.title || "its original" }), lin.space ? "" : h("span", {}, " by ", directory.nameEl(lin.by)), ` · ${when(lin.at)}`)
       : null;
     // SUGGESTIONS pending: each to accept or decline (an editor); everyone sees them, and whose they are.
     const pendingEl = p.pending.length
@@ -458,37 +450,27 @@ export async function mount(ctx, el) {
           }),
         )
       : null;
-    // WHAT LINKS HERE.
-    const links = W.backlinks(all, p.key);
+    // ITS CONTENTS, each going to its section; first, the section chosen on the front page.
+    const list = W.contentsOf(p.sections.filter(s => !s.gone || s.conflict));
+    const go = i => sectionsEl.children[i]?.scrollIntoView({ behavior: "smooth", block: "start" });
+    toc = list.length > 1 ? look.contents(list, go) : null;
     // (Optional parts filtered: `replaceChildren` makes a null child the TEXT "null" — measured on fx: "nullnull".)
-    // BESIDE IT: its contents (each going to its section), the wiki's pages, what links here.
-    const heads = p.sections.filter(s => !s.gone || s.conflict).map((s, i) => [s.heading, i]).filter(([t]) => t);
-    const part = (title, xs, none = null) => (xs.length || none ? h("section", {}, h("h3", { textContent: title }), ...(xs.length ? xs : [h("p", { className: "none", textContent: none })])) : null);
-    const aside = h(
-      "aside",
-      {},
-      heads.length > 1 ? part("On this page", heads.map(([t, i]) => h("a", { textContent: markdown.plain(t), tabIndex: 0, onclick: () => sectionsEl.children[i]?.scrollIntoView({ behavior: "smooth", block: "start" }) }))) : null,
-      part("Pages", [...all].sort((a, b) => a.title.localeCompare(b.title)).slice(0, 60).map(x => h("a", { href: titleHref(at, x.title), textContent: x.title, ...(x.key === p.key ? { ariaCurrent: "page" } : {}) }))),
-      part("Links to this page", links.map(x => h("a", { href: titleHref(at, x.title), textContent: x.title })), "None yet."),
-    );
-    const box = h("div", { className: "page" }, ...[
-      h("div", { className: "tools" }, back, editPage, historyBtn, copy, propose, h("span", { className: "end" }, save)),
-      h("h1", { textContent: p.title }),
+    const top = h("div", { className: "top" }, crumbs(at, wiki, p.title, save), h("h1", { textContent: W.cleanTitle(p.title).split("/").at(-1).trim() }),
       h(
         "div",
         { className: "meta" },
-        h("span", {}, placeName(at, wiki)),
-        p.private ? h("span", { textContent: "· only you" }) : p.pub ? h("span", { textContent: "· public" }) : null,
-        h("span", { textContent: `· updated ${when(p.updated)}` }),
+        p.private ? h("span", { textContent: "Only you" }) : p.pub ? h("span", { textContent: "Public" }) : null,
+        h("span", { textContent: `Updated ${when(p.updated)}` }),
         lineage,
-        editor ? null : h("span", { textContent: writer ? "· you suggest changes here" : "· read only" }),
+        editor ? null : h("span", { textContent: writer ? "You can suggest changes" : "Read only" }),
       ),
-      p.conflicts ? said(`${p.conflicts} section${p.conflicts > 1 ? "s are" : " is"} in conflict below: nothing is lost — settle each.`) : null,
-      msg,
-      pendingEl,
-      sectionsEl,
-      ].filter(Boolean));
-    root.replaceChildren(h("div", { className: "open" }, box, aside));
+      h("div", { className: "tools" }, editPage, historyBtn, copy, propose));
+    const main = h("div", { className: "main" }, ...[p.conflicts ? said(`${p.conflicts} section${p.conflicts > 1 ? "s are" : " is"} in conflict below: nothing is lost — settle each.`) : null, msg, pendingEl, sectionsEl].filter(Boolean));
+    root.replaceChildren(h("div", { className: "open" }, top, toc?.el, main, after(at, p, all)));
+    // (Once it is on the page.)
+    const first = goTo;
+    goTo = null;
+    if (toc) requestAnimationFrame(() => (toc.watch(sectionsEl), first !== null && go(first)));
   }
 
   // ── HISTORY: every version of every section, who and when; RESTORE one (an editor; else a suggestion of it) ──
@@ -534,7 +516,7 @@ export async function mount(ctx, el) {
             : null;
         return h(
           "div",
-          { className: "v" },
+          { className: current.has(v.h) ? "v now" : "v" },
           h("div", { className: "who" }, h("span", {}, directory.nameEl(v.by), ` ${kind} “${v.heading ?? "the lead"}” · ${when(v.at)}`), restore),
           v.gone ? null : h("div", { className: "b", textContent: v.body }),
         );

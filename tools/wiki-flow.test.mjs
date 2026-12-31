@@ -40,9 +40,11 @@ const items = {
     Object.assign(it, { body, meta: meta ?? it.meta, edited: now(), ...(title !== undefined ? { title } : {}) });
   },
   async inPlaces({ spaces = [], people = [] }, kinds) {
-    return [...store.values()].filter(it => kinds.includes(it.kind) && (spaces.some(s => it.ref.startsWith(`space:${s.id}/`)) || people.some(d => it.ref.startsWith(`${d}/`)))).map(x => ({ ...x }));
+    // (A space read from outside lists its items alone: what is attached to one is asked for, as the real one.)
+    return [...store.values()].filter(it => kinds.includes(it.kind) && (spaces.some(s => (!s.outside || !it.in) && it.ref.startsWith(`space:${s.id}/`)) || people.some(d => it.ref.startsWith(`${d}/`)))).map(x => ({ ...x }));
   },
-  async attached(ref, kind) {
+  async attached(ref, kind, { outside = null } = {}) {
+    if (ref.startsWith("space:") && !outside && me === "did:craftec:V") return []; // (someone not in the space)
     return [...store.values()].filter(it => it.kind === kind && (it.in === ref || `${placeOf(it.ref)}/${it.in}` === ref)).map(x => ({ ...x }));
   },
   async history(ref) {
@@ -73,6 +75,12 @@ let wiki = await S.of(spaceAt);
 const ref = await wiki.create("Home page", "Lead\n\n# One\na\n\n# Two\nb", {});
 let p = await wiki.page("home_page");
 assert.deepEqual(p.sections.map(s => s.heading), [null, "One", "Two"]);
+// …read by someone outside the space: its text there, in the list and on the page (12-31: every page was empty).
+as("V");
+const from = await S.of({ who: "space", space: { ...SP, outside: true } });
+assert.match((await from.pages())[0].text, /Lead/);
+assert.equal((await from.page("home page")).sections.length, 3);
+as("A");
 assert.equal(p.text, "Lead\n\n# One\na\n\n# Two\nb");
 await assert.rejects(wiki.create("HOME  page", "x"), /already/);
 

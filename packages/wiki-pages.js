@@ -26,12 +26,13 @@
 //   await wiki.create(title, text, { audience, write })        // its ref
 //   await wiki.apply(page, ops)          // ops from planWhole / planSection (an editor's edits; else suggestions)
 //   await wiki.accept(page, s)  await wiki.decline(page, s)    // a pending suggestion
+//   await W.texts(refs)                  // { ref: { text, updated } }: pages of many wikis (a list's)
 //   await wiki.history(page)             // every version of every section, newest first
 //   await wiki.copyToMine(page)          // a copy in your personal wiki, its lineage kept: its ref
 //   await wiki.propose(myPage)           // your copy's changes back where it came from
 // Pure parts (exported, no page needed: `tools/wiki-pages.test.mjs`): normTitle, titleProblem, parseLinks,
 // unescapeLinks, linkify, splitSections, joinSections, versionHash, resolve, planWhole, planSection, planPropose,
-// backlinks, tree.
+// backlinks, tree, leadOf, contentsOf, wanted, frontOf, search.
 
 export const TITLE_MAX = 200;
 export const KIND = "wiki";
@@ -377,12 +378,60 @@ export function tree(pages) {
   const out = node => [...node.children.values()].sort((a, b) => a.name.localeCompare(b.name)).map(n => ({ name: n.name, path: n.path, page: n.page, children: out(n) }));
   return out(root);
 }
+// THE FIRST WORDS of a page (Markdown): its lead, or, when it begins with a heading, what is under that.
+export function leadOf(text) {
+  for (const s of splitSections(text)) {
+    const b = (s.heading === null ? s.body : s.body.split("\n").slice(1).join("\n")).trim();
+    if (b) return b;
+  }
+  return "";
+}
+// ITS CONTENTS, from its sections: [{ i (its place among them), heading, depth }], depth 0 the highest level there is.
+export function contentsOf(sections) {
+  const out = sections.map((s, i) => ({ i, heading: s.heading, level: /^\s*(#{1,6})[ \t]/.exec(s.body ?? "")?.[1].length ?? 1 })).filter(x => x.heading);
+  const top = Math.min(...out.map(x => x.level));
+  return out.map(({ i, heading, level }) => ({ i, heading, depth: level - top }));
+}
+// PAGES TO WRITE: titles linked to that no page has — [{ title, key, from: [pages] }], the most linked first.
+export function wanted(pages) {
+  const have = new Set(pages.map(p => p.key));
+  const by = new Map();
+  for (const p of pages)
+    for (const l of parseLinks(p.text)) {
+      if (have.has(l.key)) continue;
+      const w = by.get(l.key) ?? by.set(l.key, { title: l.title, key: l.key, from: [] }).get(l.key);
+      if (!w.from.includes(p)) w.from.push(p);
+    }
+  return [...by.values()].sort((a, b) => b.from.length - a.from.length || a.title.localeCompare(b.title));
+}
+// THE PAGE A WIKI OPENS WITH: one named as such; else the page most others link to; else its first. (Null: no pages.)
+const FRONT = ["main page", "front page", "home", "welcome", "start here"];
+export function frontOf(pages) {
+  const named = FRONT.map(k => pages.find(p => p.key === k)).find(Boolean);
+  if (named) return named;
+  const links = new Map(pages.map(p => [p.key, 0]));
+  for (const p of pages) for (const k of new Set(parseLinks(p.text).map(l => l.key))) if (k !== p.key && links.has(k)) links.set(k, links.get(k) + 1);
+  return [...pages].sort((a, b) => links.get(b.key) - links.get(a.key) || a.at - b.at)[0] ?? null;
+}
+// FOUND by title and text: every word of `q` there, the nearest titles first, then the newest.
+export function search(pages, q) {
+  const all = normTitle(q);
+  const ws = all.split(" ").filter(Boolean);
+  if (!ws.length) return [];
+  const rank = p => {
+    const t = normTitle(p.title);
+    const b = String(p.text ?? "").normalize("NFKC").toLowerCase();
+    if (!ws.every(w => t.includes(w) || b.includes(w))) return 0;
+    return t === all ? 6 : t.startsWith(all) ? 5 : t.includes(all) ? 4 : ws.every(w => t.includes(w)) ? 3 : b.includes(all) ? 2 : 1;
+  };
+  return pages.map(p => [rank(p), p]).filter(([n]) => n).sort(([a, x], [b, y]) => b - a || (y.updated ?? 0) - (x.updated ?? 0)).map(([, p]) => p);
+}
 
 // ── THE SERVICE ─────────────────────────────────────────────────────────────────────────────────────────────────────
 // IN AN APP's FRAME (FOUNDATION §3, "THE FRAME RUNTIME"): the pure parts beside the host's proxy — the pages, their
 // versions and who may edit them are read and decided in the host.
 export function frame() {
-  return { TITLE_MAX, KIND, SECTION, cleanTitle, normTitle, titleProblem, parseLinks, unescapeLinks, linkify, splitSections, joinSections, versionHash, versionOf, resolve, textOf, carryMerges, planWhole, planSection, planPropose, backlinks, tree };
+  return { TITLE_MAX, KIND, SECTION, cleanTitle, normTitle, titleProblem, parseLinks, unescapeLinks, linkify, splitSections, joinSections, versionHash, versionOf, resolve, textOf, carryMerges, planWhole, planSection, planPropose, backlinks, tree, leadOf, contentsOf, wanted, frontOf, search };
 }
 
 export async function start(ctx) {
@@ -393,6 +442,16 @@ export async function start(ctx) {
   const pageRefOf = it => (String(it.in ?? "").includes("/") ? it.in : it.in ? `${placeOf(it.ref)}/${it.in}` : null);
   // A person's CIRCLES this reader is in (theirs: yours, your friends' and followers'): part of their personal wiki.
   const circlesOf = async did => (await space.mine.strict()).filter(s => s.circle && space.madeBy(s, did));
+
+  // WHAT A SPACE's WIKI HOLDS. READ FROM OUTSIDE, a space lists its items alone, never what is attached to one: its pages'
+  // sections asked for (`attachedTo`), all from the one list of the space already read. (Before 12-31 every page of a
+  // public space's wiki was empty to a visitor.)
+  async function inSpace(sp, kinds, attachedTo) {
+    const list = await items.inPlaces.strict({ spaces: [sp] }, kinds, { withVotes: false });
+    if (!sp.outside) return list;
+    const pages = list.filter(x => x.kind === KIND);
+    return [...pages, ...(await Promise.all(pages.map(p => attachedTo(p.ref)))).flat()];
+  }
 
   // THE SCOPE of a place (`where`'s): a person's own wiki, or a space's. The COMMONS (the global, ownerless wiki) is
   // its own scope, later (after Vote): refused here by name.
@@ -412,9 +471,10 @@ export async function start(ctx) {
     // May write at all: the owner (yours), a space's member who may post or comment on its wiki, another person's
     // reader where their page lets them comment (a suggestion is kept as a comment is).
     const mayWrite = () => mayEdit() || (r ? r.allowsIn("comment", self, KIND) : owner !== self);
+    const attachedTo = ref => items.attached(ref, SECTION, ...(sp?.outside ? [{ outside: sp }] : []));
     const read = async () => {
       const kinds = [KIND, SECTION];
-      if (!owner) return items.inPlaces.strict({ spaces: [sp] }, kinds, { withVotes: false });
+      if (!owner) return inSpace(sp, kinds, attachedTo);
       return items.inPlaces.strict({ spaces: await circlesOf(owner), people: [owner] }, kinds, { withVotes: false });
     };
     // A page's ONE container (the same title in two places of one wiki — your public and your private — stays two
@@ -448,7 +508,7 @@ export async function start(ctx) {
       const isRef = /^(space:|did:)/.test(String(keyOrRef));
       const p = isRef ? all.find(x => x.refs.includes(keyOrRef)) : all.find(x => x.key === normTitle(keyOrRef));
       if (!p) return null;
-      const more = (await Promise.all(p.refs.map(ref => items.attached(ref, SECTION)))).flat();
+      const more = (await Promise.all(p.refs.map(attachedTo))).flat();
       const list = [...(await held).list.filter(x => x.kind === SECTION), ...more];
       const seen = new Set();
       return shapePage(p, list.filter(x => !seen.has(x.ref) && seen.add(x.ref)));
@@ -558,5 +618,20 @@ export async function start(ctx) {
     await items.editItem(myPage.ref, "", { meta: { ...myPage.meta, lineage: { ...lin, heads, proposed: Date.now() } } });
     return { written: ops.length, suggest };
   }
-  return { of, copyToMine, propose, normTitle, cleanTitle, titleProblem, parseLinks, linkify, splitSections, joinSections, planWhole, planSection, backlinks, tree };
+  // WHAT PAGES LISTED FROM MANY WIKIS SAY (Everyone, Saved…): { ref: { text, updated } }, each wiki read once. One that
+  // does not answer leaves its pages out.
+  async function texts(refs) {
+    const out = {};
+    const mine = await space.mine();
+    await Promise.all([...new Set(refs.map(placeOf))].map(place => ctx.optional("wiki-pages: what a wiki's pages say", (async () => {
+      const sid = items.spaceIdOf(`${place}/x`);
+      const sp = sid ? mine.find(s => s.id === sid) : null;
+      const desc = sid && !sp ? await items.publicSpace(sid) : null;
+      if (sid && !sp && !desc) return;
+      const wiki = await of(sid ? { space: sp ?? { ...desc, outside: true } } : { person: place });
+      for (const p of await wiki.pages()) for (const ref of p.refs) if (refs.includes(ref)) out[ref] = { text: p.text, updated: p.updated };
+    })(), () => null)));
+    return out;
+  }
+  return { of, texts, copyToMine, propose, normTitle, cleanTitle, titleProblem, parseLinks, linkify, splitSections, joinSections, planWhole, planSection, backlinks, tree, leadOf, contentsOf, wanted, frontOf, search };
 }

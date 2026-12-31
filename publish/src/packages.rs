@@ -167,6 +167,7 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("office-shell", "service", app.join("packages/office-shell.js")),
         // What is open in them as a file to keep: Word, Excel, PowerPoint, Markdown, CSV.
         ("office-copy", "service", app.join("packages/office-copy.js")),
+        ("wiki-look", "service", app.join("packages/wiki-look.js")),
         ("wiki-pages", "service", app.join("packages/wiki-pages.js")),
         // VOTE (ARCHITECTURE §7): polls, proposals with delegation; its records and their one tally.
         ("vote", "module", app.join("packages/vote.js")),
