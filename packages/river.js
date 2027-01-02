@@ -840,7 +840,8 @@ export async function start(ctx) {
       const l = linked.get(owner)?.get(id);
       return l && said?.people.find(p => p.id === id)?.vk === l.vk ? l : null;
     };
-    ctx.background("river: who is who", relink(owner));
+    // (Once it is read: opened first thing in a page, the room was not held yet, and nobody looked again.)
+    ctx.background("river: who is who", settled.then(() => relink(owner)));
     const nick = id => said?.people.find(p => p.id === id)?.name ?? said?.messages.find(m => m.by === id)?.name ?? "Member";
     // (Linked, but no name on their card: the nickname, with their account's code.)
     const nameOf = id => (who(id) ? shown(who(id).did, who(id).handle || plain(nick(id))) : plain(nick(id)));
@@ -912,7 +913,8 @@ export async function start(ctx) {
     await load();
     const settled = said ? Promise.resolve() : shownOrLooked(owner, () => said, load);
     ctx.background("river: a room's program", rowOf().then(r => r?.code && program(r.code, [owner])));
-    ctx.background("river: who is who", relink(owner));
+    // (Once it is read: opened first thing in a page, the room was not held yet, and nobody looked again.)
+    ctx.background("river: who is who", settled.then(() => relink(owner)));
     const them = () => said?.people.find(p => p.id === member);
     // (By the key the room has for them NOW: a member's id alone is short.)
     const who = id => {
