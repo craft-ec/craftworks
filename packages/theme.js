@@ -579,6 +579,22 @@ export async function start(ctx) {
     note.replaceChildren(said, waitLine());
     return e => live() && (note.contains(said) ? (said.data = gotOf(what, e)) : 0);
   }
+  // THE SAME of a file being SENT (`files.put`'s and a maker's `onProgress`): its step, and how much of it is stored.
+  //   drive.upload(file, { onProgress: theme.sending(note) })
+  const sendOf = e => {
+    const pct = `${Math.round(100 * (e?.p ?? (e?.size ? e.done / e.size : 0)))}%`;
+    if (!e) return "Asking your node where it is to be kept";
+    if (e.phase === "reading") return `Checking the file: ${size(e.done)} of ${size(e.size)}`;
+    const held = e.slow === "refused" ? "Your node does not take more yet. Tried again until it does" : "";
+    return [e.step ?? (!e.done ? "Sending it to your node" : ""), sentOf(e.done, e.size), pct, held].filter(Boolean).join(" · ");
+  };
+  function sending(note, name = "") {
+    const said = document.createTextNode("");
+    const say = e => void (note.contains(said) && (said.data = `${name && `${name}: `}${sendOf(e)}`));
+    note.replaceChildren(said, waitLine());
+    say();
+    return say;
+  }
   // (The bare words of `ctx.view`, whose file changes with a new loader alone: what they mean, said.)
   const MEANT = { "Loading…": "Loading this from your node…", "Still arriving…": "Still arriving: your node has not sent all of this yet. It is asked again by itself." };
   // LOADING: what stands in place of something still on its way — a label and three shimmering lines. The one
@@ -852,5 +868,5 @@ export async function start(ctx) {
   // HOW MUCH OF A FILE IS SENT: "350.0 MB of 1.20 GB" ("" where nothing is sent yet or nobody says how large it is).
   const sentOf = (done, of) => (of > 0 ? `${size(Math.min(done || 0, of))} of ${size(of)}` : "");
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, framed, row, stats, table, setting, back, head, status, field, make, seen, publishes, dayOf, when, at, time, named, state, size, sentOf, cell, loading, gotOf, getting, waiting, nodeDown, waitLine, action, step, ask, save, print, RELY_ON, relyOn };
+  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, framed, row, stats, table, setting, back, head, status, field, make, seen, publishes, dayOf, when, at, time, named, state, size, sentOf, cell, loading, gotOf, getting, sending, waiting, nodeDown, waitLine, action, step, ask, save, print, RELY_ON, relyOn };
 }

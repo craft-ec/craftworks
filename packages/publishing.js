@@ -94,8 +94,7 @@ export async function start(ctx) {
   const NO_ANSWER = new Set(["silent", "lost"]);
   function tell(j) {
     const still = Date.now() - j.moved;
-    const { s, ms } = node.standing();
-    const waits = NO_ANSWER.has(s) ? `Your Freenet node has not answered for ${Math.max(1, Math.round(ms / 1000))} s. This goes on by itself when it does` : still >= STILL ? `${Math.round(still / 1000)} s` : "";
+    const waits = theme.nodeDown() ?? (still >= STILL ? `${Math.round(still / 1000)} s` : "");
     const said = [j.step, j.sent, waits].filter(Boolean).join(" · ");
     if (said === j.said) return false;
     j.said = said;

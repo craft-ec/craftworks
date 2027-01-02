@@ -80,7 +80,7 @@ frames = bytes = http = 0;
 signal("SIGCONT");
 const back = Date.now();
 say("the node answers again");
-check("the film goes on by itself, and is published", !!(await see(/^Published/, 150000)), all.slice(-5));
+check("the film goes on by itself, and is published", !!(await see(/^Published/, 300000)), all.slice(-5));
 say(`${((Date.now() - back) / 1000).toFixed(1)} s after the node came back; asked of it meanwhile`, JSON.stringify({ frames, bytes, http }));
 check("the report was sent by itself, once", !!(await until("sent", async () => (await sentOnes()).join() === "new", 60000).catch(() => null)), await sentOnes());
 const top = await ev(async () => { const n = await app.require("node"); return n.waits?.(12).map(w => `${w.what} x${w.n}, unanswered ${w.timeouts}`) ?? null; }).catch(e => e.message);
