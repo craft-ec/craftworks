@@ -111,7 +111,9 @@ export async function start(ctx) {
     if (main?.type === studio.MANIFEST) tell(j, "Repairing the list of its versions"), await files.mend(main);
     for (const p of [...all].sort((a, b) => a.size - b.size)) {
       j.at = p.id;
-      const { at: _, ...is } = { ...(await files.mend(p.ref, { onProgress: e => tell(j, "Looking for each piece and putting back what is missing", { ...e, p: e.done / Math.max(1, e.size) }) })) };
+      const looked = (e = {}) => tell(j, "Looking for each piece and putting back what is missing", { ...e, p: (e.done ?? 0) / Math.max(1, e.size ?? 0) });
+      looked(); // (the first section can take a while: never the step before it meanwhile)
+      const { at: _, ...is } = { ...(await files.mend(p.ref, { onProgress: looked })) };
       j.left.delete(p.id);
       seen.set(keyOf(j.ref, p.id), { ...is, mended: true, looked: is.of, at: Date.now() });
       told();
