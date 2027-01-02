@@ -110,7 +110,7 @@ try {
   await B.hash(`#/s/${s}/chat/${ids.boats}`);
   await choose("Muted");
   check("the channel is marked muted in the side panel", await until("the mark", async () => (await marks()).includes("boats"), 20000).then(() => true, () => false), await marks());
-  check("its button says so", (await B.f.locator(".cw-room h2 .acts button").first().getAttribute("title")) === "Notifications: muted");
+  check("its button says so", (await B.f.locator(".cw-room h2 .acts button[title^=\"Notifications\"]").first().getAttribute("title")) === "Notifications: muted");
   await B.shot("channel-muted");
   await away();
   await post("boats", t("boats-two"));
