@@ -244,6 +244,23 @@ export async function start(ctx) {
         : r.missing && r.asked ? "No account with that id was found on the network. Check the id, or try again in a minute."
         : r.missing ? "That account is no longer saved on this node. Press “Forgot the PIN?” to log in with your recovery words or passphrase. This did not count as a wrong PIN."
         : r.error ?? `Refused: ${r.refused}`;
+      // THE STEP IT IS AT, from its first moment, with the seconds it has been at it (owner 12-25: "Working…" and nothing else
+      // for 3 minutes; 2027-01-02: every wait says its exact step). `tell`: by who runs it; an account being opened says
+      // its own (`lifecycle`); and a node that does not answer is said after it.
+      const stepsIn = form => {
+        let at = form === device ? "Asking your node to check your PIN" : "Starting";
+        let was = null, since = 0;
+        const line = () => {
+          const keys = /^Getting your account's keys/.test(at) && life.procs?.().find(p => p.machine === "account" && p.s === "doing")?.text;
+          const now = auth.identity.here?.() === false ? FETCHING : (keys || at).replace(/…$/, "");
+          if (now !== was) [was, since] = [now, performance.now()];
+          const s = Math.round((performance.now() - since) / 1000);
+          const down = theme.nodeDown?.();
+          say(form, `${now}${s >= 2 ? ` (${s} s)` : "…"}${down ? `. ${down}` : ""}`);
+        };
+        line();
+        return { tell: what => ((at = what), line()), clock: ctx.every(box, 1000, line) };
+      };
       const on = (form, run, { free = false } = {}) =>
         form.addEventListener("submit", async e => {
           e.preventDefault();
@@ -251,23 +268,13 @@ export async function start(ctx) {
           // nothing said whether it was even taken.)
           ctx.log("login", { what: `${form.className || "form"}: submitted${busy ? " — turned away: another is still working" : ""}` });
           if (busy) return;
-          say(form, "Working…");
           // (`free`: a step that changes nothing — a lookup — holds only its own button; an answer that comes after the
           // person went elsewhere in the dialog, or closed it, is dropped.)
           const was = moves;
           const go = form.querySelector("button:not(.swap)");
           free ? (go.disabled = true) : hold(true);
           let r;
-          // HOW LONG IT HAS TAKEN, AND AT WHAT, once it is slow (owner 12-25: "Working…" and nothing else for 3 minutes).
-          // (`tell`: the step it is at, by who runs it; none yet: the node has not answered.)
-          const t0 = performance.now();
-          let at = form === device ? "Your node is busy and has not checked your PIN yet" : null;
-          const tell = what => (at = what);
-          const clock = ctx.every(box, 1000, () => {
-            const s = Math.round((performance.now() - t0) / 1000);
-            const now = auth.identity.here?.() === false ? FETCHING : at;
-            if (now && s >= 5) say(form, `Working… ${now} (${s} s).`);
-          });
+          const { tell, clock } = stepsIn(form);
           try {
             r = await run(tell).catch(err => ({ error: ctx.say(err) }));
           } finally {
@@ -385,15 +392,9 @@ export async function start(ctx) {
         words.querySelector("[data-to=pass]").hidden = !f?.passphrase;
         show(to);
       };
-      on(find, async () => {
+      on(find, async tell => {
         const was = moves;
-        const slow = setTimeout(() => was === moves && box.isConnected && say(find, "Still looking. An account far away on the network can take a minute or two."), 15000);
-        let f;
-        try {
-          f = await (await ctx.require("recovery")).find(find.id.value);
-        } finally {
-          clearTimeout(slow);
-        }
+        const f = await (await ctx.require("recovery")).find(find.id.value, tell);
         if (!f.did) return { ...f, asked: true };
         if (was !== moves || !box.isConnected) return null;
         if (f.handle) names.set(f.did, `${f.handle}#${f.did.replace(/^did:craftec:/, "").slice(0, 6)}`);
@@ -418,21 +419,21 @@ export async function start(ctx) {
           show(b.dataset.to);
         });
       }
-      const join = async (form, entropy) => {
+      const join = async (form, entropy, tell) => {
         if (form.pin.value !== form.again.value) return { error: "The two PINs differ." };
-        return auth.join(await entropy(), form.pin.value, { did: found?.did ?? null });
+        return auth.join(await entropy(), form.pin.value, { did: found?.did ?? null, tell });
       };
-      on(words, () =>
+      on(words, tell =>
         join(words, () => {
           try {
             return glue.CraftworksCore.entropy_of(words.words.value);
           } catch (e) {
             throw new Error(String(e?.message ?? e));
           }
-        }),
+        }, tell),
       );
       // A PASSPHRASE: the words' entropy out of the account's recovery copy, then as with the words.
-      on(pass, () => join(pass, async () => (await ctx.require("recovery")).open(found.did, pass.passphrase.value)));
+      on(pass, tell => join(pass, async () => (await ctx.require("recovery")).open(found.did, pass.passphrase.value, tell), tell));
 
       // REGISTER: the PIN, then the new words shown once, then the account.
       const register = q("form.register");
@@ -463,8 +464,8 @@ export async function start(ctx) {
         say(register, "");
         return null;
       });
-      on(once, async () => {
-        const r = await auth.join(fresh, register.pin.value, { fresh: true, own });
+      on(once, async tell => {
+        const r = await auth.join(fresh, register.pin.value, { fresh: true, own, tell });
         if (r.unlocked) {
           once.querySelector(".shown").replaceChildren();
           life.chosenName(register.called.value.trim()); // (put on their card once the account is open: `header`)

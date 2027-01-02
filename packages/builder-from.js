@@ -58,7 +58,7 @@ export async function start(ctx) {
       let how;
       if (what === "site") {
         const name = h("input", { maxLength: 100, placeholder: "My website" });
-        how = [field("Your website’s name", name), press("Make the website", () => beginFrom(it, name.value.trim()), { busy: "Making it…", done: "Made ✓" })];
+        how = [field("Your website’s name", name), press("Make the website", () => beginFrom(it, name.value.trim()), { busy: "Making the website…", done: "Made ✓" })];
       } else {
         const mine = await sites.list();
         const to = h("select", {}, ...mine.map(s => h("option", { value: s.id, textContent: s.name })));
@@ -67,7 +67,7 @@ export async function start(ctx) {
           await (await ctx.require("builder-editor")).addTo(to.value, got, it.title);
           location.hash = `#/builder/p/${to.value}`;
         };
-        how = mine.length ? [field(`Add this ${what} to`, to), press("Add it", add, { busy: "Adding it…", done: "Added ✓" })] : [h("p", { style: "margin:0", textContent: `A ${what} goes in a website, and you have none yet.` }), h("a", { className: "cw-btn primary", href: "#/builder/new", textContent: "Make a website first" })];
+        how = mine.length ? [field(`Add this ${what} to`, to), press("Add it", add, { busy: `Adding the ${what}…`, done: "Added ✓" })] : [h("p", { style: "margin:0", textContent: `A ${what} goes in a website, and you have none yet.` }), h("a", { className: "cw-btn primary", href: "#/builder/new", textContent: "Make a website first" })];
       }
       return h("div", { style: "display:contents" }, way, h("div", { className: "use" }, ...how), await view.one(it));
     }
@@ -90,7 +90,7 @@ export async function start(ctx) {
         const got = await taken(it);
         await begin({ ...got.site, name: it.title || got.site.name, template: ref }, got.blobs);
       };
-      return h("div", { style: "display:contents" }, back(to, it.title || "Template"), head(`Change “${it.title}”`, { acts: [press("Open it to change it", open, { busy: "Opening it…", done: "Opened ✓" })] }),
+      return h("div", { style: "display:contents" }, back(to, it.title || "Template"), head(`Change “${it.title}”`, { acts: [press("Open it to change it", open, { busy: "Opening the template…", done: "Opened ✓" })] }),
         h("p", { style: "margin:0;max-width:70ch", textContent: "It opens as a draft among your websites. When you are done, press “Save the template” on its Site tab: until then, everyone sees it as it is now." }), view.large(it));
     }
     return { use, edit, toBegin };

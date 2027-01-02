@@ -53,7 +53,7 @@ export const start = async ctx => {
       },
       file: async (id, b) => {
         const was = b.textContent;
-        b.textContent = "Getting it…";
+        b.textContent = "Getting the copy from your account…";
         const { name, blob } = await sites.copyFile(our.id, id).finally(() => (b.textContent = was));
         await ctx.save(name, blob);
       },

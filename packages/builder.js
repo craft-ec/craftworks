@@ -75,7 +75,7 @@ export async function mount(ctx, el) {
     const start = (title, about, colours, run) => {
       const b = h("button", { type: "button" }, h("i", { ariaHidden: "true" }, ...colours.map(c => h("u", { style: `background:${theme.colourOf(c)}` }))), h("b", { textContent: title }), h("span", { textContent: about }));
       const face = [...b.childNodes]; // (put back after a failure: `theme.action` puts back its words alone)
-      b.onclick = () => ((said.textContent = ""), theme.action(b, run, { busy: "Making it…", done: "Made ✓" })().then(null, e => (b.replaceChildren(...face), fail(e))));
+      b.onclick = () => ((said.textContent = ""), theme.action(b, run, { busy: "Making the website…", done: "Made ✓" })().then(null, e => (b.replaceChildren(...face), fail(e))));
       return b;
     };
     const named = site => ({ ...site, name: name.value.trim() || site.name });

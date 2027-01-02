@@ -28,7 +28,7 @@ export const start = async ctx => {
         <div class="forever"><p class="bad">This can’t be undone. A permanent copy can’t be changed or taken down, and anyone with its address can read it. Look through every page first.</p><label class="tick"><input type="checkbox" id="sure"> I understand</label></div>
         <label class="tick"><input type="checkbox" id="pin"> Pin it as my main version</label>
         <label class="tick"><input type="checkbox" id="listed"${listed ? " checked" : ""}> Show this website on Builder’s Everyone page</label><p class="note">People see it there with your name, and can vote and comment. It opens your pinned version.</p>
-        <div class="weight" role="status"><p class="note">Working out its size…</p></div><p class="note">${pages} ${pages === 1 ? "page" : "pages"}${lists ? ` and ${lists} ${lists === 1 ? "list" : "lists"} of pages, one for each category and tag` : ""}. Each has “Built with Craftworks” at its foot.</p>
+        <div class="weight" role="status"><p class="note">Making the pages once, to work out its size…</p></div><p class="note">${pages} ${pages === 1 ? "page" : "pages"}${lists ? ` and ${lists} ${lists === 1 ? "list" : "lists"} of pages, one for each category and tag` : ""}. Each has “Built with Craftworks” at its foot.</p>
         <div class="acts"><button class="go" data-do="publishnow">Publish</button><button data-do="close">Not now</button></div>`);
       chosen();
       const at = dlg.querySelector(".weight");
@@ -105,11 +105,11 @@ export const start = async ctx => {
     async function publishnow() {
       const old = normal().find(v => v.id === to());
       const how = { ...(old ? { to: old.id } : { kind: to(), name: $("#vn").value }), pin: $("#pin").checked, list: $("#listed").checked };
-      window_({ said: "Saving", p: 0.05, on: false });
+      window_({ said: "Saving your last changes", p: 0.05, on: false });
       await ends(async () => {
         await our.refreshNewest();
         await our.flush();
-        shown({ said: "Saving", p: 0.05 });
+        shown({ said: "Saving your last changes", p: 0.05 });
         return sites.publish(our.id, shown, how);
       });
     }

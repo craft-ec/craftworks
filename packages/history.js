@@ -62,7 +62,7 @@ export async function start(ctx) {
           const restore = h("button", { type: "button", textContent: "Restore" });
           restore.onclick = async () => {
             restore.disabled = true;
-            said.textContent = "Restoring…";
+            said.textContent = "Saving that version as the newest…";
             try {
               await items.editItem(ref, v.body, { title: v.title ?? "", files: v.files, meta: v.meta });
               said.textContent = "Restored.";

@@ -301,7 +301,7 @@ export async function start(ctx) {
       );
     drawPic();
     const on = h("input", { type: "checkbox", className: "cw-switch", checked: true, onchange: () => drawSees() });
-    const pre = h("pre", { tabIndex: 0, textContent: "Reading…" });
+    const pre = h("pre", { tabIndex: 0, textContent: "Gathering what happened on this page…" });
     const sees = h("details", {}, h("summary", { textContent: "See what is sent" }), pre);
     const drawSees = () => (sees.hidden = !on.checked);
     // (Read as the form opens: what happened, not what opening the form did.)

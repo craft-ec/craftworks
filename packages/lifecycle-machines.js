@@ -28,7 +28,7 @@ const MACHINES = {
     // seconds (waiting on the network, or being compiled); the page waits, and opens by itself.
     "login-build": {
       initial: "READY",
-      progress: { BUSY: "Your node is still busy with your login. This page will open by itself, so there is no need to reload it." },
+      progress: { BUSY: "Waiting for the login part of Craftworks on your node to answer. This page opens by itself when it does: no need to reload it." },
       events: { busy: { from: ["READY"], to: "BUSY" }, ready: { from: ["BUSY"], to: "READY" } },
       quiet: ["busy", "ready"],
     },

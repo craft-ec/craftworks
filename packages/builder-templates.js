@@ -116,7 +116,7 @@ export const start = async ctx => {
       all = await others;
       if (!looked && host.isConnected) lists();
     }
-    const put = it => (dlg.close(), our.busy("Adding it…", async () => {
+    const put = it => (dlg.close(), our.busy("Getting the template’s pictures, and adding it to the page…", async () => {
       const got = await T.whole(await T.open(it));
       const names = {};
       for (const [id, blob] of Object.entries(got.blobs)) names[id] = await our.keepAs(blob);

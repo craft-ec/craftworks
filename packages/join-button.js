@@ -19,7 +19,8 @@ export async function start(ctx) {
     .cw-join p.err { color: var(--cw-danger); }
 }`;
   document.head.append(style);
-  const h = (await ctx.require("theme")).h;
+  const theme = await ctx.require("theme");
+  const { h } = theme;
   const ago = at => {
     const s = Math.max(0, Math.round((Date.now() - at) / 1000));
     if (s < 60) return "just now";
@@ -69,10 +70,19 @@ export async function start(ctx) {
         onclick: async () => {
           joining.add(d.id);
           busy();
-          await conversation.joinOpen(d).finally(() => joining.delete(d.id)).then(draw, err => ((said.textContent = ctx.say(err)), (said.hidden = false), (b.disabled = false), (b.textContent = joinable === "ask" ? "Request to join" : "Join")));
+          await conversation.joinOpen(d, t => (step = t)).finally(() => joining.delete(d.id)).then(draw, err => ((said.textContent = ctx.say(err)), (said.hidden = false), (b.disabled = false), (b.textContent = joinable === "ask" ? "Request to join" : "Join")));
         },
       });
-      const busy = () => ((b.disabled = true), (b.textContent = joinable === "ask" ? "Asking…" : "Joining…"));
+      // (The step it is at, with how long it has taken: a join waits for others, now and then for a minute.)
+      let step = "Reading who may join this space";
+      const steps = () => {
+        const line = h("p", { role: "status" }), t0 = performance.now();
+        const say = () => (b.disabled ? (line.textContent = `${step} (${Math.round((performance.now() - t0) / 1000)} s). ${theme.nodeDown() ?? ""}`) : line.remove());
+        say();
+        ctx.every(line, 1000, say);
+        return line;
+      };
+      const busy = () => ((b.disabled = true), (b.textContent = joinable === "ask" ? "Sending your request…" : "Joining…"), box.append(steps()));
       if (joining.has(d.id)) busy();
       box.replaceChildren(h("div", { style: "display:flex;gap:8px" }, b, await followButton(d)), said);
     };

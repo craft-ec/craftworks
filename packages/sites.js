@@ -490,13 +490,15 @@ export async function start(ctx) {
   }
   async function filesOf(id, site, onProgress, sending = "as it was") {
     const out = [];
+    onProgress({ said: "Getting its pictures and fonts from your account", p: 0.1 });
     await allThere(id, site);
+    onProgress({ said: "Making smaller copies of its large pictures", p: 0.2 });
     const small = await light(id, site, sending);
     const all = Object.entries(build.files(site, { base: location.pathname }));
     const text = new TextEncoder();
     const reader = build.reads(site) ? await mediaReader() : null;
     for (const [i, [name, value]] of all.entries()) {
-      onProgress({ said: "Making the pages", p: 0.3 + (0.3 * i) / all.length });
+      onProgress({ said: `Making the pages and files: ${i + 1} of ${all.length}`, p: 0.3 + (0.3 * i) / all.length });
       const kept = /^(pictures|fonts)\/([\w-]+)\./.exec(name);
       const bytes = name === "media.js" ? reader : kept ? await read((kept[1] === "pictures" && small.get(kept[2])) || (await picture(id, kept[1] === "fonts" ? site.files[Number(kept[2])].id : kept[2]))) : text.encode(value);
       out.push({ name, bytes });
@@ -594,9 +596,9 @@ export async function start(ctx) {
     // (Each page keeps the file name it is first published under.)
     site.names = Object.fromEntries([...build.fileNames(site)].slice(1).map(([p, n]) => [p.id, n]).filter(([pid]) => pid !== site.pages[0].id));
     const list = await filesOf(id, site, onProgress, "new");
-    onProgress({ said: "Sending it to your node", p: 0.7 });
+    onProgress({ said: `Sending the website to your node (${(list.reduce((n, f) => n + f.bytes.length, 0) / 1048576).toFixed(1)} MB before packing), and waiting until it has it`, p: 0.7 });
     const { bytes: size, ...v } = await sent(t, id, list, { to, kind, name: named(name) });
-    onProgress({ said: "Saving", p: 0.95 });
+    onProgress({ said: "Saving in your account that it is published", p: 0.95 });
     const kept = { ...units, site: JSON.stringify({ ...JSON.parse(units.site), names: site.names }) };
     const part = V.textOf(v.id);
     const gone = Object.keys(unitsOf(t, id, part)).filter(u => !Object.hasOwn(kept, u)).flatMap(u => leftOver(t, id, part, u, 0));
@@ -610,7 +612,7 @@ export async function start(ctx) {
     // sees leaves the list as it is.)
     let unsaid = null;
     if (onList !== null && (onList ? main === v.id || !h.listed : h.listed)) {
-      onProgress({ said: "Listing it", p: 0.98 });
+      onProgress({ said: onList ? "Putting it on the Everyone page" : "Taking it off the Everyone page", p: 0.98 });
       await show(id, onList).catch(async e => (unsaid = (await ctx.say(e)) ?? "It was stopped."));
     }
     return { ...shown(t, id), version: v.id, address: v.address, url: url(v.address), bytes: size, names: site.names, unsaid, coming: outsideOf(t, id).filter(p => p.wait).length };

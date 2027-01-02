@@ -288,9 +288,8 @@ export async function start(ctx) {
       d.showModal();
     };
     if (m && m.view !== "image") return show((await ctx.require(m.view)).create({ file: ref, cover: false }).el);
-    note.textContent = "Loading…";
     try {
-      const blob = await files.get(ref, { onProgress: e => (note.textContent = `Loading ${Math.round((100 * e.done) / Math.max(1, e.size))}%`) });
+      const blob = await files.get(ref, { onProgress: theme.getting(note, `“${ref.name}”`) });
       note.textContent = "";
       if (m) {
         const url = URL.createObjectURL(blob);

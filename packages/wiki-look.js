@@ -67,7 +67,7 @@ export async function start(ctx) {
       const q = input.value.trim();
       const n = ++turn;
       if (!q || !at) return show(false);
-      if (found.hidden) found.replaceChildren(theme.loading("Searching…", 1));
+      if (found.hidden) found.replaceChildren(theme.loading("Searching this wiki’s pages…", 1));
       show(true);
       const hits = W.search(await at.pages(), q);
       if (n !== turn) return;

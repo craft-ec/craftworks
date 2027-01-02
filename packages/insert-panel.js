@@ -223,7 +223,7 @@ export async function start(ctx) {
         (st.n = PAGE), (last = []), drawBar([]);
         const at = h("div");
         host.replaceChildren(at);
-        view = ctx.view(at, { read: () => READ[st.named ? "named" : st.part](st), empty: () => false, draw: list => ((last = list), inside()), looks: { loading: () => theme.loading("Loading…") } });
+        view = ctx.view(at, { read: () => READ[st.named ? "named" : st.part](st), empty: () => false, draw: list => ((last = list), inside()), looks: { loading: () => theme.loading({ uploads: "Reading your uploads…", wrote: "Reading what you wrote…", saved: "Reading what you saved…" }[st.part] ?? "Looking for it…") } });
       };
       const PARTS = [...(files ? [["uploads", "Your uploads"]] : []), ...(attach ? [] : [["wrote", "What you wrote"], ["saved", "Saved"]])];
       tabs.append(...PARTS.map(([p, label]) => Object.assign(button("", label, () => ((st.part = p), (st.named = null), (st.q = find.value = ""), st.read())), { role: "tab" })));

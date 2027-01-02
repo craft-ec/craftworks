@@ -163,10 +163,9 @@ export async function start(ctx) {
       if (!f) return;
       const mine = f;
       note.classList.remove("stuck");
-      note.textContent = "Loading…";
       trackFile(v, f);
       try {
-        const blob = await files.get(f, { onProgress: e => mine === f && (note.textContent = `Loading ${Math.round((100 * e.done) / Math.max(1, e.size))}%`) });
+        const blob = await files.get(f, { onProgress: theme.getting(note, "the whole picture", () => mine === f) });
         if (mine !== f) return;
         // (Drawn in the preview's place once it can be, never an empty moment between the two.)
         const own = await images.ready(URL.createObjectURL(blob));

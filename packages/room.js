@@ -361,7 +361,7 @@ export async function start(ctx) {
           ? [el("li", {}, el("button", { type: "button", className: "earlier", textContent: earlier ? `Show earlier messages (${earlier})` : "Load earlier messages", onclick: async e => {
               if (earlier) return (limit += PAGE), draw();
               e.target.disabled = true;
-              e.target.textContent = "Loading…";
+              e.target.textContent = "Getting earlier messages from your node…";
               await ctx.optional("room: room.older", room.older(PAGE), () => 0);
               limit += PAGE;
               draw();

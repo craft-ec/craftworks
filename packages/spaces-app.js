@@ -211,7 +211,7 @@ export async function mount(ctx, el) {
     said.hidden = true;
     const [id, tab, focus] = (ctx.sub ?? "").split("/");
     menu([], !id);
-    root.replaceChildren(theme.loading?.("Opening…") ?? "");
+    root.replaceChildren(theme.loading?.("Opening the space…") ?? "");
     if (!me && !id) return visitor().catch(fail);
     return (id ? one(id, tab, focus) : list()).catch(fail);
   };

@@ -470,7 +470,7 @@ export async function mount(ctx, el) {
         else await list(at);
         return box;
       },
-      looks: { loading: () => theme.loading("Opening…") },
+      looks: { loading: () => theme.loading("Opening the poll and its votes…") },
     });
   }
   let view = null;

@@ -55,7 +55,7 @@ export async function mount(api, el) {
 
   // THE RAW VIEW: the text alone (to read, select, copy).
   async function raw(ref) {
-    root.replaceChildren(loading("Opening…"));
+    root.replaceChildren(loading("Getting the paste’s text…"));
     const it = await api.get(ref).catch(() => null);
     if (!it) return root.replaceChildren(state("This paste is not there, or not yours to read."));
     if (expired(it)) return root.replaceChildren(state("This paste has expired."));

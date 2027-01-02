@@ -21,7 +21,8 @@ const CSS = `@layer components {
 }`;
 const SLOW_S = 10; // (as an action's button says it: `theme.action`)
 export async function start(ctx) {
-  const { h } = await ctx.require("theme");
+  const theme = await ctx.require("theme");
+  const { h } = theme;
   document.head.append(h("style", { textContent: CSS }));
   const newId = at => `t${at.toString(36).padStart(9, "0")}${[...crypto.getRandomValues(new Uint8Array(4))].map(b => b.toString(16).padStart(2, "0")).join("")}`;
 
@@ -71,9 +72,11 @@ export async function start(ctx) {
     if (m.state === "failed")
       return h("div", { className: "cw-unsent failed", role: "alert" }, h("span", { textContent: `Not sent: ${m.why}` }), h("button", { type: "button", textContent: "Send again", onclick: m.again }), h("button", { type: "button", textContent: "Discard", onclick: m.discard }));
     const el = h("div", { className: "cw-unsent", role: "status" });
+    const from = performance.now() - (Date.now() - m.asked);
     const say = () => {
       const s = Math.round((Date.now() - m.asked) / 1000);
-      const words = s < SLOW_S ? "Sending…" : `Sending… ${s} s. Your node is taking a while to answer: keep this window open.`;
+      const step = theme.waiting(from);
+      const words = s < 3 ? "Sending…" : `Sending… ${s} s. ${step ?? "Waiting for your node to say it is kept"}${/[.]$/.test(step ?? "") ? "" : "."}${s < SLOW_S ? "" : " Keep this window open."}`;
       if (el.textContent !== words) el.textContent = words;
     };
     say();

@@ -24,7 +24,7 @@ export const start = async ctx => {
         again.onclick = () => ctx.background("builder: its pictures kept", keeping(true));
         return $(".kept").append(again);
       }
-      status(our.publishing ? "Publishing…" : timer || saving ? "Saving…" : left ? `Saving ${count(left)}…` : !our.info.live ? "Saved" : our.info.changed ? "Saved, not published yet" : coming ? `Published, sending ${coming === 1 ? "1 large picture" : `${coming} large pictures`}…` : "Published");
+      status(our.publishing ? `Publishing: ${our.publishing.said}…` : timer || saving ? "Saving…" : left ? `Saving ${count(left)}…` : !our.info.live ? "Saved" : our.info.changed ? "Saved, not published yet" : coming ? `Published, sending ${coming === 1 ? "1 large picture" : `${coming} large pictures`}…` : "Published");
     }
     // ITS PICTURES are kept behind the editor (`sites`): said here until they are, and what could not be.
     let looking = false;

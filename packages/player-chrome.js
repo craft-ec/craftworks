@@ -213,7 +213,8 @@ function presses(stage, video, cover, { toggle, whole, skip, wake, rest }) {
 
 export async function start(ctx) {
   document.head.append(Object.assign(document.createElement("style"), { textContent: CSS }));
-  const { h, icon: line_ } = await ctx.require("theme");
+  const theme = await ctx.require("theme");
+  const { h, icon: line_ } = theme;
   // THE ICONS: the theme's own lines; those that are pressed most, filled.
   const SOLID = new Set(["play", "pause", "prev", "skip"]);
   const icon = k => (SOLID.has(k) ? h("span", { className: `cw-pc-solid ${k}` }, line_(k)) : line_(k));
@@ -414,16 +415,20 @@ export async function start(ctx) {
     draw();
 
     // WAITING for what comes next, and WHY nothing plays.
-    let said = "";
+    // (Waiting for longer than a moment: for what, in words beside the ring.)
+    let said = "", since = null;
     const waits = () => {
-      const loading = /^Loading/.test(said);
+      const loading = /^(Loading|Getting|Asking|Trying)/.test(said);
       const behind = !video.paused && (video.waiting ?? (video.readyState < 3 && !video.ended));
       stage.classList.toggle("waits", loading || behind);
       stage.classList.toggle("stuck", !!said && !loading);
-      const text = loading ? (/\d+%/.exec(said)?.[0] ?? "") : said;
+      since = loading || behind ? (since ?? performance.now()) : null;
+      const long = since !== null && performance.now() - since > 2000;
+      const text = !since || (said && !loading) ? said : !long ? "" : (/\d/.test(said) && !theme.nodeDown() ? said : (theme.waiting(since) ?? (said || "Waiting for the next pieces from your node…")));
       if (why.textContent !== text) why.textContent = text;
     };
     const note = text => ((said = text ?? ""), waits());
+    ctx.every(stage, 1000, waits);
     for (const ev of ["waiting", "playing", "canplay", "seeking", "seeked", "pause", "play", "timeupdate", "ended", "loadeddata"]) video.addEventListener(ev, waits);
     waits();
 
@@ -522,7 +527,7 @@ export async function start(ctx) {
       levels: (ls, p, first = null) => ((levels = ls), (pick = p), (chosen = first), drawQuality()),
       level: i => ((reading = i), drawQuality()),
       note,
-      retry: fn => ((again.hidden = !fn), (again.onclick = () => (note("Loading…"), fn()))),
+      retry: fn => ((again.hidden = !fn), (again.onclick = () => (note("Trying again: loading its pieces…"), fn()))),
     };
   }
 

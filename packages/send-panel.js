@@ -147,7 +147,7 @@ function chooser(ctx, { h, need }, { talks, spaces, peopleLike, personEntry }, o
       if (n !== asked) return;
       const some = Object.entries(parts).filter(([, l]) => l.length);
       const none = q ? "Nobody and nothing by that name. For someone else, paste their full id and press Enter." : "People you follow, talk to or share a space with show here.";
-      list.replaceChildren(...some.flatMap(([t, l]) => [h("h4", { textContent: t }), ...l.map(line)]), some.length ? "" : h("p", { className: "hint", textContent: waiting ? "Looking…" : none }));
+      list.replaceChildren(...some.flatMap(([t, l]) => [h("h4", { textContent: t }), ...l.map(line)]), some.length ? "" : h("p", { className: "hint", textContent: waiting ? "Looking in your conversations, people and spaces…" : none }));
     };
     const put = async (part, got) => {
       const l = await got;
@@ -192,7 +192,7 @@ async function chosen(our, ref, to, { back, sent, fail }) {
   const check = async () => {
     const n = ++asked;
     go.disabled = true;
-    go.textContent = "Checking…";
+    go.textContent = "Checking who could open it…";
     warn.hidden = true;
     const got = await shutOut(ref, to);
     if (n !== asked) return;
@@ -265,7 +265,7 @@ export async function start(ctx) {
     };
     const pick = async to => {
       said.textContent = "";
-      body.replaceChildren(h("p", { className: "hint", textContent: "Opening…" }));
+      body.replaceChildren(h("p", { className: "hint", textContent: "Opening your conversations…" }));
       now = await chosen(our, ref, { ...to }, { back: choose, sent, fail });
       body.replaceChildren(...now.els.filter(Boolean));
       now.words.focus();

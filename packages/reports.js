@@ -89,7 +89,7 @@ export async function mount(ctx, el) {
   const headline = r => r.what || r.text.split("\n")[0].slice(0, 160) || "No words";
   const again = (desk, v) => desk.onChange(() => el.isConnected && v.refresh());
   if (tab !== "all") return void yours();
-  el.replaceChildren(style, h("div", { className: "rp" }, theme.head("Reports"), theme.loading("Waiting for your account to open…")));
+  el.replaceChildren(style, h("div", { className: "rp" }, theme.head("Reports"), theme.loading("Opening your account on your node…")));
   const desk = await opened;
   STATES = { ...desk.STATES, ...HERE };
   const support = await desk.isSupport();
@@ -212,7 +212,7 @@ export async function mount(ctx, el) {
     },
     empty: d => !d.x,
     draw: ({ x, others }) => problem(x, others),
-    looks: { empty: () => theme.state("That report is not here."), loading: "Loading…" },
+    looks: { empty: () => theme.state("That report is not here."), loading: "Reading the report…" },
   });
   again(desk, one);
   function problem(x, others) {

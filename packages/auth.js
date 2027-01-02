@@ -98,13 +98,14 @@ export async function start(ctx) {
   // still holds this account's keys, which only the PIN opens and the reload forgets. Said while it lasts (`tell`). The
   // rest goes on after the reload (`houseKeep`).
   async function unlock(pin, did = null, { another = false, tell = () => {} } = {}) {
-    const r = await unlock_(pin, did, another);
+    const r = await unlock_(pin, did, another, tell);
     if (r.unlocked) nobody = false; // (a login made here: who is logged in is asked again)
     if (r.unlocked) {
       const who = did ?? glue.did_of(hexBytes(r.unlocked.did));
       // (Read already, as a rule: the dialog lists the accounts of every build. One slow to say is not waited for: the
       // housekeeping reads it, and says so if it holds this account.)
       const missing = ctx.optional("auth: keys missing", missingKeys(), () => null);
+      tell("Your PIN is right. Looking whether an earlier version on your node still holds your keys");
       await bounded(readAll("the earlier builds still holding this account"), READ_WAIT_MS, "reading the earlier builds");
       if (r.movedFrom || ctx.identityPrior.some(p => holdsStill(p, who))) {
         tell("Your PIN is right. Bringing your keys over from the version before");
@@ -645,7 +646,7 @@ export async function start(ctx) {
     const top = list.filter(a => a.prior === list[0]?.prior);
     return top.length === 1 ? top[0].did : null;
   };
-  async function unlock_(pin, did = null, another = false) {
+  async function unlock_(pin, did = null, another = false, tell = () => {}) {
     // ONE ASK of an earlier build: what it said (`silent`: not answering yet — a build the node is still loading).
     // (Reached and asked only as the machine allows — B1: no PIN to a build naming other accounts.)
     const askFor = async (prior, who) => ((await reach(prior, who)) ? ctx.optional("earlier build", id.handoverFrom(prior, pin, who), null) : { missing: true });
@@ -653,6 +654,7 @@ export async function start(ctx) {
     // The member an earlier build hands over, moved here with its keys (the account's group, the epochs it could read)
     // before anything reads a table.
     const moveIn = async (prior, h, who) => {
+      tell("Your PIN is right. Moving your login to this version of Craftworks");
       const bytes = x => (x ? hexBytes(x) : new Uint8Array(0));
       // The account's seeds: its NAMES seed first, where that build keeps one apart from the data seed (K8.7, after a
       // rotation) — `names ‖ data`; else the one seed.
@@ -666,6 +668,7 @@ export async function start(ctx) {
       ctx.log("member moved", { what: `from the earlier build ${prior.slice(0, 12)}…: ${p.unlocked ? "logged in" : JSON.stringify(p)}` });
       p.movedFrom = prior;
       if (p.unlocked) {
+        tell("Your PIN is right. Moving your keys to this version of Craftworks");
         const k = await id.moveKeysFrom(prior, pin, who).catch(e => ({ moved: 0, said: e.message }));
         p.movedWhole = !k.said && !!k.whole;
         ctx.log("member moved", { what: `its keys: ${k.group ? "the account's group and " : ""}${k.moved} epoch(s), ${k.spaces ?? 0} space(s), this device's member seed ${k.seed ?? "not asked"}${k.said ? ` (${k.said})` : ""}` });
@@ -702,6 +705,7 @@ export async function start(ctx) {
       if (own.includes(did)) return id.unlock(pin, did);
       const held = (await accounts(null, did)).find(a => a.did === did);
       if (held) {
+        tell("Checking your PIN with the earlier version that saved this account");
         const h = await askOnce(held.prior);
         return h?.handed ? take(held.prior, h) : (h ?? { missing: true });
       }
@@ -733,7 +737,8 @@ export async function start(ctx) {
     // still here (10-31, gate93-2: A's own build answered late, and the walk registered 35 others again — each asked the
     // PIN — before reaching it).
     const here = p => !["UNREGISTERED", "ABSENT"].includes(at(p).s);
-    for (const prior of [...ctx.identityPrior.filter(here), ...ctx.identityPrior.filter(p => !here(p))]) {
+    for (const [i, prior] of [...ctx.identityPrior.filter(here), ...ctx.identityPrior.filter(p => !here(p))].entries()) {
+      tell(`Looking for this account in the earlier versions on your node: ${i + 1} of ${ctx.identityPrior.length}`);
       const h = await askOnce(prior);
       const r = h?.handed ? await take(prior, h) : null;
       if (r && !r.missing) return r;
@@ -741,6 +746,7 @@ export async function start(ctx) {
     }
     // The silent ones asked again by the fault POLICY (one retry mechanism: `attempt`) — `not-yet`, 10 s apart, a minute.
     if (silent.length) {
+      tell(`Asking again the ${silent.length} earlier version${silent.length === 1 ? "" : "s"} that did not answer`);
       const got = await fault
         .attempt("earlier build", "asking the earlier builds not answering yet", async () => {
           const still = [];
@@ -844,29 +850,37 @@ export async function start(ctx) {
       joins -= 1;
     }
   }
-  async function join_(entropy, pin, { fresh = false, own = false, did = null }) {
+  // (`tell`: each step as it begins, in a person's words.)
+  async function join_(entropy, pin, { fresh = false, own = false, did = null, tell = () => {} }) {
     if (!joining || joining.entropyHex !== hex(entropy) || joining.wanted !== did) {
       const member = crypto.getRandomValues(new Uint8Array(32));
+      tell(fresh ? "Making your account" : "Finding your account on the network from your words");
       const a = await id.accountOf(entropy, { fresh, own, did });
       joining = { entropyHex: hex(entropy), wanted: did, entropy, did: a.didBytes, data: a.data, member, keys: [] };
     }
     const who = glue.did_of(joining.did);
+    if (!fresh) tell("Looking whether this account is already saved on your node");
     const before = fresh ? null : await memberBefore(who, joining.data);
     const replaced = [];
+    if (before) tell("Replacing the PIN this account had here, and reading the keys it had");
     if (before) await bounded(cancelOldPins(before, who, pin, joining.data, replaced), 60_000, "the old PIN in the earlier builds");
     if (before) await keysBefore(before, who, pin, replaced);
     // (What goes with the login: made while the words are here; not made — said, and the login goes on.)
     const node = id.publicOf(joining.member);
+    tell("Making this device's own key");
     const also = await Promise.all(withLogin.map(f => ctx.optional("auth: what goes with the login", f({ entropy: joining.entropy, did: joining.did, node, fresh }), () => () => {})));
+    tell("Saving your account and its PIN on your node");
     const r = await id.provision(joining.member, joining.did, pin, joining.data, () => also.forEach(f => f()));
     if (r.unlocked) {
       nobody = false; // (a login made here: who is logged in is asked again)
       // Only a REGISTRATION makes an account that has nothing on the network yet; a words login opens one that does.
       if (fresh) made = r.unlocked.did;
+      if (joining.keys.length) tell("Putting back the keys this account had here");
       if (joining.keys.length) await handOver(joining);
       // While the words are still here: whoever needs them to act for the account (the `keys` capability: this node
       // joins the account's MLS group). A failure there is reported, never a failed login.
       // …and to the health bag (`account-recovery`): a recovery that failed is a report, never only a trace line.
+      tell(fresh ? "Making your account's keys and saving them on the network" : "Getting your account's keys from the network");
       for (const f of joined) {
         const got = await f({ entropy: joining.entropy, did: joining.did, node, fresh }).catch(e => {
           const why = e?.message ?? String(e);
@@ -878,6 +892,7 @@ export async function start(ctx) {
         if (got?.keysLost) r.keysLost = got.keysLost;
       }
       // (Bounded, and waited for: the login loads the page again at once.)
+      if (replaced.length) tell("Logging this account out of the earlier versions on your node");
       if (replaced.length) await bounded(retireReplaced(replaced, who), 60_000, "the earlier builds whose PIN was replaced");
       joining.member.fill(0);
       joining.entropy.fill(0);

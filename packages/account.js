@@ -204,7 +204,7 @@ export async function mount(ctx, el) {
     async security() {
       // SECURITY: how the account's keys stand (getting back in — the words, a passphrase — is Recovery).
       const sec = document.createElement("section");
-      sec.innerHTML = `<ul class="facts"><li>Reading…</li></ul>`;
+      sec.innerHTML = `<ul class="facts"><li>Reading your account's keys from your node…</li></ul>`;
       box.append(sec);
       // THE FACTS: a VIEW (`ctx.view`) — read, drawn, drawn again when the keys change.
       const factsOf = ({ log, st, escrowed }) => [
@@ -237,7 +237,7 @@ export async function mount(ctx, el) {
         <p><button type="button" class="keep-now cw-btn primary" disabled>Keep everything now</button> <span class="note kept-said"></span></p>
         <details><summary>Details, table by table</summary><p class="note">Health: whole (all its pieces are there), degraded (enough to rebuild it) or damaged.</p>
         <div style="overflow-x:auto"><table class="tables"><thead><tr><th>Table</th><th>Rows</th><th>Sealed</th><th>Where</th><th>Kept</th><th>Health</th><th>Address</th></tr></thead>
-        <tbody><tr><td colspan="7">Reading…</td></tr></tbody></table></div><p class="note blocks"></p></details>`;
+        <tbody><tr><td colspan="7">Asking your node how each of your tables stands…</td></tr></tbody></table></div><p class="note blocks"></p></details>`;
       sto.querySelector(".rely").replaceWith(theme.relyOn());
       box.append(sto);
       const keep = await ctx.require("keep");
@@ -296,7 +296,7 @@ export async function mount(ctx, el) {
         const at = r.name && `${names([r.name])}${r.blocks?.of > 32 ? ` (${n(r.blocks.done)} of ${n(r.blocks.of)} pieces)` : ""}`;
         if (r.known !== undefined) return r.name ? `Copying, once more: ${at}…` : `Copying: ${n(r.copies)} pieces copied${r.known > r.copies ? `, ${n(r.known - r.copies)} to go` : ""}…`;
         if (r.of === undefined || (r.again && !r.name)) return "Opening every table…";
-        return r.name ? `${r.again ? "Trying again, " : "Keeping "}${n(r.done + 1)} of ${n(r.of)}: ${at}…` : "Copying…";
+        return r.name ? `${r.again ? "Trying again, " : "Keeping "}${n(r.done + 1)} of ${n(r.of)}: ${at}…` : "Copying what was kept: reading which pieces there are…";
       };
       const quiet = r => (s => (s >= 20 ? ` Still working, but nothing new for ${s < 90 ? `${s} s` : `${Math.round(s / 60)} min`}: this node is slow to answer.` : ""))(Math.round((Date.now() - (r.moved ?? Date.now())) / 10000) * 10);
       const sayRun = r => {
@@ -324,7 +324,7 @@ export async function mount(ctx, el) {
     async apps() {
       // APPS WITH ACCESS: the sites this account allowed to write its tables (the home app's own need no prompt).
       const access = document.createElement("section");
-      access.innerHTML = `<p>Your data belongs to your account. These sites may change it. Take a site's access away and it asks again next time.</p><ul class="grants"><li>Reading…</li></ul>`;
+      access.innerHTML = `<p>Your data belongs to your account. These sites may change it. Take a site's access away and it asks again next time.</p><ul class="grants"><li>Reading which sites you let in…</li></ul>`;
       box.append(access);
       // A VIEW (`ctx.view`): the grants read, drawn, drawn again when they change (here or on another device).
       const grantsView = ctx.view(access.querySelector(".grants"), {
@@ -407,7 +407,7 @@ export async function mount(ctx, el) {
             said.textContent = String(err);
             return;
           }
-          said.textContent = "Checking your words…";
+          said.textContent = "Asking the network whether these words open your account…";
           const ok = await ctx.optional("account: auth.identity.wordsOpen", auth.identity.wordsOpen(s.didBytes, old), () => false);
           if (!ok) {
             old.fill(0);
@@ -445,7 +445,7 @@ export async function mount(ctx, el) {
               said.textContent = "Those are your current words: choose others.";
               return;
             }
-            said.textContent = "Checking those words are free…";
+            said.textContent = "Asking the network whether these words open another account already…";
             if (await auth.identity.wordsTaken(mine)) {
               said.textContent = "Those words already open an account: choose others.";
               return;
@@ -453,10 +453,11 @@ export async function mount(ctx, el) {
             fresh?.fill(0);
             fresh = mine;
           }
-          said.textContent = "Changing your recovery words…";
+          said.textContent = "Signing the change with your words, and sending it to the network…";
           try {
             const directory = await ctx.require("directory");
             await auth.identity.changeWords(s.didBytes, old, fresh, await membership.credentials(), p => directory.devicesPut(s.didBytes, p));
+            said.textContent = "Sent. Checking on the network that the new words open your account and the old ones do not…";
             // DONE only when the network's key log says so: the new words open the account, the old ones do not.
             const [now, before] = [await auth.identity.wordsOpen(s.didBytes, fresh), await auth.identity.wordsOpen(s.didBytes, old)];
             if (!now || before) throw new Error("the account's key log did not take the change: try again");
@@ -474,7 +475,7 @@ export async function mount(ctx, el) {
         card. On a new device you then log in with your account's id and this passphrase (Log in → Log in to another
         account) — no words to type. It does not replace the words; changing the words removes it (set it again).</p>
         <p class="note">Anyone can fetch the sealed copy and try guesses, so make it long: a sentence of 4 or more words.</p>
-        <p class="line state">Reading…</p>
+        <p class="line state">Looking on your card whether you set one…</p>
         <form class="rec-form"><label>Your recovery words (once, to seal them) <textarea name="words" rows="2" autocomplete="off" spellcheck="false" required></textarea></label>
           <label>Passphrase (12 or more) <input name="passphrase" type="password" minlength="12" autocomplete="off" required></label>
           <label>Confirm it <input name="again" type="password" minlength="12" autocomplete="off" required></label>
@@ -493,7 +494,7 @@ export async function mount(ctx, el) {
       recForm.onsubmit = async e => {
         e.preventDefault();
         if (recForm.passphrase.value !== recForm.again.value) return (recSaid.textContent = "The two passphrases differ.");
-        recSaid.textContent = "Sealing (a few seconds: the stretch that makes guessing slow)…";
+        recSaid.textContent = "Locking your words with the passphrase, which takes a few seconds on purpose, and saving the sealed copy on your card…";
         try {
           await recovery.set(recForm.words.value, recForm.passphrase.value);
           recForm.reset();

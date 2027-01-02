@@ -120,7 +120,7 @@ export async function mount(ctx, el) {
         if (type && !types.includes(type)) type = "";
         const chip = (d, name) => h("button", { type: "button", textContent: name, ariaPressed: String(type === d), onclick: () => ((type = d), redraw()) });
         const sets = (title, what, all) => section(title, all.length > FEW ? h("a", { href: at.href(`${what}s`), textContent: `All ${all.length}` }) : newSet(what), all.length ? h("div", { className: "sets" }, ...all.slice(0, FEW).map(setRow)) : h("p", { style: "margin:0;color:var(--cw-muted);font-size:var(--cw-text-sm)", textContent: what === "folder" ? "A folder holds links and anything you saved, together." : "Songs, podcasts and videos, played one after another." }));
-        const arriving = st.s === "unknown" ? h("p", { className: "cw-state", role: "status", textContent: "Still arriving…" }) : null;
+        const arriving = st.s === "unknown" ? h("p", { className: "cw-state", role: "status", textContent: "More may be saved: your node has not sent the whole list yet." }) : null;
         const nothing = () => (arriving ? null : state("Links you save are kept here, and everything you save in any app with its star.", { icon: "bookmarks", act: saveLink() }));
         const redraw = () => box.replaceWith(make());
         let box = null;
@@ -146,7 +146,7 @@ export async function mount(ctx, el) {
     views.push(ctx.view(host, {
       read: async () => { const got = await readAll(); return ctx.stated(what === "folder" ? got.folders : got.playlists, got.state); },
       draw: all => h("div", { className: "sets" }, ...all.map(setRow)),
-      looks: { empty: () => state(what === "folder" ? "No folders yet. A folder holds links and anything you saved, together." : "No playlists yet. Make one here, or press Save on a song, a podcast or a video.", { icon: what === "folder" ? "folder" : "queue" }), loading: () => theme.loading("Reading…") },
+      looks: { empty: () => state(what === "folder" ? "No folders yet. A folder holds links and anything you saved, together." : "No playlists yet. Make one here, or press Save on a song, a podcast or a video.", { icon: what === "folder" ? "folder" : "queue" }), loading: () => theme.loading(what === "folder" ? "Reading your folders…" : "Reading your playlists…") },
     }));
   }
 
@@ -171,7 +171,7 @@ export async function mount(ctx, el) {
     const mine = at.who === "mine";
     const on = /^(folders|playlists)$/.exec(s)?.[1] ?? null;
     at.tabs(mine ? [{ label: "Folders", icon: "folder", href: "#/bookmarks/folders", on: on === "folders" }, { label: "Playlists", icon: "queue", href: "#/bookmarks/playlists", on: on === "playlists" }] : [], { yoursOn: mine && !on, create: { label: "Save a link", href: at.href("new") } });
-    root.replaceChildren(theme.loading("Reading…"));
+    root.replaceChildren(theme.loading("Reading what you saved…"));
     const page = /^p\/(.+)$/.exec(s);
     if (page) {
       const ref = decodeURIComponent(page[1]);

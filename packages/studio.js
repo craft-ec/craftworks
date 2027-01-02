@@ -434,7 +434,7 @@ export async function mount(ctx, el) {
     // ITS CAPTIONS, LYRICS OR TRANSCRIPT: the Caption app's page for it.
     const timed = ["video", "audio"].includes(domain);
     const name = kinds.attachLabel("caption", it.kind);
-    const caps = h("p", { className: "s", textContent: "Looking…" });
+    const caps = h("p", { className: "s", textContent: "Looking for its captions…" });
     if (timed) ctx.background("studio: its captions", subs.tracksFor(it.ref).then(ts => (caps.textContent = ts.length ? ts.map(t => t.name).join(", ") : "None yet."), async e => (caps.textContent = await ctx.say(e))));
     // ANOTHER FILE in its place: the item stays.
     const spec = kinds.media().find(m => m.domain === domain);
@@ -578,7 +578,7 @@ export async function mount(ctx, el) {
       { label: "Stats", icon: "chart", href: "#/studio/stats", on: s === "stats" },
       { label: "Your captions", icon: "caption", href: "#/caption", on: false },
     ]);
-    if (ref && !root.childElementCount) root.replaceChildren(theme.loading("Opening it…"));
+    if (ref && !root.childElementCount) root.replaceChildren(theme.loading("Opening its details…"));
     const key = drawn;
     const body = await (ref ? one(ref) : up !== null ? upload(up) : s === "comments" ? comments() : s === "stats" ? stats() : uploads(type)).catch(e => [state(ctx.say(e), { failed: true, act: button("Try again", () => draw()) })]);
     if (key !== where.key()) return;

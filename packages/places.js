@@ -142,7 +142,7 @@ export async function start(ctx) {
               const inner = s.on ? within : [];
               return h("li", {}, line({ ...s, face: s.id, on: s.on && !inner.some(x => x.on) }, s.on ? "open" : ""), inner.length ? lines(inner) : null);
             }),
-            arriving ? h("li", { className: "ctl" }, theme.loading("Still loading…", 1)) : null,
+            arriving ? h("li", { className: "ctl" }, theme.loading("Your node has not sent the whole list of your spaces yet…", 1)) : null,
             ...find.map(x => h("li", {}, line(x))),
             guest ? null : h("li", {}, line({ label: "Join or make a space", href: "#/spaces", role: "add" })))));
         if (foot.length) sections.push(h("section", { className: "foot", ariaLabel: "Settings" }, lines(foot)));

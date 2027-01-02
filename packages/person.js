@@ -264,7 +264,7 @@ export async function start(ctx) {
     box.style.left = `${Math.max(8, Math.min(at.left, innerWidth - 296))}px`;
     box.style.top = `${Math.min(at.bottom + 6, innerHeight - 320)}px`;
     document.body.append(box);
-    box.replaceChildren(el("h3", { textContent: space.shown(desc) }), el("p", { className: "id", textContent: "Reading it…" }));
+    box.replaceChildren(el("h3", { textContent: space.shown(desc) }), el("p", { className: "id", textContent: "Reading its members, apps and description…" }));
     const mine = (await space.mine.strict()).some(s => s.id === desc.id);
     const pr = mine ? await roles.of.strict((await space.mine.strict()).find(s => s.id === desc.id)) : await roles.ofPublic.strict(desc);
     await pr.settled;

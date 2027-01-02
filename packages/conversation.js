@@ -79,10 +79,12 @@ export async function start(ctx) {
     return sp;
   }
   // ENTERED BY A PROOF, then ON THE LIST for good: its own `join` act (counted by the very rule its entry was judged by).
-  async function joinBy(d, proof, why, extra = {}) {
+  async function joinBy(d, proof, why, extra = {}, tell = () => {}) {
     const me = await space.account.strict();
     if (!me) throw space.loginNeeded();
+    tell("Putting it on your list of spaces");
     const sp = await enterSpace(d, why, { proof, extra });
+    tell("Reading the space's members and rules");
     const r = await (await ctx.require("roles")).of.strict(sp);
     await r.refresh?.();
     if (!r.roster().includes(me.id)) {
@@ -93,6 +95,7 @@ export async function start(ctx) {
         await space.forget(sp);
         throw new Error(/^banned/.test(out) ? `You are banned from ${d.name ?? "this space"}.` : `You were removed from ${d.name ?? "this space"}. Someone in it has to invite you back.`);
       }
+      tell("Signing that you join, and sending it to your node");
       await r.act({ act: "join", ...proof });
     }
     await ctx.background("conversation: forgetAsk", forgetAsk(d.id));
@@ -443,7 +446,8 @@ export async function start(ctx) {
   // member's NODE's, at once: `acts::lapsed`, G2c 4a.)
   // JOINING A SPACE SEEN FROM OUTSIDE (Discover, a profile): by its join policy — the OPEN door ("anyone"): entered at
   // once by itself; "ask": a REQUEST its people decide.
-  async function joinOpen(desc) {
+  async function joinOpen(desc, tell = () => {}) {
+    tell("Reading who may join this space");
     const pr = await (await ctx.require("roles")).ofPublic(desc);
     await pr?.settled;
     // (NONE OF ITS ACTS READ YET, by a page that opened seconds ago, is not "by invite": waited for, 20 s at most. 12-30: a
@@ -454,8 +458,8 @@ export async function start(ctx) {
     if (pr && !pr.acts().length) throw new Error("this space's rules have not arrived yet. Try again in a moment");
     const how = pr?.policy("", "join");
     const d = { id: desc.id, kind: desc.kind ?? "server", name: desc.name ?? null, owner: desc.governance?.owner ?? desc.owner, nonce: desc.governance?.nonce ?? desc.nonce };
-    if (how === "anyone") return joinBy(d, { join: "open" }, "open");
-    if (how === "ask") return requestJoin(d);
+    if (how === "anyone") return joinBy(d, { join: "open" }, "open", {}, tell);
+    if (how === "ask") return tell("Sending your request to the space"), requestJoin(d);
     throw new Error("this space lets people in only by an invite");
   }
 

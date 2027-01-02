@@ -51,11 +51,13 @@ export async function start(ctx) {
 
   // WHOSE ACCOUNT, before any proof (the login's first step on a new node): only what its card shows everyone. An account
   // IS its key log: none on the network, no account — and that is waited for (`WAIT.answer`), never guessed from silence.
-  async function find(text) {
+  // (`tell`: each step as it begins, in a person's words.)
+  async function find(text, tell = () => {}) {
     let said = String(text ?? "").trim();
     if (/%3a/i.test(said)) said = said.replace(/%3a/gi, ":"); // (a link's address, encoded)
     let did = /did:craftec:[1-9A-HJ-NP-Za-km-z]+/.exec(said)?.[0] ?? null;
     if (!did && said.includes("#")) {
+      tell(`Looking for “${said}” among the people who let others find them`);
       const people = await directory.named(said);
       if (people.length !== 1) return { missing: true, name: true };
       did = people[0];
@@ -67,8 +69,10 @@ export async function start(ctx) {
       ctx.log("recovery", { what: `not an account's id: ${e?.message ?? e}` });
     }
     if (!b) return { unreadable: true };
+    tell("Looking for this account on the network");
     if (!(await auth.identity.readKeyLog(b, { ms: WAIT.answer }))) return { missing: true };
     // (Its card not read: the account is there all the same — shown by its id, a passphrase still to be tried.)
+    tell("The account is there. Reading its name");
     const t = await ctx.optional("recovery: the card", directory.publicOf.strict(did, TAIL), () => null);
     await t?.answer?.();
     const row = k => t?.rows().find(r => r.key === k)?.value || null;
@@ -76,13 +80,15 @@ export async function start(ctx) {
   }
 
   // A NEW DEVICE: the account by its full id (nothing else is known here), its recovery copy opened.
-  async function open(id, passphrase) {
+  async function open(id, passphrase, tell = () => {}) {
     const did = String(id ?? "").trim();
     if (!did.startsWith("did:craftec:")) throw new Error("your account's full id: did:craftec:… (on your Card page)");
+    tell("Getting the sealed copy of your recovery words from the network");
     const t = await directory.publicOf.strict(did, TAIL);
     await ctx.background("recovery: t?.reread", t?.reread?.());
     const sealed = t?.rows().find(r => r.key === ROW)?.value;
     if (!sealed) throw new Error("this account has no recovery passphrase set");
+    tell("Opening it with your passphrase");
     return Core.recovery_open(passphrase, glue.did_bytes(did), bytes(sealed));
   }
 

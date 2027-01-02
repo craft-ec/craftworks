@@ -108,7 +108,7 @@ export function mount(ctx, el, stack) {
   el.innerHTML = `
     <div class="t-top"><div class="t-tabs" role="tablist">${Object.entries(TABS).map(([k, n]) => `<button type="button" role="tab" data-tab="${k}">${n}</button>`).join("")}</div>
       <button type="button" class="t-x" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div>
-    <div class="t-pane" data-pane="health" role="tabpanel"><p class="t-note">Reading…</p></div>
+    <div class="t-pane" data-pane="health" role="tabpanel"><p class="t-note">Counting how fast your node answered…</p></div>
     <div class="t-pane" data-pane="activity" role="tabpanel" hidden>
       <div class="t-tools"><div class="t-row"><input type="search" placeholder="Search the log" aria-label="Search the log"><button type="button" class="t-b mk">Mark this moment</button></div>
         <div class="t-row kinds"></div></div>

@@ -49,7 +49,8 @@ const CSS = `@layer components {
 export async function start(ctx) {
   const [files, studio, edge, space, images] = await Promise.all(["files", "book-studio", "edge", "space", "image-studio"].map(n => ctx.require(n)));
   document.head.append(Object.assign(document.createElement("style"), { textContent: CSS }));
-  const { h, icon } = await ctx.require("theme");
+  const theme = await ctx.require("theme");
+  const { h, icon } = theme;
   // WHERE THE READER WAS, per book: in this page at once, and among this person's own choices (`edge.prefs`: every device),
   // a moment after the last page turned. (12-29: it was held by the page alone, and gone with it.)
   const PLACES = "reading";
@@ -124,11 +125,10 @@ export async function start(ctx) {
       const tall = known ?? (await shapeOf(file));
       const { pages, hold } = seat(file, tall);
       el.replaceChildren(h("div", { className: "bar" }, note), studio.formatOf(file) === "epub" ? h("div", { className: "flow" }) : pages, h("div", { className: "bar", hidden: file?.pages === 1 }), h("span", { className: "note" }));
-      note.textContent = "Loading the book…";
       let book;
       try {
-        const blob = await files.get(file, { onProgress: e => (note.textContent = `Loading ${Math.round((100 * e.done) / Math.max(1, e.size))}%`) });
-        note.textContent = "Opening…";
+        const blob = await files.get(file, { onProgress: theme.getting(note, "the book") });
+        note.textContent = "The book is here. Opening its pages…";
         book = await studio.open(blob, studio.formatOf(file) ?? undefined);
       } catch (e) {
         note.textContent = ctx.say(e);

@@ -501,7 +501,7 @@ export async function mount(ctx, el) {
               textContent: "Restore",
               onclick: async e => {
                 e.currentTarget.disabled = true;
-                note.textContent = "Restoring…";
+                note.textContent = "Saving that version as the newest…";
                 try {
                   await wiki.restore(p, v);
                   d.close();

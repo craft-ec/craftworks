@@ -93,7 +93,7 @@ export const start = async ctx => {
     async function insert() {
       const got = await chosen();
       if (!got) return;
-      await busy("Inserting…", async () => {
+      await busy("Getting it, and putting it on the page…", async () => {
         if (got.item) return our.add(await from.box(got.item, { card: got.attached, keep }), true);
         for (const f of got.files ?? [got.ref]) our.add(await ofFile(f, got.ref ?? null), true);
       });
@@ -111,7 +111,7 @@ export const start = async ctx => {
         setPicture(id, pic.src, { alt: pic.alt, ...(pic.ref ? { ref: pic.ref } : {}) });
       });
     }
-    const newest = () => busy("Inserting…", async () => our.add(await from.box("newest", { keep }), true));
+    const newest = () => busy("Reading the newest, and putting it on the page…", async () => our.add(await from.box("newest", { keep }), true));
 
     // ── WHAT WAS INSERTED, and what of it changed since ──
     const inserted = () => {
@@ -131,7 +131,7 @@ export const start = async ctx => {
     async function made(n) {
       return from.box(n.item.ref, { card: n.item.card, keep });
     }
-    const freshen = () => busy("Updating…", async () => {
+    const freshen = () => busy("Reading it again, and updating the page…", async () => {
       const { id, item } = node();
       const now = await made(node());
       our.stale.delete(item.ref);

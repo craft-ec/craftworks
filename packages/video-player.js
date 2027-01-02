@@ -19,7 +19,7 @@
 //   await player.manifest(ref)                              // a manifest's contents (its strip, subtitles, renditions)
 //   player.meta(file) -> { poster (a data URL), duration (s), width, height }   // at upload, from the file itself
 export async function start(ctx) {
-  const [files, kinds] = await Promise.all(["files", "kinds"].map(n => ctx.require(n)));
+  const [files, kinds, theme] = await Promise.all(["files", "kinds", "theme"].map(n => ctx.require(n)));
 
   // mp4box.js: its build as bytes, run once as a script (it sets `window.MP4Box`).
   let loading = null;
@@ -478,7 +478,7 @@ export async function start(ctx) {
     let turn = 0;
     const load = async i => {
       const mine = ++turn;
-      const blob = await files.get(rs[i].ref, { onProgress: e => onNote(`Loading ${Math.round((100 * e.done) / Math.max(1, e.size))}%`) });
+      const blob = await files.get(rs[i].ref, { onProgress: e => onNote(theme.gotOf("the song", e)) });
       if (mine !== turn) return;
       const [at, playing] = [el.currentTime, !!el.src && !el.paused];
       el.src = URL.createObjectURL(new Blob([blob], { type: rs[i].mime.replace(/;.*/, "") }));
@@ -522,7 +522,7 @@ export async function start(ctx) {
   }
 
   async function play(video, ref, { onNote = () => {}, onLevel = null, onLevels = null, want = null } = {}) {
-    onNote("Loading…");
+    onNote(ref.type === MANIFEST ? "Loading the list of its qualities…" : "Loading its first pieces…");
     if (ref.type === MANIFEST) {
       if (await adaptive(video, ref, { onNote, onLevel, onLevels, want }).catch(e => (onNote(ctx.say(e)), false))) return "adaptive";
       // No MediaSource here: the lowest H.264 rendition whole.
@@ -534,7 +534,7 @@ export async function start(ctx) {
     }
     // WHOLE: the file read through, then played.
     const whole = async () => {
-      const blob = await files.get(ref, { onProgress: e => onNote(`Loading ${Math.round((100 * e.done) / Math.max(1, e.size))}%`) });
+      const blob = await files.get(ref, { onProgress: e => onNote(theme.gotOf(/^audio\//.test(ref.type) ? "the song" : "the video", e)) });
       video.src = URL.createObjectURL(blob);
       onNote("");
       return "whole";

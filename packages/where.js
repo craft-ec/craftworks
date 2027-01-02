@@ -287,7 +287,7 @@ export async function start(ctx) {
       first = null;
       return had ?? build();
     };
-    const v = ctx.view(host, { read, empty: () => false, draw: page => (page.notHere || v.stop(), page), looks: { loading: () => theme.loading("Still looking for it…"), notRead: () => theme.loading("Still looking for it…") } });
+    const v = ctx.view(host, { read, empty: () => false, draw: page => (page.notHere || v.stop(), page), looks: { loading: () => theme.loading("Not found yet. Still asking your node for it…"), notRead: () => theme.loading("Not found yet. Still asking your node for it…") } });
     return host;
   }
   // A MENU of an OS page's own (Settings' sections, Mail's folders, the token pages): the ONE door for an app's entries

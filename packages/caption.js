@@ -215,7 +215,7 @@ export async function mount(ctx, el) {
     ];
     const waiting = all.some(t => ["e", "c", "t"].some(mode => unsaved?.slot.startsWith(`${mode}|${t.ref}|`))) || unsaved?.slot.startsWith(`n|${ref}|`);
     return h("a", { className: "of title", href: link("for", ref) }, mark, h("div", {},
-      h("h2", { textContent: it ? it.title || "Untitled" : late ? "Still arriving…" : "What it was for is no longer here" }),
+      h("h2", { textContent: it ? it.title || "Untitled" : late ? "Its title has not arrived yet" : "What it was for is no longer here" }),
       h("p", { className: "s" }, h("b", { textContent: howMany(all.length, it) }), ` · ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`),
       h("p", { className: "s facts" }, ...facts.map(f => h("span", { textContent: f }))),
       waiting ? h("p", { className: "s waiting", textContent: "Changes not saved yet" }) : null));
@@ -718,7 +718,7 @@ export async function mount(ctx, el) {
     drawn = where.key();
     // THE TABS (`where`'s, in every app's order): Your captions · Discover.
     at.tabs([], { yoursOn: w.page === "list" && !w.via && !w.person });
-    root.replaceChildren(theme.loading("Reading…"));
+    root.replaceChildren(theme.loading({ media: "Reading what is in this space…", list: "Reading the captions…" }[w.page] ?? "Opening the captions…"));
     // (One video's, one caption's: opened by its address, `where.opening` — still looking until every place answered.)
     const one = { for: () => forItem(w.ref, w.file), m: () => move(w.ref) }[w.page] ?? (() => editor(w.page, w.ref, w.file));
     const body = await ({ media: () => media(w.space), list: () => list(w) }[w.page] ?? (() => where.opening(one)))().catch(e => theme.state(ctx.say(e), { failed: true, act: h("button", { type: "button", className: "cw-btn", textContent: "Try again", onclick: () => draw() }) }));

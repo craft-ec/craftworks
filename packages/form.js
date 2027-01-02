@@ -262,7 +262,7 @@ export async function mount(ctx, el) {
 
   // THE BUILDER: a new form (in this place) or one of this person's own, edited.
   async function builder(at, ref = null) {
-    root.replaceChildren(theme.loading("Opening…"));
+    root.replaceChildren(theme.loading(ref ? "Opening your form…" : "Reading where you can post a form…"));
     const was = ref ? await getForm(ref) : null;
     if (ref && (!was || was.by !== me)) return root.replaceChildren(theme.state("Only its maker edits a form."));
     const sp = at.space ?? null;

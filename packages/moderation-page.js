@@ -37,7 +37,7 @@ export async function mount(ctx, el) {
   const open = sub.startsWith("item/") ? decodeURIComponent(sub.slice(5)) : null;
   const style = h("style", { textContent: STYLE });
   const plain = (...kids) => el.replaceChildren(style, h("div", { className: "mdm" }, ...kids));
-  plain(theme.head("Moderation"), theme.loading("Waiting for your account to open…"));
+  plain(theme.head("Moderation"), theme.loading("Opening your account on your node…"));
   await mods.soon(true);
   if (!(await mods.am())) {
     const no = theme.state("Only moderators open this page. To hide or flag something for yourself, use its ⋯ menu.", { icon: "shield", act: h("a", { className: "cw-btn", href: "#/reports", textContent: "Your reports" }) });
@@ -127,7 +127,7 @@ function oneItem(ctx, read, c) {
     read: async () => ({ x: (await everything()).find(x => x.ref === open) ?? null, at: await within(itemOf(open), 8000, null) }),
     empty: d => !d.x,
     draw: ({ x, at }) => about(x, at),
-    looks: { empty: () => theme.state("Nobody reported that item, or the reports have not arrived here yet."), loading: "Loading…" },
+    looks: { empty: () => theme.state("Nobody reported that item, or the reports have not arrived here yet."), loading: "Reading the reports about it…" },
   });
   redraw(one);
   function about(x, at) {
@@ -170,7 +170,7 @@ function deciding(ctx, x, it, { h, mods, mainWhy, typing, again }) {
   const say = h("textarea", { maxLength: 500, value: hiddenNow ? d.say : "", oninput: () => (typing.on = true) });
   const act = (textContent, a, primary = false) => h("button", { type: "button", className: `cw-btn${primary ? " primary" : ""}`, textContent, onclick: async () => {
     for (const b of form.querySelectorAll("button")) b.disabled = true;
-    (status.className = "s"), (status.textContent = "Saving…");
+    (status.className = "s"), (status.textContent = "Signing your decision and sending it to your node…");
     try {
       await mods.decide(x.ref, a, { why: a === "hide" ? reason.value : null, say: a === "hide" ? say.value : "", author: it?.by ?? d?.author ?? null, kind: it?.kind ?? d?.kind ?? x.kind ?? null });
       typing.on = false;
@@ -211,7 +211,7 @@ async function moderators(ctx, { h, theme, mods, desk, directory, plain, menu })
     pick ? h("form", { onsubmit: async e => {
       e.preventDefault();
       const [did] = await pick.value();
-      if (did) await run("Adding…", () => mods.name(did).then(() => pick.clear()));
+      if (did) await run("Adding them to the moderators…", () => mods.name(did).then(() => pick.clear()));
     } }, h("b", { textContent: "Add a moderator" }), pick.el, h("p", { className: "s", textContent: "They can read what is reported from then on, and decide at once." }), h("button", { type: "submit", className: "cw-btn", textContent: "Add" })) : h("p", { className: "s", textContent: "Only the first moderator changes this list." }),
     status);
 }
