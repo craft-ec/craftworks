@@ -12,6 +12,17 @@ const VERSION = "35";
 // THE APPS, as a phone lists them: by NAME (A–Z), each with its CATEGORY (the manifest's) — every list of apps (Home,
 // the header's menus, the spaces panel) in this one order.
 const appsOf = manifest => [...(manifest.apps ?? [])].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+// A word that the loader's SITE changed is no newer loader: its file compared with the one this page runs, whose hash the
+// wrapper logged. (It alone loaded the page again, with nothing new in it.)
+async function loaderMoved(boot) {
+  let ran = null;
+  boot.on(e => e.step === "loaded" && e.what === "loader" && (ran ??= e.hash));
+  const r = await fetch(new URL("loader.js", boot.loaderBase), { cache: "no-cache" });
+  if (!ran || !r.ok) return false;
+  const is = [...new Uint8Array(await crypto.subtle.digest("SHA-256", await r.arrayBuffer()))].map(x => x.toString(16).padStart(2, "0")).join("");
+  return !is.startsWith(ran);
+}
+
 export async function run(boot) {
   const status = document.getElementById("status");
   const root = document.getElementById("app");
@@ -1171,8 +1182,7 @@ export async function run(boot) {
     };
     node.listen(said => {
       if (said.kind !== "changed" || !sites.includes(said.key)) return;
-      if (said.key === stack.loaderSite()) newer();
-      else check();
+      void (said.key === stack.loaderSite() ? loaderMoved(boot).then(is => is && newer()) : check()).catch(() => {});
     });
     await stack.fresh();
     await check();
