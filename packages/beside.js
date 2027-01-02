@@ -51,7 +51,7 @@ export async function start(ctx) {
     const over = h("div", { className: "bs-over", ariaHidden: "true" });
     page.parentElement.style.position = "relative";
     page.parentElement.append(over);
-    let [list, text] = [[], null];
+    let [list, text] = [[], ed.value().text]; // (`text`: the document as last read: it opens with it)
     const moved = new Map(); // id → { at, since }: a name shows for a moment after its cursor moved
     const pointOf = pos => {
       const line = [...page.querySelectorAll("[data-start]")].filter(l => Number(l.dataset.start) <= pos).at(-1);
