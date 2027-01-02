@@ -30,7 +30,9 @@
 
 // HOW FAR IT IS, over the whole of it (pure): a maker's stage and its own part done → { said, p } with p 0 to 1.
 // Uploading is most of it; what a stage before it skipped, the bar passes over.
+// (The words are the maker's own where it says them, `step`: a video's every one.)
 const STAGES = [
+  [/^(loading|tags|tracks|length|checking)/, "Reading the file", 0, 0],
   [/^reading/, "Reading the file", 0, 0],
   [/^poster/, "Getting it ready", 0.03, 0.04],
   [/^preparing/, "Getting it ready", 0.04, 0.08],
@@ -39,6 +41,8 @@ const STAGES = [
   [/^encoding the sound/, "Making it ready to stream", 0.05, 0.3],
   [/^encoding/, "Making it ready to stream", 0.4, 0.65],
   // (A video copied, nothing made before it is posted: its upload is all there is.)
+  [/^storing the small pictures/, "Uploading", 0.95, 0.95],
+  [/^naming/, "Reading the file", 0.95, 0.95],
   [/^storing the video/, "Uploading", 0.1, 0.95],
   // (A song: made in a moment, each of its versions counted by its size.)
   [/^storing the sound/, "Uploading", 0.3, 0.95],
@@ -46,16 +50,15 @@ const STAGES = [
   // (A song, a photo or a book: what is sent is all of it, so the bar and the amount beside it say the same.)
   [/^uploading/, "Uploading", 0, 1],
 ];
-export function progressOf({ stage = "", p = 0, slow = false } = {}) {
+export function progressOf({ stage = "", step = null, p = 0, slow = false } = {}) {
   const [, said, from, to] = STAGES.find(([re]) => re.test(stage)) ?? [null, "Finishing", 0.95, 0.97];
-  // (A video's goes version by version: which one it is now.)
-  const which = /^(storing|encoding) .*?(\d+p)$/.exec(stage)?.[2];
-  const what = which ? `${/^enc/.test(stage) ? "Making" : said} ${which}` : said;
-  return { said: slow ? `${what}. The network is slow to take some pieces` : what, p: from + (to - from) * Math.max(0, Math.min(1, p || 0)) };
+  const what = step ?? said;
+  const held = slow === "refused" ? "Your node does not take more yet, it may still be looking for other nodes. Tried again until it does" : "The network is slow to take some pieces";
+  return { said: slow ? `${what}. ${held}` : what, p: from + (to - from) * Math.max(0, Math.min(1, p || 0)) };
 }
 
 export async function start(ctx) {
-  const [kinds, items, files, tasks, catalog, kept, theme] = await Promise.all(["kinds", "items", "files", "tasks", "media-catalog", "upload-drafts", "theme"].map(n => ctx.require(n)));
+  const [kinds, items, files, tasks, catalog, kept, theme, node, fault] = await Promise.all(["kinds", "items", "files", "tasks", "media-catalog", "upload-drafts", "theme", "node", "fault"].map(n => ctx.require(n)));
   const jobs = new Map(); // id → the job
   const fns = new Set();
   const view = j => ({ id: j.id, replace: j.replace ?? null, who: j.who ?? null, domain: j.domain, title: j.title, state: j.state, said: j.said, p: j.p, pct: `${Math.round(j.p * 100)}%${j.inAll ? " in all" : ""}`, href: j.href });
@@ -72,40 +75,82 @@ export async function start(ctx) {
   const makerOf = domain => kinds.media().find(m => m.domain === domain)?.maker;
   const AV = "video-studio";
   async function make(j, onProgress) {
+    onProgress({ stage: "reading", step: j.replace ? `Asking your node where “${j.title}” is kept` : "Asking your node where it is to be kept" });
     if (j.replace) j.place = await items.placeOf(j.replace);
     const up = j.replace ? { space: j.place.place, public: j.place.public } : j.outside ? { space: null, public: true } : await items.uploadPlace({ board: j.space?.id ?? null, audience: j.audience });
     const opts = { space: up.space, public: up.public, app: j.app ?? j.domain, keepOriginal: j.keepOriginal, lossless: !!j.lossless, draft: j.id, onProgress };
     // (A book was opened in its app's frame — a stranger's PDF is never read in this page: here its bytes are put.)
     if (j.book) return { ...(await files.put(j.file, { space: up.space, public: up.public, app: opts.app, draft: j.id, onProgress: e => e.phase !== "reading" && onProgress({ stage: "uploading", slow: !!e.slow, done: e.done, size: e.size, p: e.done / Math.max(1, e.size) }) })), name: j.file.name, ...j.book };
     const maker = makerOf(j.domain);
+    onProgress({ stage: "reading", step: `Loading what makes ${j.domain === "image" ? "photos" : j.domain === "audio" ? "songs" : "videos"} ready to stream`.replace("photos ready to stream", "photos ready") });
     if (maker === AV) return (await ctx.require("video-studio")).make(j.file, opts);
     if (maker === "image-studio") return (await ctx.require("image-studio")).make(j.file, opts);
     throw new Error(`${j.domain}: not a kind that is published`);
   }
   let tidying = 0;
+  // WHAT IT IS DOING, EXACTLY (owner 2027-01-02): the step by its name and how much of it is done; with nothing new for STILL, how
+  // long that has been, and a node that does not answer said as such: never one line that stands.
+  const STILL = 5000;
+  const NO_ANSWER = new Set(["silent", "lost"]);
+  function tell(j) {
+    const still = Date.now() - j.moved;
+    const { s, ms } = node.standing();
+    const waits = NO_ANSWER.has(s) ? `Your Freenet node has not answered for ${Math.max(1, Math.round(ms / 1000))} s. This goes on by itself when it does` : still >= STILL ? `${Math.round(still / 1000)} s` : "";
+    const said = [j.step, j.sent, waits].filter(Boolean).join(" · ");
+    if (said === j.said) return false;
+    j.said = said;
+    j.task.update({ p: j.p, step: j.step, where: [j.where, j.sent, waits].filter(Boolean).join(" · ") });
+    return true;
+  }
+  const doing = (j, step, sent = "") => {
+    if (j.step !== step || j.sent !== sent) Object.assign(j, { step, sent, moved: Date.now() });
+    tell(j);
+    told(false);
+  };
+  let clock = null;
+  const ticks = () => void (clock ??= setTimeout(() => {
+    clock = null;
+    const going = [...jobs.values()].filter(j => j.state === "running");
+    if (going.map(tell).includes(true)) told();
+    if (going.length) ticks();
+  }, 1000));
+  const silent = () => NO_ANSWER.has(node.standing().s);
+  // (A node that did not answer stops no upload: it is gone on with once it does, and what is stored already is not sent again.
+  // Whatever fails while it is silent, "not there" too, is that.)
+  const AGAIN = { transient: { tries: 10, wait: n => Math.min(2000 * 2 ** n, 30000) } };
+  const through = (what, f) => fault.attempt("publishing", what, async () => {
+    await node.whenAnswers();
+    try {
+      return await f();
+    } catch (e) {
+      throw silent() ? new fault.Fault("transient", what, { message: e?.message ?? String(e), cause: e }) : e;
+    }
+  }, { policy: AGAIN });
   async function run(j) {
     j.state = "running";
-    j.said = "Reading the file";
+    Object.assign(j, { step: null, sent: "", moved: Date.now() });
     j.task = tasks.add({ id: `publishing:${j.id}`, what: `Uploading “${j.title}”`, where: j.where, href: j.up, title: j.title, covers: [`draft|${j.id}`] });
+    doing(j, "Beginning");
+    ticks();
     told();
     // (Kept beside the work, never waited on by it: a table that cannot be saved to now stops no upload.)
     const draft = ctx.optional("publishing: draft", kept.keep(j.id, j, { begun: true }), () => null);
     try {
       // (Tried again after its file was up: the file is not sent twice.)
-      j.ref ??= await make(j, e => {
+      j.ref ??= await through("an upload", () => make(j, e => {
         const at = progressOf(e);
-        const sent = theme.sentOf(e.done, e.size);
-        j.said = [at.said, sent].filter(Boolean).join(" · ");
         j.p = Math.max(j.p, at.p);
+        const sent = theme.sentOf(e.done, e.size);
         j.inAll = !!sent && e.stage !== "uploading"; // (a video's bar is over its making too, the amount over one version)
-        j.task.update({ p: j.p, step: at.said, where: [j.where, sent].filter(Boolean).join(" · ") });
-        told(false);
-      });
-      Object.assign(j, { said: "Uploaded. Publishing it", inAll: false });
+        doing(j, at.said, sent);
+      }));
+      j.inAll = false;
       j.p = Math.max(j.p, 0.97);
-      j.task.update({ step: "Adding it to the page" });
+      doing(j, j.replace ? `Putting the new file in “${j.title}”` : "Uploaded. Adding it to the page");
       told();
-      j.item ??= await publish(j);
+      // (Never said twice: a new item that was sent and not answered may be there.)
+      await node.whenAnswers();
+      j.item ??= await (j.replace ? through("a file replaced", () => publish(j)) : publish(j));
       await words(j);
       // (PUBLISHED: its draft goes behind it — no list shows it from here, and the browser asks before a page still at it
       // is closed.)

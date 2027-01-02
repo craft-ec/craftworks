@@ -289,6 +289,15 @@ export async function start(ctx) {
     stands = { s, at: performance.now() };
     dispatchEvent(new CustomEvent("craftworks:node-standing", { detail: howNode() }));
   };
+  // (`whenAnswers()`: when it does, at once where nothing says it does not.)
+  const whenAnswers = () => {
+    const no = () => ["silent", "lost"].includes(stands.s);
+    return new Promise(r => {
+      if (!no()) return r();
+      const on = () => no() || (removeEventListener("craftworks:node-standing", on), r());
+      addEventListener("craftworks:node-standing", on);
+    });
+  };
   const handOver = () => {
     const due = waiters.filter(w => !w.side && w.on !== ws);
     for (const w of waiters) if (w.side || w.on !== ws) sendOn(w);
@@ -945,5 +954,5 @@ export async function start(ctx) {
   // `drop()`: close the connection as a sleep or a network change does (to see the recovery work).
   // WHAT IS IN FLIGHT now — each request's label and how long it has waited (ms): to see what a page waits on.
   const inFlight = () => waiters.map(w => ({ what: w.what, ms: Math.round(performance.now() - w.at) })).sort((a, b) => b.ms - a.ms);
-  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, whole, holding, HOLD, letGo, read, versioned, stir, versionedElement, setCopies, contract, onContract, onItsWay: f => onWay.push(f), changed, tellFollowers, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, standing: howNode, inFlight, waits, waited: note, answers };
+  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, whole, holding, HOLD, letGo, read, versioned, stir, versionedElement, setCopies, contract, onContract, onItsWay: f => onWay.push(f), changed, tellFollowers, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, standing: howNode, whenAnswers, inFlight, waits, waited: note, answers };
 }

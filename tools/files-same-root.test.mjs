@@ -91,6 +91,13 @@ test("some refused at first, stored when asked again: the same root as every oth
   assert.equal(late.root, root);
 });
 
+test("a node that takes nothing for a while: the same pieces again, no others, and the same root", async () => {
+  const { root } = await upload(TEXT);
+  const late = await upload(TEXT, (id, nth) => id.startsWith("0/") && nth <= 2);
+  assert.ok(![...late.asks.keys()].some(id => id.startsWith("0/") && Number(id.slice(2)) > 5), "no minted one");
+  assert.equal(late.root, root);
+});
+
 test("refused for good: the minted ones stay listed, and the rest is not asked for again", async () => {
   const { root } = await upload(TEXT);
   const { listed, asks, root: other } = await upload(TEXT, id => id === "0/1");

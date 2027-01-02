@@ -512,7 +512,7 @@ export async function start(ctx) {
       let r = rows.get(j.id);
       if (!r) {
         const bar = h("i", {});
-        r = { bar, word: h("span", { className: "s" }), pct: h("span", { className: "s" }), acts: h("div", { className: "row" }), state: null };
+        r = { bar, word: h("span", { className: "s" }), pct: h("span", { className: "s", style: "white-space:nowrap" }), acts: h("div", { className: "row" }), state: null };
         r.track = h("div", { className: "bar", role: "progressbar", ariaLabel: j.title }, bar);
         r.el = h("div", { className: "job" }, h("span", { className: "pic" }, thumbs.get(j.id) ? h("img", { src: thumbs.get(j.id), alt: "" }) : blank(spec.domain)), h("div", { className: "what" }, h("b", { textContent: j.title }), h("div", { className: "line" }, r.word, r.pct), r.track), r.acts);
         rows.set(j.id, r);

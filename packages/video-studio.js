@@ -49,7 +49,40 @@ const beside = (own, heights, rateOf) => (own.codec === "avc" ? heights.filter(h
 
 // A file on its way (`files.put`), said as the stage `what`: how much was SENT. (It is read through first, for its
 // address; told as sent, that put the bar at its end before anything had gone.)
-const sent = (say, what) => e => e.phase !== "reading" && say(what, e.done / Math.max(1, e.size), { slow: !!e.slow, done: e.done, size: e.size });
+// (Of a large one that reading is a step of its own, told as such.)
+const sent = (say, what) => e =>
+  e.phase !== "reading" ? say(what, e.done / Math.max(1, e.size), { slow: e.slow ?? false, done: e.done, size: e.size }) : e.size > 64e6 && e.done < e.size && say(`checking, ${what}`, 0, { done: e.done, size: e.size });
+
+// EACH STAGE AS A PERSON READS IT, exactly what is done and to what (owner 2027-01-02: "State exactly what are the steps it is
+// doing for all progress and process").
+const IT = /(\d+p)\b/;
+const WORDS = [
+  [/^loading (.*)/, m => `Loading ${m[1]}`],
+  [/^tags/, () => "Reading the file's title and cover"],
+  [/^tracks/, () => "Reading the file's picture and sound tracks"],
+  [/^length/, () => "Reading the file's length"],
+  [/^poster/, () => "Making the cover picture"],
+  [/^preparing the video, silent/, () => "Copying the picture"],
+  [/^preparing/, () => "Copying the picture and converting the sound"],
+  [/^scrub/, () => "Making the small pictures of the timeline"],
+  [/^checking, (.*)/, m => `Checking ${IT.exec(m[1])?.[1] ?? "the file"} before it is sent`],
+  [/^(?:encoding|making) the sound/, () => "Converting the sound"],
+  [/^storing the sound/, () => "Uploading the sound"],
+  [/^(?:encoding|making) /, (m, s) => `Making ${IT.exec(s)?.[1] ?? "it ready to stream"}`],
+  [/^storing the small pictures/, () => "Uploading the small pictures of the timeline"],
+  [/^storing /, (m, s) => `Uploading ${IT.exec(s)?.[1] ?? "the video"}`],
+  [/^keeping the original/, () => "Uploading the original file"],
+  [/^uploading/, () => "Uploading the file as it is"],
+  [/^naming/, () => "Reading the whole file once, so that the same film is stored only once"],
+  [/^manifest/, () => "Saving the list of its versions"],
+];
+export function stepOf(stage) {
+  for (const [re, words] of WORDS) {
+    const m = re.exec(stage);
+    if (m) return words(m, stage);
+  }
+  return String(stage).replace(/^./, c => c.toUpperCase());
+}
 
 // THE ORDER they are made in: the lowest first; of two as high the H.264 one, which plays everywhere; the original last.
 export const inOrder = steps => [...steps].sort((a, b) => !!a.original - !!b.original || a.height - b.height || (b.codec === "avc") - (a.codec === "avc"));
@@ -62,20 +95,32 @@ const silent = track => Object.assign(new Error(`The sound of this film is in a 
 
 export async function start(ctx) {
   const [files, storage, space, items, kinds, node, copy, kept] = await Promise.all(["files", "storage", "space", "items", "kinds", "node", "video-copy", "upload-drafts"].map(n => ctx.require(n)));
+  const { Fault } = await ctx.require("fault");
   const MANIFEST = "application/vnd.craftworks.video+json";
 
+  // A PART OF THE APP this needs, fetched as it is: said, and never waited for without an end. (Its pieces are asked for until they
+  // come; 2027-01-02, a node that had stopped answering: "Reading the file 0%", and nothing else, for as long as one looked.)
+  const PART_MS = 5 * 60e3;
+  const part = async (name, what, say) => {
+    say(`loading ${what}`);
+    const got = await node.within(ctx.require(name).catch(e => Promise.reject(new Fault("transient", what, { message: `${upper(what)} could not be loaded: ${e?.message ?? e}`, cause: e }))), PART_MS, null);
+    if (!got) throw new Fault("transient", what, { message: `${upper(what)} has not arrived yet.` });
+    return got;
+  };
+  const upper = s => s.replace(/^./, c => c.toUpperCase());
+  const nobody = () => {};
   let loading = null;
-  const mb = () =>
+  const mb = (say = nobody) =>
     (loading ??= (async () => {
-      address = URL.createObjectURL(new Blob([await ctx.require("mediabunny")], { type: "text/javascript" }));
+      address = URL.createObjectURL(new Blob([await part("mediabunny", "the film reader", say)], { type: "text/javascript" }));
       return await import(address);
     })().catch(e => ((loading = null), Promise.reject(e))));
   // ITS AC-3 DECODER, fetched for a film that needs it (1.1 MB). It names `mediabunny`, which here is that address.
   let address = null;
   let dolby = null;
-  const ac3 = () =>
+  const ac3 = say =>
     (dolby ??= (async () => {
-      const code = new TextDecoder().decode(await ctx.require("mediabunny-ac3")).replaceAll('from"mediabunny"', `from"${address}"`);
+      const code = new TextDecoder().decode(await part("mediabunny-ac3", "the Dolby sound reader", say)).replaceAll('from"mediabunny"', `from"${address}"`);
       const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
       try {
         (await import(url)).registerAc3Decoder();
@@ -84,12 +129,12 @@ export async function start(ctx) {
       }
     })().catch(e => ((dolby = null), Promise.reject(e))));
   // THE SOUND TRACK to use: the first this browser can decode, the main one before the others; null: the film has none.
-  async function soundOf(input) {
+  async function soundOf(input, say = nobody) {
     const main = await input.getPrimaryAudioTrack();
     if (!main) return null;
     const all = [main, ...(await input.getAudioTracks()).filter(t => t.id !== main.id)];
     for (const t of all) {
-      if (/^e?ac3$/.test(t.codec ?? "") && !(await t.canDecode())) await ac3();
+      if (/^e?ac3$/.test(t.codec ?? "") && !(await t.canDecode())) await ac3(say);
       if (await t.canDecode()) return t;
     }
     throw silent(main);
@@ -204,6 +249,9 @@ export async function start(ctx) {
   // Its own TAGS (title, artist, album, year, genre: `probe`) kept on its reference whichever way it came — so the
   // file shows the same wherever it is (Videos, Audio, inline in a post). Lyrics, being long, stay with the caller.
   async function make(file, opts = {}) {
+    const say = (stage, p = 0, how = {}) => opts.onProgress?.({ stage, step: stepOf(stage), p, ...how });
+    await mb(say);
+    say("tags");
     const t = await ctx.optional("video-studio: probe", probe(file), () => null);
     const tags = t ? Object.fromEntries(["title", ...DETAILS].map(k => [k, t[k]]).filter(([, v]) => v)) : {};
     const ref = await made(file, opts);
@@ -214,11 +262,12 @@ export async function start(ctx) {
     try {
       return await encode(file, opts);
     } catch (err) {
-      if (err?.kind === "refused-expected") throw err;
+      // (Nor is one sent as it is for want of an answer: a film of 2 GB, its sound silent in every browser.)
+      if (["refused-expected", "transient", "not-yet"].includes(err?.kind)) throw err;
       ctx.failed("video-studio", err, `${file.name}: not encoded here (${err?.message ?? err}): the file as it is`);
       const isVideo = /^video\//.test(file.type);
       const m = isVideo ? await ctx.optional("video-studio: meta", (await ctx.require("video-player")).meta(file), () => ({})) : {};
-      const up = await files.put(file, { space: opts.space ?? null, public: !!opts.public, app: opts.app ?? "video", inline: opts.inline ?? true, draft: opts.draft ?? null, onProgress: sent((stage, p, how) => opts.onProgress?.({ stage, p, ...how }), "uploading") });
+      const up = await files.put(file, { space: opts.space ?? null, public: !!opts.public, app: opts.app ?? "video", inline: opts.inline ?? true, draft: opts.draft ?? null, onProgress: sent((stage, p, how) => opts.onProgress?.({ stage, step: stepOf(stage), p, ...how }), "uploading") });
       return { ...up, name: file.name, ...(m.poster ? { preview: m.poster } : {}), ...(m.width && m.height ? { width: m.width, height: m.height } : {}), ...(m.duration ? { duration: m.duration } : {}) };
     }
   }
@@ -259,21 +308,23 @@ export async function start(ctx) {
   async function stepMade(M, have, step, { space, pub, name, draft = null, say, width, height }) {
     if (!step.copied) return makeRendition(M, have, step, { space, pub, name, draft, say, width: widthFor(width, height, step.height) });
     have.own ??= await ownOf(M, have.file, p => say("preparing the video", p));
-    return have.own && storeCopy(have.own, { space, pub, file: have.file, draft, say, as: "storing the video" });
+    return have.own && storeCopy(have.own, { space, pub, file: have.file, draft, say, as: `storing the video ${lines(have.own)}p` });
   }
   async function encode(file, { space = null, public: pub = false, keepOriginal = false, lossless = false, draft = null, onProgress = () => {} } = {}) {
-    const M = await mb();
-    const say = (stage, p = 0, how = {}) => onProgress({ stage, p, ...how });
+    const say = (stage, p = 0, how = {}) => onProgress({ stage, step: stepOf(stage), p, ...how });
+    const M = await mb(say);
+    say("tracks");
     const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
     const track = await input.getPrimaryVideoTrack();
     if (!track) return makeAudio(M, file, input, { space, pub, keepOriginal, lossless, draft, say });
     const [width, height] = [track.displayWidth, track.displayHeight];
     // (Read before anything else: a film that would be silent is refused at once.)
-    const sound = await soundOf(input);
+    const sound = await soundOf(input, say);
+    say("length");
     const duration = await input.computeDuration();
     say("poster");
     const posterUrl = await poster(M, track, duration);
-    const have = { file, own: await ownOf(M, file, p => say("preparing the video", p)), due: true, missed: 0, tries: 0 };
+    const have = { file, own: await ownOf(M, file, p => say(`preparing the video${sound ? "" : ", silent"}`, p)), due: true, missed: 0, tries: 0 };
     const steps = await ladder(M, track, { own: have.own, sound });
     say("scrub strip");
     const sp = await ctx.optional("video-studio: strip", strip(M, track, duration), () => null);
@@ -283,12 +334,13 @@ export async function start(ctx) {
     const first = async () => {
       while (steps.length) {
         const made = await stepMade(M, have, steps.shift(), { space, pub, name: file.name, draft, say, width, height });
-        if (made) return made;
+        if (made) return say("naming"), made;
       }
       throw new Error("no version of it could be made here");
     };
     const [made, vid, mark] = await Promise.all([first(), files.keyOf(file, { space, public: pub }).then(videoId), kept.markOf(file)]);
     const pending = [...steps, ...(keepOriginal ? [{ original: true }] : [])];
+    if (sp) say("storing the small pictures");
     const stripRef = sp ? await files.put(new File([sp.blob], `${file.name}.strip.jpg`, { type: "image/jpeg" }), { space, public: pub, app: "video", made: true, inline: 64 * 1024 }) : null; // (in the manifest, never in a row)
     // (Captions are data of their own — `caption-store` — attached to the item once it is posted.)
     say("manifest");
@@ -352,7 +404,7 @@ export async function start(ctx) {
     let before = 0;
     const renditions = [];
     for (const [i, { codec, mime, bitrate, index, bits, rate, of }] of made.entries()) {
-      const onProgress = e => e.phase !== "reading" && say("storing the sound", (before + e.done) / Math.max(1, all), { slow: !!e.slow, done: before + e.done, size: all });
+      const onProgress = e => e.phase !== "reading" && say("storing the sound", (before + e.done) / Math.max(1, all), { slow: e.slow ?? false, done: before + e.done, size: all });
       const ref = await files.put(parts[i], { space, public: pub, app: "audio", made: true, inline: of ? false : 64 * 1024, ...(of ? { of } : {}), draft, onProgress });
       renditions.push({ codec, mime, width: 0, height: 0, bitrate, size: parts[i].size, ...(own && of ? { copied: true, bits, rate } : {}), ref, index });
       before += parts[i].size;
@@ -538,7 +590,7 @@ export async function start(ctx) {
     const count = { done: m.renditions.length, of: m.renditions.length + m.pending.length };
     const lease = (stage, p, more = {}) => ((lastBeat = Date.now()), t.put(v.ref, JSON.stringify({ device, at: Date.now(), stage, p: Math.round((p || 0) * 100) / 100, ...count, ...more })));
     let beat = 0;
-    const say = (stage, p, { done, size } = {}) => ((lastBeat = Date.now()), lastBeat - beat > SAY_EVERY && ((beat = lastBeat), ctx.background("video-studio: lease", lease(stage, p, size ? { sent: done, size } : {}))));
+    const say = (stage, p, { done, size } = {}) => ((lastBeat = Date.now()), lastBeat - beat > SAY_EVERY && ((beat = lastBeat), ctx.background("video-studio: lease", lease(stepOf(stage), p, size ? { sent: done, size } : {}))));
     const M = await mb();
     let r = null;
     for (const x of m.pending) if (!r && (await canHere(M, x, widthFor(m.width, m.height, x.height)))) r = x;
@@ -547,7 +599,7 @@ export async function start(ctx) {
       await lease(`waiting for a device that can encode ${m.pending.map(named).join(", ")}`, 0, { waiting: true });
       return false;
     }
-    await lease(r.original ? "keeping the original" : `making ${named(r)}`, 0);
+    await lease(stepOf(r.original ? "keeping the original" : r.copied ? "preparing the video" : `making ${named(r)}`), 0);
     const sp = v.board ? (await space.mine.strict()).find(x => x.id === v.board.id) ?? null : null;
     const original = r.original ? await files.put(have.file, { space: sp, public: m.pub, app: "video", inline: false, onProgress: sent(say, "keeping the original") }) : null;
     const made = original ? null : await stepMade(M, have, r, { space: sp, pub: m.pub, name: m.name ?? "video", say, width: m.width, height: m.height });

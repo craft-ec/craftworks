@@ -498,6 +498,7 @@ export async function start(ctx) {
     const genBytes = u.plan.chunk * GEN;
     const bytesOf = (s, g) => Math.min(1, (s?.length ?? 0) / first(u, g)) * Math.min(genBytes, u.size - g * genBytes);
     let still = null;
+    const now = () => ({ phase: "sending", done: Math.min(u.size, u.stored.reduce((n, s, g) => n + bytesOf(s, g), 0)), size: u.size });
     const quiet = () => (clearTimeout(still), (still = false));
     const tell = (e, slow = false) => {
       if (still === false) return; // (over: what is still on its way is nobody's bar)
@@ -505,7 +506,8 @@ export async function start(ctx) {
       if (!slow) still = setTimeout(() => tell(e, true), SLOW_MS);
       onProgress(slow ? { ...e, slow } : e);
     };
-    return { quiet, sending: () => tell({ phase: "sending", done: Math.min(u.size, u.stored.reduce((n, s, g) => n + bytesOf(s, g), 0)), size: u.size }) };
+    const held = () => still !== false && tell(now(), "refused");
+    return { quiet, held, sending: () => tell(now()) };
   }
   // WHAT IS STORED, REMEMBERED: one write waits at most, saying what is stored when its turn comes.
   // PIECES are remembered as they are stored, not whole generations alone: six at a time are on their way, all of a
@@ -561,6 +563,18 @@ export async function start(ctx) {
     };
     return Promise.all(Array.from({ length: Math.min(GENS_IN_FLIGHT, u.plan.gens) }, worker)).then(() => true);
   }
+  // NONE OF IT TAKEN, or too little: a node back from a stop has no neighbours and refuses every piece for a minute (a film
+  // given up 1 s after its node answered again, 2027-01-02). That says nothing of these pieces: the SAME ones again a little
+  // later, for TAKES_MS, until one is taken; and it is said.
+  const TAKES_MS = 600000;
+  async function untilTaken(u, what, pieces, took) {
+    const from = performance.now();
+    await attempt("files", "storing an upload", async n => {
+      if (n) u.bar.held();
+      const got = await Promise.all(pieces.map(f => putOne(f, what).then(y => y && (took(f), true))));
+      if (!got.includes(true)) throw new Fault(performance.now() - from < TAKES_MS ? "not-yet" : "transient", "storing an upload", { message: `${what}: none of its pieces is taken` });
+    }, { policy: { "not-yet": { tries: Infinity, wait: n => Math.min(1000 * 2 ** n, 10000) }, transient: { tries: 1 } } });
+  }
   async function sendGeneration(u, g) {
     const { stored, coded, name } = u;
     const k = kOf(u, g);
@@ -580,13 +594,18 @@ export async function start(ctx) {
     if (u.plan.gens === 1 && !u.bare) ctx.optional("files: its index", index(u, coded), () => null);
     u.enough.look();
     await Promise.all(sent.map(f => putOne(f, `${name}: generation ${g}`).then(y => y && took(f))));
+    const lacks = () => made.filter(f => !ok.some(x => x[0] === f[0]));
+    if (!ok.length && !u.late) await untilTaken(u, `${name}: generation ${g}`, lacks(), took);
     // RATELESS (`files::store_next`, the node's too): a fragment not stored is replaced by a new one, not waited on.
     let next = Math.max(k + EXTRA, ...ok.map(x => x[0] + 1), ...sent.map(f => f[0] + 1));
     // (Its index out: only what it lists is of use.)
     while (!u.late) {
       const s = glue.file_store_next(u.size, g, ok.length, next, 0);
       if (s === "done") break;
-      if (s === "failed") throw new Error(`${name}: generation ${g} could not be stored (${ok.length} of the ${k} it needs)`);
+      if (s === "failed") {
+        await untilTaken(u, `${name}: generation ${g} (${ok.length} of the ${k} it needs)`, lacks(), took);
+        continue;
+      }
       next = s + 1;
       const f = core.file_mint(u.key, u.size, g, plain, s, u.burn);
       if (await putOne(f, `${name}: generation ${g}, fragment ${f[0]}`)) ok.push([f[0], f[3]]);
@@ -616,7 +635,7 @@ export async function start(ctx) {
         };
         return ctx.optional("files: its index", attempt("files", "storing a file's index", once, { policy: { "not-yet": { tries: 150, wait: () => 1000, report: "never" } } }), () => false);
       };
-      if ((await Promise.all(Array.from(idx.puts).map(put))).includes(false)) throw new Error(`${u.name}: its index could not be stored (the upload resumes)`);
+      if ((await Promise.all(Array.from(idx.puts).map(put))).includes(false)) throw new Fault("transient", "storing a file's index", { message: `${u.name}: its index could not be stored (the upload resumes)` });
       return idx.root;
     });
   }

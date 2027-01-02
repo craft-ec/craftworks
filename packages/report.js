@@ -72,7 +72,7 @@ export function linesOf(events, started, log, max) {
 }
 
 export async function start(ctx) {
-  const [{ glue, bytes, hex, within, WAIT }, bags, theme, fault] = await Promise.all(["node", "bags", "theme", "fault"].map(n => ctx.require(n)));
+  const [{ glue, bytes, hex, within, WAIT, standing, whenAnswers }, bags, theme, fault] = await Promise.all(["node", "bags", "theme", "fault"].map(n => ctx.require(n)));
   const { h, icon } = theme;
   const Core = glue.CraftworksCore;
   const enc = new TextEncoder();
@@ -126,6 +126,7 @@ export async function start(ctx) {
         ? [
             Object.keys(v.steps ?? {}).length && `Start: ${Object.entries(v.steps).map(([k, t]) => `${k} ${secs(t)}`).join(", ")}`,
             v.routes?.length && `Pages opened: ${v.routes.map(r => `${r.r} ${r.out}${r.settled != null ? ` ${secs(r.settled)}` : ""}`).join(", ")}`,
+            `The node: ${standing().s}, for ${secs(standing().ms)}`,
             v.reconnects && `Lost its node ${v.reconnects} time(s)`,
             v.open?.length && `Waiting now: ${v.open.map(w => `${w.what} ${secs(w.ms)}`).join(", ")}`,
             v.waits?.length && `Slowest questions: ${v.waits.slice(0, 8).map(w => `${w.what} ×${w.n}, longest ${secs(w.max)}, unanswered ${w.timeouts}`).join("; ")}`,
@@ -168,6 +169,10 @@ export async function start(ctx) {
   // sent" had arrived), and a bag that holds the item already takes nothing twice. `again()`: told before each new try.
   const REFUSED = { tries: 4, wait: () => 2500 };
   const policy = { bug: REFUSED, refused: REFUSED, transient: { tries: 2, wait: () => 2500 } };
+  // (KEPT while the node does not answer, and sent once it does (onlyabrak, 2027-01-02: "Can't even send report"): the same item
+  // again changes nothing. In this page's memory: a page here has no other store.)
+  const lasting = { ...policy, transient: { tries: 200, wait: n => Math.min(2500 * 2 ** n, 60000) } };
+  const quiet = () => ["silent", "lost"].includes(standing().s);
   let last = null; // the report as made, while it has not gone: sent again as the same one, never as a second
   const digest = async t => new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(t)));
   const letterOf = async x => {
@@ -253,8 +258,8 @@ export async function start(ctx) {
     const mine = { id, at, text: cut(text, TEXT_MAX), what: cut(what, 300) };
     const shows = { ...mine, s: "sending", kept: me === null ? null : found };
     mark(shows);
-    await fault.attempt("report", "sending a report", n => (n && again(), bags.chained((m, k) => bags.refAddress(refOfMonth(m, k)), monthOf(at), item, "sending a report", { sure: false })), { policy }).catch(e => (mark(shows, { s: "unsent" }), Promise.reject(e)));
-    last = null;
+    await fault.attempt("report", "sending a report", async n => (n && again(), await whenAnswers(), bags.chained((m, k) => bags.refAddress(refOfMonth(m, k)), monthOf(at), item, "sending a report", { sure: false })), { policy: lasting }).catch(e => (mark(shows, { s: "unsent" }), Promise.reject(e)));
+    if (last?.id === id) last = null; // (another written meanwhile is its own)
     mark(shows, { s: "new" });
     // KEPT in the reporter's account: where it is and what opens it, never its words (`report-desk` shows them).
     const kept = seed && ctx.background("report: kept", fault.attempt("report", "keeping a report", async () => (await ctx.require("report-desk")).keep({ ...mine, x: letter.x }), { policy: keeping }).then(ok => ok && mark(shows, { kept: true })));
@@ -275,6 +280,27 @@ export async function start(ctx) {
   // THE FORM. What was typed stays until it is sent (closed by mistake, it is there when opened again).
   let typed = "";
   let shown = null;
+  // SENT, and what comes of it.
+  function showSent(d, { title, inside, foot, picture }, r) {
+    typed = "";
+    const more = h("p", { role: "status", textContent: picture ? "The picture is still going. Keep this page open a moment." : "" });
+    title.textContent = "Report sent";
+    inside.replaceChildren(h("div", { className: "sent" }, icon("check"),
+      h("p", { textContent: r.known ? "Thank you. You can follow it in Your reports, and an answer shows in your notifications." : r.mine ? "Thank you. Your node is busy and has not opened your account yet. Keep this page open until it has, so an answer can reach you." : "Thank you. This page was not logged in, so an answer cannot reach you here." }), more));
+    foot.replaceChildren(...(r.mine ? [h("button", { type: "button", className: "cw-btn", textContent: "Your reports", onclick: () => (d.close(), (location.hash = "#/reports")) })] : []), h("button", { type: "button", className: "cw-btn primary", textContent: "Done", onclick: () => d.close() }));
+    ctx.background("report: its parts said", r.parts.then(all => (more.textContent = !all ? "Your words went, but the rest of it did not." : picture ? "The picture went too." : "")));
+  }
+  // KEPT, NOT SENT YET: said in the form, and a row of the header's list from now on (the row, or null).
+  function showKept(d, { title, inside, foot, copied }) {
+    title.textContent = "Report kept";
+    inside.replaceChildren(h("div", { className: "sent" }, icon("check"),
+      h("p", { textContent: `${quiet() ? "Your Freenet node is not answering" : "Your Freenet node is slow to answer"}, so your report is not sent yet. It is sent by itself as soon as the node takes it.` }),
+      h("p", { textContent: "You can close this and go on. Keep this browser tab open until it is sent, because the report is kept only here." })));
+    foot.replaceChildren(
+      h("button", { type: "button", className: "cw-btn copy", textContent: "Copy it instead", onclick: e => ctx.background("report: copied", theme.copy(copied().filter(Boolean).join("\n\n")).then(() => (e.target.textContent = "Copied"))) }),
+      h("button", { type: "button", className: "cw-btn primary", textContent: "Close", onclick: () => d.close() }));
+    return ctx.optional("report: in the list", ctx.require("tasks").then(t => t.add({ id: `report:${Date.now()}`, what: "Sending your report", where: "Waiting for your Freenet node to take it" })), () => null);
+  }
   async function open({ from = "menu", what = null, why = null, log = null } = {}) {
     if (shown?.open) return void shown.querySelector("textarea")?.focus();
     const say = h("textarea", { placeholder: "What you did, and what happened instead", maxLength: TEXT_MAX, value: typed, oninput: () => ((typed = say.value), ready()) });
@@ -331,15 +357,6 @@ export async function start(ctx) {
       if (f) (e.preventDefault(), ctx.background("report: a picture pasted", pick(f)));
     });
     d.onclose = () => (d.remove(), shown === d && (shown = null));
-    const sent = r => {
-      typed = "";
-      const more = h("p", { role: "status", textContent: picture ? "The picture is still going. Keep this page open a moment." : "" });
-      title.textContent = "Report sent";
-      inside.replaceChildren(h("div", { className: "sent" }, icon("check"),
-        h("p", { textContent: r.known ? "Thank you. You can follow it in Your reports, and an answer shows in your notifications." : r.mine ? "Thank you. Your node is busy and has not opened your account yet. Keep this page open until it has, so an answer can reach you." : "Thank you. This page was not logged in, so an answer cannot reach you here." }), more));
-      foot.replaceChildren(...(r.mine ? [h("button", { type: "button", className: "cw-btn", textContent: "Your reports", onclick: () => (d.close(), (location.hash = "#/reports")) })] : []), h("button", { type: "button", className: "cw-btn primary", textContent: "Done", onclick: () => d.close() }));
-      ctx.background("report: its parts said", r.parts.then(all => (more.textContent = !all ? "Your words went, but the rest of it did not." : picture ? "The picture went too." : "")));
-    };
     // (Another way out, where the node is slow or refuses.)
     const offerCopy = () =>
       foot.querySelector(".copy") || cancel.before(h("button", { type: "button", className: "cw-btn copy", textContent: "Copy it instead", onclick: e => ctx.background("report: copied", theme.copy([what, why, say.value.trim(), on.checked ? details : null].filter(Boolean).join("\n\n")).then(() => (e.target.textContent = "Copied"))) }));
@@ -348,11 +365,25 @@ export async function start(ctx) {
       go.textContent = "Sending…";
       note("Sending…");
       // SLOW (12-25, a login stuck on frozen peers: sent after 5 s, 64 s, more): said, never a bare "Sending…".
-      const slow = setTimeout(() => (note("Your node is busy, so this is taking longer. Still trying: keep this page open."), offerCopy()), 10000);
+      // (Or KEPT: whoever wrote it can go on, and it goes by itself. In the header's list until it has.)
+      const words = say.value.trim();
+      let task = null;
+      const keep = () => {
+        typed = "";
+        task = showKept(d, { title, inside, foot, copied: () => [what, why, words, on.checked ? details : null] });
+      };
+      const slow = setTimeout(keep, quiet() ? 0 : 10000);
       try {
         if (on.checked) await reading;
-        sent(await send({ from, what, why, text: say.value.trim(), details: on.checked ? details : null, picture: picture?.bytes ?? null }, () => note("Your node is busy. Still trying: keep this page open.")));
+        const r = await send({ from, what, why, text: words, details: on.checked ? details : null, picture: picture?.bytes ?? null }, () => task || note("Your node is busy. Still trying: keep this page open."));
+        (await task)?.done({ what: "Sent your report", where: "" });
+        if (shown === d || !task) showSent(d, { title, inside, foot, picture }, r);
       } catch (e) {
+        if (task) {
+          typed = words;
+          d.close();
+          return void (await task)?.fail(ctx.say(e), { what: "Your report was not sent", retry: () => open({ from, what, why, log }) });
+        }
         // (Kept as typed; copied, it can go another way: a node that takes nothing takes no report either.)
         note(`Not sent, and nothing you wrote is lost. ${ctx.say(e).replace(/^sending a report: /, "").replace(/^./, c => c.toUpperCase())}`, true);
         say.disabled = on.disabled = false;
