@@ -249,15 +249,6 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("piece-wasm", "bytes", contracts.join("piece.wasm")),
         // The Devices contract: an account's device credentials (one per DID, grow-only).
         ("devices-wasm", "bytes", contracts.join("devices.wasm")),
-        // mp4box.js (vendor/mp4box): run by `video-player` to stream an MP4 by range.
-        ("mp4box", "bytes", app.join("vendor/mp4box/mp4box.all.min.js")),
-        // Mediabunny (vendor/mediabunny, MPL-2.0): run by `video-studio` to make a video's renditions.
-        ("mediabunny", "bytes", app.join("vendor/mediabunny/mediabunny.min.mjs")),
-        // Its AC-3 and E-AC-3 decoder (vendor/mediabunny-ac3, MPL-2.0 and LGPL-2.1): fetched for a film with that sound.
-        ("mediabunny-ac3", "bytes", app.join("vendor/mediabunny-ac3/mediabunny-ac3.min.mjs")),
-        // PDF.js (vendor/pdfjs, Apache-2.0): run by `book-studio` to read a PDF book.
-        ("pdfjs", "bytes", app.join("vendor/pdfjs/pdf.min.mjs")),
-        ("pdfjs-worker", "bytes", app.join("vendor/pdfjs/pdf.worker.min.mjs")),
         ("bag-wasm", "bytes", contracts.join("bag.wasm")),
         // VOUCHES (docs/REPUTATION.md): an account's public vouches, its table `vouches`.
         ("vouch", "service", app.join("packages/vouch.js")),
@@ -267,7 +258,7 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("support-config", "bytes", std::env::var("SUPPORT_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|_| app.join("packages/support-config.json"))),
     ];
     all.extend(builder(app, built, &contracts));
-    all.extend(wiki(app).into_iter().chain(moderators(app)));
+    all.extend(wiki(app).into_iter().chain(moderators(app)).chain(vendored(app)));
     all
 }
 
@@ -277,6 +268,21 @@ fn wiki(app: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
         ("wiki", "module", app.join("packages/wiki.js")),
         ("wiki-look", "service", app.join("packages/wiki-look.js")),
         ("wiki-pages", "service", app.join("packages/wiki-pages.js")),
+    ]
+}
+
+fn vendored(app: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
+    vec![
+        // OTHERS' PROGRAMS, as they came (vendor/README.md).
+        // mp4box.js (vendor/mp4box): run by `video-player` to stream an MP4 by range.
+        ("mp4box", "bytes", app.join("vendor/mp4box/mp4box.all.min.js")),
+        // Mediabunny (vendor/mediabunny, MPL-2.0): run by `video-studio` to make a video's renditions.
+        ("mediabunny", "bytes", app.join("vendor/mediabunny/mediabunny.min.mjs")),
+        // Its AC-3 and E-AC-3 decoder (vendor/mediabunny-ac3, MPL-2.0 and LGPL-2.1): fetched for a film with that sound.
+        ("mediabunny-ac3", "bytes", app.join("vendor/mediabunny-ac3/mediabunny-ac3.min.mjs")),
+        // PDF.js (vendor/pdfjs, Apache-2.0): run by `book-studio` to read a PDF book.
+        ("pdfjs", "bytes", app.join("vendor/pdfjs/pdf.min.mjs")),
+        ("pdfjs-worker", "bytes", app.join("vendor/pdfjs/pdf.worker.min.mjs")),
     ]
 }
 
