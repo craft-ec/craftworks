@@ -131,8 +131,10 @@ try {
   }
   const [pa, pb] = [await editor(17691, "doc", refs.pub), await editor(17693, "doc", refs.pub, true)];
   await pa.app.locator(".os .page [data-start]").first().click();
-  await pb.p.waitForTimeout(12000);
-  check("public: one who only looks is not shown to a visitor", (await marks(pb)).length === 0, await marks(pb));
+  // (It was written a moment ago, or some minutes: shown for GONE after that, and no longer.)
+  await soon("public: one who wrote it is no longer shown to a visitor", () => marks(pb), x => x?.length === 0, 110000);
+  await pb.p.waitForTimeout(6000);
+  check("nor is one who only looks", (await marks(pb)).length === 0, await marks(pb));
   await pa.p.keyboard.press("End");
   await pa.p.keyboard.type(" Soon more.", { delay: 60 });
   await soon("public: one who types is", () => marks(pb), x => x?.length === 1 && /Ana/.test(x[0]), 60000);
