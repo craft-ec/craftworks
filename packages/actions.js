@@ -218,7 +218,7 @@ export async function start(ctx) {
   }
 
   // THE ⋯ MENU: what is done to an item now and then — `mine` (elements: Who sees it, Tag, Label, Edit, History), then for
-  // someone else's: Hide post · author · space, Flag post · author · space, each on or off as on a person's card and a
+  // someone else's: Hide post · author · space, Flag post · author · space, Report, each on or off as on a person's card and a
   // space's; what removes it last. What is done to every item — votes, reactions, comments, Share, Save — stays in the row.
   function more(it, { changed, fail, given = [], last = [], others = false }) {
     const flags = h("span", { style: "display:contents" });
@@ -236,6 +236,8 @@ export async function start(ctx) {
     const sid = it.board?.id ?? null;
     const draw = async () => {
       const l = await (await ctx.require("moderation")).lists();
+      const report = await ctx.require("report-item");
+      const reportable = await report.may(it.ref, it.kind);
       const opt = (label, on, run) => h("button", { type: "button", textContent: on ? `✓ ${label}` : label, onclick: e => (e.preventDefault(), e.stopPropagation(), Promise.resolve(run(!on)).then(() => ((menu.hidden = true), changed?.()), fail)) });
       flags.replaceChildren(
         ...[
@@ -246,6 +248,9 @@ export async function start(ctx) {
           opt("Flag post", l.isFlagged("post", it.ref), on => l.setFlagged("post", it.ref, on)),
           opt("Flag author", l.isFlagged("person", it.by), on => l.setFlagged("person", it.by, on)),
           sid ? opt("Flag space", l.isFlagged("space", sid), on => l.setFlagged("space", sid, on)) : null,
+          // REPORT, to the moderators (`report-item`): what is public, where this site has any.
+          reportable ? h("hr", {}) : null,
+          reportable ? h("button", { type: "button", textContent: "Report…", onclick: e => (e.preventDefault(), e.stopPropagation(), (menu.hidden = true), report.open(it.ref).catch(fail)) }) : null,
         ].filter(Boolean),
       );
     };

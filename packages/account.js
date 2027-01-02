@@ -544,6 +544,8 @@ export async function mount(ctx, el) {
   sections.moderation = async () => {
     const [moderation, directory] = await Promise.all(["moderation", "directory"].map(n => ctx.require(n)));
     const lists = await moderation.lists();
+    // (What people reported, for who decides it for everyone: a page of its own.)
+    if (await (await ctx.require("moderators")).am()) box.append(h("section", {}, h("p", { className: "note", textContent: "This page is for what you hide and flag yourself. What people reported is decided in Moderation." }), h("a", { className: "cw-btn", href: "#/moderation", textContent: "Open Moderation" })));
     const sec = document.createElement("section");
     const el = (tag, props = {}, ...kids) => {
       const e = Object.assign(document.createElement(tag), props);

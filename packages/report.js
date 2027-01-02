@@ -33,7 +33,8 @@ export const alike = t => String(t ?? "").replace(/[“"][^”"]*[”"]/g, "…"
 // ONE REPORT, STORED ONCE, OPENED BY TWO (owner 12-25: "we should just use one copy with reference"). Its SECRET `x` (32
 // bytes) gives a one-time key and the report's own key; the item is LOCK ‖ BODY: the body sealed to the report's key, the
 // lock that key's secret sealed to support with the one-time key. Whoever holds `x` finds the item by its first bytes
-// (`head`) and opens it; to everyone else it is noise that names nobody.
+// (`head`) and opens it; to everyone else it is noise that names nobody. (For SEVERAL readers — content, reported to the
+// moderators: `report-item` — a lock for each, all with that one-time key: as many as begin with the same bytes.)
 // WHERE `x` COMES FROM: one of SLOTS a month the account works out from a key only it is given (`secretIn`), so it finds
 // its reports with nothing saved; a page that was not given that key yet (its login stuck) draws one, and saves it later.
 export const LOCK = 32 + 24 + 32 + 16;
@@ -175,12 +176,18 @@ export async function start(ctx) {
     return { x, once, seed, head: hex(Core.box_public(once)) };
   };
   const secretIn = async (key, month, n) => hex(await digest(`craftworks report ${key} ${month} ${n}`));
-  const write = (l, support, r) => {
-    const [lock, body] = [Core.seal_to(support, l.seed, l.once), Core.seal_to(Core.box_public(l.seed), enc.encode(JSON.stringify(r)), random(32))];
-    const item = new Uint8Array(lock.length + body.length);
-    item.set(lock);
-    item.set(body, lock.length);
+  const write = (l, readers, r) => {
+    const body = Core.seal_to(Core.box_public(l.seed), enc.encode(JSON.stringify(r)), random(32));
+    const item = new Uint8Array(LOCK * readers.length + body.length);
+    readers.forEach((to, i) => item.set(Core.seal_to(to, l.seed, l.once), i * LOCK));
+    item.set(body, LOCK * readers.length);
     return item;
+  };
+  // A LETTER for what is reported now: one of the account's own slots where its key is held here (`found`: it finds it by
+  // itself), else drawn. (A key held already is taken without asking: the login build may be busy.) `of`: whose bags.
+  const letterFor = async (me, at, of = "") => {
+    const key = me && (await within(ctx.optional("report: a key held", ctx.require("access").then(a => a.held("reads")), () => null), WAIT.hint, null));
+    return { letter: await letterOf(key ? await secretIn(key, of + monthOf(at), random(1)[0] % SLOTS) : hex(random(32))), found: !!key };
   };
   const open1 = (seed, p) => {
     try {
@@ -189,8 +196,14 @@ export async function start(ctx) {
       return null;
     }
   };
+  const locksOf = p => {
+    const out = [];
+    while (p.length >= (out.length + 1) * LOCK && headOf(p.subarray(out.length * LOCK)) === headOf(p)) out.push(p.subarray(out.length * LOCK, (out.length + 1) * LOCK));
+    return out;
+  };
   // …by its reporter (`letterOf`), and by support (its seed; a report from before 12-26 is sealed to it whole).
-  const readOwn = (l, p) => (hex(p.subarray(0, 32)) === l.head ? open1(l.seed, p.subarray(LOCK)) : null);
+  const headOf = p => hex(p.subarray(0, 32));
+  const readOwn = (l, p) => (headOf(p) === l.head ? open1(l.seed, p.subarray(LOCK * locksOf(p).length)) : null);
   const readAs = (support, p) => {
     const old = open1(support, p);
     if (old) return old;
@@ -224,10 +237,7 @@ export async function start(ctx) {
     const says = JSON.stringify([from, what, why, text, details, picture?.length]);
     if (last?.says !== says) {
       const at = Date.now();
-      // (A key held already is taken without asking: the login build may be busy.)
-      const key = me && (await within(ctx.optional("report: a key held", ctx.require("access").then(a => a.held("reads")), () => null), WAIT.hint, null));
-      const x = key ? await secretIn(key, monthOf(at), random(1)[0] % SLOTS) : hex(random(32));
-      last = { says, from, what, details, id: hex(random(8)), letter: await letterOf(x), found: !!key, at, item: null };
+      last = { says, from, what, details, id: hex(random(8)), ...(await letterFor(me, at)), at, item: null };
     }
     const { id, letter, found, at } = last;
     const seed = me === null ? null : letter.seed;
@@ -239,7 +249,7 @@ export async function start(ctx) {
       for (let i = 0; i < n; i++) parts.push({ p, i, n, data: b64(u8.subarray(i * PART, (i + 1) * PART)) });
     }
     const cut = (t, n) => (t ? String(t).slice(0, n) : null);
-    const item = (last.item ??= write(letter, to, { k: "report", id, g, at, v: String(ctx.siteV ?? "").slice(0, 12), r: String(me?.id ?? "").replace(/^did:craftec:/, "").slice(0, 8) || null, from, app: ctx.route, text: cut(text, TEXT_MAX), what: cut(what, 300), why: cut(why, 500), parts: parts.length, back: seed ? hex(Core.box_public(seed)) : null }));
+    const item = (last.item ??= write(letter, [to], { k: "report", id, g, at, v: String(ctx.siteV ?? "").slice(0, 12), r: String(me?.id ?? "").replace(/^did:craftec:/, "").slice(0, 8) || null, from, app: ctx.route, text: cut(text, TEXT_MAX), what: cut(what, 300), why: cut(why, 500), parts: parts.length, back: seed ? hex(Core.box_public(seed)) : null }));
     const mine = { id, at, text: cut(text, TEXT_MAX), what: cut(what, 300) };
     const shows = { ...mine, s: "sending", kept: me === null ? null : found };
     mark(shows);
@@ -358,5 +368,5 @@ export async function start(ctx) {
     d.showModal();
     say.focus();
   }
-  return { open, sent: () => here.map(r => ({ ...r })), onSent: f => sentFns.push(f), letterOf, secretIn, readOwn, readAs, SLOTS, monthOf, refOfMonth, refOfReport };
+  return { open, sent: () => here.map(r => ({ ...r })), onSent: f => sentFns.push(f), letterOf, letterFor, secretIn, write, locksOf, open1, headOf, readOwn, readAs, policy, keeping, LOCK, SLOTS, monthOf, refOfMonth, refOfReport };
 }

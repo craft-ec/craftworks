@@ -5,7 +5,7 @@ export const start = async ctx => our => {
     spaceIdOf, tagsOf, normalTags, itemRef, edge, space, kinds: K, index, Fault, dated, kindsFor, me, following,
     followedSpaces, boards, boardOf, boardRoom, pointersIn, pointersSoon, profileRoom, profilesSoon, whereOf, sinceOf, nodeDoor,
     within, WAIT, roomItems, profilePosts, sorter, publicSpace, outsideOf, publicSpaces, spacesSoon, pointedPosts,
-    namedPosts,
+    namedPosts, moderators,
   } = our;
 
   // HOW MUCH: a `count` (New: the newest so many, whenever made), or a WINDOW, bounded unless asked for "all": New the last
@@ -13,10 +13,12 @@ export const start = async ctx => our => {
   // TAGS: an item's own (its author's: `meta.tags`, lowercase) — what it is, for everyone.
   // THE ONE RULE of what a person's settings hide, by its content rating (`kinds.ratingOf`): Adult unless they chose to see it
   // (`edge.prefs` "nsfw"), Mature only where they chose not to ("mature": "hide"); their own always shown. Every list, page,
-  // player and the bell ask this: → the rating it is hidden for, or null.
+  // player and the bell ask this: → the rating it is hidden for, or null. Before any of it, and for everyone: "removed", one a
+  // moderator confirmed a report of (`moderators`); its uploader still sees it, and is told.
   async function rule() {
     const [prefs, self] = await Promise.all([edge.prefs(), me()]);
     return it => {
+      if (moderators.hidden(it.ref) && !(self && it.by === self)) return "removed";
       const r = K.ratingOf(it);
       return r && !(self && it.by === self) && (r === "adult" ? !prefs.get("nsfw") : prefs.get("mature") === "hide") ? r : null;
     };
@@ -27,7 +29,12 @@ export const start = async ctx => our => {
     const covers = await rule();
     // A tag its author put, or others did (the tag signal).
     const its = where.tag ? out.filter(p => tagsOf(p).includes(where.tag) || !!p.counts?.tag?.[where.tag]) : out;
-    return its.filter(p => !covers(p) || (hid?.push(p), false));
+    // (Removed for everyone: left out, and not among what their settings hide.)
+    return its.filter(p => {
+      const why = covers(p);
+      if (why && why !== "removed") hid?.push(p);
+      return !why;
+    });
   }
   // THE ONE FEED (owner 10-20: "all app and capability need to use the single feed for all"): a feed is a history of
   // items composed from its SOURCE — what it covers, nothing else; reading, what is shown (the moderation lists this

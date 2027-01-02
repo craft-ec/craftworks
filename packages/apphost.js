@@ -303,7 +303,7 @@ export async function start(ctx) {
   // THE TRUST CORE stays here (the node, the keys, the tables, the identity, the spaces and their items): a frame gets
   // it only as proxies, each call checked. EVERYTHING ELSE — UI, pure libraries, an app's own logic — is loaded into the
   // frame by its hash (as a phone's frameworks into an app's process), its own requires resolved the same way there.
-  const HOST = new Set(["node", "storage", "identity", "auth", "keys", "access", "index", "files", "membership", "conversation", "space", "items", "roles", "directory", "lifecycle", "activity", "usage", "upkeep", "edge", "drafts", "installed", "yours", "catalog", "apphost", "places", "login", "blocks", "account", "ordering", "vote-tally", "person", "keep", "video-studio", "moderation", "wiki-pages", "blog-press", "app-settings", "share", "codoc", "publishing", "now-playing", "requests", "bulk", "send-panel", "drive-store", "uploaded", "insert-panel", "sites", "site-agent"]);
+  const HOST = new Set(["node", "storage", "identity", "auth", "keys", "access", "index", "files", "membership", "conversation", "space", "items", "roles", "directory", "lifecycle", "activity", "usage", "upkeep", "edge", "drafts", "installed", "yours", "catalog", "apphost", "places", "login", "blocks", "account", "ordering", "vote-tally", "person", "keep", "video-studio", "moderation", "wiki-pages", "blog-press", "app-settings", "share", "codoc", "publishing", "now-playing", "requests", "bulk", "send-panel", "drive-store", "uploaded", "insert-panel", "sites", "site-agent", "report-item"]);
   const FRAME_LOCAL = { has: name => !HOST.has(name) };
   const { SOURCE: RUNTIME_CTX } = await ctx.require("frame-runtime");
   // (`bytes`: a module given as it is — a probe's — in place of a package by name.)
@@ -459,6 +459,8 @@ export async function start(ctx) {
       "copyFile",
       // (12-30: whether a space just joined still waits for its keys, `space`.)
       "awaited", "lost",
+      // (01-02: whether a moderator removed it, and why, `items`; whether an item is one to report, `report-item`.)
+      "removal", "may",
       // (12-30: a space refused from outside, looked at again by the page, `roles`.)
       "openLater",
       // (12-31: what wiki pages listed from many wikis say, `wiki-pages`.)

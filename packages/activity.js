@@ -61,17 +61,18 @@ export async function start(ctx) {
       return {};
     }
   };
-  const news = (w, m) => !m.mine && !w.place?.muted && m.by !== me?.id && !QUIET.has(m.kind) && (w.kind !== "board" || m.kind === "comment" || !!kinds.of(m.kind)) && (!coveredIn(w, m) || toMe(m));
+  const news = (w, m) => !m.mine && !w.place?.muted && m.by !== me?.id && !QUIET.has(m.kind) && (w.kind !== "board" || m.kind === "comment" || !!kinds.of(m.kind)) && (!coveredIn(w, m) || (coveredIn(w, m) !== "removed" && toMe(m)));
   // WHAT THIS PERSON's SETTINGS HIDE (`items.rule`) is no news — a post, and what is said under it — but where they are
-  // named themselves: that is told, without its words. (Until the settings are read: Adult is hidden.)
+  // named themselves: that is told, without its words (of one a moderator removed, nothing is). (Until the settings are read: Adult is hidden.)
   let covers = it => (kinds.ratingOf(it) === "adult" ? "adult" : null);
   ctx.background("activity: what is hidden", (async () => {
     const [items, prefs] = await Promise.all([ctx.require("items"), ctx.require("edge").then(e => e.prefs())]);
     const read = async () => ((covers = await items.rule()), fire());
     prefs.onChange(() => ctx.background("activity: what is hidden", read()));
+    (await ctx.require("moderators")).onChange(fire);
     await read();
   })());
-  const coveredIn = (w, m) => (w.kind !== "board" ? null : covers(m.kind === "comment" && m.in ? (w.room.list().find(x => x.id === m.in) ?? m) : m));
+  const coveredIn = (w, m) => (w.kind !== "board" ? null : covers({ ...(m.kind === "comment" && m.in ? (w.room.list().find(x => x.id === m.in) ?? m) : m), ref: rootOf(w, m) }));
   const now = () => (held ??= work());
   // (A River room's: `river` keeps it, in `reads` too.)
   const readAt = id => watched.get(id)?.place?.readAt ?? (Number(now().rows.get(id)?.at) || 0);
@@ -265,6 +266,8 @@ export async function start(ctx) {
     await scan();
     // (Answers to this person's reports, last of the background: it puts itself in the bell.)
     ctx.background("activity: report-desk", ctx.require("report-desk"));
+    // (And what came of content they reported, or of theirs; for a moderator, what waits.)
+    ctx.background("activity: moderation-desk", ctx.require("moderation-desk"));
     // (And that something they asked for is here.)
     ctx.background("activity: requests", ctx.require("requests"));
     // (And that somebody asks to join a space of theirs.)

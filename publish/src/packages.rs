@@ -267,7 +267,7 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("support-config", "bytes", std::env::var("SUPPORT_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|_| app.join("packages/support-config.json"))),
     ];
     all.extend(builder(app, built, &contracts));
-    all.extend(wiki(app));
+    all.extend(wiki(app).into_iter().chain(moderators(app)));
     all
 }
 
@@ -277,6 +277,18 @@ fn wiki(app: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
         ("wiki", "module", app.join("packages/wiki.js")),
         ("wiki-look", "service", app.join("packages/wiki-look.js")),
         ("wiki-pages", "service", app.join("packages/wiki-pages.js")),
+    ]
+}
+
+fn moderators(app: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
+    vec![
+        // CONTENT REPORTED to the moderators: who they are and what they decided, the form, what came of it, their page.
+        ("moderators", "service", app.join("packages/moderators.js")),
+        // (`{ list }`: the account that keeps the list of moderators; MODERATORS_CONFIG names the file. Null: none yet.)
+        ("moderators-config", "bytes", std::env::var("MODERATORS_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|_| app.join("packages/moderators-config.json"))),
+        ("report-item", "service", app.join("packages/report-item.js")),
+        ("moderation-desk", "service", app.join("packages/moderation-desk.js")),
+        ("moderation-page", "module", app.join("packages/moderation-page.js")),
     ]
 }
 

@@ -127,7 +127,7 @@ export async function start(ctx) {
         const it = got[i];
         const own = mine ? tools(refs, i, b.meta?.later === true) : null;
         if (!it) return h("li", {}, row({ pic: icon("lock"), name: "Not available to you" }), own);
-        if (covered[i]) return h("li", {}, row({ pic: icon("hide"), name: `${kinds.RATINGS[covered[i]].name} content`, sub: ["Hidden by your content settings"], href: items.pageOf(r, it.kind) }), own);
+        if (covered[i]) return h("li", {}, row({ pic: icon("hide"), name: covered[i] === "removed" ? "Removed from Craftworks" : `${kinds.RATINGS[covered[i]].name} content`, sub: [covered[i] === "removed" ? "Reported, and confirmed by a moderator" : "Hidden by your content settings"], href: items.pageOf(r, it.kind) }), own);
         const pic = coverOf(it);
         const label = kinds.of(it.kind)?.label ?? it.kind;
         const from = it.meta?.artist ?? it.meta?.show ?? it.meta?.author ?? null;

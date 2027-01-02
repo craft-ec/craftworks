@@ -325,8 +325,8 @@ export async function mount(ctx, el) {
     const outside = await items.outsideOf(ref);
     const it = await items.get.strict(ref, { outside });
     if (!it) return whereCap.missing("This article is not there: removed, or not found.");
-    // GATED (hidden by its reader's settings, a level's item): the one item page decides what shows.
-    if (it.meta?.gate || it.meta?.level || (await items.covered(it)))
+    // GATED (hidden by its reader's settings, removed by a moderator, a level's item): the one item page decides what shows.
+    if (it.meta?.gate || it.meta?.level || (await items.covered(it)) || (await items.removal(it.ref)))
       return (await ctx.require("item-page")).show(ref, { outside, app: "blog", back: at.base, discover: at.who === "discover", item: it });
     const b = blogOf(it);
     const home = placeBase(it);

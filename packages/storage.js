@@ -332,7 +332,7 @@ export async function start(ctx) {
   // A person's PUBLIC TABLES are listed on their CARD — a catalog (plain rows), read and written as every catalog is.
   // Another person's: one their card does not list is not asked for. This account's: listed on the card once made.
   const CARD = "card";
-  const PUBLIC = ["mail", "posts", "modlist", "statements"];
+  const PUBLIC = ["mail", "posts", "modlist", "statements", "moderators", "decisions"];
   const cardOf = async owner => {
     const c = await tail(owner, CARD, { public: true });
     await c.answer();

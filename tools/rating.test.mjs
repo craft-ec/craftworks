@@ -24,7 +24,7 @@ test("a rating is no word, and never the tag left out of twenty", () => {
 test("who is shown what", async () => {
   const prefs = new Map();
   let self = "did:me";
-  const our = { kinds: K, edge: { prefs: async () => prefs }, me: async () => self, tagsOf: x => x.meta.tags };
+  const our = { kinds: K, moderators: { hidden: () => null }, edge: { prefs: async () => prefs }, me: async () => self, tagsOf: x => x.meta.tags };
   (await feedPart({ background() {} }))(new Proxy(our, { get: (o, k) => (k in o ? o[k] : () => {}) }));
   const [m, a, n] = [it(K.rated("mature", [])), it(K.rated("adult", [])), it(["x"])];
   const says = async () => { const r = await our.rule(); return [n, m, a].map(r); };

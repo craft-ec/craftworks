@@ -287,6 +287,16 @@ uses the tokens, never its own colours or sizes — so a new look, or a second t
   never offered or followed. One rule says what a person is shown (`items.rule`, from `edge.prefs` "nsfw" and "mature";
   one's own is always shown), and every feed, page, player, playlist and the bell ask it. A feed says how many it hid
   (`state.hidden`), and the list says so with a way to the setting. Hate and crimes are not a rating: they are reported.
+- **Reports to the moderators** (`report-item`, `moderators`, `moderation-desk`, `moderation-page`; 01-02): a public item can
+  be reported for hate, for harm or crimes, or for a wrong rating. A report alone hides nothing. A moderator's decision is a
+  signed row in their own public table `decisions` (`post:<ref>`: hide, dismiss or open; why, their words, when), and the
+  newest of a moderator stands. What is hidden so is in no list, and its link says it was removed; its uploader still sees
+  it, reads why, and can ask for another look. Nothing is deleted. WHO MAY DECIDE is one rule in one place
+  (`moderators.holders`): the first moderator, named by the build (`moderators-config.json`; `null`: none of this is
+  offered), and those in that one's signed public table `moderators`. Whoever is taken off it: their standing decisions are
+  taken over by the first one, in their name. A report is one item in a chained bag per month (`content reports <YYYY-MM>`),
+  sealed to each moderator's inbox key and to its reporter; a moderator named later reads only what comes after. A
+  person's own lists (`moderation`: hide, flag) are apart from this and unchanged.
 - **Titles: several uploads of one film, book or comic** (`media-catalog` `titles`). The lists `film`, `work` and `comic`
   are by the title's name, so a title's page finds every upload of it. The key is the name without its edition or year
   ("Tide (Director's Cut)" → "tide": `nameOfTitle`), which is part of the ADDRESS as `norm` is. Nothing records which

@@ -15,6 +15,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("/bookmarks", "bookmarks"),
     ("/studio", "studio"),
     ("/reports", "reports"),
+    ("/moderation", "moderation-page"),
     ("/docs", "docs"),
     ("/sheets", "sheets"),
     ("/slides", "slides"),

@@ -93,7 +93,7 @@ export async function start(ctx) {
   // What the parts share: each puts what it makes on `our`, and takes from it what the ones before it made.
   const our = {};
   const [roomsPart, countsPart, readPart, feedPart, yoursPart, frontPart, onePart, writePart, answersPart] = await Promise.all(["items-rooms", "items-counts", "items-read", "items-feed", "items-yours", "items-front", "items-one", "items-write", "items-answers"].map(n => ctx.require(n)));
-  const [content, index, space, edge] = await Promise.all(["content", "index", "space", "edge"].map(n => ctx.require(n)));
+  const [content, index, space, edge, moderators] = await Promise.all(["content", "index", "space", "edge", "moderators"].map(n => ctx.require(n)));
   const { Fault } = await ctx.require("fault");
   const TAIL = "posts";
   // SIGNALS (`signals`): every interaction with an item — a vote, a view, a save, a share, a tag — kept as a reaction
@@ -142,6 +142,7 @@ export async function start(ctx) {
   const fire = () => changed.forEach(f => f());
   // A bag answered (a space's outsiders): what reads it, drawn again.
   index.onChange?.(fire);
+  moderators.onChange(fire); // (something confirmed, or undone: out of every list, or back in it)
   const me = async () => space.me.strict();
   // Whose profiles this person reads: whom they follow, and their friends (friends need no follow as well).
   // A follow names a SPACE: a person's DID (their personal space) or a shared space's id.
@@ -165,7 +166,7 @@ export async function start(ctx) {
   };
   Object.assign(our, {
     spaceIdOf, tagsOf, normalTags, homeIdOf, itemRef, content, index, space, edge, Fault, TAIL, signals,
-    kinds, dated, newer, TOP, ANY, kindsFor, domainOf, listPublic, fire, me, following, circle, followedSpaces,
+    kinds, dated, newer, TOP, ANY, kindsFor, domainOf, listPublic, fire, me, following, circle, followedSpaces, moderators,
   });
   await roomsPart(our);
   const { roomOf, roles, boards, boardOf, publicIn, boardRoom, profileSoon, profileRoom } = our;
@@ -291,6 +292,10 @@ export async function start(ctx) {
     // THE FILES of this person's own comments kept in their profile (`uploaded`: on people's items, their own too).
     saidFiles: async () => (await (await profileRoom(await me())).said()).filter(x => x.kind === "comment").flatMap(x => (x.files ?? []).map(ref => ({ ref, at: x.at }))),
     // WHAT THIS PERSON'S SETTINGS HIDE (`kinds.RATINGS`): `rule()` a check to keep, `covered(it)` one item: its rating, or null.
-    rule, covered: async it => (await rule())(it),
+    // (One opened by itself: "removed" is known before it is shown, or a second has gone.)
+    rule, covered: async it => (await moderators.soon(), (await rule())(it)),
+    // WHAT A MODERATOR CONFIRMED of an item, for its page to say: { why, say, at, by }, or null.
+    // (`whole`: once their word is read, however long that takes.)
+    removal: async (ref, { whole = false } = {}) => (await moderators.soon(whole), moderators.hidden(ref)),
     yoursWhole, room: roomOf, route, placeOf, homeIdOf, uploadPlace, setAudienceHere: listing(setAudienceHere), mayWriteOn: ctx.total("items.mayWriteOn", () => false, mayWriteOn), pageOf, linkOf, refOf, appOf, list: ctx.total("items.list", () => [], list), feed: ctx.total("items.feed", () => [], feed), front: ctx.total("items.front", () => [], front), get: ctx.total("items.get", () => null, get), setFiles: listing(setFiles), attach, attached: ctx.total("items.attached", () => [], attached), history, publicIn: ctx.total("items.publicIn", () => [], publicIn), inPlaces: ctx.total("items.inPlaces", () => [], inPlaces), following, thread: ctx.total("items.thread", () => [], threadShown), lookFor, vote, remove: async ref => { const out = await remove(ref); noteYours(ref, true); return out; }, boards: ctx.total("items.boards", () => [], boards), boardOf: ctx.total("items.boardOf", () => null, boardOf), spaceIdOf, publicSpaces: ctx.total("items.publicSpaces", () => [], publicSpaces), publicSpace: ctx.total("items.publicSpace", () => null, publicSpace), outsideOf: ctx.total("items.outsideOf", () => null, outsideOf), syncPublic, settleSaid, settleAll, refsAbout, signal, view, used, tagsOf, normalTags, visible: (list, where = {}) => shownOf(list, where), onChange: f => changed.push(f) };
 }

@@ -138,14 +138,37 @@ export async function start(ctx) {
   // What one below an item's level is told: levels are not offered yet.
   const toGive = () => h("p", { className: "note", textContent: "PRO and VIP are not available yet." });
 
+  // A MODERATOR's WORD later than a page was drawn (`items.removal`: confirmed, or undone): the page gives way to the one that
+  // says so. One listener for all; a page no longer there is let go.
+  const drawn = new Set(); // { page (weakly), ref, gone, again }
+  const late = async (e, opt) => {
+    const gone = await items.removal(e.ref, opt);
+    const page = e.page.deref();
+    if ((gone?.at ?? 0) === (e.gone?.at ?? 0) || !page?.isConnected || !drawn.delete(e)) return;
+    page.replaceWith(await e.again());
+  };
+  items.onChange(() => {
+    for (const e of drawn) e.page.deref() ? e.page.deref().isConnected && ctx.background("item page: a moderator's word", late(e)) : drawn.delete(e);
+  });
+  const follow = (page, ref, gone, again) => {
+    const e = { page: new WeakRef(page), ref, gone, again };
+    drawn.add(e);
+    ctx.background("item page: a moderator's word", late(e, { whole: true }));
+    return page;
+  };
+
   async function show(ref, { outside = null, app = null, back = null, discover = false, item = null, shown = false, list = null } = {}) {
     outside ??= await items.outsideOf(ref); // (its space's public side, where this person is not in it)
     const it = item ?? (await items.get.strict(ref, { outside }));
     if (!it) return (await ctx.require("where")).missing("This is not here: removed, or not found.");
     // ONE THIS PERSON's SETTINGS HIDE (`items.covered`): said, and shown only on asking.
-    if (!shown && (await items.covered(it))) {
-      const gate = h("div", { className: "cw-page" }, (await ctx.require("rating")).gate(it, () => ctx.background("item page: shown on asking", show(ref, { outside, app, back, discover, item: it, shown: true, list }).then(x => gate.replaceWith(x)))));
-      return gate;
+    // (One a moderator removed for everyone: said, with no way past it.)
+    const why = shown ? null : await items.covered(it);
+    const again = () => show(ref, { outside, app, back, discover, item: it, list });
+    if (why) {
+      const gone = why === "removed" ? await items.removal(it.ref) : null;
+      const gate = h("div", { className: "cw-page" }, (await ctx.require("rating")).gate(it, () => ctx.background("item page: shown on asking", show(ref, { outside, app, back, discover, item: it, shown: true, list }).then(x => gate.replaceWith(x))), gone));
+      return follow(gate, it.ref, gone, again);
     }
     // A SEALED LEVEL'S ITEM (rewards §5a: a teaser naming where it is sealed): a member of its level group reads it
     // there; one at the level ASKS in (once: any member, or the creator's node with no page open, lets them in); one
@@ -188,6 +211,10 @@ export async function start(ctx) {
     // VIEWED: its page opened counts once for this reader (`items.view`; never one's own), where votes are kept.
     if (parts.votes) items.view(ref, { outside });
     const page = h("div", { className: `cw-page${parts.look === "player" || parts.look === "picture" || parts.look === "reader" ? " wide" : ""}${kinds.domain(it.kind) === "audio" ? " audio" : ""}` });
+    // REMOVED BY A MODERATOR: its uploader alone is here (`items.covered`), and is told why.
+    const gone = shown ? null : await items.removal(it.ref);
+    if (gone) page.append((await ctx.require("rating")).removed(gone, () => ctx.background("item page: another look", ctx.require("report-item").then(r => r.open(it.ref, { look: true })))));
+    if (!shown) follow(page, it.ref, gone, again);
     // ADD TO A BUNDLE: its place in the ⋯ menu, filled once it is known what there is to add to (`offerBundles`).
     const bundleAt = (page.bundleAt = h("span", { style: "display:contents" }));
     // OPENED: counted in this person's month (`usage`).

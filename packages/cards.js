@@ -507,8 +507,8 @@ export async function start(ctx) {
           shown = true;
           waiting.delete(w);
           // ONE ITS READER's SETTINGS HIDE: said, shown on asking (as its page asks).
-          if (await items.covered(it))
-            return ph.replaceChildren(rating.gate(it, () => ctx.background("cards: shown on asking", show(it))));
+          const why = await items.covered(it);
+          if (why) return ph.replaceChildren(rating.gate(it, () => ctx.background("cards: shown on asking", show(it)), why === "removed" ? await items.removal(it.ref) : null));
           await show(it);
         })
         .catch(none));
