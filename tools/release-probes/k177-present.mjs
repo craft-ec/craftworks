@@ -108,6 +108,8 @@ try {
       const u = await open(`#/${app}/p/${encodeURIComponent(ref)}`, ctx);
       const f = await u.at(`.os ${ed}`);
       if (app === "docs") await until("its text", () => f.evaluate(() => document.querySelector(".de .page").innerText.length > 1000), 60000);
+      // ("Opening Sheets…" stands above it for one frame more.)
+      await until("nothing above it", () => f.evaluate(() => !document.querySelector(".cw-loading")), 5000, { every: 50 }).catch(() => null);
       const at = () => f.evaluate(() => { const q = s => document.querySelector(s).getBoundingClientRect(); return { top: Math.round(q(".os .name").top), tools: Math.round(q(".os .tools").top), foot: Math.round(q(".os").bottom), h: innerHeight, over: document.body.scrollHeight - document.body.clientHeight, moved: document.querySelector(".os .body").scrollTop }; });
       const was = await at();
       const box = await f.locator(".os .body").boundingBox();
