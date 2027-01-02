@@ -102,3 +102,28 @@ test("what is late goes by how long this node takes: soon on a fast one, WAIT.hi
   assert.ok(slow >= 990, `slow: ${Math.round(slow)} ms`);
   assert.ok(some_ >= 990, `some of it here, the rest far: ${Math.round(some_)} ms`);
 });
+// 1-2, members on slow nodes: each of a list's 7 tries asked for the block and its whole group again, 30 s each.
+test("a group that gave no answer rests: the block alone is asked again", async t => {
+  const p = await page({ [B]: "late", ...Object.fromEntries(GROUP.map(g => [g, "late"])) });
+  let now = 1e9;
+  t.mock.method(Date, "now", () => now);
+  const tries = [];
+  for (let i = 0; i < 7; i++) {
+    const n = p.asked.length;
+    await assert.rejects(p.read(), /did not answer in time for 5 of the 5 pieces/);
+    tries.push(p.asked.length - n);
+    now += 32_000;
+  }
+  assert.deepEqual(tries, [5, 1, 5, 1, 1, 1, 5]);
+});
+test("one that rested is asked again once it has, and its answer counts", async t => {
+  const answers = { [B]: "late", ...Object.fromEntries(GROUP.map(g => [g, "late"])) };
+  const p = await page(answers);
+  let now = 1e9;
+  t.mock.method(Date, "now", () => now);
+  await assert.rejects(p.read());
+  Object.assign(answers, { [GROUP[0]]: 1, [GROUP[1]]: 1 });
+  now += 61_000;
+  await p.read();
+  assert.equal(p.ends()[1], "rebuilt");
+});

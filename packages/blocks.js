@@ -44,6 +44,22 @@ export async function start(ctx) {
   // race is on. 12-29, a visitor's Home: one queue for both, 935 gets waited in it up to 56 s, most for races won already.)
   const get = (b, what, afresh = 0, how = {}) => nodeGet(b, what, { ...how, match: x => x.block === b || (x.kind === "get-failed" && x.id === b), forget: n => (n <= afresh ? 0 : lostFor(Math.max(n - afresh, 1))) });
 
+  // A PIECE OF A GROUP THAT GAVE NO ANSWER in its time rests: a minute, then twice as long each time, ten at most. The block itself is asked each time it is
+  // wanted. (1-2, members whose node answers in 30 s and more: one block that did not come was asked for with its whole group at each of a list's
+  // 7 tries, some 60 searches of 30 s each in 5 minutes, and those kept the node from what it could have answered.)
+  const quiet = new Map(); // block → { at, n }
+  const rests = b => quiet.has(b) && Date.now() - quiet.get(b).at < Math.min(60_000 * 2 ** (quiet.get(b).n - 1), 600_000);
+  globalThis.addEventListener?.("craftworks:node-back", () => quiet.clear()); // (silent for want of a connection)
+  const piece = (g, what, afresh, wanted) =>
+    rests(g)
+      ? Promise.resolve({ kind: "get-failed", id: g, waited: true })
+      : get(g, what, afresh, { wanted }).then(a => {
+          // (Given up because the race was won meanwhile: nothing is known of it.)
+          if (!a?.waited) quiet.delete(g);
+          else if (wanted()) quiet.set(g, { at: Date.now(), n: (quiet.get(g)?.n ?? 0) + 1 });
+          return a;
+        });
+
   // (A block LOST — neither it nor enough of its group came back — is remembered ONCE, by the door: each "not there"
   // above, for LOST_FOR. A race of it again answers at once from that; no second memory of the loss here — R4.)
   // One block, raced against its group. Resolves "direct" or "rebuilt"; rejects when neither can happen.
@@ -135,7 +151,7 @@ export async function start(ctx) {
         settle(); // (enough of it may be here already: brought by other races, or by an earlier read)
         if (done) return;
         for (const g of group)
-          get(g, what, afresh && AFRESH_GROUP, { wanted: () => !done }).then(a => {
+          piece(g, what, afresh && AFRESH_GROUP, () => !done).then(a => {
             open--;
             if (a?.kind !== "get-failed" && a?.kind !== "tail-unreadable") (answered += 1), came(g);
             else if (!a || a.waited) silent += 1;
