@@ -519,7 +519,7 @@ export async function start(ctx) {
       }
       const pct = Math.round(j.p * 100);
       r.word.textContent = j.said;
-      r.pct.textContent = j.state === "running" ? `${pct}%` : "";
+      r.pct.textContent = j.state === "running" ? j.pct : "";
       r.bar.style.width = `${pct}%`;
       r.track.ariaValueNow = String(pct);
       r.track.hidden = !["running", "waiting"].includes(j.state);

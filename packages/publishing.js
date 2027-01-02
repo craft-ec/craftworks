@@ -23,7 +23,7 @@
 //   await publishing.one(id)      // all of it: { …, body, meta, audience, write, cover, keepOriginal, lossless, subtitles: [File] }
 //   await publishing.check(id, file)   // whether it is that draft's file; without an id: the draft whose file it is, or null
 //   await publishing.remove(id)   // thrown away
-//   await publishing.list()       // [{ id, domain, title, thumb, state: "waiting"|"running"|"done"|"failed", said, p, href }]
+//   await publishing.list()       // [{ id, domain, title, thumb, state: "waiting"|"running"|"done"|"failed", said, p, pct (p in words), href }]
 //   await publishing.onChange(fn) // fn(the same list, without `thumb`), as they go; gives back how to stop
 //   await publishing.result(id)   // { item, ref, title } once done, else null
 //   await publishing.retry(id) · await publishing.forget(id)
@@ -31,7 +31,7 @@
 // HOW FAR IT IS, over the whole of it (pure): a maker's stage and its own part done → { said, p } with p 0 to 1.
 // Uploading is most of it; what a stage before it skipped, the bar passes over.
 const STAGES = [
-  [/^reading/, "Reading the file", 0, 0.03],
+  [/^reading/, "Reading the file", 0, 0],
   [/^poster/, "Getting it ready", 0.03, 0.04],
   [/^preparing/, "Getting it ready", 0.04, 0.08],
   [/^scrub/, "Getting it ready", 0.08, 0.1],
@@ -43,7 +43,8 @@ const STAGES = [
   // (A song: made in a moment, each of its versions counted by its size.)
   [/^storing the sound/, "Uploading", 0.3, 0.95],
   [/^storing/, "Uploading", 0.65, 0.95],
-  [/^uploading/, "Uploading", 0.05, 0.95],
+  // (A song, a photo or a book: what is sent is all of it, so the bar and the amount beside it say the same.)
+  [/^uploading/, "Uploading", 0, 1],
 ];
 export function progressOf({ stage = "", p = 0, slow = false } = {}) {
   const [, said, from, to] = STAGES.find(([re]) => re.test(stage)) ?? [null, "Finishing", 0.95, 0.97];
@@ -57,7 +58,7 @@ export async function start(ctx) {
   const [kinds, items, files, tasks, catalog, kept, theme] = await Promise.all(["kinds", "items", "files", "tasks", "media-catalog", "upload-drafts", "theme"].map(n => ctx.require(n)));
   const jobs = new Map(); // id → the job
   const fns = new Set();
-  const view = j => ({ id: j.id, replace: j.replace ?? null, who: j.who ?? null, domain: j.domain, title: j.title, state: j.state, said: j.said, p: j.p, href: j.href });
+  const view = j => ({ id: j.id, replace: j.replace ?? null, who: j.who ?? null, domain: j.domain, title: j.title, state: j.state, said: j.said, p: j.p, pct: `${Math.round(j.p * 100)}%${j.inAll ? " in all" : ""}`, href: j.href });
   const all = () => [...jobs.values()].map(view);
   let owed = null;
   const told = (now = true) => {
@@ -96,10 +97,11 @@ export async function start(ctx) {
         const sent = theme.sentOf(e.done, e.size);
         j.said = [at.said, sent].filter(Boolean).join(" · ");
         j.p = Math.max(j.p, at.p);
+        j.inAll = !!sent && e.stage !== "uploading"; // (a video's bar is over its making too, the amount over one version)
         j.task.update({ p: j.p, step: at.said, where: [j.where, sent].filter(Boolean).join(" · ") });
         told(false);
       });
-      j.said = "Uploaded. Publishing it";
+      Object.assign(j, { said: "Uploaded. Publishing it", inAll: false });
       j.p = Math.max(j.p, 0.97);
       j.task.update({ step: "Adding it to the page" });
       told();
