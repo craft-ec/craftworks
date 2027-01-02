@@ -64,7 +64,7 @@ export async function start(ctx) {
             restore.disabled = true;
             said.textContent = "Restoring…";
             try {
-              await items.editItem(ref, v.body, { title: v.title ?? undefined, files: v.files, meta: v.meta });
+              await items.editItem(ref, v.body, { title: v.title ?? "", files: v.files, meta: v.meta });
               said.textContent = "Restored.";
               d.close();
               restored(v);

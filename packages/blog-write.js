@@ -23,6 +23,12 @@ export async function start(ctx) {
       .blw .bar .do { display: flex; gap: var(--cw-space-2); }
       .blw .bar .do > * { flex: 1; text-align: center; justify-content: center; }
       .blw .bar .options { display: none; }
+      /* THE TITLE at the head of the page, as the article shows it: the sheet's own first lines. */
+      .blw .titled { position: relative; z-index: 1; box-sizing: border-box; width: calc(100% - 24px); max-width: 816px; margin: 24px auto -24px; padding: 56px 96px 0; background: var(--cw-surface); }
+      .blw .titled textarea { display: block; width: 100%; box-sizing: border-box; resize: none; overflow: hidden; border: 0; border-bottom: 1px solid var(--cw-line); border-radius: 0; padding: 0 0 var(--cw-space-3); background: none; color: var(--cw-fg); font-family: var(--cw-font-read); font-size: 2rem; font-weight: 700; line-height: 1.2; }
+      .blw .titled textarea:focus { outline: none; border-color: var(--cw-accent); }
+      .blw .titled + .de .page { padding-top: 48px; }
+      @media (max-width: 700px) { .blw .titled { width: 100%; margin: 0; padding: 24px 20px 0; } .blw .titled textarea { font-size: 1.6rem; } .blw .titled + .de .page { padding-top: 20px; } }
       .blw .s { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
       .blw .bar .said { margin: 0; color: var(--cw-danger); font-size: var(--cw-text-sm); }
       .blw .bar .said:empty { display: none; }
@@ -54,6 +60,22 @@ export async function start(ctx) {
 
   const blogOf = it => (it?.meta?.blog && typeof it.meta.blog === "object" ? it.meta.blog : {});
   const local = t => new Date(t - new Date(t).getTimezoneOffset() * 60e3).toISOString().slice(0, 16);
+
+  // ITS TITLE, written at the head of the page, in as many lines as it takes (1-2: in the bar alone, small, it read as the
+  // page's name and nobody found it). The bar's name says the same: either one written changes both.
+  function titleField(title, { changed, enter }) {
+    const t = h("textarea", { name: "title", rows: 1, maxLength: 300, placeholder: "Title", ariaLabel: "Title", value: title });
+    const el = h("div", { className: "titled" }, t);
+    const fit = () => ((t.style.height = "auto"), (t.style.height = `${t.scrollHeight + 1}px`));
+    t.addEventListener("input", () => {
+      if (/\n/.test(t.value)) t.value = t.value.replace(/\s*\n\s*/g, " "); // (pasted in several lines: one title)
+      fit();
+      changed(t.value);
+    });
+    t.addEventListener("keydown", e => e.key === "Enter" && !e.isComposing && (e.preventDefault(), enter()));
+    new ResizeObserver(fit).observe(el); // (its lines, as wide as the page is now)
+    return { el, value: () => t.value, set: v => ((t.value = v), fit()), focus: () => t.focus() };
+  }
 
   async function open({ root, sp, it = null, draftRef = null, editRef = null, front, go, stay, pageOf, home }) {
     const b = blogOf(it);
@@ -225,20 +247,22 @@ export async function start(ctx) {
       }, { busy: review ? "Sending…" : "Publishing…", done: "Done ✓" });
     }
 
+    const head = titleField(it && it.title !== "Untitled draft" ? (it.title ?? "") : "", { changed: v => (shell.title(v), touch()), enter: () => ed.focus() });
     shell = shells.create({
       app: { name: "Blog", icon: "✍️", home },
-      title: it && it.title !== "Untitled draft" ? (it.title ?? "") : "",
+      title: head.value(),
       onRename: touch,
       actions: null,
       file: [{ label: "New article", run: () => go(`${home}/write`) }, { label: "Your posts", run: () => go(`${home}/manage`) }],
       menus: ed.menus,
       tools: [...ed.tools, [insert]],
       edit: { undo: ed.undo, redo: ed.redo },
-      canvas: ed.canvas,
+      canvas: h("div", {}, head.el, ed.canvas),
     });
     const name = shell.el.querySelector("input.name");
     Object.assign(name, { placeholder: "Title", maxLength: 300, ariaLabel: "Title" });
-    name.addEventListener("input", touch);
+    name.addEventListener("input", () => (head.set(name.value), touch()));
+    name.addEventListener("blur", () => head.set(name.value)); // (one left empty is put back: `office-shell`)
     shell.status(it ? (editRef ? "Published" : "saved") : "");
 
     const at = sp ? sp.name : "your blog";
@@ -263,7 +287,7 @@ export async function start(ctx) {
       h("div", { className: "do" }, options, editRef ? h("a", { className: "cw-btn", href: pageOf(it), textContent: "Cancel" }) : save, schedule, publish),
     );
     root.replaceChildren(h("div", { className: "blw" }, shell.el, bar, side));
-    (it ? ed : name).focus();
+    (it ? ed : head).focus();
   }
   return { open };
 }
