@@ -39,7 +39,18 @@ export async function mount(ctx, el) {
   const plain = (...kids) => el.replaceChildren(style, h("div", { className: "mdm" }, ...kids));
   plain(theme.head("Moderation"), theme.loading("Waiting for your account to open…"));
   await mods.soon(true);
-  if (!(await mods.am())) return void plain(theme.head("Moderation"), theme.state("Only moderators open this page. To hide or flag something for yourself, use its ⋯ menu.", { icon: "shield", act: h("a", { className: "cw-btn", href: "#/reports", textContent: "Your reports" }) }));
+  if (!(await mods.am())) {
+    const no = theme.state("Only moderators open this page. To hide or flag something for yourself, use its ⋯ menu.", { icon: "shield", act: h("a", { className: "cw-btn", href: "#/reports", textContent: "Your reports" }) });
+    plain(theme.head("Moderation"), no);
+    // (NAMED WHILE IT SAYS SO: it opens by itself. 01-02, on two versions of Freenet: the list came a second after the page had read it.)
+    let again = false;
+    const look = async () => {
+      if (again || !no.isConnected || !(await mods.am()) || again || !no.isConnected) return;
+      again = true;
+      await mount(ctx, el);
+    };
+    return void mods.onChange(() => ctx.background("moderation: named meanwhile", look()));
+  }
   const [desk, where, items, directory, kinds] = await Promise.all(["moderation-desk", "where", "items", "directory", "kinds"].map(n => ctx.require(n)));
   const why = id => mods.WHY[id]?.name ?? "No reason given";
   const people = x => (x.n ? many(x.n, "person", "people") : "its uploader");
