@@ -38,7 +38,7 @@ export async function start() {
   // housekeeping, never said as what a person waits for.
   const Q = [
     [/^(reporting health|telling upkeep|handing upkeep|upkeep's status|a write (carried|sent again)|a copy put back|the copy of|what this node keeps|how a contract is made|is a side connection|looking for a write|what is to be sent|the node's (writes|debug)|a read for the node|asking the node to follow|registering|unregistering|marking an earlier|keeping an earlier|a table's copies)/, () => null],
-    [/: its copy/, () => null],
+    [/: its copy|as the other nodes have (it|them)$/, () => null],
     [/^reading (?:the )?(account's )?(key log|devices)|a voucher's key log|reading their devices/, () => "which devices belong to a person"],
     [/^reading the inbox|^opening the inbox|^the inbox/, () => "your inbox"],
     [/^reading (\S+?)(?:'s tree)?$/, (m, at) => table(m[1], at)],
