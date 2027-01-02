@@ -213,6 +213,27 @@ impl Doc {
         Ok(self.am.save_incremental())
     }
 
+    /// MANY AT ONCE, one change: marks put over spans, cells set (or, `None`, cleared). A change each would be a hundred times as long. Returns it.
+    pub fn fill(&mut self, marks: &[Span], cells: &[(String, Option<String>)]) -> Result<Vec<u8>, String> {
+        if !marks.is_empty() {
+            let t = self.text_obj()?;
+            for m in marks {
+                let v = m.value.as_deref().map_or(ScalarValue::Boolean(true), |v| ScalarValue::Str(v.into()));
+                self.am.mark(&t, Mark::new(m.name.clone(), v, m.start, m.end), ExpandMark::After).map_err(|e| e.to_string())?;
+            }
+        }
+        if !cells.is_empty() {
+            let c = self.cells_obj()?;
+            for (key, value) in cells {
+                match value {
+                    Some(v) => self.am.put(&c, key.as_str(), v.as_str()).map_err(|e| e.to_string())?,
+                    None => self.am.delete(&c, key.as_str()).map_err(|e| e.to_string())?,
+                }
+            }
+        }
+        Ok(self.am.save_incremental())
+    }
+
     /// Its cells now (key order), each the winning value of its key.
     pub fn cells(&self) -> Result<Vec<(String, String)>, String> {
         let c = match self.cells_obj() {
@@ -346,6 +367,14 @@ mod page {
         /// A cell set (`value` none: cleared): its change.
         pub fn set(&mut self, key: &str, value: Option<String>) -> Result<Vec<u8>, JsValue> {
             self.0.set(key, value.as_deref()).map_err(err)
+        }
+        /// Many at once, one change: `marks` [[start, end, name, value | null], …], `cells` [[key, value | null], …].
+        pub fn fill(&mut self, marks: js_sys::Array, cells: js_sys::Array) -> Result<Vec<u8>, JsValue> {
+            let row = |v: JsValue| js_sys::Array::from(&v);
+            let unit = |v: JsValue| v.as_f64().unwrap_or(0.0) as usize;
+            let marks: Vec<_> = marks.iter().map(row).map(|m| super::Span { start: unit(m.get(0)), end: unit(m.get(1)), name: m.get(2).as_string().unwrap_or_default(), value: m.get(3).as_string() }).collect();
+            let cells: Vec<_> = cells.iter().map(row).map(|c| (c.get(0).as_string().unwrap_or_default(), c.get(1).as_string())).collect();
+            self.0.fill(&marks, &cells).map_err(err)
         }
         /// Its cells: `{ key: value }` (JSON).
         pub fn cells(&self) -> Result<String, JsValue> {

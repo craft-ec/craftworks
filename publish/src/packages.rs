@@ -157,24 +157,6 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         // FORMS (ARCHITECTURE §7): a form as an item, its responses sealed to its owners; its fields' pure logic.
         ("form", "module", app.join("packages/form.js")),
         ("form-fields", "service", app.join("packages/form-fields.js")),
-        // DOCS: documents written together, live (`codoc`: each editor's changes merged — `doc`, Automerge).
-        ("codoc", "service", app.join("packages/codoc.js")),
-        ("docs", "module", app.join("packages/docs.js")),
-        // SHEETS and SLIDES: the other office apps — each a spec of the one office app (`office-app`) and its editor.
-        ("office-app", "module", app.join("packages/office-app.js")),
-        ("sheets", "module", app.join("packages/sheets.js")),
-        ("slides", "module", app.join("packages/slides.js")),
-        ("sheet-grid", "service", app.join("packages/sheet-grid.js")),
-        ("slide-deck", "service", app.join("packages/slide-deck.js")),
-        // …how one slide is drawn, the show with its presenter view, and the slides in a window of their own (the page's).
-        ("slide-look", "module", app.join("packages/slide-look.js")),
-        ("slide-show", "service", app.join("packages/slide-show.js")),
-        ("slides-window", "service", app.join("packages/slides-window.js")),
-        ("doc-editor", "service", app.join("packages/doc-editor.js")),
-        // THE ONE TOP PANEL of the office apps (Docs, Sheets, Slides): title, menus, toolbar, canvas.
-        ("office-shell", "service", app.join("packages/office-shell.js")),
-        // What is open in them as a file to keep: Word, Excel, PowerPoint, Markdown, CSV.
-        ("office-copy", "service", app.join("packages/office-copy.js")),
         // VOTE (ARCHITECTURE §7): polls, proposals with delegation; its records and their one tally.
         ("vote", "module", app.join("packages/vote.js")),
         ("vote-tally", "service", app.join("packages/vote-tally.js")),
@@ -259,9 +241,45 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("support-config", "bytes", std::env::var("SUPPORT_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|_| app.join("packages/support-config.json"))),
     ];
     all.extend(media(app));
+    all.extend(office(app));
     all.extend(builder(app, built, &contracts));
     all.extend(wiki(app).into_iter().chain(moderators(app)).chain(vendored(app)));
     all
+}
+
+fn office(app: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
+    vec![
+        // DOCS: documents written together, live (`codoc`: each editor's changes merged — `doc`, Automerge).
+        ("codoc", "service", app.join("packages/codoc.js")),
+        ("docs", "module", app.join("packages/docs.js")),
+        // SHEETS and SLIDES: the other office apps — each a spec of the one office app (`office-app`) and its editor.
+        ("office-app", "module", app.join("packages/office-app.js")),
+        ("sheets", "module", app.join("packages/sheets.js")),
+        ("slides", "module", app.join("packages/slides.js")),
+        // A spreadsheet: its editor, its cells drawn; what its keys say, what its formulas come to, how a value shows.
+        ("sheet-grid", "service", app.join("packages/sheet-grid.js")),
+        ("sheet-view", "service", app.join("packages/sheet-view.js")),
+        ("sheet-hand", "service", app.join("packages/sheet-hand.js")),
+        ("sheet-book", "service", app.join("packages/sheet-book.js")),
+        ("sheet-calc", "service", app.join("packages/sheet-calc.js")),
+        ("sheet-functions", "service", app.join("packages/sheet-functions.js")),
+        ("sheet-format", "service", app.join("packages/sheet-format.js")),
+        ("slide-deck", "service", app.join("packages/slide-deck.js")),
+        // …how one slide is drawn, the show with its presenter view, and the slides in a window of their own (the page's).
+        ("slide-look", "module", app.join("packages/slide-look.js")),
+        ("slide-show", "service", app.join("packages/slide-show.js")),
+        ("slides-window", "service", app.join("packages/slides-window.js")),
+        ("doc-editor", "service", app.join("packages/doc-editor.js")),
+        // THE ONE TOP PANEL of the office apps (Docs, Sheets, Slides): title, menus, toolbar, canvas.
+        ("office-shell", "service", app.join("packages/office-shell.js")),
+        // A file opened in them: Word, Excel, PowerPoint, Markdown, CSV, read into what their editors hold.
+        ("office-open", "service", app.join("packages/office-open.js")),
+        ("open-sheet", "service", app.join("packages/open-sheet.js")),
+        ("open-doc", "service", app.join("packages/open-doc.js")),
+        ("open-deck", "service", app.join("packages/open-deck.js")),
+        // What is open in them as a file to keep: Word, Excel, PowerPoint, Markdown, CSV.
+        ("office-copy", "service", app.join("packages/office-copy.js")),
+    ]
 }
 
 fn wiki(app: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {

@@ -78,16 +78,18 @@ export async function start(ctx) {
     if (!s?.ready) throw Object.assign(new Error(`“${it.title || "This"}” is still arriving. Try again in a moment.`), { kind: "not-yet" });
     return s;
   };
-  // A SHEET's cells as they are shown, all that hold something or a range of them ("A1:C9").
+  // A SHEET's cells as they are shown, all that hold something or a range of them ("A1:C9", "Costs!A1:C9").
   async function cellsOf(it, range = "") {
-    const S = await ctx.require("sheet-grid");
-    const { cells } = await state(it);
-    const full = Object.keys(cells).filter(k => k.startsWith("c:") && cells[k] !== "").map(k => S.parseRef(k.slice(2))).filter(Boolean);
-    const [a, b] = String(range).split(":").map(x => S.parseRef(x.trim()));
+    const [B, C] = await Promise.all([ctx.require("sheet-book"), ctx.require("sheet-calc")]);
+    const book = B.bookOf((await state(it)).cells);
+    const [, name, span] = /^(?:(.*)!)?([^!]*)$/.exec(String(range).trim());
+    const t = (name && book.named(name)) || book.tab(book.tabs[0].id);
+    const calc = C.of(book);
+    const [a, b] = span.split(":").map(x => B.parseRef(x.trim()));
     const from = a ?? { r: 0, c: 0 };
-    const to = b ?? { r: Math.max(0, ...full.map(x => x.r)), c: Math.max(0, ...full.map(x => x.c)) };
-    const format = key => JSON.parse(cells[`f:${key}`] || "{}").n;
-    return Array.from({ length: Math.max(1, to.r - from.r + 1) }, (_, r) => Array.from({ length: Math.max(1, to.c - from.c + 1) }, (_, c) => ((k => S.shown(S.evaluate(cells, k), format(k)))(S.nameOf(from.r + r, from.c + c)))));
+    const to = b ?? { r: t.used.r - 1, c: t.used.c - 1 };
+    const many = (n, most) => ({ length: Math.min(most, Math.max(1, n)) });
+    return Array.from(many(to.r - from.r + 1, 5000), (_, r) => Array.from(many(to.c - from.c + 1, B.COLS), (_, c) => calc.shown(t, from.r + r, from.c + c)));
   }
   async function deck(it) {
     const { cells } = await state(it);

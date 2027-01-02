@@ -84,8 +84,8 @@
       "video-studio.frames", "video-studio.make", "video-studio.plan", "video-studio.probe"
     ],
     "sheets": [
-      "app-settings.href", "catalog.names", "codoc.create", "codoc.mark", "codoc.set", "codoc.splice", "codoc.state",
-      "conversation.asked", "conversation.cancelJoin", "conversation.joinOpen", "directory.faceEl",
+      "app-settings.href", "catalog.names", "codoc.create", "codoc.fill", "codoc.mark", "codoc.set", "codoc.splice",
+      "codoc.state", "conversation.asked", "conversation.cancelJoin", "conversation.joinOpen", "directory.faceEl",
       "directory.handle", "directory.levelOf", "directory.name", "directory.nameEl", "directory.shown",
       "directory.vouchedOf", "drive-store.add", "drive-store.note", "drive-store.upload", "edge.labels",
       "edge.people", "edge.pins", "edge.prefs", "files.adopt", "files.get", "files.put", "files.range",
@@ -139,8 +139,8 @@
       "vote-tally.pollView", "wiki-pages.of"
     ],
     "slides": [
-      "app-settings.href", "catalog.names", "codoc.create", "codoc.mark", "codoc.set", "codoc.splice", "codoc.state",
-      "conversation.asked", "conversation.cancelJoin", "conversation.joinOpen", "directory.faceEl",
+      "app-settings.href", "catalog.names", "codoc.create", "codoc.fill", "codoc.mark", "codoc.set", "codoc.splice",
+      "codoc.state", "conversation.asked", "conversation.cancelJoin", "conversation.joinOpen", "directory.faceEl",
       "directory.handle", "directory.levelOf", "directory.name", "directory.nameEl", "directory.shown",
       "directory.vouchedOf", "drive-store.add", "drive-store.note", "drive-store.upload", "edge.labels",
       "edge.people", "edge.pins", "edge.prefs", "files.adopt", "files.get", "files.put", "files.range",
@@ -163,8 +163,8 @@
       "video-studio.probe"
     ],
     "docs": [
-      "app-settings.href", "catalog.names", "codoc.create", "codoc.mark", "codoc.set", "codoc.splice", "codoc.state",
-      "conversation.asked", "conversation.cancelJoin", "conversation.joinOpen", "directory.faceEl",
+      "app-settings.href", "catalog.names", "codoc.create", "codoc.fill", "codoc.mark", "codoc.set", "codoc.splice",
+      "codoc.state", "conversation.asked", "conversation.cancelJoin", "conversation.joinOpen", "directory.faceEl",
       "directory.handle", "directory.levelOf", "directory.name", "directory.nameEl", "directory.shown",
       "directory.vouchedOf", "drive-store.add", "drive-store.note", "drive-store.upload", "edge.labels",
       "edge.people", "edge.pins", "edge.prefs", "files.adopt", "files.get", "files.put", "files.range",

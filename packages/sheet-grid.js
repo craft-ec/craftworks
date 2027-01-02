@@ -1,400 +1,349 @@
-// SHEET GRID, a component: a spreadsheet as a spreadsheet app shows it — a FORMULA BAR (the selected cell's name and
-// what it holds), COLUMN letters and ROW numbers, a GRID of cells (A–Z × 200), each showing its VALUE (a formula
-// computed: `=A1*2`, `=SUM(A1:A9)`), and its toolbar groups for the office shell (bold, italic, alignment, number
-// format, clear). Over a co-edited document's CELLS (`codoc`): `c:A1` a cell's input, `f:A1` its format (JSON: b, i,
-// al, n) — each key the last write winning, so two people editing different cells never conflict.
-// Keys: arrows move, Shift+arrows select, Enter edits / commits (and moves down), Tab moves right, Delete clears,
-// typing starts editing. Copy, cut and paste carry tab-separated rows (to and from any spreadsheet).
+// SHEET GRID, a component: a spreadsheet as a spreadsheet app shows it — a FORMULA BAR (the chosen cell's name and what it
+// holds), the CELLS (`sheet-view`), its SHEETS along the foot — and its toolbar and menus for the office shell. Over a
+// co-edited document's CELLS (`codoc`), each key the last write winning, so two people in different cells never
+// conflict; what the keys say is `sheet-book`'s, what the cells come to `sheet-calc`'s, how a value shows `sheet-format`'s.
+// Keys: arrows move, with Shift choose, with Ctrl go to the edge of what is filled; Enter edits / commits (and moves down), Tab
+// moves right, Delete clears, typing starts editing; in a formula a cell pressed puts its name in, F4 puts the `$` in.
 //
-//   const g = (await ctx.require("sheet-grid")).create({ cells, readOnly, onSet })
+//   const g = (await ctx.require("sheet-grid")).create({ cells, readOnly, onSets })   // onSets([[key, value or null], …])
 //   g.canvas  g.tools  g.menus  g.undo()  g.redo()  g.set({ cells })  g.value()  g.busy()  g.readOnly(on)
-export const COLS = 26;
-export const ROWS = 200;
-
-// THE PURE PARTS (tested: tools/sheet-grid.test.mjs).
-export const colName = c => String.fromCharCode(65 + c);
-export const nameOf = (r, c) => `${colName(c)}${r + 1}`;
-export function parseRef(s) {
-  const m = /^([A-Z])([1-9][0-9]*)$/.exec(String(s).toUpperCase());
-  if (!m) return null;
-  const c = m[1].charCodeAt(0) - 65;
-  const r = Number(m[2]) - 1;
-  return c < COLS && r < ROWS ? { r, c } : null;
-}
-// A FORMULA's VALUE: `+ - * / ^`, parentheses, numbers, cell refs, ranges in SUM AVERAGE MIN MAX COUNT; `#ERR` for what
-// does not parse, `#CYCLE` for a cell that reaches itself, `#DIV/0` for a division by zero.
-export function evaluate(cells, key, seen = new Set()) {
-  const raw = cells[`c:${key}`];
-  if (raw == null || raw === "") return "";
-  if (!String(raw).startsWith("=")) {
-    const n = Number(raw);
-    return raw.trim() !== "" && Number.isFinite(n) ? n : raw;
-  }
-  if (seen.has(key)) return "#CYCLE";
-  const inner = new Set(seen).add(key);
-  try {
-    return formula(String(raw).slice(1), ref => {
-      const v = evaluate(cells, ref, inner);
-      if (typeof v === "string" && v.startsWith("#")) throw new Error(v);
-      return v;
-    });
-  } catch (e) {
-    return /^#/.test(e.message) ? e.message : "#ERR";
-  }
-}
-function formula(src, valueOf) {
-  const toks = src.match(/\s*([A-Za-z]+[0-9]*(?::[A-Za-z]+[0-9]+)?|[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?|[-+*/^(),])/g)?.map(t => t.trim()) ?? [];
-  if (toks.join("") !== src.replace(/\s+/g, "")) throw new Error("#ERR");
-  let i = 0;
-  const peek = () => toks[i];
-  const take = t => (toks[i] === t ? (i++, true) : false);
-  const num = v => (v === "" ? 0 : typeof v === "number" ? v : Number.isFinite(Number(v)) ? Number(v) : (() => { throw new Error("#VALUE"); })());
-  const range = s => {
-    const [a, b] = s.split(":").map(parseRef);
-    if (!a || !b) throw new Error("#REF");
-    const out = [];
-    for (let r = Math.min(a.r, b.r); r <= Math.max(a.r, b.r); r++) for (let c = Math.min(a.c, b.c); c <= Math.max(a.c, b.c); c++) out.push(valueOf(nameOf(r, c)));
-    return out;
-  };
-  const FN = {
-    SUM: vs => vs.filter(v => typeof v === "number").reduce((a, b) => a + b, 0),
-    AVERAGE: vs => {
-      const ns = vs.filter(v => typeof v === "number");
-      if (!ns.length) throw new Error("#DIV/0");
-      return ns.reduce((a, b) => a + b, 0) / ns.length;
-    },
-    MIN: vs => Math.min(...vs.filter(v => typeof v === "number")),
-    MAX: vs => Math.max(...vs.filter(v => typeof v === "number")),
-    COUNT: vs => vs.filter(v => typeof v === "number").length,
-  };
-  function atom() {
-    const t = toks[i++];
-    if (t === undefined) throw new Error("#ERR");
-    if (t === "(") {
-      const v = expr();
-      if (!take(")")) throw new Error("#ERR");
-      return v;
-    }
-    if (t === "-") return -atom();
-    if (t === "+") return atom();
-    if (/^[0-9.]/.test(t)) return Number(t);
-    const up = t.toUpperCase();
-    if (FN[up] && take("(")) {
-      const vs = [];
-      if (!take(")")) {
-        do vs.push(...(/:/.test(peek() ?? "") ? range(toks[i++].toUpperCase()) : [expr()]));
-        while (take(","));
-        if (!take(")")) throw new Error("#ERR");
-      }
-      return FN[up](vs.map(v => (v === "" ? v : typeof v === "number" ? v : Number.isFinite(Number(v)) ? Number(v) : v)));
-    }
-    if (parseRef(up)) return num(valueOf(up));
-    throw new Error("#ERR");
-  }
-  function power() {
-    const b = atom();
-    return take("^") ? b ** power() : b;
-  }
-  function term() {
-    let v = power();
-    for (;;) {
-      if (take("*")) v *= power();
-      else if (take("/")) {
-        const d = power();
-        if (d === 0) throw new Error("#DIV/0");
-        v /= d;
-      } else return v;
-    }
-  }
-  function expr() {
-    let v = term();
-    for (;;) {
-      if (take("+")) v += term();
-      else if (take("-")) v -= term();
-      else return v;
-    }
-  }
-  const v = expr();
-  if (i !== toks.length) throw new Error("#ERR");
-  return v;
-}
-// A VALUE SHOWN by its number format (`n`: "", "num" two decimals, "pct", "cur").
-export function shown(v, n = "") {
-  if (typeof v !== "number") return String(v);
-  if (n === "num") return v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  if (n === "pct") return `${(v * 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
-  if (n === "cur") return v.toLocaleString(undefined, { style: "currency", currency: "USD" });
-  return String(Math.round(v * 1e10) / 1e10);
-}
-
+//   g.at()   g.others([{ id, name, color, at }])     // the chosen cell by its lasting name; who else is on which
 export async function start(ctx) {
-  const theme = await ctx.require("theme");
+  const [theme, B, F, C, view, hand] = await Promise.all(["theme", "sheet-book", "sheet-format", "sheet-calc", "sheet-view", "sheet-hand"].map(n => ctx.require(n)));
   const h = theme.h;
   const css = document.createElement("style");
   css.textContent = `@layer components {
-    .sg { display: grid; grid-template-rows: auto 1fr; background: var(--cw-surface); min-height: 70vh; }
+    .sg { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--cw-surface); height: 100%; min-height: 200px; }
     .sg .fx { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--cw-line); }
     .sg .fx .ref { min-width: 54px; font-weight: 600; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .sg .fx input { flex: 1; font: inherit; border: 0; outline: none; background: none; color: var(--cw-fg); padding: 4px; }
-    .sg .wrap { overflow: auto; max-height: 75vh; }
-    .sg table { border-collapse: collapse; table-layout: fixed; font-size: 13px; }
-    .sg th { position: sticky; background: var(--cw-bg-sunken, #f1f3f4); color: var(--cw-muted); font-weight: 500; border: 1px solid var(--cw-line); z-index: 1; user-select: none; }
-    .sg thead th { top: 0; height: 24px; }
-    .sg tbody th { left: 0; width: 44px; text-align: center; }
-    .sg thead th.corner { left: 0; z-index: 2; }
-    .sg td { border: 1px solid var(--cw-line); width: 100px; max-width: 100px; height: 22px; padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: cell; }
-    .sg td.num { text-align: right; }
-    .sg td.err { color: var(--cw-danger); }
-    .sg td.sel { background: var(--cw-accent-soft, #e8f0fe); }
-    .sg td.cur { outline: 2px solid var(--cw-accent, #1a73e8); outline-offset: -2px; }
-    .sg td input { width: 100%; box-sizing: border-box; border: 0; outline: none; font: inherit; background: var(--cw-surface); color: var(--cw-fg); padding: 0; }
+    .sg .fx input { flex: 1; min-width: 0; font: inherit; border: 0; outline: none; background: none; color: var(--cw-fg); padding: 4px; }
+    .sg .tabs { display: flex; align-items: center; gap: 2px; overflow-x: auto; border-top: 1px solid var(--cw-line); padding: 3px 8px; }
+    .sg .tabs button { flex: none; border: 0; background: none; color: var(--cw-muted); font: inherit; font-size: var(--cw-text-sm); padding: 4px 10px; border-radius: var(--cw-radius-sm); cursor: pointer; }
+    .sg .tabs button:hover { background: var(--cw-hover); }
+    .sg .tabs button[aria-pressed="true"] { background: var(--cw-accent-soft); color: var(--cw-accent); font-weight: 600; }
+    .sg .tabs .add .cw-i { width: 14px; height: 14px; display: block; }
+    .sg .tabs .sum { margin-left: auto; color: var(--cw-muted); font-size: var(--cw-text-xs); white-space: nowrap; padding: 0 6px; }
+    .os .tools .tint { display: inline-grid; place-items: center; min-width: 32px; min-height: 32px; border-radius: var(--cw-radius-sm); cursor: pointer; position: relative; font-size: var(--cw-text-sm); }
+    .os .tools .tint:hover { background: var(--cw-hover); }
+    .os .tools .tint input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
+    .os .tools .tint span { border-bottom: 3px solid var(--tint, var(--cw-line)); padding: 0 3px; line-height: 1.15; }
+    .os .tools .tint .box { width: 15px; height: 15px; padding: 0; border: 1px solid var(--cw-muted); border-radius: 3px; background: var(--tint, #fff2cc); }
+    dialog.sg-names { max-width: min(560px, 92vw); }
+    dialog.sg-names ul { list-style: none; margin: 0 0 var(--cw-space-4); padding: 0; columns: 110px; font-size: var(--cw-text-sm); max-height: 50vh; overflow: auto; }
   }`;
   document.head.append(css);
+  const FORMATS = [["", "Automatic"], ["num", "Number 1,000.00"], ["pct", "Percent %"], ["cur", "Currency $"], ["date", "Date 2027-01-31"], ["day", "Date 31 Jan 2027"], ["time", "Time 09:30"], ["datetime", "Date and time"], ["text", "Text"]];
 
-  function create({ cells = {}, readOnly = false, onSet = () => {} } = {}) {
-    let data = { ...cells };
-    let cur = { r: 0, c: 0 };
-    let anchor = { r: 0, c: 0 };
-    let editing = null; // { input, r, c }
-    let typing = 0;
+  // WHAT IS WRITTEN, [[key, value or null]]: here at once, handed on together, one step to undo.
+  function writing(g) {
     const undos = [];
     const redos = [];
-    const fmt = key => {
-      try {
-        return JSON.parse(data[`f:${key}`] ?? "{}") ?? {};
-      } catch {
-        return {};
+    function write(pairs, record = true) {
+      const step = [];
+      for (const [key, to] of pairs) {
+        const [before, after] = [g.data[key] ?? null, to === "" ? null : to ?? null];
+        if (before === after) continue;
+        after == null ? delete g.data[key] : (g.data[key] = after);
+        step.push([key, before, after]);
       }
+      if (!step.length) return;
+      g.typing = Date.now();
+      if (record) (undos.push(step), (redos.length = 0));
+      read();
+      g.onSets(step.map(([key, , after]) => [key, after]));
+    }
+    function read() {
+      g.book = B.bookOf(g.data);
+      g.calc = C.of(g.book);
+      if (!g.tab()) ((g.sheet = g.book.tabs[0].id), g.goTo(g.places.get(g.sheet) ?? { r: 0, c: 0 }));
+    }
+    const back = (from, to, i) => {
+      if (g.readOnly) return;
+      const step = from.pop();
+      if (!step) return;
+      const at = g.cur;
+      write(step.map(x => [x[0], x[i]]), false);
+      to.push(step);
+      // (Shown where it happened.)
+      const first = step.map(([key]) => g.tab().placeOf(key)).find(Boolean);
+      first ? g.goTo(first) : g.goTo(at);
+      g.draw();
     };
-    const refEl = h("span", { className: "ref", textContent: "A1" });
-    const fxIn = h("input", { ariaLabel: "Formula", placeholder: "", spellcheck: false });
-    const table = h("table", {});
-    const wrap = h("div", { className: "wrap", tabIndex: 0 }, table);
-    const el = h("div", { className: "sg" }, h("div", { className: "fx" }, refEl, h("span", { textContent: "ƒx" }), fxIn), wrap);
+    const undo = () => back(undos, redos, 1);
+    const redo = () => back(redos, undos, 2);
+    return { write, redo, undo, read };
+  }
 
-    // A WRITE: the cell's new value here at once, handed on, kept to undo (its old value).
-    function put(key, value, record = true) {
-      const before = data[key] ?? null;
-      if ((value ?? null) === before) return;
-      if (value == null || value === "") delete data[key];
-      else data[key] = value;
-      typing = Date.now();
-      if (record) (undos.push({ key, before, after: value ?? null }), (redos.length = 0));
-      onSet(key, value == null || value === "" ? null : value);
-    }
-    const undo = () => {
-      const s = undos.pop();
-      if (s) (put(s.key, s.before, false), redos.push(s), draw());
+  // WHICH CELLS ARE CHOSEN: `cur`, the one that is written in; from `anchor` to it, the box; or whole rows, columns, all.
+  function choosing(g) {
+    const goTo = (at, extend = false) => {
+      g.cur = { r: Math.max(0, Math.min(B.ROWS - 1, at.r)), c: Math.max(0, Math.min(B.COLS - 1, at.c)) };
+      if (!extend) ((g.anchor = { ...g.cur }), (g.whole = null));
     };
-    const redo = () => {
-      const s = redos.pop();
-      if (s) (put(s.key, s.after, false), undos.push(s), draw());
-    };
-
-    const box = () => ({ r0: Math.min(anchor.r, cur.r), r1: Math.max(anchor.r, cur.r), c0: Math.min(anchor.c, cur.c), c1: Math.max(anchor.c, cur.c) });
-    function draw() {
-      const b = box();
-      const head = h("tr", {}, h("th", { className: "corner" }), ...Array.from({ length: COLS }, (_, c) => h("th", { textContent: colName(c) })));
-      const rows = [];
-      for (let r = 0; r < ROWS; r++) {
-        const tr = h("tr", {}, h("th", { textContent: String(r + 1) }));
-        for (let c = 0; c < COLS; c++) {
-          const key = nameOf(r, c);
-          const v = evaluate(data, key);
-          const f = fmt(key);
-          const td = h("td", { textContent: shown(v, f.n) });
-          td.dataset.r = r;
-          td.dataset.c = c;
-          if (typeof v === "number") td.classList.add("num");
-          if (typeof v === "string" && v.startsWith("#")) td.classList.add("err");
-          if (f.b) td.style.fontWeight = "700";
-          if (f.i) td.style.fontStyle = "italic";
-          if (f.al) td.style.textAlign = f.al;
-          if (r >= b.r0 && r <= b.r1 && c >= b.c0 && c <= b.c1 && (b.r0 !== b.r1 || b.c0 !== b.c1)) td.classList.add("sel");
-          if (r === cur.r && c === cur.c) td.classList.add("cur");
-          tr.append(td);
-        }
-        rows.push(tr);
-      }
-      table.replaceChildren(h("thead", {}, head), h("tbody", {}, ...rows));
-      refEl.textContent = nameOf(cur.r, cur.c);
-      if (document.activeElement !== fxIn) fxIn.value = data[`c:${nameOf(cur.r, cur.c)}`] ?? "";
-      for (const [k, b_] of Object.entries(toggles)) b_.ariaPressed = String(!!fmt(nameOf(cur.r, cur.c))[k]);
-    }
-    const cellEl = (r, c) => table.querySelector(`td[data-r="${r}"][data-c="${c}"]`);
-
-    function move(dr, dc, extend = false) {
-      cur = { r: Math.max(0, Math.min(ROWS - 1, cur.r + dr)), c: Math.max(0, Math.min(COLS - 1, cur.c + dc)) };
-      if (!extend) anchor = { ...cur };
-      draw();
-      cellEl(cur.r, cur.c)?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
-    function edit(start = null) {
-      if (readOnly) return;
-      const td = cellEl(cur.r, cur.c);
-      if (!td) return;
-      const key = nameOf(cur.r, cur.c);
-      const input = h("input", { value: start ?? data[`c:${key}`] ?? "" });
-      editing = { input, r: cur.r, c: cur.c };
-      td.replaceChildren(input);
-      input.focus();
-      input.setSelectionRange(input.value.length, input.value.length);
-      input.onkeydown = e => {
-        if (e.key === "Enter" || e.key === "Tab") (e.preventDefault(), commit(), move(e.key === "Enter" ? (e.shiftKey ? -1 : 1) : 0, e.key === "Tab" ? (e.shiftKey ? -1 : 1) : 0), wrap.focus());
-        else if (e.key === "Escape") (e.preventDefault(), (editing = null), draw(), wrap.focus());
-        e.stopPropagation();
-      };
-      input.oninput = () => ((typing = Date.now()), (fxIn.value = input.value));
-      input.onblur = () => editing?.input === input && (commit(), draw());
-    }
-    function commit() {
-      if (!editing) return;
-      const { input, r, c } = editing;
-      editing = null;
-      put(`c:${nameOf(r, c)}`, input.value.trim() === "" ? null : input.value);
-    }
-    // THE SELECTED CELLS (a box), each by its key.
-    const each = f => {
-      const b = box();
-      for (let r = b.r0; r <= b.r1; r++) for (let c = b.c0; c <= b.c1; c++) f(nameOf(r, c));
-    };
-    function format(patch) {
-      if (readOnly) return;
-      each(key => {
-        const f = { ...fmt(key), ...patch };
-        for (const k of Object.keys(f)) if (f[k] === false || f[k] === "" || f[k] == null) delete f[k];
-        put(`f:${key}`, Object.keys(f).length ? JSON.stringify(f) : null);
-      });
-      draw();
-    }
-    const toggle = k => format({ [k]: !fmt(nameOf(cur.r, cur.c))[k] });
-    function clear() {
-      if (readOnly) return;
-      each(key => put(`c:${key}`, null));
-      draw();
-    }
-
-    wrap.addEventListener("mousedown", e => {
-      const td = e.target.closest("td[data-r]");
-      if (!td || editing?.input === e.target) return;
-      e.preventDefault(); // (`draw` replaces the cell pressed: the browser would then take the focus from the grid, and what is typed next was lost.)
-      commit();
-      cur = { r: Number(td.dataset.r), c: Number(td.dataset.c) };
-      if (!e.shiftKey) anchor = { ...cur };
-      draw();
-      wrap.focus();
-    });
-    wrap.addEventListener("dblclick", e => e.target.closest("td[data-r]") && edit());
-    wrap.addEventListener("keydown", e => {
-      if (editing) return;
-      const k = e.key;
-      const mod = e.metaKey || e.ctrlKey;
-      if (mod && k.toLowerCase() === "z") return void (e.preventDefault(), e.shiftKey ? redo() : undo());
-      if (mod && k.toLowerCase() === "y") return void (e.preventDefault(), redo());
-      if (mod && k.toLowerCase() === "b") return void (e.preventDefault(), toggle("b"));
-      if (mod && k.toLowerCase() === "i") return void (e.preventDefault(), toggle("i"));
-      const arrows = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
-      if (arrows[k]) return void (e.preventDefault(), move(...arrows[k], e.shiftKey));
-      if (k === "Tab") return void (e.preventDefault(), move(0, e.shiftKey ? -1 : 1));
-      if (k === "Enter" || k === "F2") return void (e.preventDefault(), edit());
-      if (k === "Delete" || k === "Backspace") return void (e.preventDefault(), clear());
-      if (k.length === 1 && !mod) (e.preventDefault(), edit(k));
-    });
-    // COPY, CUT, PASTE: tab-separated rows (what every spreadsheet reads and writes).
-    wrap.addEventListener("copy", e => {
-      if (editing) return;
-      const b = box();
-      const rows = [];
-      for (let r = b.r0; r <= b.r1; r++) rows.push(Array.from({ length: b.c1 - b.c0 + 1 }, (_, i) => data[`c:${nameOf(r, b.c0 + i)}`] ?? "").join("\t"));
-      e.clipboardData.setData("text/plain", rows.join("\n"));
-      e.preventDefault();
-    });
-    wrap.addEventListener("cut", e => {
-      if (editing || readOnly) return;
-      const b = box();
-      const rows = [];
-      for (let r = b.r0; r <= b.r1; r++) rows.push(Array.from({ length: b.c1 - b.c0 + 1 }, (_, i) => data[`c:${nameOf(r, b.c0 + i)}`] ?? "").join("\t"));
-      e.clipboardData.setData("text/plain", rows.join("\n"));
-      e.preventDefault();
-      clear();
-    });
-    wrap.addEventListener("paste", e => {
-      if (editing || readOnly) return;
-      e.preventDefault();
-      const text = e.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n").replace(/\n$/, "");
-      text.split("\n").forEach((line, dr) => line.split("\t").forEach((v, dc) => {
-        const r = cur.r + dr;
-        const c = cur.c + dc;
-        if (r < ROWS && c < COLS) put(`c:${nameOf(r, c)}`, v === "" ? null : v);
-      }));
-      draw();
-    });
-    // THE FORMULA BAR: what the cell holds, edited there too.
-    fxIn.onkeydown = e => {
-      if (e.key === "Enter") (e.preventDefault(), put(`c:${nameOf(cur.r, cur.c)}`, fxIn.value.trim() === "" ? null : fxIn.value), move(1, 0), wrap.focus());
-      if (e.key === "Escape") (e.preventDefault(), draw(), wrap.focus());
-    };
-    fxIn.readOnly = readOnly;
-
-    // ITS TOOLBAR GROUPS and MENUS (the office shell draws them).
-    const btn = (label, title, run, style = "") => {
-      const b = h("button", { type: "button", title, ariaLabel: title, style }, label);
-      b.onclick = () => (run(), wrap.focus());
+    const box = () => {
+      const b = { r0: Math.min(g.anchor.r, g.cur.r), r1: Math.max(g.anchor.r, g.cur.r), c0: Math.min(g.anchor.c, g.cur.c), c1: Math.max(g.anchor.c, g.cur.c) };
+      if (g.whole === "r" || g.whole === "all") Object.assign(b, { c0: 0, c1: B.COLS - 1 });
+      if (g.whole === "k" || g.whole === "all") Object.assign(b, { r0: 0, r1: B.ROWS - 1 });
       return b;
     };
-    const toggles = { b: btn("B", "Bold (Ctrl+B)", () => toggle("b"), "font-weight:700"), i: btn("I", "Italic (Ctrl+I)", () => toggle("i"), "font-style:italic") };
-    const numSel = h("select", { title: "Number format", ariaLabel: "Number format" }, ...[["", "Automatic"], ["num", "Number 1,000.00"], ["pct", "Percent %"], ["cur", "Currency $"]].map(([v, t]) => h("option", { value: v, textContent: t })));
-    numSel.onchange = () => (format({ n: numSel.value }), wrap.focus());
+    const inside = (b, { r, c }) => r >= b.r0 && r <= b.r1 && c >= b.c0 && c <= b.c1;
+    // (What is typed in a cell to have what it holds: a formula by the names on the screen.)
+    const held = (r, c) => ((raw = g.tab().raw(r, c)) => (raw[0] === "=" ? g.tab().seen(raw) : raw))();
+    // WHAT IS TYPED, to what is kept. (In a cell that shows text, a number is the text it is.)
+    const keep = (typed, r, c) => (typed.trim() === "" ? null : typed[0] === "=" && typed.length > 1 ? g.tab().kept(typed) : g.tab().look(r, c).n === "text" && typed[0] !== "'" ? F.asText(typed) : typed);
+    const filled = b => g.tab().filled().filter(x => inside(b, x));
+    function move(dr, dc, extend = false) {
+      goTo({ r: g.cur.r + dr, c: g.cur.c + dc }, extend);
+      g.draw();
+      g.v.reveal(g.cur.r, g.cur.c);
+    }
+    // TO THE EDGE of what is filled, that way (Ctrl+arrow).
+    function edge(dr, dc) {
+      const on = (r, c) => r >= 0 && c >= 0 && r < g.tab().used.r && c < g.tab().used.c;
+      let { r, c } = g.cur;
+      const full = (x, y) => on(x, y) && g.tab().raw(x, y) !== "";
+      const run = full(r, c) && full(r + dr, c + dc);
+      do ((r += dr), (c += dc));
+      while (on(r, c) && (run ? full(r + dr, c + dc) : !full(r, c)));
+      return on(r, c) ? { r, c } : { r: dr > 0 ? Math.max(g.cur.r, g.tab().used.r - 1) : dr < 0 ? 0 : g.cur.r, c: dc > 0 ? Math.max(g.cur.c, g.tab().used.c - 1) : dc < 0 ? 0 : g.cur.c };
+    }
+    return { goTo, box, held, filled, move, keep, inside, edge };
+  }
+
+  // WHAT IS ON THE SCREEN.
+  function drawing(g) {
+    function draw() {
+      const others = g.people.flatMap(p => ((at = p.at && g.tab().placeOf(p.at)) => (at ? [{ ...p, ...at }] : []))());
+      g.v.draw({ tab: g.tab(), calc: g.calc, box: g.box(), cur: g.cur, others });
+      const b = g.box();
+      g.refEl.textContent = g.whole === "all" ? "All" : g.whole === "r" ? `${b.r0 + 1}:${b.r1 + 1}` : g.whole === "k" ? `${B.colName(b.c0)}:${B.colName(b.c1)}` : B.nameOf(g.cur.r, g.cur.c);
+      if (document.activeElement !== g.fxIn && !g.editing) g.fxIn.value = g.held(g.cur.r, g.cur.c);
+      const look = g.tab().look(g.cur.r, g.cur.c);
+      for (const [k, b_] of Object.entries(g.toggles)) b_.ariaPressed = String(!!look[k]);
+      const n = look.n ?? "";
+      g.custom.hidden = !(g.custom.value = FORMATS.some(([x]) => x === n) ? "" : n);
+      if (g.custom.value) g.custom.textContent = n;
+      g.numSel.value = n;
+      drawTabs(b);
+    }
+    function drawTabs(b) {
+      const one = t => {
+        const el = h("button", { type: "button", textContent: t.name, ariaPressed: String(t.id === g.sheet), title: t.id === g.sheet && !g.readOnly ? "Press again to rename it" : t.name });
+        el.onclick = () => (t.id === g.sheet ? g.renameSheet(el) : g.openSheet(t.id));
+        return el;
+      };
+      const add = h("button", { type: "button", className: "add", title: "New sheet", ariaLabel: "New sheet" }, theme.icon("plus"));
+      add.onclick = () => g.addSheet();
+      g.tabsEl.replaceChildren(...g.book.tabs.map(one), ...(g.readOnly ? [] : [add]), h("span", { className: "sum", textContent: summed(b) }));
+    }
+    // WHAT IS CHOSEN COMES TO, at the foot, as every spreadsheet says.
+    function summed(b) {
+      if (b.r0 === b.r1 && b.c0 === b.c1) return "";
+      const ns = g.filled(b).map(({ r, c }) => g.calc.value(g.tab(), r, c)).filter(x => x != null);
+      const numbers = ns.filter(x => typeof x === "number");
+      const n = g.calc.format(g.tab(), b.r0, b.c0);
+      const say = x => F.shown(x, n && !F.isDate(n) ? n : "");
+      return numbers.length > 1 ? `Sum ${say(numbers.reduce((a, x) => a + x, 0))} · Average ${say(numbers.reduce((a, x) => a + x, 0) / numbers.length)} · Count ${ns.length}` : ns.length ? `Count ${ns.length}` : "";
+    }
+    return { draw };
+  }
+
+  // HOW THE CHOSEN CELLS LOOK. Whole rows and columns are dressed as such (one key), and what is dressed in them apart along with them.
+  function dressing(g) {
+    function format(patch) {
+      if (g.readOnly) return;
+      const b = g.box();
+      const t = g.tab();
+      const list = [];
+      if (g.whole === "r") for (let r = b.r0; r <= b.r1; r++) list.push([r, null]);
+      if (g.whole === "k" || g.whole === "all") for (let c = b.c0; c <= (g.whole === "all" ? g.v.size.c - 1 : b.c1); c++) list.push([null, c]);
+      if (g.whole) list.push(...t.dressed().filter(x => g.inside(b, x) && Object.keys(t.own(x.r, x.c)).length).map(x => [x.r, x.c]));
+      else for (let r = b.r0; r <= b.r1; r++) for (let c = b.c0; c <= b.c1; c++) list.push([r, c]);
+      if (list.length > 20_000) list.length = 20_000;
+      g.write(list.map(([r, c]) => {
+        const f = { ...t.own(r, c), ...patch };
+        // (Off where its row or column says on: said so; else just gone.)
+        const under = r == null || c == null ? {} : { ...t.own(null, c), ...t.own(r, null) };
+        for (const k of Object.keys(f)) if (!f[k]) under[k] ? (f[k] = 0) : delete f[k];
+        return [t.key("f", r, c), Object.keys(f).length ? JSON.stringify(f) : null];
+      }));
+      g.draw();
+    }
+    const toggle = k => format({ [k]: !g.tab().look(g.cur.r, g.cur.c)[k] });
+    const PLAIN = { b: "", i: "", u: "", s: "", al: "", n: "", bg: "", co: "" };
+    function clear() {
+      if (g.readOnly) return;
+      const t = g.tab();
+      g.write(g.filled(g.box()).map(({ r, c }) => [t.key("c", r, c), null]));
+      g.draw();
+    }
+    return { toggle, clear, format, PLAIN };
+  }
+
+  // ITS SHEETS.
+  function sheets(g) {
+    const places = new Map(); // a sheet → where one was on it
+    function openSheet(id) {
+      g.commit();
+      places.set(g.sheet, g.cur);
+      g.sheet = id;
+      g.goTo(places.get(id) ?? { r: 0, c: 0 });
+      g.draw();
+      g.wrap.scrollTop = g.wrap.scrollLeft = 0;
+      g.v.reveal(g.cur.r, g.cur.c);
+      g.wrap.focus({ preventScroll: true });
+    }
+    const freeName = () => {
+      let n = g.book.tabs.length + 1;
+      while (g.book.named(`Sheet ${n}`)) n++;
+      return `Sheet ${n}`;
+    };
+    function addSheet() {
+      if (g.readOnly) return;
+      const [key, value] = g.book.addTab(freeName());
+      g.write([[key, value]]);
+      openSheet(key.slice(2));
+    }
+    async function renameSheet(anchor = g.tabsEl) {
+      if (g.readOnly) return;
+      const id = g.sheet;
+      const name = (await theme.ask(anchor, { text: "The sheet’s name", value: g.tab().name, ok: "Rename" }))?.trim().slice(0, 60);
+      if (!name || !g.book.tab(id) || name === g.book.tab(id).name) return;
+      if (g.book.named(name) && g.book.named(name).id !== id) return void theme.ask(g.tabsEl, { text: `There is a sheet called “${name}” already.`, ok: "Close", only: true });
+      g.write([g.book.setTab(id, { name })]);
+      g.draw();
+    }
+    function removeSheet() {
+      if (g.readOnly) return;
+      if (g.book.tabs.length < 2) return void theme.ask(g.tabsEl, { text: "This is its only sheet.", ok: "Close", only: true });
+      const at = g.book.tabs.findIndex(t => t.id === g.sheet);
+      g.write([g.book.setTab(g.sheet, { gone: true })]);
+      openSheet(g.book.tabs[Math.max(0, at - 1)].id);
+    }
+    return { places, renameSheet, openSheet, addSheet, removeSheet };
+  }
+
+  // ITS TOOLBAR GROUPS and MENUS (the office shell draws them).
+  function toolbar(g) {
+    const btn = (label, title, run, style = "") => {
+      const b = h("button", { type: "button", title, ariaLabel: title, style }, label);
+      b.onclick = () => (run(), g.wrap.focus({ preventScroll: true }));
+      return b;
+    };
+    const tint = (sign, title, k, first) => {
+      const input = h("input", { type: "color", value: first, ariaLabel: title });
+      const word = h("span", { className: sign ? "" : "box", textContent: sign });
+      input.onchange = () => (word.style.setProperty("--tint", input.value), g.format({ [k]: input.value }));
+      return h("label", { className: "tint", title }, word, input);
+    };
+    const toggles = { b: btn("B", "Bold (Ctrl+B)", () => g.toggle("b"), "font-weight:700"), i: btn("I", "Italic (Ctrl+I)", () => g.toggle("i"), "font-style:italic"), u: btn("U", "Underline (Ctrl+U)", () => g.toggle("u"), "text-decoration:underline"), s: btn("S", "Strikethrough", () => g.toggle("s"), "text-decoration:line-through") };
+    const custom = h("option", { hidden: true });
+    const numSel = h("select", { title: "Number format", ariaLabel: "Number format" }, ...FORMATS.map(([x, t]) => h("option", { value: x, textContent: t })), custom);
+    numSel.onchange = () => (g.format({ n: numSel.value }), g.wrap.focus({ preventScroll: true }));
+    const align = al => () => g.format({ al });
     const tools = [
       [numSel],
-      [toggles.b, toggles.i],
-      [btn(theme.icon("alignleft"), "Align left", () => format({ al: "left" })), btn(theme.icon("aligncenter"), "Align center", () => format({ al: "center" })), btn(theme.icon("alignright"), "Align right", () => format({ al: "right" }))],
-      [btn(theme.icon("sum"), "Sum of the cells above", () => sumAbove()), btn(theme.icon("clear"), "Clear cells (Delete)", () => clear())],
+      Object.values(toggles),
+      [tint("A", "Text colour", "co", "#c5221f"), tint("", "Fill colour", "bg", "#fff2cc")],
+      [btn(theme.icon("alignleft"), "Align left", align("left")), btn(theme.icon("aligncenter"), "Align center", align("center")), btn(theme.icon("alignright"), "Align right", align("right"))],
+      [btn(theme.icon("sum"), "Sum of the cells above", () => g.sumAbove()), btn(theme.icon("clear"), "Clear cells (Delete)", () => g.clear())],
     ];
-    function sumAbove() {
-      if (readOnly || cur.r === 0) return;
-      let top = cur.r - 1;
-      while (top > 0 && data[`c:${nameOf(top - 1, cur.c)}`] != null) top--;
-      put(`c:${nameOf(cur.r, cur.c)}`, `=SUM(${nameOf(top, cur.c)}:${nameOf(cur.r - 1, cur.c)})`);
-      draw();
-    }
-    const menus = {
-      Insert: [{ label: "Sum (Σ)", run: () => sumAbove() }],
-      Format: [
-        { label: "Bold", run: () => toggle("b"), keys: "Ctrl+B" },
-        { label: "Italic", run: () => toggle("i"), keys: "Ctrl+I" },
-        "-",
-        { label: "Number", run: () => format({ n: "num" }) },
-        { label: "Percent", run: () => format({ n: "pct" }) },
-        { label: "Currency", run: () => format({ n: "cur" }) },
-        { label: "Automatic", run: () => format({ n: "" }) },
-        "-",
-        { label: "Align left", run: () => format({ al: "left" }) },
-        { label: "Align center", run: () => format({ al: "center" }) },
-        { label: "Align right", run: () => format({ al: "right" }) },
-        "-",
-        { label: "Clear formatting", run: () => each(key => put(`f:${key}`, null)) || draw() },
-      ],
-    };
-    draw();
+    return { toggles, custom, numSel, tools };
+  }
 
+  function menusOf(g) {
+    const menus = {
+      Edit: [
+        { label: "Fill down", run: () => g.fill(true), keys: "Ctrl+D" },
+        { label: "Fill right", run: () => g.fill(false), keys: "Ctrl+R" },
+        "-",
+        { label: "Delete rows", run: () => g.takeOut("r") },
+        { label: "Delete columns", run: () => g.takeOut("k") },
+        { label: "Delete this sheet", run: () => g.removeSheet() },
+      ],
+      Insert: [
+        { label: "Row above", run: () => g.putIn("r", false) },
+        { label: "Row below", run: () => g.putIn("r", true) },
+        { label: "Column left", run: () => g.putIn("k", false) },
+        { label: "Column right", run: () => g.putIn("k", true) },
+        "-",
+        { label: "Sheet", run: () => g.addSheet() },
+        { label: "Sum (Σ)", run: () => g.sumAbove() },
+      ],
+      Format: [
+        { label: "Bold", run: () => g.toggle("b"), keys: "Ctrl+B" },
+        { label: "Italic", run: () => g.toggle("i"), keys: "Ctrl+I" },
+        "-",
+        ...FORMATS.map(([n, label]) => ({ label, run: () => g.format({ n }) })),
+        "-",
+        { label: "No fill colour", run: () => g.format({ bg: "" }) },
+        { label: "Rename this sheet…", run: () => g.renameSheet() },
+        { label: "Clear formatting", run: () => g.format(g.PLAIN) },
+      ],
+      Help: [{ label: "Functions", edits: false, run: () => names() }],
+    };
+    function names() {
+      const close = h("button", { type: "button", className: "cw-btn primary", textContent: "Close", onclick: () => d.close() });
+      const d = h("dialog", { className: "cw-sheet sg-names", ariaLabel: "Functions" }, h("h2", { textContent: "Functions" }), h("p", { textContent: "A formula starts with =, as in =SUM(A1:A9). A $ holds a row or column in place when the formula is copied, as in =A1*$B$1 (F4 puts it in). Another sheet’s cell is ='Sheet 2'!A1." }), h("ul", {}, ...C.names.map(n => h("li", { textContent: n }))), h("div", { className: "row" }, close));
+      d.onclose = () => d.remove();
+      document.body.append(d);
+      d.showModal();
+    }
+    return { menus };
+  }
+
+  // ONE GRID: what it holds and where one is in it, `g`, shared by its parts: each puts in it what the others call.
+  function create({ cells = {}, readOnly = false, onSets = () => {} } = {}) {
+    const v = view.create();
+    const book = B.bookOf(cells);
+    const g = {
+      data: { ...cells },
+      book,
+      calc: C.of(book),
+      sheet: book.tabs[0].id, // the one shown
+      cur: { r: 0, c: 0 },
+      anchor: { r: 0, c: 0 },
+      whole: null, // whole rows chosen ("r"), whole columns ("k"), or "all"
+      editing: null, // { input, key, r, c }
+      typing: 0, // when something was last typed
+      people: [],
+      readOnly,
+      onSets,
+      tab: () => g.book.tab(g.sheet),
+      refEl: h("span", { className: "ref", textContent: "A1" }),
+      fxIn: h("input", { ariaLabel: "Formula", spellcheck: false, autocomplete: "off" }),
+      v,
+      wrap: v.el,
+      tabsEl: h("div", { className: "tabs" }),
+    };
+    for (const part of [writing, choosing, drawing, dressing, sheets, toolbar, hand.attach, menusOf]) Object.assign(g, part(g));
+    const el = h("div", { className: "sg" }, h("div", { className: "fx" }, g.refEl, h("span", { textContent: "ƒx" }), g.fxIn), g.wrap, g.tabsEl);
+    g.draw();
     return {
       el,
       canvas: el,
-      tools,
-      menus,
-      undo,
-      redo,
-      // ANOTHER's CELLS: drawn (a cell being edited here kept as it is).
+      fits: true, // (it scrolls by itself: the shell gives it its whole place)
+      tools: g.tools,
+      menus: g.menus,
+      undo: g.undo,
+      redo: g.redo,
+      // ANOTHER's CELLS: drawn; one stays on the cell one was on, wherever it is now.
       set(next) {
-        data = { ...(next.cells ?? {}) };
-        if (!editing) draw();
+        const was = [g.cur, g.anchor].map(x => g.tab().key("c", x.r, x.c));
+        g.data = { ...(next.cells ?? {}) };
+        g.read();
+        const [c, a] = was.map(k => g.tab().placeOf(k));
+        if (c) g.cur = c;
+        if (a) g.anchor = a;
+        if (!g.editing) g.draw();
       },
-      // WHAT IT HOLDS now, a cell still being typed in too.
-      value: () => (editing && (commit(), draw()), { cells: { ...data } }),
-      busy: () => !!editing || Date.now() - typing < 1500,
-      readOnly: on => ((readOnly = on), (fxIn.readOnly = on)),
+      // WHAT IT HOLDS now, a cell still being typed in too; and the sheet shown.
+      value: () => (g.editing && (g.commit(), g.draw()), { cells: { ...g.data }, sheet: g.sheet }),
+      busy: () => !!g.editing || document.activeElement === g.fxIn || Date.now() - g.typing < 1500,
+      readOnly: on => ((g.readOnly = on), (g.fxIn.readOnly = on), g.draw()),
+      at: () => g.tab().key("c", g.cur.r, g.cur.c),
+      others: list => ((g.people = list), g.editing || g.draw()),
     };
   }
-  return { create, evaluate, parseRef, shown, nameOf };
+  return { create };
 }
