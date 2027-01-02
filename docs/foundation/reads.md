@@ -327,6 +327,8 @@ t.onState(fn)
   `forget`), across tables and rounds, until this page puts the piece. Nothing a person does waits for such a read. Live, one
   page in an hour: 2,988 reads answered "not there", 21 addresses about 100 times each. A page left open 12 minutes: 397
   before, 125 after; in its last six, 154 and 18.
+  A table whose KEY is asked for in vain is none of this page's work until the key comes (`lockedNow`): its pieces can't be named,
+  so `keep` passes it over and says so once. (1-02, live: it threw, every minute, and no other table was copied meanwhile.)
 - **R6 — Read once, then followed (owner 10-15: "we should not be making unnecessary calls … not using the same data
   already available").** Every contract that can change (a tail, a bag, a key log, a register) is read through ONE door,
   `node.contract(id)`, which keeps its read state per contract: `UNKNOWN → ASKED → HELD`, `ABSENT`, `STALE`. The first

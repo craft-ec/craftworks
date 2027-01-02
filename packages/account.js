@@ -302,7 +302,7 @@ export async function mount(ctx, el) {
       const sayRun = r => {
         button.disabled = !r.end;
         if (r.end && r.error) said.textContent = `Stopped after ${n(r.done ?? 0)} of ${n(r.of ?? 0)}: ${ctx.say(new Error(r.error))} Press it again to go on.`;
-        else if (r.end) said.textContent = `Finished ${ago(r.end)}: ${n(r.of - r.bad.length)} of ${n(r.of)} kept${r.bad.length ? `; not kept: ${names(r.bad)}` : ""}.${copiesSaid(r.result)}`;
+        else if (r.end) said.textContent = `Finished ${ago(r.end)}: ${n(r.of - r.bad.length - (r.locked?.length ?? 0))} of ${n(r.of)} kept${r.bad.length ? `; not kept: ${names(r.bad)}` : ""}.${r.locked?.length ? ` Can't be opened on this device, as their key is missing: ${names(r.locked)}.` : ""}${copiesSaid(r.result)}`;
         else said.textContent = `${r.from ? "It stopped when the page was closed; going on. " : ""}${doing(r)} You can go to other pages; keep Craftworks open.${quiet(r)}`;
       };
       let ended = null;

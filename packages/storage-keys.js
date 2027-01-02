@@ -155,6 +155,23 @@ export const start = async ctx => our => {
       else unkeyed.delete(idHex);
     }
   }
+  // A TABLE's TREE AS IT STANDS: its root, its blocks' contracts (null where it is not all here), and why none can be named here:
+  // its key was asked for and is not held (null once it is). Never a throw: 1-02, live, one such table of a space ended the
+  // minute's whole round of copying (`keep`), every minute for days, and every other table was left uncopied with it.
+  const treeNow = id => {
+    const asset = () => {
+      try {
+        return core.tail_asset(id);
+      } catch (e) {
+        return { locked: e?.message ?? String(e) };
+      }
+    };
+    return {
+      rootNow: () => core.tail_root(id),
+      blocksNow: () => asset().groups?.flatMap(g => g.slots.map(([, c]) => c)) ?? null,
+      lockedNow: () => asset().locked ?? null,
+    };
+  };
   // WRITES MOVE ONTO THE NEWEST EPOCH: an open tail seals with the epoch current when it opened; when the group has
   // moved since (a node removed: it holds the older epochs), what is written from now on is sealed with the newest.
   let resealing = null;
@@ -313,7 +330,7 @@ export const start = async ctx => our => {
   }
 
   Object.assign(our, {
-    unkeyed, keepAlternates, alternates, problems, problemKinds, spaceKey, problem, solved, lostIn, epochKeys, sealOwn,
+    unkeyed, keepAlternates, alternates, problems, problemKinds, spaceKey, problem, solved, lostIn, epochKeys, treeNow, sealOwn,
     newestKey, sealNewest, tails, waiting, mergedNow, reopenSoon,
   });
 };

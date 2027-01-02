@@ -310,3 +310,26 @@ test("a table whose tree could not be read is named as not copied whole, never a
   const { copies } = await (await page(n, { more: [lost] })).now();
   assert.deepEqual([copies.not, copies.pieces, copies.other], [["doc-lost"], [], 0]);
 });
+
+// SEALED WITH A KEY NOT HELD HERE (1-02, live: such a table of a space ended the whole round, every minute for days): not tried
+// again, no failure said each minute, the others kept and copied; named by its own words; kept at once when the key comes.
+test("a table whose key is not here stops no other, is tried once, and is kept as soon as its key comes", async () => {
+  let key = false, tries = 0;
+  const why = "its tree is sealed with the key of epoch 5: not held here, or held from another branch";
+  const d = doc("doc-sealed", "1", 3), other = doc("doc-2", "2", 3), old = { ...doc("phone", "4", 2), blocksNow: () => null, lockedNow: () => why };
+  const sealed = { ...d, lockedNow: () => (key ? null : tries ? why : null), blocksNow: () => (key ? d.blocksNow() : null), keep: how => (tries++, key ? d.keep(how) : Promise.reject(new Error(why))) };
+  const n = Object.assign(node(), { lists: new Map(), look: () => ({ known: 9, copies: 7, bytes: 1 }), held: id => new Set(["b1", "b2", "20", "21", "22"]) });
+  n.open = true;
+  const p = await page(n, { more: [sealed, other], siblings: [old] });
+  await p.ticks(6); // (fails where anything is said as failed)
+  assert.equal(tries, 1);
+  assert.deepEqual(n.lists.get(`t/${other.id}`), ["20", "21", "22"]);
+  const out = await p.now();
+  assert.deepEqual(out.filter(k => k.error).map(k => [k.name, k.locked]), [["doc-sealed", true]]);
+  const noted = JSON.parse(p.keep.get("now/me"));
+  assert.deepEqual([noted.bad, noted.locked, out.copies.not], [[], ["doc-sealed"], []]);
+  key = true;
+  await p.ticks(3);
+  assert.deepEqual(n.lists.get(`t/${d.id}`), ["10", "11", "12"]);
+  assert.equal(JSON.parse(p.keep.get(d.id)).locked, undefined);
+});

@@ -37,6 +37,7 @@ async function page(marks, held = {}, table = "x-tables") {
   const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); };
   await our.epochKeys(TAIL, [136, 169], table);
   await settle();
+  out.tree = c => (Object.assign(our.core, c), our.treeNow(new Uint8Array(32)));
   out.lost = async t => our.lostIn(SPACE, t);
   return out;
 }
@@ -69,4 +70,15 @@ test("asked for and reported once, then later and later; a key that came is used
   } finally {
     Date.now = real;
   }
+});
+
+test("a tree whose key is not held is said to be locked, never thrown at whoever asks for its blocks", async () => {
+  const p = await page({});
+  const at = f => p.tree({ tail_root: () => "r", tail_asset: f });
+  const sealed = at(() => { throw "its tree is sealed with the key of epoch 5: not held here, or held from another branch"; });
+  assert.deepEqual([sealed.rootNow(), sealed.blocksNow(), /epoch 5/.test(sealed.lockedNow())], ["r", null, true]);
+  const half = at(() => ({ need: ["x"] }));
+  assert.deepEqual([half.blocksNow(), half.lockedNow()], [null, null]);
+  const whole = at(() => ({ groups: [{ slots: [["a", "A"], ["b", "B"]] }] }));
+  assert.deepEqual([whole.blocksNow(), whole.lockedNow()], [["A", "B"], null]);
 });

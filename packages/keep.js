@@ -345,6 +345,8 @@ export async function start(ctx) {
       new Promise((_, no) => (stop = ctx.every(null, 5000, () => (Date.now() - movedAt.get(id) >= LIMIT || Date.now() - t0 >= LONGEST) && no(new Error(`${t.app}: not kept in ${Math.round((Date.now() - t0) / 60000)} min (its blocks may be missing): tried again later`))))),
     ])
       .catch(async e => {
+        // (Its KEY NOT HELD HERE: that is no failure to try again, and what the page's reads asked for and said already. 1-02.)
+        if (locked(t)) return { locked: true };
         // (Copied all the same, as far as it is open here: a long table on a slow node is never asked whole within LIMIT.)
         await ctx.optional("keep: copied", copyTree(t, rankOf(t)), () => false);
         // Its own table: this node holds it, so never lost — asked again within the hour.
@@ -353,6 +355,14 @@ export async function start(ctx) {
       })
       .finally(() => stop());
     if (!out) return out;
+    if (out.locked) {
+      // (What was noted of it stays, its pieces' number with it: its copies keep their room.)
+      const had = read((await records()).rows().find(r => r.key === id && r.value) ?? { value: "null" });
+      const rec = { ...had, name: t.app, at: Date.now(), error: "its key is not on this device", locked: true };
+      ctx.log("kept", { what: `${t.app}: ${rec.error}, kept once it comes` });
+      if (!had?.locked) await note(id, rec);
+      return rec;
+    }
     const { ids, ...asked } = out;
     const rec = had ? { ...asked, full, onNode: had.onNode, by: had.by } : { ...(await onNode(`t/${idOf(t)}`, out)), ...(quick ? { full } : {}) };
     const c = await copyTree(t, rankOf(t), true);
@@ -379,6 +389,9 @@ export async function start(ctx) {
     for (const name of names) if (!(await identity.keepOnNode(name, []))) return;
     await t.put(me, JSON.stringify({ by: identity.build, at: Date.now() }));
   }
+  // SEALED WITH A KEY NOT HELD HERE: none of its pieces can be named, so there is nothing to keep but its head (`keepHeads`) until the
+  // key comes, and then it is due at once. Not tried meanwhile (owner 12-30: ask only for what is there).
+  const locked = t => !!t.lockedNow?.();
   async function due() {
     const held = new Map((await records()).rows().map(r => [r.key, read(r)]));
     const all = await allKey();
@@ -386,9 +399,9 @@ export async function start(ctx) {
       const r = held.get(k);
       // (A failed attempt is not a keep: "not found" can be a search that missed — asked again within the hour.)
       // (Kept before this node's login build took it, or any list: due now, its list handed over with it.)
-      return !r || (!r.error && k !== all && (r.onNode === undefined || (r.onNode && r.by !== identity.build) || r.copied !== copies.build)) || Date.now() - (r.full ?? r.at) > (r.error ? RETRY : every);
+      return !r || r.locked || (!r.error && k !== all && (r.onNode === undefined || (r.onNode && r.by !== identity.build) || r.copied !== copies.build)) || Date.now() - (r.full ?? r.at) > (r.error ? RETRY : every);
     };
-    return { tables: catalogFirst((await storage.own()).filter(t => stale(idOf(t), TABLE_EVERY))), all: stale(all, 7 * TABLE_EVERY) };
+    return { tables: catalogFirst((await storage.own()).filter(t => !locked(t) && stale(idOf(t), TABLE_EVERY))), all: stale(all, 7 * TABLE_EVERY) };
   }
 
   // A TABLE NOBODY OPENED (a space not visited for months): keeping keeps what this page opened (`storage.own`), so once
@@ -510,7 +523,7 @@ export async function start(ctx) {
       const out = [];
       for (const [ts, whose, rank] of [[await storage.own(), ""], [await storage.siblings(), " (another device's)", RANK.siblingBlocks]])
         for (const t of ts) {
-          if (isJournal(t.app) || no.has(idOf(t)) || (!left(t) && !some)) continue;
+          if (isJournal(t.app) || locked(t) || no.has(idOf(t)) || (!left(t) && !some)) continue;
           const has = left(t) ? null : await copies.held(idOf(t));
           // (Its tree not open here: which its pieces are is not known, so never said to be whole.)
           if (!has || behind(t, has) || !t.blocksNow()?.every(id => has.has(id))) out.push({ t, name: `${t.app}${whose}`, n: left(t), rank: rank ?? rankOf(t) });
@@ -613,7 +626,7 @@ export async function start(ctx) {
       await openKeys();
       let closed, tables, missing;
       const kept_ = new Map(); // a table's id → its record; null: not there
-      const bad = t => (r => r === undefined || r?.error || r?.damaged)(kept_.get(idOf(t)));
+      const bad = t => (r => r === undefined || (r?.error && !r.locked) || r?.damaged)(kept_.get(idOf(t)));
       // THOSE NOT KEPT ARE TRIED AGAIN at the end, twice (12-29, live: two runs of 31 tables left out one and two, never the
       // same ones: a question the node did not answer in time).
       for (let round = 0; round < 3; round++) {
@@ -637,7 +650,7 @@ export async function start(ctx) {
       const kept = [...[...kept_.values()].filter(Boolean), ...closed.map(name => ({ name: called(name), error: "not opened" })), ...missing.map(name => ({ name: called(name), error: "not found" }))];
       said_({ done: tables.length, name: null, blocks: null, again: false });
       kept.copies = await ctx.optional("keep: the copies made", copiesMade(said_), () => null);
-      const end = { end: Date.now(), of: kept.length, bad: kept.filter(k => k.error || k.damaged).map(k => called(k.name)), result: kept.copies };
+      const end = { end: Date.now(), of: kept.length, bad: kept.filter(k => (k.error && !k.locked) || k.damaged).map(k => called(k.name)), locked: kept.filter(k => k.locked).map(k => called(k.name)), result: kept.copies };
       said_(end);
       await (await records()).put(await nowKey(), JSON.stringify({ at, ...end }));
       return kept;

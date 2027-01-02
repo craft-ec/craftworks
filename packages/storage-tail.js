@@ -4,7 +4,7 @@ export const start = async ctx => our => {
   const {
     HISTORY, daysFor, rootFirst, rowFacts, fault, Fault, auth, space, access, WAIT, core, within, wrote, contract,
     onContract, dataChanged, ask, tailCode, Core, blocks, feed, bytes, filedAfter, enc, CATALOG, CHANNELS, UNGROUPED,
-    progress, settle, pageOf, unkeyed, alternates, spaceKey, problem, solved, epochKeys, sealOwn, newestKey, tails, waiting,
+    progress, settle, pageOf, unkeyed, alternates, spaceKey, problem, solved, epochKeys, treeNow, sealOwn, newestKey, tails, waiting,
     reopenSoon, live, spaceOfTail, ownKeys, opening, opensLog, byNameTable, blinded, whenListed,
   } = our;
 
@@ -177,9 +177,8 @@ export const start = async ctx => our => {
       // (AFTER the saves made before it, and BESIDE those made since — in their queue only for its last step, below. 12-29,
       // live: a block "not found" takes 4 s, and a post, an upload's row waited for a whole table's.)
       keep: how => (keeping = Promise.all([ctx.background("storage: keeping", keeping), ctx.background("storage: queue", queue)]).then(() => keep(how))),
-      // ITS TREE's BLOCKS as it stands (their contracts; null where it is not all here), and its root.
-      rootNow: () => core.tail_root(id),
-      blocksNow: () => core.tail_asset(id).groups?.flatMap(g => g.slots.map(([, c]) => c)) ?? null,
+      // ITS TREE as it stands: `rootNow`, `blocksNow` (their contracts), `lockedNow` (why not one can be named here).
+      ...treeNow(id),
       // WRITTEN OUT NOW (what is waiting in the tail, into the tree): before an EDIT, so the version it replaces is
       // in a tree — and its root logged — and every edit leaves the one before in its history.
       flushNow: () => (queue = ctx.background("storage: queue", queue).then(() => core.tail_pending(id) > 0 && flush())),
