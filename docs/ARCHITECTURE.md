@@ -163,7 +163,7 @@ The ones everything else rests on. The whole list of packages is `publish/src/pa
 | Capability | Rule |
 |---|---|
 | `governance` | who holds authority over an object; inherited from its container (realm → space → object), overridable per object |
-| `roles` | named permission sets through which authority is held: built-in, published templates, or defined in one space |
+| `roles` | named permission sets through which authority is held: built-in, or defined in one space (no ready-made sets to pick from: dropped by the owner, 2027-01-02) |
 | `access` | who may read (holds the key) and write (a role that permits it); a site acts only with the person's grant |
 | `membership` | who belongs: joining, leaving, inviting, removing. Your account's members are its devices (one list; each credential names its node key) |
 | `administration` | an object's settings and policies |
@@ -220,7 +220,7 @@ uses the tokens, never its own colours or sizes — so a new look, or a second t
   names is taken out, by any member's page or, with every page closed, by a member's node (FOUNDATION §3 "Members and
   keys"). Limits: a writer can still claim an early time or name nothing (honour, as before); a clock more than an hour
   ahead is not followed. Later, when needed: witnessed snapshots (a known witness set, quorums that intersect).
-- **Roles are per space** (holding a role never crosses spaces); definitions are built-in, published templates, or local.
+- **Roles are per space** (holding a role never crosses spaces); definitions are built-in or local.
 - **Confidentiality.** Every private table is sealed, with a key derived from the group's current key and the table's
   name. The group is a space's members (one per DID), or your account's devices; its keys are a BeeKEM tree, and each
   change of them is a GENERATION. BeeKEM replaced MLS, which needs one agreed order of commits that no server here could
@@ -579,29 +579,20 @@ how "global" works depends on its shape:
 - SHARED-OBJECT apps — one thing edited by many (Wiki, Docs, Sheets, Vote): ownership decides who edits. NOBODY EDITS
   ANOTHER PERSON'S PAGE.
 
-**Wiki** (federated, as Ward Cunningham's Federated Wiki, plus ranking):
+**Wiki** (federated, as Ward Cunningham's Federated Wiki):
 - YOUR wiki: only you edit. Others FORK a page into their own wiki, or send a SUGGESTION you accept or decline.
 - A SPACE's wiki: the space owns its pages; members whose role may edit do (Wikipedia-like, under the space's rules:
   who edits, approves, reverts); others suggest. A page is stored as SECTIONS (one row each): two editors of different
   sections never collide; two of one section are both kept and shown as a conflict — nothing is lost silently. Every
   edit signed by its author; the history shows who changed what. Real-time co-editing (a CRDT) is not needed here.
-- GLOBAL: ONE OWNERLESS COMMONS (owner 10-11: "a global space without owner, everyone can read and edit, complete
-  history"): a public space (no encryption group, so no key holder) whose pages anyone reads and edits — each editor's
-  changes in its own feed, merged (a CRDT, below); every edit signed and kept; a revert is just another edit. What an
-  owner would do is done by RULES: a REPUTATION GATE (vouched accounts edit directly; new or unvouched ones SUGGEST,
-  and a gated editor accepts — fake accounts gain nothing, reputation comes only from vouches); restricting an account,
-  settling an edit war, hiding a revision (kept in history, hidden) — by VOTE of reputation holders, its outcome
-  applied as the next edit or act; the rules fixed at the commons' creation and changed ONLY by Vote. No one person can
-  change anything for everyone. FORKS stay possible (your own wiki) but optional; there is one page per title.
-  (Superseded design, kept for the record: a gathering of everyone's versions ranked by votes, links, reputation and
-  freshness, as Federated Wiki plus ranking.)
+- No wiki shared by everybody (dropped by the owner, 2027-01-02): a wiki is a person's or a space's. "Everyone"
+  lists the public pages of all of them, each opened in its own wiki.
 - STATUS (live): YOUR wiki and a SPACE's BUILT — app `wiki` over `wiki-pages`
   (no store of its own: a page is an item of kind `wiki`, unique per wiki by its normalized title; each section one
   writer's latest version, a `wiki-section` item attached to it; a version names the hash it was written over and the
   conflict heads it settles, so heads, conflicts and suggestions are computed alike by every reader). Who edits a
   space's: its `edit` policy on the `wiki` domain (Settings → Wiki); others suggest. [[links]] (missing ones to create),
   what links here, an index tree, history and restore (storage's per-item history), copy with lineage, propose back.
-  GLOBAL commons: NOT built — `wiki-pages.of` refuses that scope by name (after Vote).
   Its look is `wiki-look` (12-31): a search box on every page (titles and text, `wiki-pages.search`), a front page that leads
   in (where to start, every page by letter, pages linked to and not written), a page's contents beside it.
 
@@ -627,8 +618,8 @@ for all three — Yjs or Loro (JS) or Automerge (Rust, compiles to wasm, fits th
 reach the same state?" — every edit kept, the same set of edits gives the same result in any order, no one waits for
 anyone. CONSENSUS answers "which of several conflicting options wins?" — a quorum must agree. MERGE where everything can
 be kept (text, cells, lists, wiki edits, the storage feeds); AGREE only where one option must win: the token (witnesses
-by lot sign k-of-n — no double spend), reward statements (a committee signs one root), Vote's finalization (fixed at a
-snapshot), and the wiki commons' disputes (an edit war, a ban, a rule change go to Vote).
+by lot sign k-of-n — no double spend), reward statements (a committee signs one root), and Vote's finalization (fixed at
+a snapshot).
 
 **Productivity queue** (none needs the token; each a lens a space turns on, telemetry from the one collector, row 9):
 1. WIKI — as above.
@@ -689,7 +680,6 @@ snapshot), and the wiki commons' disputes (an edit war, a ban, a rule change go 
    together; copies downloaded as Word, Markdown, Excel, CSV and PowerPoint, and printed. A slide is edited as it looks,
    not as Markdown. NOT built: import; formulas beyond SUM, AVERAGE, MIN, MAX, COUNT and arithmetic; rows and columns
    inserted (the grid is 26 by 200); the presenter view; cursors and presence.
-   The GLOBAL WIKI commons comes after VOTE (its governance).
 
 **Commerce — RESALE of editions (after the token is released and stable):** selling a copy you own, ON THE ITEM'S PAGE
 (owner 10-10: no separate shop): "sell for X" escrows the copy into a SWAP and posts the offer to the item's public
@@ -723,10 +713,10 @@ Each phase: build → the private node (all three sites) → published through B
 | 7 | **Index** | `index` | the Bag: inbox (sealed pointers), directory (public, handle + id), comments | done — inbox, directory, comments, public listings and pointers (bags), Discover |
 | 8 | **Chat** | `chat` page | a space + its MLS group + content (messages) + index (inbox) | done — direct, group and mail conversations; a space's channels, each with its readers and posters |
 | 9 | **Privacy and observability** | all | padding, sealed senders, no time-sortable ids in private spaces; health in `trace`/`account`; ANALYTICS: view counts (one entry per viewer per item, as Grid's tally — deduped, windowed like the feeds, public item counted publicly, private item only among its readers) and the feed bar's Popular | observability done (signals counted, windowed, on the buttons; Popular; hide and flag; NSFW by choice); HEALTH TELEMETRY (10-11): one collector in the loader for every package and app — uncaught errors, rejected promises, packages that fail to load, failure log lines, apps opened in the heartbeat — into the day's health bag sealed to support (live v378), beside the mechanisms' own reports (keys, joins, reads, witness); privacy hardening not started |
-| 10 | **When needed** | `ordering`, `roles`, `keys` | witnessed snapshots; enterprise role templates and escrow | — |
+| 10 | **When needed** | `ordering`, `roles`, `keys` | witnessed snapshots; enterprise escrow | — |
 | 11 | **Global analytics** | `signals`, `index`, `keep` | network-wide counts every reader agrees on, as the basis of usage QUOTAS and REWARDS: each signal also one entry in a public per-item TALLY (one per person; private items under a per-item alias that cannot be linked across items); QUALIFIED counts (standing: account age, proof of work, later stake or payment) beside the raw ones; quotas on resources held and served (bytes per account), not on engagement; each period SETTLED by independent checkers running the same pure function over the public tallies and signing the result | TAKEN OUT 12-28 with the token and proof of storage (owner), except usage counts, daily statements and vouching; a separate token system comes later. Before that: built in shadow mode — usage record, keepers, DAILY statements final by the date for everyone, ledger, levels and gated items (REWARDS.md); contributions still self-stated until the TOKEN (docs/TOKEN.md: own standard, owner chains, no sequencer — designed, related-contract validation measured) |
 | 12 | **Compute (craftvm)** | `identity`, delegates | programs in nodes (delegates): bots, workflows, services — their clock the node's wake-ups | not started — no longer blocked: a delegate's new contracts reach the network since freenet 0.2.146 (#5542) |
-| 13 | **App domains** | all | the apps beyond today's: their kinds, looks and rules declared, built on the one frame | built: Wiki, Blog, Forms, Vote (§7 items 1–4), shared items, Docs, Sheets and Slides edited together (item 5, and what it still lacks), plus Book, Video, Studio, Bookmarks, Builder and Templates; NOT built: the Wiki's global commons, edition resale after the token |
+| 13 | **App domains** | all | the apps beyond today's: their kinds, looks and rules declared, built on the one frame | built: Wiki, Blog, Forms, Vote (§7 items 1–4), shared items, Docs, Sheets and Slides edited together (item 5, and what it still lacks), plus Book, Video, Studio, Bookmarks, Builder and Templates; NOT built: edition resale after the token |
 | 14 | **Templates** | all | an app made from another's shape | — |
 
 Built already (in the shape since phase 0): identity with rotatable keys (key log contract `idlog`), PIN
