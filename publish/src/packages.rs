@@ -137,6 +137,8 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("contact", "module", app.join("packages/contact.js")),
         ("items", "service", app.join("packages/items.js")),
         ("items-rooms", "service", app.join("packages/items-rooms.js")),
+        ("bar-chart", "service", app.join("packages/bar-chart.js")),
+        ("item-stats", "service", app.join("packages/item-stats.js")),
         ("items-counts", "service", app.join("packages/items-counts.js")),
         ("items-read", "service", app.join("packages/items-read.js")),
         ("items-feed", "service", app.join("packages/items-feed.js")),
@@ -293,6 +295,9 @@ fn moderators(app: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
         ("report-item", "service", app.join("packages/report-item.js")),
         ("moderation-desk", "service", app.join("packages/moderation-desk.js")),
         ("moderation-page", "module", app.join("packages/moderation-page.js")),
+        ("moderation-menu", "service", app.join("packages/moderation-menu.js")),
+        ("site-stats", "service", app.join("packages/site-stats.js")),
+        ("statistics-page", "module", app.join("packages/statistics-page.js")),
     ]
 }
 

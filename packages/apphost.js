@@ -472,7 +472,7 @@ export async function start(ctx) {
       "load", "picture", "weigh", "isShown", "urlOf", "keepDraft", "keepPicture", "saved", "arrived", "underway", "linkOf", "replyAgent", "letOut", "connector",
       "pins", "labels", "people", "prefs", "progress", "publicIn", "publicSpace", "publicSpaces", "range", "reaches", "visible", "waiting", "page", "pages",
       "has", "is", "at", "about", "refs", "lists", "roles", "domains", "acts", "mayEdit", "needsReview", "front", "review", "drafts", "thread", "probe", "editorAt",
-      "opened", "reading", "played", "showing", "settings", "policyIn", "config",
+      "opened", "reading", "played", "pageOpened", "onScreen", "showing", "settings", "policyIn", "config",
       // (10-20: Docs — a document's text and marks as they are now, `codoc.state`.)
       "state",
       // (10-30, a person's Drive: `share.groups` — the item groups they are in — refused as a write.)

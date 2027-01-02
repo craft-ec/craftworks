@@ -7,8 +7,7 @@
 //   const usage = await ctx.require("usage");
 //   usage.track(itemRef, { kind, title }, [fileRef | fileRoot, …])   // whose files are these (their bytes count for the item)
 //   usage.watch(mediaElement, itemRef, { kind, title })      // its playing time counted
-//   usage.opened(itemRef, { kind, title })                   // an item's page opened
-//   usage.reading(pageElement, itemRef, { kind, title })     // its time on the page counted (an item that does not play)
+//   usage.onPage(pageElement, itemRef, { kind, title }, { outside })   // an item's own page: viewed, opened, its time counted
 //   await usage.month("2026-10")                             // [{ ref, kind, title, s, b, n }], most used first
 //   await usage.flush()
 //   await usage.contribute(amount, days = 30)                // a contribution (SHADOW: a preview, nothing given;
@@ -42,9 +41,44 @@ function watcher(count) {
     media.addEventListener("seeking", () => (last = null));
   };
 }
-// IN AN APP's FRAME: the watcher there, its seconds told to the host (`played`).
+// TIME ON THE PAGE: each second the person is active where the page is drawn (an input in the last 2 minutes: a tab left
+// open is not reading; the last minute, where the keyboard is elsewhere: another window, or a link just opened and only
+// scrolled, which the node's own page around this one keeps the focus of), until the page goes — told to `count(ref, info, seconds)`. ONE reader, as the watcher: the page's, and an app
+// frame's, for only the frame sees what is pressed and scrolled in it. (2027-01-02, v535: counted by the host alone, a long
+// article in Blog or Board stopped counting 2 minutes after the last input outside the frame.)
+function reader(ctx, count) {
+  let lastInput = Date.now();
+  for (const e of ["pointermove", "pointerdown", "keydown", "wheel", "scroll", "touchstart"]) addEventListener(e, () => (lastInput = Date.now()), { passive: true, capture: true });
+  // ONE CLOCK for all of them. Each tick counts the time since the one before, at most 5 s (on a busy page they come late, and
+  // some never), once an item: a page drawn again goes on, and one built but never shown is let go after a minute.
+  const pages = new Map(); // the page's element → { ref, info, shown, waited }
+  let clock = null;
+  let last = 0;
+  const tick = () => {
+    const now = Date.now();
+    const s = Math.min(5, (now - last) / 1000);
+    last = now;
+    const open = new Map();
+    for (const [el, x] of pages)
+      if (el.isConnected) (x.shown = true), open.set(x.ref, x.info);
+      else if (x.shown || ++x.waited > 60) pages.delete(el);
+    if (document.visibilityState === "visible" && now - lastInput < (document.hasFocus() ? 120e3 : 60e3)) open.forEach((info, ref) => count(ref, info, s));
+  };
+  return (el, ref, info) => {
+    last ||= Date.now();
+    clock ??= ctx.every(null, 1000, tick);
+    pages.set(el, { ref, info, shown: false, waited: 0 });
+  };
+}
+// IN AN APP's FRAME: the watcher and the reader there, their seconds told to the host (`played`, `onScreen`).
 export function frame(cap, ctx) {
-  return { watch: watcher((ref, info, s) => void ctx.background("usage: played", cap.played(ref, { kind: info?.kind ?? null, title: info?.title ?? null }, s))) };
+  const said = info => ({ kind: info?.kind ?? null, title: info?.title ?? null });
+  const reading = reader(ctx, (ref, info, s) => void ctx.background("usage: read", cap.onScreen(ref, said(info), s)));
+  return {
+    watch: watcher((ref, info, s) => void ctx.background("usage: played", cap.played(ref, said(info), s))),
+    reading: reading,
+    onPage: (el, ref, info, { outside = null } = {}) => (reading(el, ref, info), void ctx.background("usage: a page opened", cap.pageOpened(ref, said(info), { outside }))),
+  };
 }
 
 export async function start(ctx) {
@@ -70,7 +104,17 @@ export async function start(ctx) {
     mine.set(key, a);
     dirty.add(key);
   };
-  const add = (ref, info, d) => count(`d:${dayOf()}:${ref}${PAGE}`, { kind: info?.kind ?? null, title: info?.title ?? null }, d);
+  let unsaved = 0; // seconds counted since they were last written down
+  let wait = 5; // …and how many may be (an item just begun: few)
+  function add(ref, info, d) {
+    count(`d:${dayOf()}:${ref}${PAGE}`, { kind: info?.kind ?? null, title: info?.title ?? null }, d);
+    if (!d.s) return;
+    if (!grewAt.has(ref)) wait = 5;
+    unsaved += d.s;
+    grewAt.set(ref, Date.now());
+    untold.add(ref);
+    if (unsaved >= wait) write();
+  }
   // DATA: every piece `files` received over the network, by its file's root — to the item that file is (else the file).
   addEventListener("craftworks:bytes", e => {
     const { root, bytes } = e.detail ?? {};
@@ -92,25 +136,29 @@ export async function start(ctx) {
   const track = (ref, info, roots) =>
     roots.map(r => r?.root ?? r).filter(r => typeof r === "string").forEach(r => owners.set(r, { ref, ...info }));
   const watch = watcher((ref, info, s) => add(ref, info, { s }));
-  // WATCH TIME from an app's FRAME (its player is there: `frame`'s watcher): counted as it is here, never more than the
-  // time that passed since that item's last report — an app cannot add time that was not.
-  const lastPlayed = new Map();
-  function played(ref, info, s) {
+  // NEVER MORE THAN THE TIME THAT PASSED, whoever tells it (an app's frame, a page drawn twice): an item's seconds come out of
+  // what the clock gave it, kept up to 30 s, as a busy page hears several at once. (2027-01-02, private nodes: counted one by
+  // one, those that came together were lost: a form read for 12 s had under 5.)
+  const real = new Map(); // an item → { at, left: seconds passed and not counted }
+  function counted(ref, info, s) {
     const now = Date.now();
-    const was = lastPlayed.get(ref) ?? now - 2000;
-    lastPlayed.set(ref, now);
-    const real = Math.max(0, (now - was) / 1000);
-    const n = Math.min(Number(s) || 0, real, 2);
+    const r = real.get(ref) ?? { at: now, left: 2 };
+    const left = Math.min(30, r.left + (now - r.at) / 1000);
+    const n = Math.max(0, Math.min(Number(s) || 0, left));
+    real.set(ref, { at: now, left: left - n });
     if (n > 0) add(String(ref), { kind: info?.kind ?? null, title: info?.title ?? null }, { s: n });
   }
-  const opened = (ref, info) => add(ref, info, { n: 1 });
-  // TIME ON THE PAGE: each second its page is shown, the window focused and the person active (an input in the last
-  // 2 minutes: a tab left open is not reading), until the page goes.
-  let lastInput = Date.now();
-  for (const e of ["pointermove", "pointerdown", "keydown", "wheel", "scroll", "touchstart"]) addEventListener(e, () => (lastInput = Date.now()), { passive: true, capture: true });
-  function reading(el, ref, info) {
-    ctx.every(el, 1000, () => document.visibilityState === "visible" && document.hasFocus() && Date.now() - lastInput < 120e3 && add(ref, info, { s: 1 }));
-  }
+  // WATCH TIME from an app's FRAME (its player is there: `frame`'s watcher), counted as it is here.
+  const played = (ref, info, s) => counted(ref, info, s);
+  // (Once a minute at most: a page drawn again under its reader is not opened again.)
+  const openedAt = new Map();
+  const opened = (ref, info) => Date.now() - (openedAt.get(ref) ?? 0) > 60e3 && (openedAt.set(ref, Date.now()), add(ref, info, { n: 1 }));
+  // TIME ON THE PAGE, from here or an app's frame: only while the page is the one shown.
+  const onScreen = (ref, info, s = 1) => document.visibilityState === "visible" && counted(ref, info, Math.min(5, s));
+  const reading = reader(ctx, onScreen);
+  // AN ITEM'S OWN PAGE, every app's one call: its view (`items.view`: never one's own), opened, and its time.
+  const pageOpened = (ref, info, { outside = null } = {}) => (opened(ref, info), ctx.background("usage: a view", ctx.require("items").then(async i => i.view(ref, { outside: outside ?? (await i.outsideOf(ref)) }))));
+  const onPage = (el, ref, info, o) => (reading(el, ref, info), void pageOpened(ref, info, o));
   const parse = v => {
     try {
       return JSON.parse(v ?? "null");
@@ -134,11 +182,15 @@ export async function start(ctx) {
     for (const a of out.values()) a.s = Math.round(a.s * 10) / 10;
     return [...out.values()];
   }
-  // THE PUBLIC COUNTS (`items.used`: an item's time, as its views; never whose — owner 12-25): this person's running total per item — every day's rows, and what `t:<ref>` held before days were all of it
-  // — given again once it grew by a minute, and by a TENTH, since it was last given (`gs`: a long play
-  // is told a few times, not once a minute), or when the page goes.
-  const STEP = 60;
-  const grown = (now, was, step) => now - was >= Math.max(step, was / 10);
+  // THE PUBLIC COUNTS (`items.used`: an item's time, as its views; never whose — owner 12-25): this person's running total
+  // per item, every day's rows and what `t:<ref>` held before days were all of it. Given from 5 SECONDS on (onlyabrak,
+  // 2027-01-02: a Short of under a minute was never counted), when they STOP (nothing counted for it for 5 s, the page hidden or
+  // left) and it grew by a quarter since it was last given (`gs`); while they go on, only as it doubles past a minute. What is
+  // given is kept for good, so an hour's film is told a few times, not each minute.
+  const LEAST = 5, IDLE = 5000;
+  const due = (s, gs, stopped) => s >= (stopped ? Math.max(LEAST, gs * 1.25) : Math.max(60, gs * 2));
+  const grewAt = new Map(); // an item → when this page last counted time on it
+  let untold = new Set(); // …those not told since
   let writing = Promise.resolve();
   const flush = (leaving = false) =>
     (writing = writing.then(async () => {
@@ -152,22 +204,53 @@ export async function start(ctx) {
         // (Refused, or no answer: still this page's to write — its whole count, at the next flush.)
         await t.put(k, JSON.stringify({ ...a, s: Math.round(a.s * 10) / 10, at: Date.now() }), false).catch(e => (dirty.add(k), (failed = e)));
       }
-      const here = new Set([...mine.keys()].filter(k => k.startsWith("d:")).map(k => k.slice(k.indexOf(":", 2) + 1).replace(PAGED, "")).filter(ref => !ref.startsWith("file:")));
-      const all = new Map(summed(t.rows(), "d:", k => PAGED.test(k)).map(a => [a.key, a]));
-      const items = await ctx.require("items");
-      for (const ref of here) {
-        const k = `t:${ref}`;
-        const was = { s: 0, b: 0, gs: 0, ...parse(t.rows().find(r => r.key === k)?.value) };
-        const cur = { s: Math.round(was.s + (all.get(ref)?.s ?? 0)), b: was.b + (all.get(ref)?.b ?? 0) };
-        const due = grown(cur.s, was.gs, STEP) || (leaving && cur.s > was.gs);
-        if (!due) continue;
-        await t.put(k, JSON.stringify({ ...was, gs: cur.s }), false);
-        items.used(ref, cur);
-      }
+      await tellAll(t, leaving);
       if (failed) throw failed;
     }).catch(e => ctx.failed("usage", e, `not written: ${e?.message ?? e}`)));
+  // (Each item told once over: a page closed before it could say so leaves it to the next one, `caughtUp`.)
+  async function tellAll(t, leaving, refs = [...untold]) {
+    if (!refs.length) return;
+    const all = new Map(summed(t.rows(), "d:", k => PAGED.test(k)).map(a => [a.key, a]));
+    const items = await ctx.require("items");
+    for (const ref of refs) {
+      const stopped = leaving || Date.now() - (grewAt.get(ref) ?? 0) >= IDLE;
+      const k = `t:${ref}`;
+      const was = { s: 0, b: 0, gs: 0, ...parse(t.rows().find(r => r.key === k)?.value) };
+      const s = Math.round(was.s + (all.get(ref)?.s ?? 0));
+      if (stopped) untold.delete(ref);
+      if (ref.startsWith("file:") || !due(s, was.gs, stopped)) continue;
+      await t.put(k, JSON.stringify({ ...was, gs: s }), false);
+      items.used(ref, { s });
+    }
+  }
+  // WHAT AN EARLIER PAGE DID NOT GET TO SAY, of the last two days: once, when this one has settled.
+  async function caughtUp() {
+    const t = await storage.table("usage");
+    if (t.guest) return;
+    await t.settled;
+    const days = [dayOf(), dayOf(Date.now() - 86400e3)];
+    const told = new Map(t.rows().filter(r => r.key.startsWith("t:")).map(r => [r.key.slice(2), parse(r.value)]));
+    const all = new Map(summed(t.rows(), "d:", k => PAGED.test(k)).map(a => [a.key, a.s]));
+    const untoldYet = ref => !grewAt.has(ref) && due(Math.round((told.get(ref)?.s ?? 0) + all.get(ref)), told.get(ref)?.gs ?? 0, true);
+    const refs = [...new Set(days.flatMap(d => summed(t.rows(), `d:${d}:`, k => PAGED.test(k)).map(a => a.key)))].filter(untoldYet);
+    await tellAll(t, true, refs.slice(0, 50));
+  }
   const life = await ctx.require("lifecycle");
-  life.job("usage-flush", { every: 30000, delay: 30000, run: () => dirty.size && flush() });
+  // WRITTEN DOWN SOON, as a page that is closed has no time to: an item's first 5 s, then after 10 and 20 s more, then each 30 s,
+  // as soon as so many are counted (`add`: at the job's next turn a page's first were written 11 s after it opened); sooner once they stop. (What only fetched data: every sixth time.)
+  let runs = 0;
+  const stoppedOne = () => [...untold].some(ref => Date.now() - grewAt.get(ref) >= IDLE);
+  const write = () => {
+    if (!dirty.size && !untold.size) return;
+    runs += 1;
+    if (unsaved < wait && runs % 6 && !stoppedOne()) return;
+    wait = Math.min(30, wait * 2);
+    unsaved = 0;
+    flush();
+  };
+  life.job("usage-flush", { every: IDLE, delay: IDLE, run: write });
+  let caught = false;
+  life.job("usage-told", { every: 3600e3, delay: 20000, run: () => (caught ||= (ctx.background("usage: told late", caughtUp()), true)) });
   addEventListener("pagehide", () => flush(true));
   addEventListener("visibilitychange", () => document.visibilityState === "hidden" && flush(true));
   // A MONTH: what was used, most first (watch time, then data), what is still in memory counted too.
@@ -211,7 +294,7 @@ export async function start(ctx) {
     if (!me) return;
     const index = await ctx.require("index");
     const months = new Set(cs.flatMap(c => [monthOf(c.at), monthOf(c.at + (c.days - 1) * 86400000)]));
-    for (const m of months) if (!(await index.pointers(bagOf(m))).some(x => x?.did === me)) await index.point(bagOf(m), { did: me });
+    for (const m of months) if (!(await index.begins.read(bagOf(m))).some(x => x?.did === me)) await index.begins.add(bagOf(m), { did: me });
   }
   async function contributions() {
     const t = await storage.table("contrib");
@@ -393,7 +476,7 @@ export async function start(ctx) {
         await t.put(day, JSON.stringify(body));
         wrote += 1;
       }
-      if (any && !(await index.pointers(bagOf(m))).some(x => x?.did === me.id)) await index.point(bagOf(m), { did: me.id });
+      if (any && !(await index.begins.read(bagOf(m))).some(x => x?.did === me.id)) await index.begins.add(bagOf(m), { did: me.id });
     }
     return wrote;
   }
@@ -407,7 +490,7 @@ export async function start(ctx) {
   // THE LEDGER of a month (or any days of it: `days`, a test): every contributor's daily statements, summed.
   async function ledger(m = monthOf(), { days = () => true } = {}) {
     const [index, directory] = await Promise.all(["index", "directory"].map(n => ctx.require(n)));
-    const dids = [...new Set((await index.pointers(bagOf(m))).map(x => x?.did).filter(d => typeof d === "string" && d.startsWith("did:")))];
+    const dids = [...new Set((await index.begins.read(bagOf(m))).map(x => x?.did).filter(d => typeof d === "string" && d.startsWith("did:")))];
     const by = {};
     // PER DAY too (the cutoff): { day: { final, statements, total, creators, carriers, network, by: { did: {creator, carrier} } } }
     const perDay = {};
@@ -507,5 +590,5 @@ export async function start(ctx) {
     if (by && by === (await (await ctx.require("space")).account())?.id) return true;
     return reaches((await level()).id, lv);
   }
-  return { track, trackItem, watch, played, opened, reading, month, flush, monthOf, dayOf, statement, contribute, contributions: ctx.total("usage.contributions", () => [], contributions), level, levelFrom, levelPlan: ctx.total("usage.levelPlan", () => [], levelPlan), mayOpen, reaches, LEVELS, publishStatements, ledger, earnings };
+  return { track, trackItem, watch, played, opened, reading, onScreen, pageOpened, onPage, month, flush, monthOf, dayOf, statement, contribute, contributions: ctx.total("usage.contributions", () => [], contributions), level, levelFrom, levelPlan: ctx.total("usage.levelPlan", () => [], levelPlan), mayOpen, reaches, LEVELS, publishStatements, ledger, earnings };
 }

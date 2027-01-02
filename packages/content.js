@@ -49,8 +49,12 @@ export async function start(ctx) {
     if (container?.outside) {
       const r = await (await ctx.require("roles")).ofPublic(container.scope);
       const keys = () => (container.writers ? container.writers.filter(k => r.writerKeys().includes(k)) : r.writerKeys());
-      const t = storage.readOnly(container.messages, keys());
-      r.onChange(() => t.add(keys()));
+      // (Of those, who MADE this table: somebody who only answered or voted has others, and the space's open list says so.)
+      const made = async () => keys().filter(await storage.madePublic(container.scope, container.messages));
+      const t = storage.readOnly(container.messages, await made());
+      const more = async () => t.add(await made());
+      storage.onPublic(container.scope, () => ctx.background("content: a public table made since", more()));
+      r.onChange(() => ctx.background("content: a space's writers", more()));
       return t;
     }
     if (container?.kind === "public") {
@@ -494,5 +498,6 @@ export async function start(ctx) {
   }
 
   // (`table`: a container's table, the one way — `items.placeOf(...).table(name)` names an item's sibling table.)
-  return { in: in_, table: tableOf };
+  // (`newId`: an id for an item about to be made: what is kept beside it is put before anyone can ask for it.)
+  return { in: in_, table: tableOf, newId };
 }

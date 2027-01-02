@@ -28,11 +28,12 @@ function account(rows = {}) {
         own.set(k, v);
       },
     };
+    const jobs = {};
     const parts = {
       storage: { table: async () => t },
       index: { monthOf: (at = Date.now()) => new Date(at).toISOString().slice(0, 7), monthBefore: () => "2000-01" },
       items: { used: (ref, x) => told.push({ ref, ...x }) },
-      lifecycle: { job: () => {} },
+      lifecycle: { job: (name, j) => (jobs[name] = j.run) },
       node: { glue: { levels: () => "[]" } },
       space: { me: { strict: async () => null }, account: async () => null },
       directory: {},
@@ -43,7 +44,7 @@ function account(rows = {}) {
       u.watch(m, ref, { kind: "video", title: "x" });
       for (let i = from; i <= to; i++) (m.currentTime = i), m.dispatchEvent(new Event("timeupdate"));
     };
-    return { u, play, refuse: n => (refuse = n), sync: () => own.forEach((v, k) => shared.set(k, v)), seconds: async () => (await u.month(month)).map(r => [r.ref, r.s]) };
+    return { u, jobs, play, refuse: n => (refuse = n), sync: () => own.forEach((v, k) => shared.set(k, v)), seconds: async () => (await u.month(month)).map(r => [r.ref, r.s]) };
   };
   return { page, told };
 }
@@ -74,12 +75,65 @@ test("a month from before pages had their own rows still counts, its days not tw
   x.play(REF, 0, 70);
   const [r] = await x.u.month(month);
   assert.deepEqual([r.s, r.b, r.n], [170, 7, 2]);
-  assert.deepEqual(a.told, [{ ref: REF, s: 170, b: 7 }]);
+  await x.u.flush(true);
+  assert.deepEqual(a.told, [{ ref: REF, s: 170 }]);
 });
 test("a long play is told a few times, not each minute", async () => {
   const a = account();
   const x = await a.page();
   for (let m = 0; m < 120; m++) x.play(REF, 0, 60), await x.u.flush();
-  assert.ok(a.told.length < 35, `told ${a.told.length} times`);
-  assert.ok(a.told.at(-1).s >= 7200 / 1.1);
+  await x.u.flush(true);
+  assert.ok(a.told.length < 10, `told ${a.told.length} times`);
+  assert.ok(a.told.at(-1).s >= 7200 / 1.25);
+});
+test("a Short is told once it stops, from 5 seconds on; what is in the account stays exact", async () => {
+  const a = account();
+  const x = await a.page();
+  x.play(REF, 0, 4);
+  await x.u.flush(true);
+  assert.deepEqual(a.told, []);
+  x.play(REF, 0, 19);
+  await x.u.flush();
+  assert.deepEqual(a.told, [], "still playing: not told yet");
+  await x.u.flush(true);
+  assert.deepEqual(a.told, [{ ref: REF, s: 23 }]);
+  assert.deepEqual(await x.seconds(), [[REF, 23]]);
+});
+test("what a closed page could not tell, the next one does, once", async () => {
+  const a = account();
+  const x = await a.page();
+  x.play(REF, 0, 20);
+  await x.u.flush(); // (written, and closed before it stopped)
+  x.sync();
+  const y = await a.page();
+  await y.jobs["usage-told"]();
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(a.told, [{ ref: REF, s: 20 }]);
+});
+test("seconds an app's frame tells several at once all count, and never more than passed", async () => {
+  const a = account(), x = await a.page(), real = Date.now;
+  let t = real();
+  Date.now = () => t;
+  try {
+    x.u.onScreen(REF, { kind: "form", title: "x" });
+    t += 9000; // (the page was busy)
+    for (let i = 0; i < 9; i++) x.u.onScreen(REF, { kind: "form", title: "x" });
+    for (let i = 0; i < 50; i++) x.u.onScreen(REF, { kind: "form", title: "x" }); // (made up)
+  } finally {
+    Date.now = real;
+  }
+  assert.deepEqual(await x.seconds(), [[REF, 11]]);
+});
+test("an item's first 5 seconds are written down at the next look, not only after 30", async () => {
+  const a = account(), x = await a.page();
+  x.play(REF, 0, 4);
+  x.jobs["usage-flush"]();
+  await new Promise(r => setTimeout(r, 10));
+  x.sync();
+  assert.deepEqual(await (await a.page()).seconds(), []);
+  x.play(REF, 0, 2);
+  x.jobs["usage-flush"]();
+  await new Promise(r => setTimeout(r, 10));
+  x.sync();
+  assert.deepEqual(await (await a.page()).seconds(), [[REF, 6]]);
 });

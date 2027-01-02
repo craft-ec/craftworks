@@ -9,7 +9,7 @@
 //
 //   (await ctx.require("blog-manage")).page({ at, sub, articles, front, pageOf, draw })   // an element for `manage/<sub>`
 export async function start(ctx) {
-  const [items, press, theme, space, cards, markdown, directory, roles, kinds] = await Promise.all(["items", "blog-press", "theme", "space", "cards", "markdown", "directory", "roles", "kinds"].map(n => ctx.require(n)));
+  const [items, press, theme, space, cards, markdown, directory, roles, kinds, signals] = await Promise.all(["items", "blog-press", "theme", "space", "cards", "markdown", "directory", "roles", "kinds", "signals"].map(n => ctx.require(n)));
   const mdEditor = await ctx.require("md-editor");
   const attachments = await ctx.require("attachments");
   const h = theme.h;
@@ -66,7 +66,7 @@ export async function start(ctx) {
   const link = (textContent, href) => h("a", { className: "cw-btn", href, textContent });
   const button = (textContent, cls = "") => h("button", { type: "button", className: `cw-btn${cls}`, textContent });
   const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-  const spent = s => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`);
+  const spent = signals.spent;
   // A BUTTON that does something to a line: once at a time, its failure said there; `sure`: asked first.
   function doing(textContent, fn, { said, done, busy = "Working…", sure = null, cls = "" }) {
     const b = button(textContent, cls);

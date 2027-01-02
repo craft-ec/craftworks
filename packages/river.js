@@ -471,6 +471,8 @@ export async function start(ctx) {
     const state = r?.code && core.held_state(g.room(owner, r.code));
     if (!state) return;
     const at = new Map(JSON.parse(g.read(r.token, state)).people.map(p => [p.vk, p.id]));
+    // (Its bag is made by whoever has the room here, before anyone looks in it: once, said in the room's row.)
+    if (!r.links) await index.openPointers(LINKS(owner)), await patch(owner, { links: 1 });
     if (!watched.has(owner)) watched.add(owner), await index.watch(LINKS(owner), () => ctx.background("river: who is who", relink(owner, true)));
     const claims = (await index.pointers(LINKS(owner), { show: true })).filter(p => at.has(p?.vk) && /^did:craftec:/.test(p.did) && g.linked(owner, p.vk, p.did, String(p.sig)));
     const said = [...new Map(claims.map(p => [`${p.did} ${p.vk}`, p])).values()];

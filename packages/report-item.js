@@ -49,7 +49,7 @@ export async function start(ctx) {
     }
     const w = waiting.get(says);
     w.item ??= report.write(w.letter, await readers(), w.r);
-    await fault.attempt("report item", "sending a report", () => bags.chained((m, k) => bags.refAddress(bagOf(m, k)), report.monthOf(w.r.at), w.item, "sending a report", { sure: false }), { policy: report.policy });
+    await fault.attempt("report item", "sending a report", () => bags.chained((m, k) => bags.refAddress(bagOf(m, k)), report.monthOf(w.r.at), w.item, "sending a report", { sure: false, list: bagOf(report.monthOf(w.r.at)) }), { policy: report.policy });
     waiting.delete(says);
     // (Kept in the reporter's account: where it is and what opens it, never its words.)
     ctx.background("report item: kept", fault.attempt("report item", "keeping a report", async () => (await ctx.require("moderation-desk")).keep({ id: w.r.id, at: w.r.at, ref: w.r.ref, x: w.letter.x }, w.r), { policy: report.keeping }));

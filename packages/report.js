@@ -258,7 +258,7 @@ export async function start(ctx) {
     const mine = { id, at, text: cut(text, TEXT_MAX), what: cut(what, 300) };
     const shows = { ...mine, s: "sending", kept: me === null ? null : found };
     mark(shows);
-    await fault.attempt("report", "sending a report", async n => (n && again(), await whenAnswers(), bags.chained((m, k) => bags.refAddress(refOfMonth(m, k)), monthOf(at), item, "sending a report", { sure: false })), { policy: lasting }).catch(e => (mark(shows, { s: "unsent" }), Promise.reject(e)));
+    await fault.attempt("report", "sending a report", async n => (n && again(), await whenAnswers(), bags.chained((m, k) => bags.refAddress(refOfMonth(m, k)), monthOf(at), item, "sending a report", { sure: false, list: refOfMonth(monthOf(at)) })), { policy: lasting }).catch(e => (mark(shows, { s: "unsent" }), Promise.reject(e)));
     if (last?.id === id) last = null; // (another written meanwhile is its own)
     mark(shows, { s: "new" });
     // KEPT in the reporter's account: where it is and what opens it, never its words (`report-desk` shows them).

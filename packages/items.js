@@ -27,6 +27,7 @@
 //   await posts.get(ref)   await posts.thread(ref)    // one post; its comments as a tree (`replies`), best first
 //   await posts.comment(post, re, body, { files })   await posts.vote(ref, 1 | -1 | 0, post)   await posts.remove(ref)
 //   await posts.settleAll()       // this person's comments and marks read as widely as what they are about, no more
+//   await posts.settleLists()     // each of this person's public items has its list (`index.about`): made where not; more left?
 //   await posts.syncPublic()      // this person's items on each board, public exactly while the board reads in public
 //   await posts.boards()                             // the spaces this person is in: their boards
 //   await posts.boardOf(ref | id)                    // the space a board post or board id is in (null: a profile's)
@@ -128,7 +129,8 @@ export async function start(ctx) {
       // (Beside each other: each is a large save, and either can be slow.)
       await Promise.all([
         index.discoverPoint(domainOf(x.kind), x.at, { ref, kind: x.kind, at: x.at, ...where }).then(() => set.add(ref)),
-        ctx.background("items: index.openPointers", index.openPointers(ref)),
+        // (A person's own was put before the item was said: `submit`.)
+        ref.startsWith("space:") && ctx.background("items: index.openPointers", index.openPointers(ref)),
       ]);
       return;
     }
@@ -183,7 +185,7 @@ export async function start(ctx) {
   onePart(our);
   const { get, route, placeOf, setAudienceHere, refsAbout } = our;
   writePart(our);
-  const { settleSaid, settleAll, uploadPlace, submit, remove, syncPublic, editItem, history, setFiles } = our;
+  const { settleSaid, settleAll, settleLists, uploadPlace, submit, remove, syncPublic, editItem, history, setFiles } = our;
   answersPart(our);
   const { thread, mayWriteOn, comment, signal, vote, view, used, attach, sinceItem, attached } = our;
 
@@ -297,5 +299,5 @@ export async function start(ctx) {
     // WHAT A MODERATOR CONFIRMED of an item, for its page to say: { why, say, at, by }, or null.
     // (`whole`: once their word is read, however long that takes.)
     removal: async (ref, { whole = false } = {}) => (await moderators.soon(whole), moderators.hidden(ref)),
-    yoursWhole, room: roomOf, route, placeOf, homeIdOf, uploadPlace, setAudienceHere: listing(setAudienceHere), mayWriteOn: ctx.total("items.mayWriteOn", () => false, mayWriteOn), pageOf, linkOf, refOf, appOf, list: ctx.total("items.list", () => [], list), feed: ctx.total("items.feed", () => [], feed), front: ctx.total("items.front", () => [], front), get: ctx.total("items.get", () => null, get), setFiles: listing(setFiles), attach, attached: ctx.total("items.attached", () => [], attached), history, publicIn: ctx.total("items.publicIn", () => [], publicIn), inPlaces: ctx.total("items.inPlaces", () => [], inPlaces), following, thread: ctx.total("items.thread", () => [], threadShown), lookFor, vote, remove: async ref => { const out = await remove(ref); noteYours(ref, true); return out; }, boards: ctx.total("items.boards", () => [], boards), boardOf: ctx.total("items.boardOf", () => null, boardOf), spaceIdOf, publicSpaces: ctx.total("items.publicSpaces", () => [], publicSpaces), publicSpace: ctx.total("items.publicSpace", () => null, publicSpace), outsideOf: ctx.total("items.outsideOf", () => null, outsideOf), syncPublic, settleSaid, settleAll, refsAbout, signal, view, used, tagsOf, normalTags, visible: (list, where = {}) => shownOf(list, where), onChange: f => changed.push(f) };
+    yoursWhole, room: roomOf, route, placeOf, homeIdOf, uploadPlace, setAudienceHere: listing(setAudienceHere), mayWriteOn: ctx.total("items.mayWriteOn", () => false, mayWriteOn), pageOf, linkOf, refOf, appOf, list: ctx.total("items.list", () => [], list), feed: ctx.total("items.feed", () => [], feed), front: ctx.total("items.front", () => [], front), get: ctx.total("items.get", () => null, get), setFiles: listing(setFiles), attach, attached: ctx.total("items.attached", () => [], attached), history, publicIn: ctx.total("items.publicIn", () => [], publicIn), inPlaces: ctx.total("items.inPlaces", () => [], inPlaces), following, thread: ctx.total("items.thread", () => [], threadShown), lookFor, vote, remove: async ref => { const out = await remove(ref); noteYours(ref, true); return out; }, boards: ctx.total("items.boards", () => [], boards), boardOf: ctx.total("items.boardOf", () => null, boardOf), spaceIdOf, publicSpaces: ctx.total("items.publicSpaces", () => [], publicSpaces), publicSpace: ctx.total("items.publicSpace", () => null, publicSpace), outsideOf: ctx.total("items.outsideOf", () => null, outsideOf), syncPublic, settleSaid, settleAll, settleLists, refsAbout, signal, view, used, tagsOf, normalTags, visible: (list, where = {}) => shownOf(list, where), onChange: f => changed.push(f) };
 }

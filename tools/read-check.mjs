@@ -60,7 +60,8 @@ const CLOCK_HOMES = {
   "now-playing.js": 5, // what plays: its place between two tellings, how often a place is told or kept
   "usage.js": 1, // a view's clock (time on the page)
   "awake.js": 2, // the browser stopped the page (a clock's own gap), and how long that is said: decides no read
-  "bags.js": 1, // the computer slept (a timer's own gap, AWAY): its lists looked over once more
+  "bags.js": 2, // the computer slept (a timer's own gap, AWAY): its lists looked over once more; what a node just started
+  // did not find is not said to be missing (NEIGHBOURS: what is WRITTEN, no read waits by it)
   "index.js": 1, // the date from which an unsigned notice counts no more (`identity::NOTICE_SIGNED_SINCE_MS`)
   "river.js": 1, // a message dated ahead of now is not counted as new until its time: its writer sets the date
   "apphost.js": 1, // a gesture's credit: one action's writes, 2 minutes at most (CREDIT_WRITES)

@@ -63,7 +63,7 @@ export async function start(ctx) {
     throw new Error("the account's key log could not be read");
   }
 
-  const listOf = did => `vouches for ${did}`; // (its address: never changed once people have vouched)
+  const listOf = index.vouchesFor;
 
   async function set(did, on) {
     const t = await mine();
@@ -90,7 +90,9 @@ export async function start(ctx) {
     if (s === "unknown") throw new Error("whom they vouch for has not been read yet");
     return t.absent ? [] : items(t).map(v => v.item);
   }
-  const claims = async did => (await index.about(listOf(did), { bags: 2 })).from;
+  // (Made with the account, and its card says so: one not said is not asked for. Whoever vouches for them is then found from
+  // where trust starts, as everybody is, until their own page has made it: `directory.publish`.)
+  const claims = async did => ((await directory.card(did))?.vouchable ? (await index.about(listOf(did), { bags: 2 })).from : []);
   let held = [];
   ctx.background("vouch: mine", mine().then(t => {
     held = items(t);

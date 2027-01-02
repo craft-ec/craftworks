@@ -111,6 +111,9 @@ export async function start(ctx) {
           return [];
         }
       })(),
+      // Whether the list of who VOUCHES for them is made (the same: looked up only then). (Not `vouches`: a table's name, and the
+      // card's row of that name says where that table is.)
+      vouchable: rows.find(r => r.key === "vouchable")?.value === "1",
       // Whether the account HAS a devices contract (its own word, written once it put one): readers look it up only then
       // — an absent contract is never searched for.
       hasDevices: rows.find(r => r.key === "devices")?.value === "1",
@@ -173,6 +176,11 @@ export async function start(ctx) {
       if (!k.inboxKey) throw new Error(`no inbox key here: ${k.refused ?? JSON.stringify(k)}`);
       await (await ctx.require("index")).makeInbox();
       await t.put("inbox", k.inboxKey, false); // (this and the two below: the page's own upkeep, never the person's save)
+    }
+    if (!read(t).vouchable) {
+      const index = await ctx.require("index");
+      await index.openPointers(index.vouchesFor(sp.id));
+      await t.put("vouchable", "1", false);
     }
     await putNodes(t);
     return { did: sp.id, ...read(t) };
@@ -474,7 +482,7 @@ export async function start(ctx) {
     const sp = await space.account.strict();
     const t = await storage.publicTail(CARD, sp.shared);
     await t.put("listed", on ? "1" : "");
-    if (on) await (await ctx.require("index")).point(PEOPLE, { did: sp.id });
+    if (on) await (await ctx.require("index")).begins.add(PEOPLE, { did: sp.id });
   }
   // THIS PERSON's key in one of River's rooms on their card, public (`river` makes and reads it); null: not any more.
   async function setRiver(owner, v) {
@@ -487,7 +495,7 @@ export async function start(ctx) {
     return (await storage.publicTail(CARD, sp.shared)).rows().some(r => r.key === "listed" && r.value === "1");
   };
   async function listed() {
-    const dids = [...new Set((await ctx.optional("directory: pointers", (await ctx.require("index")).pointers(PEOPLE, { show: true }), () => [])).map(p => p.did).filter(d => typeof d === "string" && d.startsWith("did:craftec:")))];
+    const dids = [...new Set((await ctx.optional("directory: pointers", (await ctx.require("index")).begins.read(PEOPLE), () => [])).map(p => p.did).filter(d => typeof d === "string" && d.startsWith("did:craftec:")))];
     const ok = await Promise.all(dids.map(d => ctx.optional("directory: publicOf", publicOf(d, CARD).then(t => !!t?.rows().some(r => r.key === "listed" && r.value === "1")), () => false)));
     return dids.filter((_, i) => ok[i]);
   }
@@ -497,7 +505,7 @@ export async function start(ctx) {
   async function named(text) {
     const [, handle, code] = /^\s*(.*?)\s*#([1-9A-HJ-NP-Za-km-z]{6})\s*$/.exec(String(text)) ?? [];
     if (!code) return [];
-    const near = (await (await ctx.require("index")).pointers(PEOPLE, { show: true })).map(p => p.did).filter(d => typeof d === "string" && d.startsWith(`did:craftec:${code}`));
+    const near = (await (await ctx.require("index")).begins.read(PEOPLE)).map(p => p.did).filter(d => typeof d === "string" && d.startsWith(`did:craftec:${code}`));
     const cards = await Promise.all([...new Set(near)].map(d => card(d)));
     return cards.filter(c => c && (!handle || c.handle === handle)).map(c => c.did);
   }

@@ -22,14 +22,18 @@ export function lineOf({ Core, core, F, code, secret, me, hash, send }) {
   const other = me === "page" ? "agent" : "page";
   let seq = 0;
   let last = 0;
+  const put = (who, web, n) => {
+    const [address, frames] = core.frames_put_as(code, params(who), F.state({ web, params: params(who), seq: n, hash, sign: m => Core.sign_with(key(who, "sign"), m) }));
+    return send(address, Array.from(frames));
+  };
   return {
     id: idOf(other),
+    // THE OTHER SIDE's RECORD MADE, saying nothing: there to be followed from the first moment, never looked for.
+    begin: () => put(other, new Uint8Array(16), 1),
     say(body) {
       seq = Math.max(seq + 1, Date.now());
       const web = Core.seal_to(Core.box_public(key(other, "box")), WORDS.encode(JSON.stringify(body)), crypto.getRandomValues(new Uint8Array(32)));
-      const state = F.state({ web, params: params(me), seq, hash, sign: m => Core.sign_with(key(me, "sign"), m) });
-      const [address, frames] = core.frames_put_as(code, params(me), state);
-      return send(address, Array.from(frames));
+      return put(me, web, seq);
     },
     // WHAT THE OTHER SIDE SAID LAST, once: a record of before, or one that does not open, is nothing said.
     heard(state) {
@@ -69,8 +73,8 @@ export async function start(ctx) {
       if (said && onQuestion(said) === false) ctx.background("site-agent: over", letOut());
     };
     mine.stop = node.onContract(idHex, told);
-    // (Read once, then followed; not there yet, the door asks again by itself until the agent has written.)
-    ctx.background("site-agent: the agent's side", ctx.optional("site-agent: not there yet", node.read(line.id, "an agent's questions", { ms: 60000 }).then(told), () => null));
+    // (Made here, then read once and followed: the agent's first word is pushed.)
+    ctx.background("site-agent: the agent's side", ctx.optional("site-agent: not read", line.begin().catch(e => ctx.failed("site-agent", e, `its record: ${e?.message ?? e}`)).then(() => node.read(line.id, "an agent's questions", { ms: 60000 })).then(told), () => null));
     return hex(secret);
   }
   const replyAgent = async (id, answer) => (open ? (await open.line.say({ re: id, a: answer }), true) : false);

@@ -97,6 +97,18 @@ This limits the damage if one app has a fault. It does not protect you from the 
 - **Your own computer and node**, and Freenet's software.
 - **The code we build on**, including the encryption libraries.
 
+## Counting views and time
+
+When you are logged in and open something that isn't yours, your page counts one view for it and the time you spend on it, from 5 seconds on. Visitors who aren't logged in aren't counted.
+
+- **On public things**, this is added to the thing's own list without your name or account: a code that is different for every item, the day you first opened it, and your time, rounded down. Anyone can see the totals and how many new viewers there were each day. Nobody can see who viewed it, and the codes on two items can't be matched to each other. Someone who watches the network closely could still guess.
+- **On things only members of a space can read**, the other members can see that you viewed it and for how long.
+- **Your own record** of what you opened, and for how long, is encrypted and only yours. You see it in Settings.
+- **Totals for all of Craftworks** are added up from these public lists, on the computer of whoever looks. Craftworks shows that page to its moderators. Nothing more is collected for it.
+- **Counts can be made up.** Each page tells its own, and there is no central server that checks them. Old entries can't be taken back.
+
+There is no switch to turn counting off yet.
+
 ## Problem reports
 
 Craftworks sends short reports by itself when something fails, and about how it is running. They hold technical facts: what failed, how long things took, the version, and shortened ids of your account and of the space concerned. They are made to leave out what you write, names, titles and file names. They are encrypted so that only the maker can read them. There is no switch to turn this off yet.

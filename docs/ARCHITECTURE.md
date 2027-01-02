@@ -293,6 +293,13 @@ uses the tokens, never its own colours or sizes — so a new look, or a second t
   taken over by the first one, in their name. A report is one item in a chained bag per month (`content reports <YYYY-MM>`),
   sealed to each moderator's inbox key and to its reporter; a moderator named later reads only what comes after. A
   person's own lists (`moderation`: hide, flag) are apart from this and unchanged.
+- **Statistics** (`usage`, `item-stats`, `site-stats`, `statistics-page`, `bar-chart`; 2027-01-02). `usage.onPage` is an item
+  page's one call, in every app and in an app's own frame: viewed, opened, its time. The seconds are kept exact in the person's
+  own sealed table, and told without a name to the item's list (REWARDS §3a), which every public item has from the moment it is
+  made. `item-stats` shows one item's numbers to everyone (its ⋯ menu, the count of views, an app's own tools, Studio).
+  `site-stats` adds up everything public, for moderators alone and on their own page: it reads the public lists and each item's
+  list, a few at a time beside the rest, daily for what is recent and weekly for what is not, and keeps what it read in the
+  moderator's own sealed table. Nothing more is collected for it, and it never touches health reports or the support key.
 - **Titles: several uploads of one film, book or comic** (`media-catalog` `titles`). The lists `film`, `work` and `comic`
   are by the title's name, so a title's page finds every upload of it. The key is the name without its edition or year
   ("Tide (Director's Cut)" → "tide": `nameOfTitle`), which is part of the ADDRESS as `norm` is. Nothing records which

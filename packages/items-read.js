@@ -64,7 +64,9 @@ export const start = async ctx => async our => {
   // feeds — the room's one filter then applies: its policy, bans, hides). Each from its writer's own PROFILE (only they
   // write there: theirs, whatever it claims), named in the room by `~<did>~<id>`; what it answers named as the room does.
   const sources = new Map();
-  function outsideSource(sp) {
+  // `rolesP` (a member's room): its rules. A space never open to anyone has no such list: none is asked for.
+  const everPublic = r => r.isPublic() || r.acts("policy").some(a => ["anyone", "ask"].includes(a.who));
+  function outsideSource(sp, rolesP = null) {
     if (sources.has(sp.id)) return sources.get(sp.id);
     const base = `space:${sp.id}/`;
     const local = ref => {
@@ -87,10 +89,22 @@ export const start = async ctx => async our => {
       for (const r of rooms) if (!seen.has(r)) seen.add(r), r.onChange(fire);
       fire();
     };
-    load();
-    index.onChange?.(() => ctx.background("items: load", load()));
-    // A writer new since: read when the node says the bag changed.
-    ctx.background("items: index.watch", index.watch(spaceBag(sp), () => ctx.background("items: load", load())));
+    let begun = false;
+    const begin = () => {
+      if (begun) return;
+      begun = true;
+      ctx.background("items: load", load());
+      index.onChange?.(() => ctx.background("items: load", load()));
+      // A writer new since: read when the node says the bag changed.
+      ctx.background("items: index.watch", index.watch(spaceBag(sp), () => ctx.background("items: load", load())));
+    };
+    if (!rolesP) begin();
+    else ctx.background("items: a space's rules", rolesP.then(async r => {
+      const look = () => everPublic(r) && begin();
+      r.onChange(look);
+      await r.settled;
+      look();
+    }));
     const src = {
       items: () =>
         rooms.flatMap(r => [

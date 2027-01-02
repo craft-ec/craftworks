@@ -31,22 +31,26 @@ impl CraftworksCore {
     pub fn tally_viewer(secret: &[u8], item: &str) -> Result<String, JsValue> {
         Ok(hex(&crate::tally::viewer(&b32(secret)?, item)))
     }
+    /// The time as an entry says it (seconds, rounded down): what a time told anywhere in public is.
+    pub fn tally_round(secs: f64) -> f64 {
+        f64::from(crate::tally::round(secs as u32))
+    }
     /// A TALLY ENTRY: the viewer `secret` marks viewed `item` first on `day` (since 1970), for `secs` in all.
     pub fn tally_entry(item: &str, secret: &[u8], day: u16, secs: f64) -> Result<js_sys::Uint8Array, JsValue> {
         use crate::tally as T;
-        let e = T::Entry { about: T::about(item), viewer: T::viewer(&b32(secret)?, item), day, spent: T::spent(secs as u32) };
+        let e = T::Entry { about: T::about(item), viewer: T::viewer(&b32(secret)?, item), day, secs: T::round(secs as u32) };
         Ok(js_sys::Uint8Array::from(&e.encode()[..]))
     }
     /// THE TALLY of a list's items (what is not an entry left out): `[{ about, viewer, s, day }]`, one per item and
     /// mark — the largest time it says, at least (seconds), and its first day.
     pub fn tally_read(items: js_sys::Array) -> Result<JsValue, JsValue> {
         use crate::tally as T;
-        let mut out: std::collections::BTreeMap<([u8; 16], [u8; 16]), (u8, u16)> = std::collections::BTreeMap::new();
+        let mut out: std::collections::BTreeMap<([u8; 16], [u8; 16]), (u32, u16)> = std::collections::BTreeMap::new();
         for e in items.iter().filter_map(|i| T::Entry::decode(&js_sys::Uint8Array::new(&i).to_vec())) {
             let o = out.entry((e.about, e.viewer)).or_insert((0, e.day));
-            *o = (o.0.max(e.spent), o.1.min(e.day));
+            *o = (o.0.max(e.secs), o.1.min(e.day));
         }
-        let list: Vec<_> = out.iter().map(|((about, viewer), (spent, day))| json!({ "about": hex(about), "viewer": hex(viewer), "s": T::secs(*spent), "day": day })).collect();
+        let list: Vec<_> = out.iter().map(|((about, viewer), (secs, day))| json!({ "about": hex(about), "viewer": hex(viewer), "s": secs, "day": day })).collect();
         js_sys::JSON::parse(&serde_json::Value::from(list).to_string())
     }
     /// The SIGNED VOUCH item (`reputation::item`): this node's credential and key seq picked from the account's

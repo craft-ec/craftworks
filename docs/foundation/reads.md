@@ -327,6 +327,16 @@ t.onState(fn)
   `forget`), across tables and rounds, until this page puts the piece. Nothing a person does waits for such a read. Live, one
   page in an hour: 2,988 reads answered "not there", 21 addresses about 100 times each. A page left open 12 minutes: 397
   before, 125 after; in its last six, 154 and 18.
+  NOTHING BEGINS WITHOUT BEING SAID (onlyabrak, 1-02: "never query item that is not available on the network because freenet
+  cannot differentiate data that is available or data that is not"). Three ways, in this order: (1) MADE with what it belongs
+  to (a new account's inbox and list of vouches, `index.makeAccount`; a space's writers and work lists, `index.makeSpace`);
+  (2) SAID by its parent (a card's `vouchable`, a space's open writers list for public tables, its join policy for requests, a
+  River room's `links`); (3) a list that begins with its first entry (a month's, names, reports) is named in LISTS BEGUN
+  (`bags.begun`/`mark`/`settle`; `index.begins`, `watch(…, { list: true })`): one list read first, and only what it names asked
+  for. No empty list is made for it. Unnamed: a month after `MARKED` is not there; an older one is asked for as before, and
+  what came of it said for everyone (three who did not find it: not asked for again). That list unanswered: all asked for as
+  before. `MARKED` is the last month in which pages that name nothing were live: raise it if the release is later. Checked by
+  `k201-only-what-exists`, over every app: 536 asked for 356 things nobody had made, 492 times (250 months' lists).
   A table whose KEY is asked for in vain is none of this page's work until the key comes (`lockedNow`): its pieces can't be named,
   so `keep` passes it over and says so once. (1-02, live: it threw, every minute, and no other table was copied meanwhile.)
 - **R6 — Read once, then followed (owner 10-15: "we should not be making unnecessary calls … not using the same data

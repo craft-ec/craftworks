@@ -41,7 +41,7 @@ async function tick(states, { hang = null, left = null } = {}) {
     activity: { looked: async () => void (unread.at ??= (performance.now() - t0) * 100) },
     directory: { publish: nop },
     "blog-press": { publishDue: nop },
-    items: { syncPublic: nop, settleAll: nop },
+    items: { syncPublic: nop, settleAll: nop, settleLists: nop },
     storage: { listPublicTables: nop },
   };
   const ctx = { space: null, require: async n => mods[n] ?? {}, background: (n, p) => Promise.resolve(p).catch(() => {}), optional: (n, p, fb) => Promise.resolve(p).catch(fb), failed: () => {}, log: () => {} };

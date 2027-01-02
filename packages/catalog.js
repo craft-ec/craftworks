@@ -33,7 +33,7 @@
 const V = 1;
 const TABLE = "catalogued";
 export async function start(ctx) {
-  const [kinds, M, index, space, storage] = await Promise.all(["kinds", "media-catalog", "index", "space", "storage"].map(n => ctx.require(n)));
+  const [kinds, M, index, space, storage, bags] = await Promise.all(["kinds", "media-catalog", "index", "space", "storage", "bags"].map(n => ctx.require(n)));
   const long = index.bag.long;
   const ALL = kinds.all().filter(k => kinds.catalogsOf(k).length);
   const SPECS = kinds.catalogs();
@@ -41,15 +41,21 @@ export async function start(ctx) {
   // ---- THE ADDRESSES (version 1)
   const listOf = (by, key) => `catalog/${V}/${by}/${key}`;
   const namesOf = by => `catalog/${V}/names/${by}`;
+  const NAMES = new Set(Object.keys(SPECS).map(namesOf));
   const inPart = (list, part) => `${list}\n${part}`;
   const PART = /^[a-z0-9-]{1,32}(\/[a-z0-9]{1,8})?$/;
   // Which parts a list has.
   async function partsOf(list) {
     const out = new Set();
+    // (A list of names begins with the first name: `bags`, LISTS BEGUN. A name's own list is read where its name says it is.)
+    const state = NAMES.has(list) ? await bags.begun(list) : "begun";
+    if (state === "none") return out;
     for (let k = null; ; ) {
       const got = await long.read(list, k, { strict: true });
       for (const x of got.items) if (PART.test(x?.p ?? "")) out.add(x.p);
-      if ((k = got.before) === null) return out;
+      if ((k = got.before) !== null) continue;
+      if (state === "unknown") ctx.background("catalog: whether its names were begun", bags.settle(list, out.size ? "begun" : "none"));
+      return out;
     }
   }
   // A name's PART: its first letter a to z; "0" for a number or a sign; another script's by its block of 256 characters
@@ -135,8 +141,9 @@ export async function start(ctx) {
       const there = await ctx.cache(parts, list, () => (fresh ? Promise.resolve(new Set()) : partsOf(list)));
       if (there.has(part)) return true;
       there.add(part);
-      await long.add(list, [{ p: part }], { fresh: fresh && there.size === 1 });
-      return false;
+      const names = NAMES.has(list);
+      await long.add(list, [{ p: part }], { fresh: (fresh || (names && (await bags.begun(list)) === "none")) && there.size === 1 });
+      return names && (await bags.mark(list)), false;
     };
     // SOME LISTS AT A TIME: what is under each, then its name where it is new, then kept as written — left half way (the
     // page closed), what was not kept is written again, and a bag holds the same entry once.
@@ -238,12 +245,12 @@ export async function start(ctx) {
   // whether it belongs): some of a month's, drawn by lot, that are not in a list they belong in. So what was made before
   // there were catalogs, by a person who has not come back, is found as everything else is. By their authors: who has been
   // here since has listed all of theirs, so a few of each are looked for, and more of one whose are not there.
-  const [AUTHORS, FEW, MANY, BACK] = [8, 3, 40, 24];
+  const [AUTHORS, FEW, MANY] = [8, 3, 40];
   const behind = new Map(); // an author → whether some of theirs were in no list (false: theirs are)
   const looked = new Set(); // seen to be listed, or not there, since this page opened
   async function others(self) {
     const items = await ctx.require("items");
-    const months = [0, 1, Math.floor(Math.random() * BACK)].map(n => index.monthBefore(index.monthOf(), n));
+    const months = [0, 1, Math.floor(Math.random() * index.monthsKept())].map(n => index.monthBefore(index.monthOf(), n));
     // (A request is listed by who made it alone: it is in no month's list.)
     const domains = [...new Set(ALL.filter(k => k !== "request").map(k => kinds.policyDomain(k)))];
     const listed = (await Promise.all(domains.map(d => index.discoverPointers(d, [...new Set(months)])))).flat().filter(p => typeof p?.ref === "string" && ALL.includes(p.kind) && !p.ref.startsWith(`${self}/`) && !looked.has(p.ref));

@@ -21,6 +21,7 @@
 //   await index.bag.long.read(name, k)      // … and read from it: { items, before } — its newest bag, then `before`
 //   await index.about(ref)                           // who has something about it, and its tally: { from, tally, more }
 //   await index.tallied(ref, item, { s, day })        // this person's entry in it: a mark, never who
+//   index.tallyRound(s)                              // a time (seconds) as an entry says it: from 5 s on, rounded down
 //   await index.markOn(item)                         // this person's mark on it (null: a guest, or no key)
 //   await index.watch(ref, fn)                       // fn() whenever its bag changes (the node pushes it)
 //   await index.openSpaces()   // that list made, if nobody has (by the page of a public space's owner)
@@ -32,7 +33,7 @@ export async function start(ctx) {
   const space = await ctx.require("space");
   const { core, glue, onContract } = await ctx.require("node");
   // (The one bag read and write: `bags`, which `health` shares.)
-  const { drop, read, chained, chain, refAddress, onChange } = await ctx.require("bags");
+  const { drop, read, chained, chain, refAddress, onChange, mark, whenBegun } = await ctx.require("bags");
   const bagCode = await ctx.require("bag-wasm");
   const Core = glue.CraftworksCore;
   const enc = new TextEncoder();
@@ -45,6 +46,12 @@ export async function start(ctx) {
     const sp = await space.account.strict();
     await drop(Core.inbox_address(sp.idBytes), new Uint8Array(0), "making the inbox");
   }
+
+  // WHAT A NEW ACCOUNT IS READ BY, made (empty) as it is: its inbox, and who vouches for it. And A NEW SPACE: its writers and
+  // its work, which its own node follows from the first moment. Nothing waits on the answers: what asks comes after them.
+  const makeAccount = (did, idBytes) => Promise.all([drop(Core.inbox_address(idBytes), new Uint8Array(0), "making the inbox"), openPointers(vouchesFor(did))]);
+  const makeSpace = async sp => Promise.all([drop(await sealedAddress(sp, "writers"), new Uint8Array(0), "making the space's writers list"), workPost(sp)]);
+  const vouchesFor = did => `vouches for ${did}`; // (its address: never changed once people have vouched)
 
   const inboxId = async () => Core.bag_id(bagCode, Core.inbox_address((await space.account.strict()).idBytes));
 
@@ -149,6 +156,13 @@ export async function start(ctx) {
   // A THING's POINTERS (comments and votes on a post: `posts`): a public bag at an address its ref gives, so anyone who
   // knows the thing finds it. A pointer is plain and unsigned: it says where to look, the reader checks what is there.
   const openPointers = async ref => drop(await refAddress(ref), new Uint8Array(0), "making a pointer bag");
+  // …made unless it is there (a public space's from before every list was made, by its owner).
+  // No answer throws: nothing is decided on silence. Whether it had to be made.
+  async function ensurePointers(ref) {
+    if ((await read(await refAddress(ref), `the bag of ${ref}`, { absent: true, strict: true })) !== null) return false;
+    await openPointers(ref);
+    return true;
+  }
   const point = async (ref, item) => drop(await refAddress(ref), enc.encode(JSON.stringify(item)), "pointing");
   const pointers = async (ref, { show = false, strict = false } = {}) => parse(await read(await refAddress(ref), `the bag of ${ref}`, { show, strict }));
   // WHAT AN ITEM's (or a space's) LIST SAYS: who has something about it in their profile (`from`: comments, votes), and
@@ -193,7 +207,13 @@ export async function start(ctx) {
   // changed, and when one NOT THERE yet appears (the door asks again on its backoff: `node.onContract`). 12-25, k112: a
   // space's list read before anybody had used the space was never looked at again — its open page showed no view from
   // outside until a reload.
-  async function watch(ref, fn) {
+  // (`list`: one that began with what was first put in it (`bags`, LISTS BEGUN): followed once somebody has.)
+  async function watch(ref, fn, { list = false } = {}) {
+    if (list) {
+      let now = true;
+      await whenBegun(ref, () => (ctx.background("index: watch", watch(ref, fn)), now || fn()));
+      return void (now = false);
+    }
     const address = await refAddress(ref);
     onContract(Core.bag_id(bagCode, address), fn);
     await ctx.background("index: read", read(address, `the bag of ${ref}`, { follow: true }));
@@ -300,8 +320,8 @@ export async function start(ctx) {
   // page from before reads and adds to that one); the next are `… #1`, `… #2`. A full bag never has room again (nothing
   // is taken out of one), so what a page from before adds to a full one ends no chain.
   const discoverAddress = domain => (month, k) => refAddress(k ? `${discoverBag(domain, month)} #${k}` : discoverBag(domain, month));
-  const discoverPoint = (domain, at, ptr) => chained(discoverAddress(domain), monthOf(at), enc.encode(JSON.stringify(ptr)), "listing a public item", { strict: true });
-  const discoverPointers = async (domain, months, { strict = false } = {}) => (await Promise.all(months.map(async m => parse(await chain(discoverAddress(domain), m, `the bag of ${discoverBag(domain, m)}`, { strict, seldom: m < monthOf() }))))).flat();
+  const discoverPoint = (domain, at, ptr) => chained(discoverAddress(domain), monthOf(at), enc.encode(JSON.stringify(ptr)), "listing a public item", { strict: true, list: discoverBag(domain, monthOf(at)) });
+  const discoverPointers = async (domain, months, { strict = false } = {}) => (await Promise.all(months.map(async m => parse(await chain(discoverAddress(domain), m, `the bag of ${discoverBag(domain, m)}`, { strict, seldom: m < monthOf(), list: discoverBag(domain, m) }))))).flat();
   // The months a window covers (newest first): `since` ms to now.
   const monthsSince = since => {
     const out = [];
@@ -315,6 +335,12 @@ export async function start(ctx) {
     return out;
   };
 
+  // A LIST THAT BEGINS WITH WHAT IS FIRST PUT IN IT, by its name (a month's statements): asked for once it is begun.
+  const begins = {
+    add: (name, item) => chained((_, k) => partAddress(name, k), 0, enc.encode(JSON.stringify(item)), name, { list: name }),
+    read: async name => parse(await chain((_, k) => partAddress(name, k), 0, name, { list: name })),
+  };
+
   const SPACES = "discover:spaces";
   // CONTINUED past a full bag, as a month's list is (12-25: past 1,024 spaces the one bag kept the most-worked items and
   // the rest were in no Discover): the first where it always was, the next `… #1`, `… #2` (the node's too:
@@ -322,7 +348,7 @@ export async function start(ctx) {
   const spacesAddress = (_, k) => partAddress(SPACES, k);
   // (Strict: the list of public spaces never read as empty when the node has not answered — 10-22, Board's panel drew 0
   // and kept it while Discover, drawn again, showed 2.)
-  const spaces = async () => parse(await chain(spacesAddress, 0, "the public spaces", { strict: true }));
+  const spaces = async () => parse(await chain(spacesAddress, 0, "the public spaces", { strict: true, list: SPACES }));
   // …ITS BAGS MADE BY A PAGE when they are not there (a new network: nobody listed a space yet; or the last one is
   // filling). A public space is put in it by its owner's NODE (`acts::listing`), and a delegate never makes a bag — its
   // item waited on a list nobody made. The next is made from HALF of one, so no node waits on it. Once a page.
@@ -333,7 +359,7 @@ export async function start(ctx) {
       for (let k = 0; k < 64; k++) {
         const address = await spacesAddress(0, k);
         const items = await read(address, "the public spaces", { absent: true, strict: true });
-        if (items === null) return drop(address, new Uint8Array(0), "making the public spaces' list");
+        if (items === null) return drop(address, new Uint8Array(0), "making the public spaces' list").then(() => k === 0 && mark(SPACES));
         if (items.length < NEXT_AT && !Core.chained_full(items)) return;
       }
     })().catch(e => {
@@ -431,5 +457,5 @@ export async function start(ctx) {
   const reports = await ctx.require("health");
   reports.whose(() => space.account());
   const health = reports.report;
-  return { bag, addressOf: refAddress, inboxId, spaceBags, pointersId: async ref => Core.bag_id(bagCode, await refAddress(ref)), onChange, send, isFrom, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, about: ctx.total("index.about", () => ({ from: [], tally: [], more: false }), about), pointAbout, tallied, markOn, tallyAbout: item => Core.tally_about(item), pointers: ctx.total("index.pointers", () => [], pointers), watch, watchRequests, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthsKept, monthBefore, monthsSince, OPEN };
+  return { bag, begins, addressOf: refAddress, inboxId, spaceBags, pointersId: async ref => Core.bag_id(bagCode, await refAddress(ref)), onChange, send, isFrom, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, makeAccount, makeSpace, vouchesFor, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, ensurePointers, openSpaces, point, about: ctx.total("index.about", () => ({ from: [], tally: [], more: false }), about), pointAbout, tallied, markOn, tallyAbout: item => Core.tally_about(item), tallyRound: s => Core.tally_round(s), pointers: ctx.total("index.pointers", () => [], pointers), watch, watchRequests, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthsKept, monthBefore, monthsSince, OPEN };
 }

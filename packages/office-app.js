@@ -135,6 +135,7 @@ export async function open(ctx, el, spec) {
     shell.status(first?.ready === false ? "Opening its first change…" : first?.mayEdit ? "saved" : "View only");
     const gap = lost(ctx, h, noun, fail);
     box.replaceChildren(said, gap.el, shell.el);
+    ctx.background("office-app: its use", ctx.require("usage").then(u => u.onPage(shell.el, ref, { kind: it.kind, title: it.title ?? null })));
     const tick = async () => {
       if (!shell.el.isConnected) return;
       if (!waiting()) {

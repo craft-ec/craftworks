@@ -100,7 +100,7 @@ async function ticks({ said, marks = [], early = false, owner = false, abouts = 
     directory: { publish: nop, shown: (did, handle) => `${handle ?? ""}#${did.slice(4, 10)}`, card: async did => ({ handle: did === "did:B" ? "bee" : null }) },
     "blog-press": { publishDue: nop },
     circles: { sync: nop },
-    items: { syncPublic: nop, settleAll: nop },
+    items: { syncPublic: nop, settleAll: nop, settleLists: nop },
   };
   const ctx = {
     space: null,

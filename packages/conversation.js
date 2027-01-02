@@ -508,7 +508,9 @@ export async function start(ctx) {
     const r = await (await ctx.require("roles")).of.strict(sp);
     await r.refresh();
     const inside = new Set(r.roster());
-    const items = [...(await index.requests(openCode(sp.id))).map(q => ({ ...q, code: "ask" }))];
+    // (Its bag is made when the space is opened to requests: one that never was has none, and nobody looks for it.)
+    const opened = r.acts("policy").some(a => a.action === "join" && !a.path && ["ask", "anyone"].includes(a.who));
+    const items = [...(opened ? await index.requests(openCode(sp.id)) : []).map(q => ({ ...q, code: "ask" }))];
     for (const inv of r.invites()) for (const q of await index.requests(inv.code)) items.push({ ...q, code: inv.code });
     const decided = new Map(); // did → when last let in or rejected
     for (const a of [...r.acts("added"), ...r.acts("reject")]) if (a.did) decided.set(a.did, Math.max(decided.get(a.did) ?? 0, Number(a.at) || 0));

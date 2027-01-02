@@ -232,6 +232,8 @@ export async function mount(ctx, el) {
     const top = h("div", {}, h("h1", { textContent: form.title || "Untitled form" }), h("p", { className: "by" }, h("span", { className: `chip${m.open ? " open" : ""}`, textContent: m.open ? "Open" : "Closed" }), directory.nameEl(form.by), m.once ? h("span", { textContent: "One response per account" }) : null));
     if (form.body) top.append(h("p", { className: "about", textContent: form.body }));
     page.replaceChildren(tools, said, top);
+    tools.append((await ctx.require("item-stats")).button(form));
+    ctx.background("form: its use", ctx.require("usage").then(u => u.onPage(page, ref, { kind: form.kind, title: form.title ?? null })));
     const mine = await ctx.optional("form: myResponse", myResponse(form), () => null);
     if (!m.open) return page.append(theme.state(mine ? "This form is closed. Your response is kept (Sent)." : "This form is closed."));
     // ANSWERED already, one per account: changed where the form allows, else said. (Not one per account: each send a

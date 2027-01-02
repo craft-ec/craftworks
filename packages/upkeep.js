@@ -13,6 +13,7 @@ export async function start(ctx) {
   let renewed = false; // the card made current this page (once)
   const SAID_EVERY = 120;
   let runs = 0;
+  let listsLeft = false; // (items whose list is still to be looked at: a few a run)
   async function tick() {
     if (running) return;
     // (Called directly too — a Chat or a Space Home asks — so its own rule here: only while this device may write for
@@ -77,7 +78,9 @@ export async function start(ctx) {
           if (r?.left) return "left";
           const said = nodeSaid.get(sp.id);
           if (said === "not-listed" && r && !r.namesMe) return "not listed (its node read the list whole)";
-          return said === "not-migrated" ? "no tree (its node read no key operation: not migrated)" : null;
+          // (NOT one made or joined within a day: its node may have read it a moment before its owner's key operations were
+          // named there — 01-02, k100: put out 26 s after joining — and reads it again as they are. An MLS space is months old.)
+          return said === "not-migrated" && Date.now() - (sp.since ?? 0) > 864e5 ? "no tree (its node read no key operation: not migrated)" : null;
         };
         const why = await ctx.optional("upkeep: removed", gone(), () => null);
         if (why) {
@@ -124,6 +127,8 @@ export async function start(ctx) {
       await (await ctx.require("items")).syncPublic().catch(e => ctx.failed("upkeep", e, `boards: ${e.message}`));
       // What they said about something is read as that thing is: made private since, or left public before 12-24.
       // (The page's first run, then every hour's worth of runs.)
+      const hour = runs % SAID_EVERY === 0;
+      if (hour || listsLeft) listsLeft = await (await ctx.require("items")).settleLists().catch(e => (ctx.failed("upkeep", e, `its items' lists: ${e.message}`), false));
       if (runs++ % SAID_EVERY === 0) await (await ctx.require("items")).settleAll().catch(e => ctx.failed("upkeep", e, `comments and marks: ${e.message}`));
     } finally {
       running = false;
