@@ -7,7 +7,7 @@
 // edited by publishing the app, never the loader. Only the current page's packages are fetched; everything else
 // loads the first time something asks for it (`ctx.require(name)`), once. The node's code is loaded after the first
 // page is up even where the page needs none: to FOLLOW the app's and the loader's sites (below).
-const VERSION = "36";
+const VERSION = "37";
 
 // THE APPS, as a phone lists them: by NAME (A–Z), each with its CATEGORY (the manifest's) — every list of apps (Home,
 // the header's menus, the spaces panel) in this one order.
@@ -33,6 +33,7 @@ export async function run(boot) {
   const status = document.getElementById("status");
   const root = document.getElementById("app");
   const loaded = new Map(); // name -> Promise of what `require` gives
+  const arriving = new Set(); // the parts being fetched: { name, got, of (pieces), at }
   // THE FIRST SCREEN (the wrapper's `#boot`: the page's shape, a bar, words when it is slow), from the first moment until
   // the first page is drawn. Its bar follows what has really arrived: the packs, then the node's connection and the login.
   // NEVER A SCREEN THAT WAITS FOR EVER WITHOUT SAYING SO (12-25): after LONG_MS it says it is taking unusually long and
@@ -47,18 +48,30 @@ export async function run(boot) {
     const see = el.querySelector(".b-say").appendChild(seeWhy());
     const tell = el.querySelector(".b-say").appendChild(tellWhy(() => (el.classList.contains("failed") ? { what: title.textContent, why: text.textContent } : { what: "Craftworks is still opening", why: now })));
     see.style.cssText = tell.style.cssText = "background:none;color:var(--accent);margin-top:4px";
-    let now = "Getting Craftworks from your node…";
+    let now = "Getting the list of Craftworks' parts from your node";
+    let since = performance.now(); // (of the step it is at: its seconds are said)
     let step = 0;
     const words = () => {
       if (el.classList.contains("failed")) return;
       const long = el.classList.contains("long");
       title.textContent = long ? "This is taking unusually long" : "";
-      text.textContent = long ? "Your node has not finished answering. Craftworks keeps trying, and opens by itself when it does. If nothing changes, check that Freenet is running on this computer, or restart it, then load this page again." : now;
+      const s = Math.round((performance.now() - since) / 1000);
+      // (Its seconds are not read out: the words are, when they change.)
+      const clock = Object.assign(document.createElement("span"), { ariaHidden: "true", textContent: ` (${long ? "at this step for " : ""}${s < 120 ? `${s} s` : `${Math.floor(s / 60)} min`})` });
+      text.replaceChildren(long ? `The step it is at: ${now}. Craftworks keeps trying, and opens by itself once your node answers. If nothing changes, check that Freenet is running on this computer, or restart it, then load this page again.` : now, clock);
     };
-    const say = t => t !== now && ((now = t), words());
+    const say = t => t !== now && ((now = t), (since = performance.now()), words());
+    let clock = 0;
+    const tick = () => (words(), (clock = setTimeout(tick, 1000)));
+    tick();
+    // (Once it can be read, what the node was asked for: `steps`.)
+    addEventListener("craftworks:steps", ({ detail: { node, asks } }) => {
+      const what = node.s === "ok" && asks.find(x => x.what)?.what;
+      if (first && step >= 2 && what) say(`Opening your page: waiting for your node ${what.startsWith("to ") ? what : `to send ${what}`}`);
+    });
     const bar = () => {
       const got = [...packing.values()];
-      if (!step && got.length && got.every(x => x === 1)) say("Connecting to your node…");
+      if (!step && got.length) say(got.every(x => x === 1) ? "Connecting to your node" : `Getting Craftworks from your node: ${pieces.got} of ${pieces.of} pieces`);
       const part = 0.08 + 0.62 * (got.length ? got.reduce((a, b) => a + b, 0) / got.length : 0) + 0.1 * step;
       fill.style.transform = `scaleX(${Math.min(part, 0.98)})`;
     };
@@ -74,23 +87,23 @@ export async function run(boot) {
       }, LONG_MS);
     };
     watch();
-    const end = () => (clearTimeout(timer), (first = null), document.getElementById("cw-trace")?.removeAttribute("hidden"));
+    const end = () => (clearTimeout(timer), clearTimeout(clock), (first = null), document.getElementById("cw-trace")?.removeAttribute("hidden"));
     boot.on(e => {
       const at = { connected: 1, "identity ready": 2, "logged in": 2.7 }[e.step] ?? 0;
       if (at <= step || !first) return;
       step = at;
-      if (at === 1) say("Asking your node who is logged in…");
-      if (at >= 2) say("Opening your page…");
+      if (at === 1) say("Asking your node who is logged in");
+      if (at >= 2) say("Opening your page");
       bar();
     });
     // What the login says while it waits (`lifecycle`: its lines, or its processes under way).
     addEventListener("craftworks:progress", async ({ detail }) => {
       const said = detail?.lines ?? (await require("lifecycle").then(l => (l.procs?.() ?? []).filter(p => p.s === "doing").map(p => p.text), () => []));
-      if (first) say(said.find(t => !/^Opening /.test(t)) ?? "Opening your page…");
+      if (first) say((said.find(t => !/^Opening /.test(t)) ?? "Opening your page").replace(/…$/, ""));
     });
     return {
       bar,
-      fetching: () => say("Your node is still getting a part of Craftworks from the network…"),
+      fetching: ({ name, got, of }) => say(packing.has(name) ? `Your node is getting Craftworks from the network: ${pieces.got} of ${pieces.of} pieces` : `Your node is getting “${name}” from the network: ${got} of ${of} ${of === 1 ? "piece" : "pieces"}`),
       drawn: slot => el.classList.add(slot === "header" ? "head" : "foot"),
       done() {
         end();
@@ -540,11 +553,13 @@ export async function run(boot) {
   const PACK_WAIT = 10000;
   const packs = new Map(); // pack → { got: Promise<Map name → bytes>, late: Promise }
   const packing = new Map(); // pack → the part of it here, 0..1 (what the loading screen's bar shows)
+  const pieces = { got: 0, of: 0 }; // (of all of them: said on the loading screen)
   function startPacks() {
     for (const [id, e] of Object.entries(manifest.packs ?? {})) {
       packing.set(id, 0);
+      pieces.of += e.k;
       let seen = 0;
-      const got = fetchPackage(e, id, false, () => (packing.set(id, Math.min(++seen / e.k, 0.95)), first?.bar())).then(({ bytes, ms }) => {
+      const got = fetchPackage(e, id, false, () => (++seen <= e.k && (pieces.got += 1), packing.set(id, Math.min(seen / e.k, 0.95)), first?.bar())).then(({ bytes, ms }) => {
         const holds = new Map();
         let at = 0;
         for (const [name, len] of e.holds) holds.set(name, bytes.subarray(at, (at += len)));
@@ -587,6 +602,8 @@ export async function run(boot) {
     const spare = new Set(p.k > 1 ? spec.pieces.slice(p.k).map(x => x.url) : []);
     let lacking = null;
     const held = Promise.race([new Promise(r => (lacking = r)), new Promise(r => setTimeout(r, SPARE_MS))]);
+    const coming = { name, got: 0, of: p.k, at: t };
+    arriving.add(coming);
     const raced = await raceK(spec, {
       // The browser's copy only when it is the piece: a FAILED answer it kept (a "not found" from before the node
       // served it) is asked for again from the node, which replaces it — never replayed on every load.
@@ -600,11 +617,12 @@ export async function run(boot) {
         return given;
       },
       onWait: w => {
+        coming.got = w.verified;
         ctx.log("waiting", { what: `${name}: ${w.verified} of ${w.k} pieces` });
-        first?.fetching();
-        for (const p of placeholders.values()) p.say(`Loading ${p.dataset.shown}: your node is still fetching a part of it…`);
+        first?.fetching(coming);
+        for (const p of placeholders.values()) p.say(`Loading ${p.dataset.shown}: your node is getting a part of it from the network, ${w.verified} of ${w.k} pieces`);
       },
-    });
+    }).finally(() => arriving.delete(coming));
     const { files } = openPieces(dec, { k: p.k, m: p.m, payload: p.payload, bundle_len: p.bundle_len }, raced.pieces);
     let bytes = files.get(p.file);
     if (!bytes) throw new Error(`${name}: its pieces decode to no file "${p.file}"`);
@@ -644,6 +662,8 @@ export async function run(boot) {
   // A PACKAGE's BYTES for an app's FRAME (FOUNDATION §3, "THE FRAME RUNTIME"): the same verified bytes this page
   // runs — `{ kind, bytes, sha256 }` — and the RUNTIME's own file. (A piece is the browser's once fetched: no second GET.)
   const bytesOf = new Map();
+  // THE PARTS STILL ARRIVING (`steps` says them): each by its name, how many of its pieces came, for how long asked (ms).
+  ctx.arriving = () => [...arriving].map(({ at, ...x }) => ({ ...x, ago: performance.now() - at }));
   ctx.packageOf = name =>
     ctx.cache(bytesOf, name, async () => {
       const { kind, sha256 } = manifest.packages[name] ?? (await entry(name)); // (`entry` refuses a name not in the manifest)
@@ -946,7 +966,7 @@ export async function run(boot) {
     nodeTrace: async () => {
       if (!visit.steps.login) return { why: "Log in to read it: your node keeps it for your account." };
       const got = await soonest(require("auth").then(a => a.identity.upkeepTrace()).then(x => x?.trace?.lines, () => null), 15000);
-      return got ? { lines: got } : { why: "Your node did not answer. It may be busy, so try again in a moment." };
+      return got ? { lines: got } : { why: "Your node did not answer within 15 seconds when asked for its own trace. Try again in a moment." };
     },
     // THIS PAGE's HEALTH, for the trace's Health tab: the visit as a report carries it, and what became of the reports.
     health: async () => ({ site: ctx.siteV ?? null, loader: VERSION, at: new Date().toISOString(), ...(await visitNow()), reports: loaded.has("health") ? ((await soonest(health()))?.sent() ?? null) : null }),

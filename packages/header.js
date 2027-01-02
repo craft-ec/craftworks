@@ -130,6 +130,8 @@ export function mount(ctx, el) {
       <span class="inbox me" hidden><button type="button" class="cw-flat" title="You: your card, Settings, Log out" aria-label="You: your card, Settings, Log out" aria-expanded="false"></button><div class="results" hidden></div></span>
     </nav>`;
   // Its icons, as soon as the theme is here (it is what every page starts with).
+  // (What every wait says it waits for: started with the page, needed most while the rest is late.)
+  ctx.background("header: steps", ctx.require("steps"));
   ctx.background("header: icons", theme.then(t => {
     for (const [at, name] of [[".inbox[data-of=recent] > button", "bell"], [".inbox[data-of=mentions] > button", "at"], [".tasks > button", "tasks"], [".trace > button", "pulse"]]) {
       const b = el.querySelector(at);
@@ -251,7 +253,7 @@ export function mount(ctx, el) {
     const live = box.querySelector(".live");
     const told = new Set(); // failures already spoken
     ctx.optional("header: tasks", (async () => {
-      const [tasks, { h, icon, time }] = await Promise.all([ctx.require("tasks"), theme]);
+      const [tasks, { h, icon, time, nodeDown }] = await Promise.all([ctx.require("tasks"), theme]);
       const LOOK = { failed: "alert", done: "check" };
       // ONE TASK OPENED (12-25, owner: "can we click on each item to see what is the list of action it does and what wrong
       // with it?"): its steps in order, each with how long it took; what the last one waits for, or why it failed; and what
@@ -276,7 +278,7 @@ export function mount(ctx, el) {
         return h("div", { className: "inside" },
           x.steps?.length ? steps(x) : h("p", { className: "none", textContent: "No steps were noted for this one." }),
           x.said && x.said !== x.why ? h("p", { className: "said", textContent: x.said }) : null,
-          slow ? h("p", { textContent: "This step is taking long. It goes on by itself; you can keep using Craftworks, but keep this page open." }) : null,
+          slow ? h("p", { textContent: `${nodeDown() ?? `This step has taken ${took(Date.now() - x.steps.at(-1).at)}: your node has not said it is done.`} It goes on by itself. You can keep using Craftworks, but keep this page open.` }) : null,
           x.s === "failed" && !x.again ? h("p", { textContent: go ? "To try again, open the page it was started on and do it there." : "To try again, do it again on this page." }) : null,
           h("div", { className: "acts" },
             x.again ? button("Try again", () => ctx.background("header: again", again(x)), "again") : null,

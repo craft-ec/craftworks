@@ -46,6 +46,7 @@ export const SOURCE = `
       if (e.source !== parent) return;
       const m = e.data ?? {};
       if (m.event === "data") return dispatchEvent(new CustomEvent("craftworks:data"));
+      if (m.event === "steps") return dispatchEvent(new CustomEvent("craftworks:steps", { detail: m.detail }));
       if (m.event === "run") return runs[m.i]?.();
       if (m.event === "cb") return cbs.get(m.id)?.(...back(m.args ?? []));
       if (m.event === "route") return Object.assign(ctx, m.where), dispatchEvent(new CustomEvent("craftworks:route"));

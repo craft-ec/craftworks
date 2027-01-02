@@ -19,6 +19,9 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("settings", "module", app.join("packages/settings.js")),
         // FAULTS: what a failure is, once (FOUNDATION.md §4); the loader reports through it.
         ("fault", "service", app.join("packages/fault.js")),
+        // WHAT THE PAGE WAITS FOR NOW, in words, for every wait on the screen.
+        ("steps", "service", app.join("packages/steps.js")),
+        ("step-words", "service", app.join("packages/step-words.js")),
         // LIFECYCLES: every process's states, one table each (FOUNDATION.md §1, §3).
         ("lifecycle", "service", app.join("packages/lifecycle.js")),
         ("lifecycle-machines", "service", app.join("packages/lifecycle-machines.js")),

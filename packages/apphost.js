@@ -341,6 +341,11 @@ export async function start(ctx) {
     sheet.remove();
     return chosen;
   }
+  // WHAT THE PAGE WAITS FOR (`steps`), for the theme in an app's frame: words of kinds alone, never of what is in them.
+  function handSteps(frame) {
+    const on = e => (frame.isConnected ? frame.contentWindow?.postMessage({ event: "steps", detail: e.detail }, "*") : removeEventListener("craftworks:steps", on));
+    addEventListener("craftworks:steps", on);
+  }
   function mountCtx(el, { app, module = null, bytes = null, uses = [], domains = [] }) {
     if (!KEY.test(app)) throw new Error(`an app's name is a-z, 0-9 and "-": ${app}`);
     // ITS GRANTS, CALL BY CALL (`capability.method`, what its code calls — `tools/app-check.mjs`): a capability is
@@ -687,6 +692,7 @@ export async function start(ctx) {
     addEventListener("message", onMessage);
     addEventListener("craftworks:data", onData);
     addEventListener("craftworks:route", onRoute);
+    handSteps(frame);
     return frame;
   }
 

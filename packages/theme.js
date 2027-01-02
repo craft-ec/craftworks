@@ -372,6 +372,7 @@ export async function start(ctx) {
     .cw-state { display: grid; justify-items: center; gap: var(--cw-space-3); margin: 0; padding: var(--cw-space-5) var(--cw-space-4); text-align: center;
       color: var(--cw-muted); font-size: 1rem; }
     .cw-state p { margin: 0; max-width: 46ch; }
+    .cw-wait { display: block; max-width: 60ch; font-size: var(--cw-text-sm); } .cw-wait:empty { display: none; }
     .cw-slow { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-state.failed p { color: var(--cw-danger); }
     .cw-state:has(> .round) { padding-block: 48px; }
@@ -570,16 +571,69 @@ export async function start(ctx) {
     say();
     return () => (others() ? { busy: "Publishing…", done: "Published ✓" } : { busy: "Saving…", done: "Saved ✓" });
   };
+  // A DOWNLOAD, IN ITS LINE: what is asked for, how much of it is here, and why it waits. Gives the `onProgress` of `files.get`.
+  //   const blob = await files.get(ref, { onProgress: theme.getting(note, "the picture") })      // `live()`: still this one's line
+  const gotOf = (what, e) => (e?.done ? `Getting ${what} from your node: ${size(e.done)} of ${size(Math.max(e.size, e.done))}` : `Asking your node for ${what}`);
+  function getting(note, what, live = () => true) {
+    const said = document.createTextNode(gotOf(what));
+    note.replaceChildren(said, waitLine());
+    return e => live() && (note.contains(said) ? (said.data = gotOf(what, e)) : 0);
+  }
+  // (The bare words of `ctx.view`, whose file changes with a new loader alone: what they mean, said.)
+  const MEANT = { "Loading…": "Loading this from your node…", "Still arriving…": "Still arriving: your node has not sent all of this yet. It is asked again by itself." };
   // LOADING: what stands in place of something still on its way — a label and three shimmering lines. The one
   // placeholder: the loader's for a component, a component's for its own parts (a list, a room). `label` may change.
+  // WHAT A WAIT WAITS FOR (`steps`: once a second, in the page and in every app's frame), in one line, the same everywhere
+  // (onlyabrak, 2027-01-02: "State exactly what are the steps it is doing for all progress and process").
+  //   theme.waiting(since)     // the words now for a wait begun at `since` (performance.now()), or null: nothing known
+  //   theme.waitLine(since)    // the line itself: empty for WAIT_MS, then kept as it is now while it is on the page
+  // Its order: the node that does not answer (nothing else goes on then); the step of a save begun since; a part of the app
+  // still arriving; what the node was asked for. Only what is so: nothing known, nothing said.
+  const WAIT_MS = 3000;
+  let told = null;
+  globalThis.addEventListener?.("craftworks:steps", e => (told = { ...e.detail, heard: performance.now() }));
+  const secs = ms => (ms < 120000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60000)} min`);
+  const nodeSays = ({ s, ms, tries }, more) =>
+    s === "lost" ? `The connection to your Freenet node is closed. Opening it again: ${secs(ms + more)}${tries > 1 ? `, try ${tries}` : ""}. This goes on by itself once it is open. If it stays like this, check that Freenet is running.`
+    : s === "silent" ? `Your Freenet node has not answered for ${secs(ms + more)}. This goes on by itself when it does.`
+    : null;
+  // (The node that does not answer, alone: for who says its own step beside it. Null: it does.)
+  const nodeDown = () => told && nodeSays(told.node, performance.now() - told.heard);
+  function waiting(since = 0) {
+    if (!told) return null;
+    const more = performance.now() - told.heard;
+    const node = nodeDown();
+    if (node) return node;
+    if (more > 5000) return null; // (not told lately: it says nothing of now)
+    const mine = list => list.filter(x => performance.now() - x.ago - more >= since - 500);
+    const save = mine(told.saves).at(-1);
+    if (save) return `${save.step} (${secs(save.stepAgo + more)})`;
+    const part = told.parts.find(p => p.ago > WAIT_MS);
+    if (part) return `Getting ${part.what} from your node: ${part.got} of ${part.of} ${part.of === 1 ? "piece" : "pieces"} (${secs(part.ago + more)})`;
+    const asks = mine(told.asks);
+    const [ask, ...rest] = asks.filter(x => x.what);
+    if (!ask) return asks.length ? `Waiting for your node to answer (${secs(asks[0].ago + more)})` : null;
+    return `Waiting for your node ${ask.what.startsWith("to ") ? ask.what : `to send ${ask.what}`} (${secs(ask.ago + more)})${rest.length ? `, and ${rest.length} other thing${rest.length === 1 ? "" : "s"}` : ""}`;
+  }
+  function waitLine(since = performance.now(), tag = "span") {
+    const line = h(tag, { className: "cw-wait" });
+    // (Read out by what it stands in when that changes, never at each second of it.)
+    line.setAttribute("aria-live", "off");
+    const say = () => {
+      const t = performance.now() - since < WAIT_MS ? "" : (waiting(since) ?? "");
+      if (line.textContent !== t) line.textContent = t;
+    };
+    globalThis.app?.every(line, 1000, say);
+    return line;
+  }
   function loading(label, lines = 3) {
     const box = document.createElement("div");
     box.className = "cw-loading";
     box.setAttribute("role", "status");
     box.setAttribute("aria-busy", "true");
     const said = document.createElement("span");
-    said.textContent = label;
-    box.append(said, ...Array.from({ length: lines }, () => document.createElement("i")));
+    said.textContent = MEANT[label] ?? label;
+    box.append(said, waitLine(), ...Array.from({ length: lines }, () => document.createElement("i")));
     box.say = text => (said.textContent = text);
     return box;
   }
@@ -590,16 +644,30 @@ export async function start(ctx) {
   //   const send = theme.action(btn, () => mail.send(…), { busy: "Sending…", done: "Sent ✓" });  await send();
   // STILL NOT ANSWERED after SLOW_S: why, in a line under the button's row (12-27: a node that stopped answering showed only
   // the seconds going up, as if stuck — and what was asked arrived once it answered). Said while it waits, gone with it.
+  // (From WAIT_MS on with the step it is at, where that is known: `waiting`. A button in no row has it as its title.)
   const SLOW_S = 10;
-  const slowLine = btn => {
+  const SLOW = "This finishes by itself: keep this window open.";
+  function slowLine(btn) {
     const row = btn.textContent.trim() && btn.closest(".row, .tools, .foot");
-    if (!row) return null;
-    const line = h("p", { className: "cw-slow", textContent: "Your node is taking a while to answer. This finishes by itself when it does: keep this window open." });
-    line.setAttribute("role", "status");
-    row.after(line);
-    return line;
-  };
+    const line = row && h("p", { className: "cw-slow" });
+    line?.setAttribute("role", "status");
+    const title = btn.title;
+    return {
+      say(since, s, at) {
+        const step = (at && (nodeDown() || `${at.what} (${secs(performance.now() - at.since)})`)) || waiting(since) || (s >= SLOW_S ? "Waiting for your node to answer." : null);
+        if (!step) return;
+        const text = `${step}${s >= SLOW_S && !/by itself/.test(step) ? `${/[.]$/.test(step) ? "" : "."} ${SLOW}` : ""}`;
+        if (!line) return void (btn.title = text);
+        if (line.textContent !== text) line.textContent = text;
+        if (!line.isConnected) row.after(line), setTimeout(() => line.setAttribute("aria-live", "off"), 1500); // (read out once, not at each second)
+      },
+      over: () => (line ? line.remove() : (btn.title = title)),
+    };
+  }
   // (`words`: these, or what gives them when it is pressed — `publishes`.)
+  // (`theme.step(btn, "Getting its pictures")`, while it runs: the step it is at, said in the line under it.)
+  const atStep = new WeakMap();
+  const step = (btn, what) => void (atStep.get(btn)?.what !== what && atStep.set(btn, { what, since: performance.now() }));
   function action(btn, run, words = {}) {
     let inFlight = null;
     return (...args) => {
@@ -610,11 +678,11 @@ export async function start(ctx) {
       btn.setAttribute("aria-busy", "true");
       btn.textContent = busy;
       const t0 = performance.now();
-      let slow = null;
+      const slow = slowLine(btn);
       const tick = globalThis.app.every(btn, 1000, () => {
         const s = Math.round((performance.now() - t0) / 1000);
         if (s >= 3) btn.textContent = `${busy.replace(/…$/, "")}… ${s} s`;
-        if (s >= SLOW_S) slow ??= slowLine(btn);
+        if (s * 1000 >= WAIT_MS) slow.say(t0, s, atStep.get(btn));
       });
       inFlight = Promise.resolve()
         .then(() => run(...args))
@@ -632,7 +700,8 @@ export async function start(ctx) {
         )
         .finally(() => {
           tick();
-          slow?.remove();
+          slow.over();
+          atStep.delete(btn);
           btn.removeAttribute("aria-busy");
           inFlight = null;
         });
@@ -778,10 +847,10 @@ export async function start(ctx) {
     });
     return img;
   };
-  const state = (text, { failed = false, act = null, icon: pic = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, pic ? h("span", { className: "round" }, blank(pic)) : null, h("p", { textContent: text }), act);
+  const state = (text, { failed = false, act = null, icon: pic = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, pic ? h("span", { className: "round" }, blank(pic)) : null, h("p", { textContent: MEANT[text] ?? text }), /…$/.test(text) ? waitLine() : null, act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   // HOW MUCH OF A FILE IS SENT: "350.0 MB of 1.20 GB" ("" where nothing is sent yet or nobody says how large it is).
   const sentOf = (done, of) => (of > 0 ? `${size(Math.min(done || 0, of))} of ${size(of)}` : "");
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, framed, row, stats, table, setting, back, head, status, field, make, seen, publishes, dayOf, when, at, time, named, state, size, sentOf, cell, loading, action, ask, save, print, RELY_ON, relyOn };
+  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, framed, row, stats, table, setting, back, head, status, field, make, seen, publishes, dayOf, when, at, time, named, state, size, sentOf, cell, loading, gotOf, getting, waiting, nodeDown, waitLine, action, step, ask, save, print, RELY_ON, relyOn };
 }

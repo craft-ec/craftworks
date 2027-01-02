@@ -120,14 +120,23 @@ export async function start(ctx) {
     gone: "This file is gone: nobody online has it any more.",
     cancelled: "Stopped.",
   };
+  // (`wordsOf(f)`: what a question to the node was about, in words, from its label: `steps` gives it once it is there.)
+  let asked = () => null;
   const say = e => {
     const f = classify(e);
+    if (f.kind === "transient" && f.d?.ms) return noAnswer(f);
     // (A failure with no words of its kind says its own: the refusals apps throw as plain errors read as they were.)
     // (What is still on its way, where whoever threw it knows: `d.still`, in a person's words.)
     if (f.kind === "not-yet" && f.d?.still) return `${f.d.still} — try again in a moment.`;
     return WORDS[f.kind] ?? f.message;
   };
+  function noAnswer(f) {
+    const what = asked(f.what);
+    const s = Math.round(f.d.ms / 1000);
+    const of = !what ? "" : what.startsWith("to ") ? ` when asked ${what}` : ` when asked for ${what}`;
+    return `Your node did not answer within ${s} seconds${of}. Try again in a moment.`;
+  }
   const present = (el, e) => ((el.textContent = say(e)), el);
 
-  return { KINDS, Fault, POLICY, classify, met, attempt, absentOnly, say, present, reportTo };
+  return { KINDS, Fault, POLICY, classify, met, attempt, absentOnly, say, present, reportTo, wordsOf: f => (asked = f) };
 }
