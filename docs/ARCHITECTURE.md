@@ -440,11 +440,11 @@ decide what loads, and nothing else is asked. The post's own captions come first
   language, the size and Off; the same lines as a transcript under it, where a click plays from a line.
 - AN AUDIO plays as a video does (12-25): the same controls (`player-chrome`), on its cover, in one square size wherever
   it is — its page, a post, the editor — before and while it plays; no cover: its icon there. Its speed is on the bar.
-- ITS QUALITY (1-02): a song is made SMALL (96 kbps) and HIGH (192 kbps; 160 from a source of less, and one version of 128
-  where that is little: a file is never made larger than it is worth), and a FLAC, where its uploader asks, LOSSLESS too:
+- ITS QUALITY (1-02): a song is made in AAC 96 kbps and 192 kbps (160 from a source of less, and one version of 128
+  where that is little: a file is never made larger than it is worth), and a FLAC, where its uploader asks, as it is too:
   its own packets copied (`video-copy`), so the same FLAC is stored once. Chosen on its cover, under the line; kept for the
-  next song, a phone's apart from a computer's. Automatic follows the link and is never Lossless, which is many times the
-  data. What a slow link can't bring in time comes from the version under it, as a video's does.
+  next song, a phone's apart from a computer's. Automatic follows the link and is never the FLAC, which is many times the
+  data. Each is named by what it measures (`kinds.soundName`: “AAC 192 kbps”, “FLAC 16-bit, 44.1 kHz”), never small or high. What a slow link can't bring in time comes from the version under it, as a video's does.
 - WHAT PLAYS goes on whatever app is open (`now-playing`, the page's; 12-25). An app's frame ends when it is left, so an
   audio always plays in the PAGE, and a cover in a frame shows and drives it; a video plays on its page, driven from there
   the same way, and goes on in the page once that page is left (`lend`, `takeBack`). One thing plays at a time, in one
@@ -471,11 +471,21 @@ artist, album, year, genre, embedded lyrics — taken from the file). The timed 
 for what it is on: CAPTIONS on a video, LYRICS on a song or a music video, a TRANSCRIPT on a podcast or an audiobook
 (`kinds.attachLabel`); for audio it is shown in time beside the player (the line playing lit; a click plays from it).
 
+**Download (built, owner 2027-01-02).** `media-download`, on a film's and a song's page: every quality is an MP4 of its
+own with its sound, listed with its size, and the original where it was kept. Read in blocks into Blobs (never whole in
+memory), for whoever can play it. A browser saves a file only soon after a press: a long one ends with "Save it".
+
 **Studio: where a person manages what they uploaded (built).** `studio` (`#/studio`), beside the media apps, which are
 where it is watched, heard and read. Every video, song, picture and book a person made is in one list, whatever place it
 is in (`items.feed` { yours }), found by a word and narrowed by who sees it, where it is and what it lacks. One opened:
-its details, cover, tags, who sees it and who may comment, its captions, its file REPLACED (`publishing` { replace }:
-the item stays, with its address, comments and counts), its numbers. Also what others wrote on them, answered there, and
+its details, cover, tags, who sees it and who may comment, its captions, its PARTS, its numbers.
+ITS PARTS (`upload-parts`, `parts-panel`; owner 2027-01-02): each quality, the original, the timeline's pictures, its
+captions, each with its state; what needs its person stands first in Studio's list. Ticked ones are REPAIRED from what is
+left (`files.mend`, no file), or UPLOADED from a file they choose: the same one (compared whole; only what is missing is
+sent) or another (`media-parts.again`: each made part marked `src`, the rest stays; once all are from one file the manifest
+is that file's). All of it from another file goes as an upload does (`publishing` { replace, only }): the item stays, with
+its address, comments and counts, and the old one plays until the new one is as good (`atLeast`). A plan is shown before
+anything is sent (`video-studio.plan`). Also what others wrote on them, answered there, and
 the numbers of all: the counts everyone sees, never who (owner 12-25). It has no way of its own to change anything: the
 form is `media-details`' (the same one the item's page and the library open), who sees it is `audience`'s and `share`'s.
 MANY AT ONCE are changed by `bulk`, in the page and not the app: an app's frame gets 16 writes for a click, and a press

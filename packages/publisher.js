@@ -197,6 +197,45 @@ export async function start(ctx) {
     return { stage, draw };
   }
 
+  // HOW FAR each upload is, a line: here, and in the header's list wherever this person goes. (`thumbs`: id → its picture.)
+  function linesOf({ domain, publishing, look, thumbs }) {
+    const { icon, blank } = theme;
+    const rows = new Map();
+    function rowOf(j) {
+      let r = rows.get(j.id);
+      if (!r) {
+        const bar = h("i", {});
+        r = { bar, word: h("span", { className: "s" }), pct: h("span", { className: "s", style: "white-space:nowrap" }), acts: h("div", { className: "row" }), state: null };
+        r.track = h("div", { className: "bar", role: "progressbar", ariaLabel: j.title }, bar);
+        r.el = h("div", { className: "job" }, h("span", { className: "pic" }, thumbs.get(j.id) ? h("img", { src: thumbs.get(j.id), alt: "" }) : blank(domain)), h("div", { className: "what" }, h("b", { textContent: j.title }), h("div", { className: "line" }, r.word, r.pct), r.track, (r.parts = h("div"))), r.acts);
+        rows.set(j.id, r);
+      }
+      const pct = Math.round(j.p * 100);
+      // (One bar: of the part it is at, in its line, where the parts are listed.)
+      const inPart = j.state === "running" && !!look && !!j.parts?.some(p => p.id === j.at);
+      r.word.textContent = inPart ? j.waits : j.said;
+      r.pct.textContent = j.state === "running" && !inPart ? j.pct : "";
+      r.bar.style.width = `${pct}%`;
+      r.track.ariaValueNow = String(pct);
+      // ITS PARTS, each with how far it is, until the last one is there (`parts-panel`).
+      if (j.parts && look) {
+        if (j.state === "done" && !r.live) r.parts.replaceChildren((r.live = look.live(j.item)));
+        else if (j.state !== "done") r.parts.replaceChildren(look.plain(j.parts, { at: j.at, step: j.step, sent: j.sent, size: j.size, p: j.part }));
+      }
+      r.track.hidden = inPart || !["running", "waiting"].includes(j.state);
+      if (r.state !== j.state) {
+        r.state = j.state;
+        r.el.dataset.state = j.state;
+        r.acts.replaceChildren(
+          ...(j.state === "done" ? [h("a", { className: "cw-btn", href: j.href, textContent: `Open` })] : []),
+          ...(j.state === "failed" ? [h("button", { type: "button", className: "cw-btn", textContent: "Try again", onclick: () => ctx.background("publisher: retry", publishing.retry(j.id)) }), h("button", { type: "button", className: "cw-btn icon", ariaLabel: `Remove ${j.title}`, onclick: () => ctx.background("publisher: forget", publishing.forget(j.id)) }, icon("close"))] : []),
+        );
+      }
+      return r.el;
+    }
+    return { rowOf, clear: () => rows.clear() };
+  }
+
   // A MEDIA item's UPLOAD, whole: a place to drop files; then what was chosen, seen, beside its details; then how far
   // each one is, and a way to it. The work itself is the page's (`publishing`): it goes on when this app is left.
   // `many`: several at once, each with its title, the other details shared (its app's page).
@@ -495,6 +534,7 @@ export async function start(ctx) {
         h("div", { className: `cols${one ? "" : " wide"}` },
           h("div", { className: "main" },
             one ? h("section", {}, field("Title", one.title), field("Description", body)) : several(),
+            one?.file && av ? look.planned(one.file, [keep, lossless], () => ({ keepOriginal: keep.checked, lossless: lossless.checked })) : null,
             h("section", {}, one ? null : h("h2", { textContent: "For all of them" }), h("div", { className: "f" }, h("b", { textContent: "What it is" }), kindBox), fieldsBox, h("div", { className: "f" }, h("b", { textContent: "Tags" }), tg.box, h("span", { className: "s", textContent: "Separate them with commas." })), one && av ? h("div", { className: "f" }, subsWord, subsList, h("label", { className: "cw-btn add" }, subsIn, icon("plus"), subsAdd), h("span", { className: "s", textContent: `${spec.domain === "audio" ? ".vtt, .srt or .lrc" : ".vtt or .srt"}, one file for each language. You can add them later too.` })) : null),
             h("section", {}, h("div", { className: "f" }, h("b", { textContent: "Content rating" }), tg.rating.el), whoBox, h("div", {}, losslessBox, av ? setting("Keep the original file", "Uses more storage. A newer format can be made from it later.", keep) : null)),
           ),
@@ -505,34 +545,9 @@ export async function start(ctx) {
       keepSoon();
     }
 
-    // HOW FAR each is: here, and in the header's list wherever this person goes.
     const thumbs = new Map();
-    const rows = new Map();
-    function rowOf(j) {
-      let r = rows.get(j.id);
-      if (!r) {
-        const bar = h("i", {});
-        r = { bar, word: h("span", { className: "s" }), pct: h("span", { className: "s", style: "white-space:nowrap" }), acts: h("div", { className: "row" }), state: null };
-        r.track = h("div", { className: "bar", role: "progressbar", ariaLabel: j.title }, bar);
-        r.el = h("div", { className: "job" }, h("span", { className: "pic" }, thumbs.get(j.id) ? h("img", { src: thumbs.get(j.id), alt: "" }) : blank(spec.domain)), h("div", { className: "what" }, h("b", { textContent: j.title }), h("div", { className: "line" }, r.word, r.pct), r.track), r.acts);
-        rows.set(j.id, r);
-      }
-      const pct = Math.round(j.p * 100);
-      r.word.textContent = j.said;
-      r.pct.textContent = j.state === "running" ? j.pct : "";
-      r.bar.style.width = `${pct}%`;
-      r.track.ariaValueNow = String(pct);
-      r.track.hidden = !["running", "waiting"].includes(j.state);
-      if (r.state !== j.state) {
-        r.state = j.state;
-        r.el.dataset.state = j.state;
-        r.acts.replaceChildren(
-          ...(j.state === "done" ? [h("a", { className: "cw-btn", href: j.href, textContent: `Open` })] : []),
-          ...(j.state === "failed" ? [h("button", { type: "button", className: "cw-btn", textContent: "Try again", onclick: () => ctx.background("publisher: retry", publishing.retry(j.id)) }), h("button", { type: "button", className: "cw-btn icon", ariaLabel: `Remove ${j.title}`, onclick: () => ctx.background("publisher: forget", publishing.forget(j.id)) }, icon("close"))] : []),
-        );
-      }
-      return r.el;
-    }
+    const look = av ? await ctx.require("parts-look") : null;
+    const { rowOf, clear } = linesOf({ domain: spec.domain, publishing, look, thumbs });
     let ids = []; // those begun here
     const jobsBox = h("div", { className: "jobs" });
     const heading = h("h2", {});
@@ -549,7 +564,8 @@ export async function start(ctx) {
       const n = shown.length;
       heading.textContent = left ? (n > 1 ? `Uploading ${left} of ${n}` : "Uploading") : failed ? (n > 1 ? `${failed} of ${n} not published` : "Not published") : n > 1 ? "All published" : "Published";
       heading.hidden = n === 1 && status.isConnected; // (said beside the title)
-      note.textContent = left ? `${n > 1 ? "They are" : "It is"} published automatically when the upload finishes. You can use other apps meanwhile, but keep this browser tab open.` : "";
+      const paused = shown.find(j => j.paused)?.paused; // (by the browser, in the background: `awake`)
+      note.textContent = left ? `${n > 1 ? "They are" : "It is"} published automatically ${av ? `as soon as the smallest quality ${n > 1 ? "of each " : ""}is up, and the others are added after it` : "when the upload finishes"}. You can use other apps meanwhile, but keep this browser tab open.${paused ? ` ${paused}. To keep it going there, bring this tab to the front, or tell the browser never to put this site to sleep.` : ""}` : "";
       note.hidden = !left;
       showStatus(left ? "uploading" : failed ? "failed" : "published", !left && !failed && new Set(shown.map(j => j.who)).size === 1 ? shown[0].who : null);
       after.hidden = !!left;
@@ -590,7 +606,7 @@ export async function start(ctx) {
       drawSubs();
       body.value = tg.tags.value = kept.textContent = "";
       held.forEach(i => (i.value = ""));
-      rows.clear();
+      clear();
       await refresh();
     };
     function jobsOf(xs) {

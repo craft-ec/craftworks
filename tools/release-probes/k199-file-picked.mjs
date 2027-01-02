@@ -41,7 +41,7 @@ const ref = await until("the film", () => ev(async () => {
 }), 120000, { every: 1000 });
 say("the film is there");
 await ev(r => (location.hash = `#/studio/e/${encodeURIComponent(r)}`), ref);
-const replace = await input(".st label:has(input[type=file][name=replace])");
+const replace = await input(".st label:has(input[type=file][name=again])");
 await p.waitForTimeout(3000);
 const refused = async () => { for (const f of p.frames()) for (const t of await f.locator(".st").allInnerTexts().catch(() => [])) return /[^\n]*(only when you click|too long after your last click)[^\n]*/.exec(t)?.[0] ?? null; };
 
@@ -56,8 +56,9 @@ const { backendNodeId } = await opened;
 say(`the picker is open for ${wait} s`);
 await p.waitForTimeout(Number(wait) * 1000);
 await cdp.send("DOM.setFileInputFiles", { files: [other], backendNodeId });
+await (await input(".cw-parts .chose:not([hidden]) .send")).click();
 await p.waitForTimeout(6000);
-const went = await until("replaced", async () => (await jobs()).some(t => /^Replaced the file/.test(t)) || (await refused()), 90000).catch(() => null);
+const went = await until("replaced", async () => (await jobs()).some(t => /^Uploaded a new file/.test(t)) || (await refused()), 90000).catch(() => null);
 check("the file chosen late takes the other's place", went === true, { refused: await refused(), jobs: await jobs() });
 
 // THE RULE STAYS: the app's frame writes with no click, then says a file was chosen.
