@@ -56,9 +56,9 @@ export async function start(ctx) {
   };
   // (Its fields of the head, as `keepNow` writes them.)
   const headFrom = x => {
-    const { domain, kind, title, meta = {}, audience, write = null, keepOriginal = false, lossless = false, app = null, page = null, replace = null, keepCover = false, who = null } = x;
+    const { domain, kind, title, meta = {}, audience, write = null, keepOriginal = false, lossless = false, app = null, page = null, replace = null, keepCover = false, only = null, who = null } = x;
     const sp = x.outside ?? x.space;
-    return { made: true, domain, kind, title, meta, audience, write, keepOriginal, lossless, app, page, replace, keepCover, who, outside: !!x.outside, space: sp ? { id: sp.id, name: sp.name ?? null } : null, name: x.file.name, size: x.file.size, modified: x.file.lastModified };
+    return { made: true, domain, kind, title, meta, audience, write, keepOriginal, lossless, app, page, replace, keepCover, only, who, outside: !!x.outside, space: sp ? { id: sp.id, name: sp.name ?? null } : null, name: x.file.name, size: x.file.size, modified: x.file.lastModified };
   };
   async function keepNow(id, x, { begun = false } = {}) {
     const t = await table();

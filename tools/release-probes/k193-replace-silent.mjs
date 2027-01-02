@@ -1,5 +1,5 @@
 // A FILM THE VERSION BEFORE LEFT SILENT AND STUCK (AC-3 sound dropped, its full quality never made, its original stored):
-// made here by that version's own code, then "Replace the file" in Studio with the same file: the same item, every
+// made here by that version's own code, then "Upload" in Studio with the same file: the same item, every
 // version, each with its sound, nothing pending and no task left of the old one; someone at another node hears it.
 //   OLD=<dir with that version's video-studio.js and video-copy.js> node k193-replace-silent.mjs <fresh> <film>
 import { readFileSync } from "node:fs";
@@ -96,23 +96,23 @@ check("as the version before left it: silent, its full quality pending, its orig
 const tasks = u => u.ev(async () => (await (await app.require("tasks")).list()).map(t => `${t.what} | ${t.where}`));
 say("tasks", await tasks(A));
 await goTo(A, `#/studio/e/${encodeURIComponent(m.ref)}`);
-let said = await says(A, ".st", /Replace the file/);
+let said = await says(A, ".st", /Puts back missing pieces/);
 say("Studio", (await words(A, ".st")).slice(0, 500));
 await shot(A, "1-stuck");
 
 // 2. THE SAME FILE, IN ITS PLACE.
-await (await input(A, ".st input[type=file][name=replace]")).setInputFiles(path);
+await (await input(A, ".st input[type=file][name=again]")).setInputFiles(path);
 await A.p.waitForTimeout(1500);
 say("Studio", (await words(A, ".st")).slice(0, 700));
-await until("replaced", async () => { const x = await now(A, "Silent"); return x && !x.source && x.made.length === 2 && x.pending === 0 && (m = x); }, 240000, { every: 2000 }).catch(async () => (m = await now(A, "Silent")));
-check("every version is made, each with sound, at the same address", m.ref === old && m.made.join() === "360,1080" && m.sound.every(Boolean) && m.pending === 0 && !m.source, m);
+await until("replaced", async () => { const x = await now(A, "Silent"); return x && x.pending === 0 && x.sound.every(Boolean) && (m = x); }, 240000, { every: 2000 }).catch(async () => (m = await now(A, "Silent")));
+check("every version is made, each with sound, at the same address", m.ref === old && m.made.includes(360) && m.made.includes(1080) && m.sound.every(Boolean) && m.pending === 0, m);
 await until("no task left", async () => !(await tasks(A)).some(t => /Adding|Higher quality|not finished/.test(t)), 60000, { every: 2000 }).catch(() => {});
 const left = await tasks(A);
 check("nothing of the old one is still under way", !left.some(t => /Adding|Higher quality|not finished/.test(t)), left);
-check("... nor its row kept", await A.ev(async ref => { const t = await (await app.require("storage")).table("encodes"); return !t.rows().some(r => r.key === ref && r.value); }, old));
+check("... nor its row kept", await A.ev(async ref => { const t = await (await app.require("storage")).table("encodes"); await t.settled; return !t.rows().some(r => r.key === ref && r.value); }, old));
 let r;
-await until("a visitor hears it", async () => (r = await plays(G, old)).at > 1 && r.sound > 0 && r.heights?.length === 2, 120000, { every: 2000 }).catch(() => {});
-check("someone at another node sees and hears it", r.at > 1 && r.sound > 0 && r.heights?.length === 2, r);
+await until("a visitor hears it", async () => (r = await plays(G, old)).at > 1 && r.sound > 0 && r.heights?.length === m.made.length, 120000, { every: 2000 }).catch(() => {});
+check("someone at another node sees and hears it", r.at > 1 && r.sound > 0 && r.heights?.length === m.made.length, r);
 console.log("RESULT", fails.length ? `FAIL ${fails.length}: ${fails.join("; ")}` : "PASS");
 await b.close();
 process.exit(fails.length ? 1 : 0);

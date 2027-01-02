@@ -78,11 +78,7 @@ export async function start(ctx) {
   // …each by its name: `is`, the word kept when it is chosen (a song with the one is not chosen for).
   const named = rs => {
     const lossy = rs.filter(r => r.codec !== "flac").length;
-    return rs.map((r, i) => {
-      const rate = `${Math.round(r.bitrate / 1000)} kbps`;
-      if (r.codec === "flac") return { is: "lossless", name: "Lossless", note: r.bits ? `${r.bits}-bit, ${r.rate / 1000} kHz` : rate };
-      return lossy < 2 ? { is: "high", name: rate, note: "" } : i ? { is: "high", name: "High", note: rate } : { is: "low", name: "Small", note: rate };
-    });
+    return rs.map((r, i) => ({ is: r.codec === "flac" ? "lossless" : lossy < 2 || i ? "high" : "low", ...kinds.soundName(r) }));
   };
   // The best one taken without being asked for: never the lossless one, unless it is alone.
   const unasked = rs => Math.max(0, rs.findLastIndex(r => r.codec !== "flac"));

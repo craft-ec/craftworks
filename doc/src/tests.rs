@@ -157,3 +157,20 @@ fn what_waits_for_a_missing_change_can_be_read() {
     assert_eq!(d.waiting(&rows), Waiting::default());
     assert!(d.text().unwrap().contains("bravo charlie"));
 }
+
+/// Many cells and marks at once are one change, read the same as one by one, and far shorter.
+#[test]
+fn filled_at_once() {
+    let (mut a, first) = Doc::create(&[1; 16]).unwrap();
+    let text = a.splice(0, 0, "Title\nsome words").unwrap();
+    let cells: Vec<_> = (1..=1000).map(|i| (format!("c:A{i}"), Some(format!("{}", i * 7)))).collect();
+    let marks = [Span { start: 0, end: 6, name: "block".into(), value: Some("h1".into()) }, Span { start: 11, end: 16, name: "bold".into(), value: None }];
+    let all = a.fill(&marks, &cells).unwrap();
+    assert!(all.len() < 12_000, "{} bytes for 1,000 cells", all.len());
+    let b = Doc::load(&[2; 16], &[&all, &text, &first]).unwrap();
+    assert_eq!(b.cells().unwrap().len(), 1000);
+    assert_eq!(b.marks().unwrap(), a.marks().unwrap());
+    assert_eq!(b.marks().unwrap().len(), 2);
+    a.fill(&[], &[("c:A1".into(), None)]).unwrap();
+    assert_eq!(a.cells().unwrap().len(), 999);
+}

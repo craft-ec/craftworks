@@ -83,6 +83,15 @@ let said = await says(A, ".cw-up", /Published in 360p\. Adding 1080p: keep this 
 check("published in the lowest quality first", !said.startsWith("NOT"), { said, s: (Date.now() - t) / 1000 });
 await shot(A, "1-published-in-360p");
 let m = await now(A, "Dolby");
+// (Studio goes on showing what is added behind it, in its list and on the film's page, until the last one: owner 2027-01-02.)
+await goTo(A, "#/studio");
+said = await says(A, ".cw-open", /1 more version to add · .*keep this page open/, 20000);
+check("Studio's list shows the version being added", !said.startsWith("NOT"), said);
+await shot(A, "1b-list");
+await goTo(A, `#/studio/e/${encodeURIComponent(m.ref)}`);
+said = await says(A, ".st .cw-parts", /1080p .*Being added now: .*?MB of [\d.]+ MB/, 40000);
+check("its page shows each part, and how much of the one it is at is sent", !said.startsWith("NOT"), said);
+await shot(A, "1c-parts");
 check("... with its sound, the original stored nowhere", m?.made[0] === 360 && m.sound[0] && !m.source, m);
 check("an update of the page waits while the rest is made", m.pending ? (await mayUpdate(A)) === false : null, m.pending);
 let r;
@@ -108,12 +117,15 @@ m = await until("its item", () => now(A, "Cut off"), 60000).catch(() => null);
 check("cut off, it stays in what was made", m?.made.join() === "360" && m.pending === 1, m);
 await A.p.waitForTimeout(12000); // (its background starts 5 s after the page)
 check("... nothing is read back or made without its file", (await now(A, "Cut off")).pending === 1 && (await mayUpdate(A)) === true);
+await goTo(A, "#/studio");
+said = await says(A, ".cw-open", /Cut off.* Needs you: .*1080p (not added yet|was being added in another page)/i, 20000);
+check("Studio's list says it needs its person", !said.startsWith("NOT"), said);
 await goTo(A, `#/studio/e/${encodeURIComponent(m.ref)}`);
-said = await says(A, ".st .one", /Plays in 360p\. To add 1080p, choose the same file again below/);
+said = await says(A, ".st .cw-parts", /1080p .*Needs you: not added yet\. Choose the same file again/);
 check("Studio says so", !said.startsWith("NOT"), said);
 await shot(A, "2-choose-again");
-await (await input(A, ".st input[type=file][name=replace]")).setInputFiles(cut);
-said = await says(A, ".st .one", /Adding 1080p: keep this page open/, 20000);
+await (await input(A, ".st input[type=file][name=again]")).setInputFiles(cut);
+said = await says(A, ".st .cw-parts", /Being (added|uploaded) now: .*Keep this page open/, 20000);
 check("the same file chosen, it goes on", !said.startsWith("NOT"), said);
 await whole(A, "Cut off");
 m = await now(A, "Cut off");

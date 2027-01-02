@@ -64,7 +64,7 @@ export function deleteOf(s, what, about, { labelOf }) {
 const SAID = { save: { doing: "Saving", done: "Saved", failed: "Not saved:" }, send: { doing: "Sending", done: "Sent", failed: "Not sent:" } };
 
 export async function start(ctx) {
-  const [life, signals, kinds, space] = await Promise.all(["lifecycle", "signals", "kinds", "space"].map(n => ctx.require(n)));
+  const [life, signals, kinds, space, awake] = await Promise.all(["lifecycle", "signals", "kinds", "space", "awake"].map(n => ctx.require(n)));
   const changed = [];
   let timer = null;
   const fire = () => changed.forEach(f => f());
@@ -192,13 +192,16 @@ export async function start(ctx) {
     const key = `own|${id}`;
     const me = {};
     const put = x => {
+      if (x.s !== "doing") x.over();
       own.delete(key);
       own.set(key, x);
       for (const [k] of [...own].filter(([, y]) => y.s === "done").slice(0, -20)) own.delete(k);
       fire();
     };
+    own.get(key)?.over();
     own.delete(key);
-    own.set(key, { me, id: key, ids: [key], s: "doing", at: Date.now(), what, where, href, title, covers, p: null, why: null, began: Date.now(), steps: [] });
+    const over = awake.hold(what);
+    own.set(key, { me, over, id: key, ids: [key], s: "doing", at: Date.now(), what, where, href, title, covers, p: null, why: null, began: Date.now(), steps: [] });
     fire();
     // (Nothing moves once it was replaced or put away.)
     const move = x => own.get(key)?.me === me && put({ ...own.get(key), ...Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined)) });
@@ -210,10 +213,10 @@ export async function start(ctx) {
       },
       done: ({ what, where, href } = {}) => move({ s: "done", at: Date.now(), p: null, what, where, href }),
       fail: (why, { what, retry } = {}) => move({ s: "failed", at: Date.now(), p: null, why: String(why ?? ""), what, retry }),
-      drop: () => own.get(key)?.me === me && (own.delete(key), fire()),
+      drop: () => own.get(key)?.me === me && (over(), own.delete(key), fire()),
     };
   }
-  const pages = () => [...own.values()].map(({ me, p, title, covers, began, retry, ...x }) => ({ ...x, again: retry ?? null, log: { from: began, to: x.s === "doing" ? null : x.at, find: null }, where: [x.where, p === null ? "" : pct(p)].filter(Boolean).join(" · ") }));
+  const pages = () => [...own.values()].map(({ me, over, p, title, covers, began, retry, ...x }) => ({ ...x, again: retry ?? null, log: { from: began, to: x.s === "doing" ? null : x.at, find: null }, where: [x.where, p === null ? "" : pct(p), x.s === "doing" ? awake.words() : ""].filter(Boolean).join(" · ") }));
   async function list() {
     const [ps, qs] = await Promise.all([processes(), queued()]);
     const mine = [...own.values()];
@@ -236,6 +239,7 @@ export async function start(ctx) {
     add,
     onChange: f => changed.push(f),
     putAway: async id => {
+      own.get(id)?.over();
       if (own.delete(id)) return fire();
       const x = (await processes()).find(y => y.id === id);
       if (x) life.putAway(x.ids);

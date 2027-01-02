@@ -1,15 +1,15 @@
 // A NODE THAT STOPS ANSWERING under an open page (its process paused, as an overloaded one is), while a film is uploaded:
 // what the page goes on asking of it, what it says, and how soon it works again once the node does.
 //   node k198-node-silent.mjs <fresh> <pid of the node> <s paused>     (needs ffmpeg; PORT_A: that node's; SHOTS=<dir>)
-//   REPLACE=1: with "Replace the file" of a film that is there (owner's own case, 2027-01-02).
+//   REPLACE=1: with "Upload" of a film that is there (owner's own case, 2027-01-02).
 //   OTHERS=1: <pid> is its NEIGHBOURS' (several with commas). Its own node answers, so it is never called silent.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, traced, traceDir, pageReady, until, register } = await import(new URL("./trace.mjs", import.meta.url));
 const [fresh, pid, secs] = process.argv.slice(2);
-const REPLACE = !!process.env.REPLACE; // the film is there already, and "Replace the file" in Studio is pressed on the stopped node
-const DONE = REPLACE ? /Replaced/ : /^Published/;
+const REPLACE = !!process.env.REPLACE; // the film is there already, and "Upload" in Studio is pressed on the stopped node
+const DONE = REPLACE ? /Uploaded a new file/ : /^Published/;
 const signal = s => pid.split(",").forEach(x => process.kill(Number(x), s));
 const OTHERS = !!process.env.OTHERS;
 const PAUSED = Number(secs ?? 100);
@@ -44,7 +44,7 @@ await (await input(".cw-up input[type=file][name=file]")).setInputFiles(film);
 await (await input(".cw-up input[name=title]")).fill("Harbour");
 await p.waitForTimeout(20000); // (its start's own work over)
 // (Studio's row goes once the file is replaced: the list of what goes on says so.)
-const line = async () => { const over = REPLACE && (await ev(async () => (await (await app.require("tasks")).list()).find(t => /^Replaced the file/.test(t.what))?.what).catch(() => null)); if (over) return over; for (const f of p.frames()) for (const t of await f.locator(REPLACE ? ".st .job" : ".cw-up .job .line").allInnerTexts().catch(() => [])) return t.replace(/\s+/g, " ").trim(); return ""; };
+const line = async () => { const over = REPLACE && (await ev(async () => (await (await app.require("tasks")).list()).find(t => /^Uploaded a new file/.test(t.what))?.what).catch(() => null)); if (over) return over; for (const f of p.frames()) for (const t of await f.locator(REPLACE ? ".st .job" : ".cw-up .job .line").allInnerTexts().catch(() => [])) return t.replace(/\s+/g, " ").trim(); return ""; };
 const all = [];
 const t0 = Date.now();
 const see = async (re, ms) => { for (const end = Date.now() + ms; Date.now() < end; await p.waitForTimeout(200)) { const t = await line(); if (t && t !== all.at(-1)?.[1]) all.push([Math.round((Date.now() - t0) / 1000), t]); if (re.test(t)) return t; } return null; };
@@ -56,11 +56,11 @@ if (REPLACE) {
   }), 120000, { every: 1000 });
   await p.waitForTimeout(5000);
   await ev(r => (location.hash = `#/studio/e/${encodeURIComponent(r)}`), ref);
-  await input(".st input[type=file][name=replace]");
+  await input(".st input[type=file][name=again]");
 }
 say("the node stops");
 signal("SIGSTOP");
-if (REPLACE) await (await input(".st input[type=file][name=replace]")).setInputFiles(other);
+if (REPLACE) await (await input(".st input[type=file][name=again]")).setInputFiles(other), await (await input(".cw-parts .chose:not([hidden]) .send")).click();
 else await (await input(".cw-up button.go")).click();
 frames = bytes = http = 0;
 await see(/never said/, 40000);

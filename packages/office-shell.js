@@ -13,6 +13,7 @@
 //     edit: { undo, redo },        // the app's own (the toolbar's and Edit menu's Undo, Redo, and Ctrl+Z / Ctrl+Y)
 //     file,                        // its own first File entries, in place of New and Open…
 //     canvas,                      // the app's body (zoomed by View → Zoom)
+//     fits,                        // it has the body's whole place and scrolls by itself (a grid)
 //   })
 //   el.append(shell.el)   shell.status("saving" | "saved" | "offline" | text)   shell.readOnly(on)
 export async function start(ctx) {
@@ -49,6 +50,8 @@ export async function start(ctx) {
       .os .tools .sep { width: 1px; height: 20px; background: var(--cw-line); margin: 0 6px; }
       .os .body { overflow: auto; min-width: 0; }
       .os .zoomed { transform-origin: top center; }
+      .os.fits .body { overflow: hidden; }
+      .os.fits .zoomed { height: 100%; }
       .os.ro .tools, .os.ro .menus .edits { display: none; }
       /* A PHONE: the name and what is done with it on one row, the menus on the next, the tools one row that scrolls. */
       @media (max-width: 640px) {
@@ -66,7 +69,7 @@ export async function start(ctx) {
   }`;
   document.head.append(css);
 
-  function create({ app = { name: "", icon: "", home: "#/" }, title = "", readOnly = false, onRename = null, actions = null, menus = {}, tools = [], edit = {}, file = null, onPrint = null, canvas }) {
+  function create({ app = { name: "", icon: "", home: "#/" }, title = "", readOnly = false, onRename = null, actions = null, menus = {}, tools = [], edit = {}, file = null, onPrint = null, fits = false, canvas }) {
     const state = h("span", { className: "state" });
     const name = h("input", { className: "name", value: title, readOnly: readOnly || !onRename, ariaLabel: "Document name", spellcheck: false });
     let named = title;
@@ -161,7 +164,7 @@ export async function start(ctx) {
     setTools(tools);
 
     // THE APP's KEYS for the shell's own: undo, redo (in the canvas, or anywhere in the shell but a field).
-    const el = h("div", { className: `os${readOnly ? " ro" : ""}` }, h("div", { className: "top" }, h("a", { className: "icon", href: app.home, title: `Back to ${app.name}`, ariaLabel: `Back to ${app.name}` }, theme.appIcon({ route: ctx.route, icon: app.icon }, 34)), h("div", { className: "who" }, h("div", { className: "line" }, name, state), menuBar), h("div", { className: "acts" }, actions)), toolBar, body);
+    const el = h("div", { className: `os${readOnly ? " ro" : ""}${fits ? " fits" : ""}` }, h("div", { className: "top" }, h("a", { className: "icon", href: app.home, title: `Back to ${app.name}`, ariaLabel: `Back to ${app.name}` }, theme.appIcon({ route: ctx.route, icon: app.icon }, 34)), h("div", { className: "who" }, h("div", { className: "line" }, name, state), menuBar), h("div", { className: "acts" }, actions)), toolBar, body);
     el.addEventListener("keydown", e => {
       if (!(e.metaKey || e.ctrlKey)) return;
       if (onPrint && e.key.toLowerCase() === "p" && !e.shiftKey && !e.altKey) return void (e.preventDefault(), onPrint());

@@ -5,11 +5,15 @@ import assert from "node:assert/strict";
 import { start } from "../packages/office-copy.js";
 import * as zip from "../packages/zip.js";
 import * as doc from "../packages/doc-editor.js";
-import * as sheet from "../packages/sheet-grid.js";
+import * as book from "../packages/sheet-book.js";
+import * as format from "../packages/sheet-format.js";
+import * as functions from "../packages/sheet-functions.js";
+import * as calc from "../packages/sheet-calc.js";
 import * as deck from "../packages/slide-deck.js";
 import * as form from "../packages/form-fields.js";
 
-const PACKAGES = { "doc-editor": doc, "sheet-grid": sheet, "slide-deck": deck, "form-fields": form, zip: { ...(await zip.start({})) } };
+const PACKAGES = { "doc-editor": doc, "sheet-book": book, "sheet-format": format, "sheet-functions": functions, "slide-deck": deck, "form-fields": form, zip: { ...(await zip.start({})) } };
+PACKAGES["sheet-calc"] = await calc.start({ require: async n => PACKAGES[n] });
 const copies = await start({ require: async n => PACKAGES[n] });
 const open = async (kind, id, value) => {
   const { name, blob } = await copies.make(kind, id, "My file", value);
@@ -44,11 +48,11 @@ test("a spreadsheet as Excel: numbers, formulas with their results, what is no f
   assert.match(s, /<c r="B1" s="1"><f>SUM\(A1:A2\)<\/f><v>5\.5<\/v><\/c>/);
   assert.match(s, /<c r="B2" t="e"><f>A1\/0<\/f><v>#DIV\/0!<\/v>/);
   assert.match(s, /<c r="C1" t="inlineStr"><is><t xml:space="preserve">=NOPE\(1\)</);
-  assert.match(s, /<c r="C2"><v>512<\/v>/); // (read from the left in Excel: 64)
+  assert.match(s, /<c r="C2"><f>2\^3\^2<\/f><v>64<\/v>/);
 });
 
 test("a spreadsheet as CSV: its values, to its last filled cell, nothing in it run", async () =>
-  assert.equal(await open("sheet", "csv", { cells: CELLS }), '\ufeff2,5.5,#ERR,\r\n3.5,#DIV/0,512,\r\n,,,"say ""hi"", you"\r\n,,,\'+1 555\r\n'));
+  assert.equal(await open("sheet", "csv", { cells: CELLS }), '\ufeff2,5.5,#NAME?,\r\n3.5,#DIV/0!,64,\r\n,,,"say ""hi"", you"\r\n,,,\'+1 555\r\n'));
 
 test("a presentation as PowerPoint: its slides in order, those deleted left out, its notes with their slide", async () => {
   const z = await open("deck", "pptx", { cells: { "deck:theme": "dark", "s:b:pos": "2", "s:b:layout": "content", "s:b:title": "Two", "s:b:body": "x\n\ny", "s:b:notes": "say this", "s:a:pos": "1", "s:a:layout": "title", "s:a:title": "One", "s:c:pos": "3", "s:c:title": "Gone", "s:c:gone": "1" } });

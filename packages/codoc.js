@@ -18,6 +18,9 @@
 //   await codoc.set(ref, key, value)   // a cell (a sheet's `c:A1`, a slide's `s:<id>:title`; null: cleared); state's `cells`
 //   await codoc.here(ref, at)   // this person has it open, at `at` ("3" or "3-9" in a text; a cell, a slide by its name) → the
 //       // others editing it now, `[{ id, who, at, on }]` (`presence`). `at` false: closed
+//   await codoc.fill(ref, { text, marks, cells })   // MANY AT ONCE (a file opened, a paste): `text` put first, `marks` [{ start, end, name,
+//       // value }], `cells` [[key, value]] — as few changes as fit in rows, not one each
+//   await codoc.state(ref, { since: v })   // with what it holds left out while `v` is still that (`own: true`: or all since is this page's own)
 //   const m = await codoc.lift(ref)   await m.into(ref2)   m.done()   // moved with its item (`share`); `done` always, moved or not
 // Every call takes and gives plain values: an app in its own frame reaches it through the host.
 export async function start(ctx) {
@@ -79,7 +82,7 @@ export async function start(ctx) {
           const words = (rows, first) => near?.saw(rows.map(x => ({ ...parse(x.value), id: x.id ?? (r ? null : it.by) })), first); // (a person's own table says no writer: it is theirs)
           const rowsNow = () => t.rows().map(x => ({ key: x.key, c: parse(x.value)?.c })).filter(x => typeof x.c === "string");
           const had = rowsNow();
-          const o = { doc: glue.Doc.load(actor, had.map(x => unb64(x.c))), t, seen: new Set(had.map(x => x.key)), v: 1, it, r, sp, me, near, words, members: sp && !at.public, pending: [], slow: false, late: null, why: null, failed: 0, sending: null, timer: null, told: [], gap: null };
+          const o = { doc: glue.Doc.load(actor, had.map(x => unb64(x.c))), t, seen: new Set(had.map(x => x.key)), v: 1, theirs: 1, it, r, sp, me, near, words, members: sp && !at.public, pending: [], slow: false, late: null, why: null, failed: 0, sending: null, timer: null, told: [], gap: null };
           all.add(o);
           words(t.rows(), true);
           gapOf(o, LATE_MS);
@@ -89,7 +92,7 @@ export async function start(ctx) {
             const keys = new Set(fresh.map(x => x.key));
             words(t.rows().filter(x => keys.has(x.key)), false);
             fresh.forEach(x => o.seen.add(x.key));
-            if (o.doc.apply(fresh.map(x => unb64(x.c)))) o.v += 1;
+            if (o.doc.apply(fresh.map(x => unb64(x.c)))) o.theirs = o.v += 1;
             gapOf(o, LATE_MS);
           });
           return o;
@@ -200,8 +203,10 @@ export async function start(ctx) {
     return ref;
   }
 
-  async function state(ref) {
+  async function state(ref, { since = null, own = false } = {}) {
     const o = await opened(ref);
+    const about = async () => ({ v: o.v, ready: o.seen.size > 0, mayEdit: await mayEdit(o), title: o.it.title, kind: o.it.kind, saving: standing(o), gap: o.gap });
+    if (since === o.v || (own && since >= o.theirs && since <= o.v)) return about();
     let text = "";
     let marks = [];
     let cells = {};
@@ -212,7 +217,7 @@ export async function start(ctx) {
     } catch {
       // (Its maker's first change not read yet: empty, said by `ready`.)
     }
-    return { text, marks, cells, v: o.v, ready: o.seen.size > 0, mayEdit: await mayEdit(o), title: o.it.title, kind: o.it.kind, saving: standing(o), gap: o.gap };
+    return { text, marks, cells, ...(await about()) };
   }
 
   async function splice(ref, pos, del, insert = "") {
@@ -296,6 +301,27 @@ export async function start(ctx) {
     return found.map(x => ({ ...x, at: readAt(o, x.at) }));
   }
 
+  // MANY AT ONCE: each change as large as surely fits in a row (what it says counted whole: packed, it is a fraction of that).
+  const FILL = 16_000;
+  // (A large file takes seconds to write: the page goes on between.)
+  async function fill(ref, { text = "", marks = [], cells = [] }) {
+    const o = await opened(ref);
+    if (text) await splice(ref, 0, 0, text);
+    if (!(await mayEdit(o))) throw new Error("you may read this, not edit it");
+    let [ms, cs, size, made] = [[], [], 0, 0];
+    const go = () => size && (write(o, o.doc.fill(ms, cs)), made++, ([ms, cs, size] = [[], [], 0]));
+    const room = n => (size + n > FILL && go(), (size += n));
+    const utf8 = s => (s == null ? 0 : new TextEncoder().encode(String(s)).length);
+    for (const { start, end, name, value = null } of marks) (room(24 + utf8(value)), ms.push([start, end, name, value]));
+    for (const [key, value] of cells) {
+      room(16 + utf8(key) + utf8(value));
+      cs.push([String(key), value == null ? null : String(value)]);
+      if (made > 2) await new Promise(f => setTimeout(() => ((made = 0), f())));
+    }
+    go();
+    return { v: o.v };
+  }
+
   // MOVED WITH ITS ITEM (`share`): `lift(ref)` → `{ into(ref2), done() }`. All that is written is saved first; then whoever wants this document waits
   // (an editor open on it) until `done()`, so nothing is written where it was. `into` writes it in its new place, and only once all of it is saved there
   // takes this writer's rows back where it was, so what was public there is not left public (10-21).
@@ -312,7 +338,7 @@ export async function start(ctx) {
       open_.delete(ref);
       const n = await open(to);
       n.doc.apply(parts);
-      n.v += 1;
+      n.theirs = n.v += 1;
       n.pending.push(...parts);
       lateFrom(n);
       // (Refused: sent again by itself, and waited for; the browser asks before the page closes.)
@@ -325,5 +351,5 @@ export async function start(ctx) {
     return { into, done: () => (moving.delete(ref), free()) };
   }
 
-  return { create, state, splice, mark, set, here, lift };
+  return { create, state, splice, mark, set, fill, here, lift };
 }

@@ -159,23 +159,6 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         // FORMS (ARCHITECTURE §7): a form as an item, its responses sealed to its owners; its fields' pure logic.
         ("form", "module", app.join("packages/form.js")),
         ("form-fields", "service", app.join("packages/form-fields.js")),
-        // DOCS: documents written together, live (`codoc`: each editor's changes merged — `doc`, Automerge).
-        ("codoc", "service", app.join("packages/codoc.js")),
-        // Who else has one open to edit, and where: said (`presence`) and drawn (`beside`).
-        ("presence", "service", app.join("packages/presence.js")),
-        ("beside", "service", app.join("packages/beside.js")),
-        ("docs", "module", app.join("packages/docs.js")),
-        // SHEETS and SLIDES: the other office apps — each a spec of the one office app (`office-app`) and its editor.
-        ("office-app", "module", app.join("packages/office-app.js")),
-        ("sheets", "module", app.join("packages/sheets.js")),
-        ("slides", "module", app.join("packages/slides.js")),
-        ("sheet-grid", "service", app.join("packages/sheet-grid.js")),
-        ("slide-deck", "service", app.join("packages/slide-deck.js")),
-        ("doc-editor", "service", app.join("packages/doc-editor.js")),
-        // THE ONE TOP PANEL of the office apps (Docs, Sheets, Slides): title, menus, toolbar, canvas.
-        ("office-shell", "service", app.join("packages/office-shell.js")),
-        // What is open in them as a file to keep: Word, Excel, PowerPoint, Markdown, CSV.
-        ("office-copy", "service", app.join("packages/office-copy.js")),
         // VOTE (ARCHITECTURE §7): polls, proposals with delegation; its records and their one tally.
         ("vote", "module", app.join("packages/vote.js")),
         ("vote-tally", "service", app.join("packages/vote-tally.js")),
@@ -193,6 +176,8 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("find-spaces", "service", app.join("packages/find-spaces.js")),
         ("files", "service", app.join("packages/files.js")),
         ("files-pieces", "service", app.join("packages/files-pieces.js")),
+        ("files-mend", "service", app.join("packages/files-mend.js")),
+        ("files-notes", "service", app.join("packages/files-notes.js")),
         ("file-keys", "service", app.join("packages/file-keys.js")),
         ("keep", "service", app.join("packages/keep.js")),
         ("copies", "service", app.join("packages/copies.js")),
@@ -235,6 +220,7 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("player-chrome", "service", app.join("packages/player-chrome.js")),
         ("video-studio", "service", app.join("packages/video-studio.js")),
         ("video-copy", "service", app.join("packages/video-copy.js")),
+        ("media-parts", "service", app.join("packages/media-parts.js")),
         ("app-settings", "service", app.join("packages/app-settings.js")),
         ("space-home", "module", app.join("packages/space-home.js")),
         ("chat", "module", app.join("packages/chat.js")),
@@ -257,9 +243,48 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("support-config", "bytes", std::env::var("SUPPORT_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|_| app.join("packages/support-config.json"))),
     ];
     all.extend(media(app));
+    all.extend(office(app));
     all.extend(builder(app, built, &contracts));
     all.extend(wiki(app).into_iter().chain(moderators(app)).chain(vendored(app)));
     all
+}
+
+fn office(app: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
+    vec![
+        // DOCS: documents written together, live (`codoc`: each editor's changes merged — `doc`, Automerge).
+        ("codoc", "service", app.join("packages/codoc.js")),
+        // Who else has one open to edit, and where: said (`presence`) and drawn (`beside`).
+        ("presence", "service", app.join("packages/presence.js")),
+        ("beside", "service", app.join("packages/beside.js")),
+        ("docs", "module", app.join("packages/docs.js")),
+        // SHEETS and SLIDES: the other office apps — each a spec of the one office app (`office-app`) and its editor.
+        ("office-app", "module", app.join("packages/office-app.js")),
+        ("sheets", "module", app.join("packages/sheets.js")),
+        ("slides", "module", app.join("packages/slides.js")),
+        // A spreadsheet: its editor, its cells drawn; what its keys say, what its formulas come to, how a value shows.
+        ("sheet-grid", "service", app.join("packages/sheet-grid.js")),
+        ("sheet-view", "service", app.join("packages/sheet-view.js")),
+        ("sheet-hand", "service", app.join("packages/sheet-hand.js")),
+        ("sheet-book", "service", app.join("packages/sheet-book.js")),
+        ("sheet-calc", "service", app.join("packages/sheet-calc.js")),
+        ("sheet-functions", "service", app.join("packages/sheet-functions.js")),
+        ("sheet-format", "service", app.join("packages/sheet-format.js")),
+        ("slide-deck", "service", app.join("packages/slide-deck.js")),
+        // …how one slide is drawn, the show with its presenter view, and the slides in a window of their own (the page's).
+        ("slide-look", "module", app.join("packages/slide-look.js")),
+        ("slide-show", "service", app.join("packages/slide-show.js")),
+        ("slides-window", "service", app.join("packages/slides-window.js")),
+        ("doc-editor", "service", app.join("packages/doc-editor.js")),
+        // THE ONE TOP PANEL of the office apps (Docs, Sheets, Slides): title, menus, toolbar, canvas.
+        ("office-shell", "service", app.join("packages/office-shell.js")),
+        // A file opened in them: Word, Excel, PowerPoint, Markdown, CSV, read into what their editors hold.
+        ("office-open", "service", app.join("packages/office-open.js")),
+        ("open-sheet", "service", app.join("packages/open-sheet.js")),
+        ("open-doc", "service", app.join("packages/open-doc.js")),
+        ("open-deck", "service", app.join("packages/open-deck.js")),
+        // What is open in them as a file to keep: Word, Excel, PowerPoint, Markdown, CSV.
+        ("office-copy", "service", app.join("packages/office-copy.js")),
+    ]
 }
 
 fn wiki(app: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
@@ -316,6 +341,10 @@ fn media(app: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
         // Studio: one's own uploads managed; many changed at once, in the page.
         ("studio", "module", app.join("packages/studio.js")),
         ("bulk", "service", app.join("packages/bulk.js")),
+        ("upload-parts", "service", app.join("packages/upload-parts.js")),
+        ("media-download", "service", app.join("packages/media-download.js")),
+        ("parts-look", "service", app.join("packages/parts-look.js")),
+        ("parts-panel", "service", app.join("packages/parts-panel.js")),
         ("caption-store", "service", app.join("packages/caption-store.js")),
         ("caption", "module", app.join("packages/caption.js")),
     ]
@@ -341,6 +370,7 @@ fn builder(app: &Path, built: &Path, contracts: &Path) -> Vec<(&'static str, &'s
         ("webapp-wasm", "bytes", contracts.join("webapp.wasm")),
         ("site-versions", "module", app.join("packages/site-versions.js")),
         ("site-jobs", "service", app.join("packages/site-jobs.js")),
+        ("awake", "service", app.join("packages/awake.js")),
         // …its editor, in parts.
         ("builder-look", "module", app.join("packages/builder-look.js")),
         ("builder-editor", "service", app.join("packages/builder-editor.js")),

@@ -2,13 +2,13 @@
 // them on another node. Each must see the other's mark; A's cursor moved without typing must move on B's page, and where A types B's page must show it
 // there, also once B wrote above it; the slide A is on is marked on B's. One who closes it goes from the other's page. Counted: what it writes (words
 // while nobody moves, and no tree for them). A PUBLIC one: a visitor sees who types, never who only looks.
-//   node k210-beside.mjs <fresh>      (SHOTS=<dir>; ONLY=public: the last part alone; about 4 min)
+//   node k210-beside.mjs <fresh>      (SHOTS=<dir>; ONLY=public, ONLY=kinds: the last part, without the text's; about 4 min)
 const { chromium } = await import(process.env.PLAYWRIGHT);
 import fs from "node:fs";
 import { SITE, traced, traceDir, pageReady, register, until } from "./trace.mjs";
 const TRACE = traceDir(import.meta.url), [fresh] = process.argv.slice(2);
 const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
-const fails = [];
+const fails = [], ONLY = process.env.ONLY ?? "";
 const check = (what, ok, got) => (say(ok ? "PASS" : "FAIL", what, got === undefined ? "" : JSON.stringify(got)?.slice(0, 260)), ok || fails.push(what));
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
 const ctxs = {};
@@ -77,7 +77,7 @@ try {
     return { ...out, pub };
   }, did);
   say("made", refs);
-  if (process.env.ONLY !== "public") {
+  if (ONLY !== "public" && ONLY !== "kinds") {
   const a = await editor(17691, "doc", refs.doc);
   await a.p.waitForTimeout(5000);
   check("alone: nobody shown", (await marks(a)).length === 0);
@@ -111,16 +111,23 @@ try {
   check("no tree filed for them", !w.some(x => / here: .*tree block/.test(x)));
   await bb.p.close();
   await soon("B closed it: gone from A's page", () => marks(a), x => x?.length === 0, 130000);
-  for (const kind of ["deck", "sheet"]) {
+  }
+  if (ONLY !== "public") for (const kind of ["deck", "sheet"]) {
     const [x, y] = await Promise.all([editor(17691, kind, refs[kind]), editor(17693, kind, refs[kind])]);
     await soon(`${kind}: B sees A`, () => marks(y), m => m?.length === 1 && /Ana/.test(m[0]), 90000);
     if (kind === "deck") {
       await x.app.locator(".strip .thumb").nth(2).click();
       await soon("the slide A is on is marked on B's", () => y.app.locator(".strip .thumb").evaluateAll(ts => ts.map(t => t.querySelector(".bs-tag")?.textContent ?? "")), m => m && !m[0] && !m[1] && /Ana/.test(m[2]));
     }
+    if (kind === "sheet") {
+      const cell = u => u.app.locator('.os td[data-r="3"][data-c="2"]').first();
+      await cell(x).click();
+      // (Where the frame is drawn on B's page, beside the cell it must be on.)
+      const off = async () => { const [m, c] = [await y.app.locator(".other").first().boundingBox({ timeout: 500 }), await cell(y).boundingBox({ timeout: 500 })]; return m && c ? [await y.app.locator(".other").first().innerText(), Math.round(m.x - c.x), Math.round(m.y - c.y)] : null; };
+      await soon("the cell A is on is marked on B's", () => off().catch(() => null), m => m && /Ana/.test(m[0]) && Math.abs(m[1]) <= 2 && Math.abs(m[2]) <= 2);
+    }
     await shot(y, kind);
     await x.p.close(), await y.p.close();
-  }
   }
   const [pa, pb] = [await editor(17691, "doc", refs.pub), await editor(17693, "doc", refs.pub, true)];
   await pa.app.locator(".os .page [data-start]").first().click();

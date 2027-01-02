@@ -44,6 +44,8 @@ const AHEAD = 10 * 60e3;
 const fileOf = it => it?.files?.find(f => f?.width && f?.height) ?? null;
 const upright = f => !!f?.width && f.height > f.width;
 // THE QUALITY of a picture, "1080p": its SHORTER side, so an upright film says the same as one that lies.
+// A SOUND's version by what it is (onlyabrak, 2027-01-02: "why small and high? aren't it has its quality measured?").
+const soundName = r => (r.bits || r.codec === "flac" ? { name: r.bits ? `FLAC ${r.bits}-bit${r.rate ? `, ${r.rate / 1000} kHz` : ""}` : "FLAC", note: "lossless" } : { name: `AAC ${Math.round(r.bitrate / 1000)} kbps`, note: "" });
 const linesOf = ({ width, height }) => Math.min(width || height, height);
 // A SHORT: what its uploader called one, or a plain video that is one (upright, three minutes at most) whoever forgot to say.
 const SHORT = 180;
@@ -315,6 +317,7 @@ export async function start() {
     newer,
     upright,
     linesOf,
+    soundName,
     isShort,
     // (A BUNDLE's page is a card — its members listed by its app — with votes, comments and its about.)
     parts: kind => (kind === "bundle" ? { look: "list", votes: true, comments: true, about: true } : PARTS[byKind.get(kind)?.domain] ?? { look: "card", votes: false, comments: false, about: false }),

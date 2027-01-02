@@ -1,5 +1,5 @@
 // A SONG IN SEVERAL QUALITIES (1-02): a FLAC uploaded by the form, offered lossless too; another person, on another node,
-// hears it, chooses Lossless and Small on its cover, and finds the choice kept; the same where pieces can't be fed to the
+// hears it, chooses FLAC and AAC 96 kbps on its cover, and finds the choice kept; the same where pieces can't be fed to the
 // browser (an iPhone); a 24-bit one plays; an MP3 has no lossless switch and no more than its source is worth.
 //   node k190-song-quality.mjs <fresh>      (needs ffmpeg, and a browser that encodes AAC: Chrome on Linux has no encoder,
 //                                           so there the tree published carries @mediabunny/aac-encoder; PIX=<folder>: pictures)
@@ -116,34 +116,34 @@ const bo = await open(B, "bo", "#/settings");
 await person(bo, `${fresh}00002`, { called: "Bo Lind", say: () => {} });
 let f = await listen(bo, evening);
 await goesOn(bo, "automatic");
-check("automatic is High, never Lossless", (await until("said", async () => /^Auto High$/.test(await word(f)) && word(f), 15000).catch(() => word(f))) === "Auto High", await word(f));
+check("automatic is High, never Lossless", (await until("said", async () => /^Auto AAC 192 kbps$/.test(await word(f)) && word(f), 15000).catch(() => word(f))) === "Auto AAC 192 kbps", await word(f));
 await f.locator(".cw-pc button.quality").first().click();
 const menu = await f.locator(".cw-pc-menu").innerText();
-check("its menu: Auto, Lossless, High, Small", /Auto[^]*Lossless\s*16-bit, 44.1 kHz[^]*High\s*192 kbps[^]*Small\s*96 kbps/.test(menu) && !/Data saver/.test(menu), menu);
+check("its menu: Auto, Lossless, High, Small", /Auto[^]*FLAC 16-bit, 44.1 kHz\s*lossless[^]*AAC 192 kbps[^]*AAC 96 kbps/.test(menu) && !/Data saver/.test(menu), menu);
 if (PIX) await bo.p.screenshot({ path: `${PIX}/2-menu.png` });
 await bo.p.keyboard.press("Escape");
 // The whole time while it changes is watched: no silence.
 const still = bo.ev(async () => { let worst = 0, last = performance.now(), t = null; for (const end = last + 12000; performance.now() < end; ) { const x = document.querySelector("body > audio"); if (x && x.currentTime !== t) (t = x.currentTime), (last = performance.now()); worst = Math.max(worst, performance.now() - last); await new Promise(r => setTimeout(r, 50)); } return Math.round(worst); });
-await choose(f, "Lossless");
+await choose(f, "FLAC");
 check("no silence while it changes (under 400 ms)", (await still) < 400, await still);
-check("Lossless is what is said", (await word(f)) === "Lossless", await word(f));
+check("Lossless is what is said", (await word(f)) === "FLAC 16-bit, 44.1 kHz", await word(f));
 await goesOn(bo, "lossless");
-await choose(f, "Small");
+await choose(f, "AAC 96 kbps");
 await goesOn(bo, "small", 8);
-await choose(f, "Lossless");
+await choose(f, "FLAC");
 await bo.ev(() => { document.querySelector("body > audio").currentTime = 42; });
 await goesOn(bo, "lossless, from 0:42");
 // KEPT for the next song, and for the same person's next visit.
 f = await listen(bo, deep);
-check("the next song is lossless at once", (await until("said", async () => (await word(f)) === "Lossless", 20000).catch(() => null)) !== null, await word(f));
+check("the next song is lossless at once", (await until("said", async () => /^FLAC/.test(await word(f)), 20000).catch(() => null)) !== null, await word(f));
 await goesOn(bo, "24-bit, 96 kHz", 20);
 f = await listen(bo, radio);
 await goesOn(bo, "an MP3's, with Lossless chosen");
-check("…is heard in the best it has", /High$/.test(await word(f)), await word(f));
+check("…is heard in the best it has", /AAC \d+ kbps$/.test(await word(f)), await word(f));
 await bo.p.reload();
 await pageReady(bo.p);
 f = await listen(bo, evening);
-check("after a reload it is Lossless still", (await until("said", async () => (await word(f)) === "Lossless", 20000).catch(() => null)) !== null, await word(f));
+check("after a reload it is Lossless still", (await until("said", async () => /^FLAC/.test(await word(f)), 20000).catch(() => null)) !== null, await word(f));
 await goesOn(bo, "after a reload");
 // ITS LOSSLESS PARTS COME TOO SLOWLY (each after 25 s): it is heard in High meanwhile, and says so.
 await bo.ev(async song => {
@@ -155,7 +155,7 @@ await bo.ev(async song => {
 }, deep.at);
 f = await listen(bo, deep);
 await goesOn(bo, "its lossless parts late", 12);
-check("…and its button says what is still to come", /^Lossless, High until it is here$/.test((await f.locator(".cw-pc button.quality").first().getAttribute("title")).replace("Quality: ", "")), await f.locator(".cw-pc button.quality").first().getAttribute("title"));
+check("…and its button says what is still to come", /^FLAC 24-bit, 96 kHz, AAC \d+ kbps until it is here$/.test((await f.locator(".cw-pc button.quality").first().getAttribute("title")).replace("Quality: ", "")), await f.locator(".cw-pc button.quality").first().getAttribute("title"));
 await bo.p.close();
 
 // The same person's PHONE, which has a choice of its own; and a browser with no MediaSource.
@@ -167,8 +167,8 @@ await ph.p.close();
 const ios = await open(B, "ios", evening.at, { phone: true, init: "delete window.MediaSource; delete window.ManagedMediaSource;" });
 f = await listen(ios, evening);
 await goesOn(ios, "without MediaSource");
-await choose(f, "Lossless");
-await until("lossless whole", async () => (await word(f)) === "Lossless", 30000).catch(() => {});
+await choose(f, "FLAC");
+await until("lossless whole", async () => (await word(f)) === "FLAC 16-bit, 44.1 kHz", 30000).catch(() => {});
 await goesOn(ios, "without MediaSource, lossless");
 await b.close();
 say(fails.length ? `RESULT FAIL ${fails.length}: ${fails.join("; ")}` : "RESULT PASS");

@@ -10,6 +10,7 @@
 //   const copy = await ctx.require("video-copy");
 //   const got = await copy.make(M, file, { rate, sound, onProgress })   // { bytes: Blob, mime, index, codec, width, height, bitrate,
 //                                                                       //   exact }, or null: it has to be encoded (`why` is logged)
+//   await copy.suits(M, file, { rate })   // whether it would be, by its header alone: { codec, width, height, bitrate } or { why }
 //   const own = await copy.lossless(M, file)   // a FLAC file's own sound, the same way: { bytes, mime, index, codec, bitrate, bits, rate }; else null
 //   rate(codec, height): what a rendition of that size is encoded at, bits/s
 //   sound(input, codec) → { track, options }: its sound MADE (`Conversion`'s options) where its own can't be copied; its
@@ -177,6 +178,22 @@ async function copied(M, file, { rate, sound, onProgress, quit }) {
   return { bytes, index, mime, codec: v.codec, width, height, bitrate: Math.round((bytes.size * 8) / duration), exact: !!tracks };
 }
 
+// WHETHER IT WOULD BE, by what its header says alone, at once: { codec, width, height, bitrate } or { why }. (Its key frames are
+// only known once it is read through: `copied` has the last word.)
+async function suited(M, file, rate) {
+  const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
+  try {
+    const { v } = await tracksOf(M, input);
+    const bitrate = Math.round((file.size * 8) / (await input.computeDuration()));
+    const [width, height] = [v.displayWidth, v.displayHeight];
+    unless(bitrate <= RATE_MAX * rate(v.codec, sizeOf(width, height)), "more bits a second than is worth streaming");
+    return { codec: v.codec, width, height, bitrate };
+  } catch (e) {
+    if (e instanceof Unsuited) return { why: e.message };
+    throw e;
+  }
+}
+
 // A FLAC's own sound: every sample of it, whatever its rate.
 async function flacOf(M, file, { quit }) {
   const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
@@ -213,5 +230,5 @@ export async function start(ctx) {
       if (!(e instanceof Unsuited)) ctx.failed("video-copy", e, `${file.name}: no lossless version (${e?.message ?? e})`);
       return null;
     });
-  return { make, lossless, writer };
+  return { make, suits: (M, file, { rate }) => suited(M, file, rate), lossless, writer };
 }

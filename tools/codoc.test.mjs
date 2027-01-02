@@ -91,6 +91,23 @@ test("a long paste fits in rows, whole", async () => {
   assert.equal(await read(rows), `x${long.slice(2)}`);
 });
 
+test("a file's cells, text and marks written at once: few rows, each within the limit, all there", async () => {
+  const rows = new Map(), c = await page(rows, {});
+  await c.create({ title: "T" });
+  const cells = Array.from({ length: 5000 }, (_, i) => [`c:A${i + 1}`, i % 9 ? `row ${i}` : "漢".repeat(300)]);
+  await c.fill("me/one", { text: "alpha bravo", marks: [{ start: 0, end: 5, name: "bold", value: null }, { start: 0, end: 11, name: "block", value: "h1" }], cells });
+  await c.fill("me/one", { cells: [["c:A2", null]] });
+  for (let n = 0; n < 100 && (await c.state("me/one")).saving.left; n++) await wait(50);
+  const s = await c.state("me/one");
+  assert.equal(s.saving.left, 0);
+  assert.ok(rows.size < 60, `${rows.size} rows`);
+  const there = await (await page(rows, {})).state("me/one");
+  assert.deepEqual(there.cells, Object.fromEntries(cells.filter(([k]) => k !== "c:A2")));
+  assert.deepEqual([there.text, there.marks.map(m => m.name).sort()], ["alpha bravo", ["block", "bold"]]);
+  const quiet = await c.state("me/one", { since: s.v });
+  assert.equal("cells" in quiet, false, "nothing new: only how it stands");
+});
+
 test("another account logged in: nothing is written as theirs", async () => {
   const rows = new Map(), how = {}, c = await page(rows, how);
   await c.create({ title: "T" });

@@ -254,7 +254,8 @@ export async function start(ctx) {
     const inPlace = (parts.look === "card" || parts.look === "list") && parts.votes && !["file", "document"].includes(kinds.domain(it.kind));
     // THE SAME ROW as in a list (Grid's): 💬 its count — here it goes down to the comments.
     let threadAt = null;
-    const bar = actions.bar(it, { outside, menu: [...queueing(it, outside), ...renaming(it, outside, () => redraw()), bundleAt], vote: parts.votes, comments: parts.comments, open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }), discover, removed, changed: redraw, edit: inPlace ? () => (host.isConnected || card.replaceWith(host), editIn(host, it, redraw)) : ["audio", "video", "image", "book"].includes(kinds.domain(it.kind)) ? async () => (await (await ctx.require("media-details")).edit([it])) && redraw() : null });
+    const down = parts.look === "player" ? await (await ctx.require("media-download")).of(it) : null;
+    const bar = actions.bar(it, { outside, after: down ? [down.button] : [], menu: [...queueing(it, outside), ...renaming(it, outside, () => redraw()), bundleAt], vote: parts.votes, comments: parts.comments, open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }), discover, removed, changed: redraw, edit: inPlace ? () => (host.isConnected || card.replaceWith(host), editIn(host, it, redraw)) : ["audio", "video", "image", "book"].includes(kinds.domain(it.kind)) ? async () => (await (await ctx.require("media-details")).edit([it])) && redraw() : null });
     // ITS LOOK, WHOLE.
     if (parts.look === "player" || parts.look === "picture" || parts.look === "reader") {
       const m = (await ctx.require("media-look")).full(it, { outside, list, turnTo: back ? turnTo : null });
@@ -288,6 +289,7 @@ export async function start(ctx) {
           m.el,
           h("h1", { textContent: it.title }),
           h("div", { className: "line" }, h("span", { className: "who" }, directory.faceEl(it.by, 36), h("span", {}, cards.author(it.by, items.appOf(it.kind)), h("span", { className: "s", textContent: `${cards.ago(it.at)}${k ? ` · ${k.label}` : ""}${cards.counted(it)}${it.private ? " · only you" : ""}` }))), bar),
+          down?.panel ?? null,
           fields.length ? h("div", { className: "fields" }, ...fields) : null,
           others,
           cards.marks(it),

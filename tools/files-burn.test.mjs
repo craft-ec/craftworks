@@ -18,7 +18,7 @@ const again = async (_s, _w, f, { policy = {} } = {}) => {
     try {
       return await f(n - 1);
     } catch (e) {
-      if (n >= (policy["not-yet"]?.tries ?? 1)) throw e;
+      if (n >= Math.min(60, policy["not-yet"]?.tries ?? 1)) throw e; // (a refused put is tried for ten minutes: sixty times here)
     }
 };
 const table = init => {
@@ -59,6 +59,7 @@ async function page(space) {
     space: { shared: x => !!x, tableOf: (_s, n) => n, mine: async () => [sp] },
     fault: { Fault: Error, attempt: again, say: x => x.kind },
     auth: { identity: { decide: async () => true } },
+    awake: { hold: () => () => {} },
   };
   const ctx = {
     require: async n => mods[n] ?? (await part(n, ctx)) ?? {}, optional: async (_w, p, fb) => { try { return await p; } catch { return fb(); } },
