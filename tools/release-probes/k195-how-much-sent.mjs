@@ -71,8 +71,8 @@ check("a video: how much, and which version", l.some(t => /Making 360p/.test(t))
 const tasks = await (async () => { const all = new Set(); for (let i = 0; i < 150; i++) { for (const t of await A.ev(async () => (await (await app.require("tasks")).list()).filter(t => /Adding/.test(t.what)).map(t => t.where)).catch(() => [])) all.add(t); if ([...all].some(t => AMOUNT.test(t))) break; await p.waitForTimeout(300); } return [...all]; })();
 check("the rest of it, in the list of what goes on", tasks.some(t => AMOUNT.test(t)), tasks);
 }
-// (The amount and the percentage beside it say the same, to a point.)
-const agree = l => amounts(l).every(t => { const [, a, u, b, v, pc] = /([\d.]+) (KB|MB|GB) of ([\d.]+) (KB|MB|GB).*?(\d+)%/.exec(t) ?? []; const k = { KB: 1, MB: 1e3, GB: 1e6 }; return !a || Math.abs((100 * a * k[u]) / (b * k[v]) - pc) <= 3; });
+// (The amount and the percentage beside it say the same, to a point; "in all": making it is in it too.)
+const agree = l => amounts(l).filter(t => !/% in all/.test(t)).every(t => { const [, a, u, b, v, pc] = /([\d.]+) (KB|MB|GB) of ([\d.]+) (KB|MB|GB).*?(\d+)%/.exec(t) ?? []; const k = { KB: 1, MB: 1e3, GB: 1e6 }; return !a || Math.abs((100 * a * k[u]) / (b * k[v]) - pc) <= 3; });
 if (part("media")) {
 l = await publish("audio", song, "Song");
 check("a song", amounts(l).length > 0 && agree(l), amounts(l).slice(0, 6));
