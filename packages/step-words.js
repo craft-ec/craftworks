@@ -57,7 +57,7 @@ export async function start() {
     [/^(a|the) River/, () => "a River room"],
     [/^the bag of discover:\w+:(\d{4})-(\d\d)/, m => `the public list of ${new Date(Date.UTC(+m[1], m[2] - 1)).toLocaleString("en", { month: "long", year: "numeric", timeZone: "UTC" })}`],
     [/^the bag of vouch/, () => "who vouches for a person"],
-    [/^the bag of/, () => "comments, votes and links to it"],
+    [/^the bag of/, () => "an item's comments, votes and links"],
     [/^the space's (\S+)/, m => `a space's ${m[1]}`],
     [/^a (?:website|permanent copy)/, () => "a website"],
     [/^(storing|putting a piece)/, () => "to keep a piece of a file"],
