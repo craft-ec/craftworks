@@ -41,7 +41,7 @@ test("a login asked for by many at once is opened and announced once", async () 
 // account's devices as this device has them.
 async function published({ held, members = ["aa"], marked = true }) {
   const hex = b => Buffer.from(b).toString("hex");
-  const rows = [{ key: "inbox", value: "11".repeat(32) }, { key: "nodes", value: JSON.stringify(["aa"]) }, ...(marked ? [{ key: "devices", value: "1" }] : [])];
+  const rows = [{ key: "inbox", value: "11".repeat(32) }, { key: "vouchable", value: "1" }, { key: "nodes", value: JSON.stringify(["aa"]) }, ...(marked ? [{ key: "devices", value: "1" }] : [])];
   const puts = [];
   const t = { rows: () => rows, put: async (key, value) => { puts.push(key); const r = rows.find(x => x.key === key); r ? (r.value = value) : rows.push({ key, value }); }, answer: async () => {}, tailNext: () => 2, state: { s: "present" } };
   const me = { did: "did:craftec:me", didBytes: new Uint8Array([1]) };
