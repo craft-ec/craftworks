@@ -1,7 +1,7 @@
 // A TITLE CHANGED AFTER POSTING, by its author, where its text is changed (onlyabrak, 1-2: "Blog and Board cannot change
 // title"). A (fx) makes a Board post and a Blog article by their own forms, then changes each one's title on its page's
 // ⋯ → Edit: the new title is on the page, in the list and in the item as stored, its text and tags as they were; an empty
-// title is refused. A private paste with none is given one, and the version before restored from its history.
+// title is refused; the version before is in its author's History, and in nobody else's. A private paste with none is given one, and the version before restored from its history.
 //   node k195-edit-titles.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, traced, traceDir, pageReady, until, register } = await import(new URL("./trace.mjs", import.meta.url));
@@ -16,14 +16,22 @@ const p = await (await b.newContext({ viewport: { width: 1280, height: 900 } }))
 await traced(p, "17691", TRACE);
 await p.goto(`http://127.0.0.1:17691/v1/contract/web/${SITE}/?fresh=${fresh}#/chat`);
 await pageReady(p);
+// (Another person's page, not logged in, on the node of `port`: its app's frame.)
+const open = async port => {
+  const o = await (await b.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+  await traced(o, `${port}`, TRACE);
+  await o.goto(`http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}#/board`);
+  await pageReady(o);
+  return o.frames().find(x => x !== o.mainFrame() && x.url() !== "about:srcdoc");
+};
 const main = () => p.frames().find(x => x !== p.mainFrame() && x.url() !== "about:srcdoc");
 const ev = (fn, arg) => main().evaluate(fn, arg);
 // (A node somebody is logged in on already: as them.)
 if (!(await ev(async () => (await app.require("auth")).check.strict()))) await register({ p, f: p.frameLocator("#app"), ev }, `${fresh}-Ann`, { say, called: "Ann" });
 const go = async hash => (await ev(h => void (location.hash = h), hash), await p.waitForTimeout(500));
 // (The page's own frame, or an app's: wherever it is drawn.)
-const inAny = (sel, ms = 30000) => until(sel, async () => {
-  for (const x of p.frames()) for (const l of await x.locator(sel).all().catch(() => [])) if (await l.isVisible().catch(() => false)) return l;
+const inAny = (sel, ms = 30000, on = p) => until(sel, async () => {
+  for (const x of on.frames()) for (const l of await x.locator(sel).all().catch(() => [])) if (await l.isVisible().catch(() => false)) return l;
   return null;
 }, ms, { every: 200 });
 const stored = ref => ev(async r => { const it = await (await app.require("items")).get(r); return it && { title: it.title, body: it.body, tags: it.meta?.tags ?? [] }; }, ref);
@@ -58,9 +66,33 @@ await step("a Board post's title is changed on its page", async () => {
   await go("#/board");
   await inAny(`.cw-post h3:text-is("First ${fresh}")`);
   check("Board: the list shows the new title", true);
+  // ITS HISTORY: the title before, its author's to see and to bring back; to anyone else the post is what it says now.
+  const others = await open(17692);
+  const seen = await others.evaluate(async r => {
+    const [items, content, it] = [await app.require("items"), await app.require("content"), await (await app.require("items")).get(r)];
+    const room = await content.in({ kind: "public", did: it.by, name: "posts" });
+    return { title: it.title, edited: !!it.edited, history: (await items.history(r)).length, room: (await room.history(r.slice(r.lastIndexOf("/") + 1))).length };
+  }, ref);
+  check("Board: someone else reads the new title, and no earlier version", seen.title === `First ${fresh}` && seen.edited && !seen.history && !seen.room, seen);
+  await others.evaluate(h => void (location.hash = h), `#/board/u/${ref.slice(0, ref.lastIndexOf("/"))}/p/${ref}`);
+  const dots = await inAny(".cw-page .cw-acts button.dots", 30000, others.page());
+  await dots.click();
+  await inAny('.cw-page .cw-acts .cw-more button:has-text("Label")', 30000, others.page());
+  check("Board: History is not offered to someone else", !(await Promise.all(others.page().frames().map(x => x.locator('.cw-page .cw-more button:has-text("History")').count()))).some(Boolean));
+  await others.page().close();
+  await go(`#/board/p/${ref}`);
+  await inAny(".cw-page h1");
+  await (await inAny(".cw-page .cw-acts button.dots")).click();
+  await (await inAny('.cw-page .cw-acts .cw-more button:has-text("History")')).click();
+  await inAny(`dialog.cw-history .t:text-is("Frist ${fresh}")`);
+  await shot("history");
+  await (await inAny('dialog.cw-history button:text-is("Restore")')).click();
+  await inAny(`.cw-page h1:text-is("Frist ${fresh}")`);
+  const back = await stored(ref);
+  check("Board: the title before is brought back from its history", back.title === `Frist ${fresh}` && back.body === "The words of it #walks", back);
 });
 
-// ITS HISTORY: a private paste's (a public one's page keeps no earlier versions: as before this change).
+// A PASTE, private and with no title.
 await step("a paste with no title is given one, and its version before restored", async () => {
   const ref = await ev(async () => { const x = await (await app.require("items")).submit({ kind: "paste", audience: "private", files: [], title: "", body: "if (a * b * c)\n    go();", meta: {} }); return x?.ref ?? x; });
   await go(await ev(async r => (await app.require("items")).pageOf(r, "paste"), ref));

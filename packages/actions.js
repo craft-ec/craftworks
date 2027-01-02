@@ -363,7 +363,8 @@ export async function start(ctx) {
           // EDIT one's own, wherever it is shown (Discover, a space this person is not in: their own copy is edited).
           mine && edit ? btn("Edit", e => (menu.close(), edit(e))) : null,
           // HISTORY of an item that was CHANGED (`history`): who changed it and when — Restore only for whoever may edit it.
-          it.edited ? btn("History…", () => (menu.close(), history.open(menu.dots, it.ref, { current: it, mayRestore: mine || !!it.mayEdit, restored: () => changed?.() }))) : null,
+          // (Another person's public post, not a space's: its earlier versions are its author's to see, `content`'s `history`.)
+          it.edited && (mine || String(it.ref).startsWith("space:")) ? btn("History…", () => (menu.close(), history.open(menu.dots, it.ref, { current: it, mayRestore: mine || !!it.mayEdit, restored: () => changed?.() }))) : null,
         ].filter(Boolean),
         last: it.mayRemove
           ? [btn(mine ? "Delete" : "Remove", async e => {
