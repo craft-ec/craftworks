@@ -23,7 +23,7 @@ async function open(label, port, hash) {
   await traced(p, label, TRACE);
   await p.goto(`http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}${hash}`);
   await pageReady(p);
-  return { c, p, ev: (fn, arg) => p.frames().find(x => x !== p.mainFrame() && x.url() !== "about:srcdoc").evaluate(fn, arg) };
+  return { c, p, f: p.frameLocator("#app"), ev: (fn, arg) => p.frames().find(x => x !== p.mainFrame() && x.url() !== "about:srcdoc").evaluate(fn, arg) };
 }
 let A = await open("A", process.env.PORT_A ?? 17692, "#/settings");
 const G = await open("G", process.env.PORT_G ?? 17693, "#/");

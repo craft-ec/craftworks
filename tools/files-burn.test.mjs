@@ -18,7 +18,7 @@ const again = async (_s, _w, f, { policy = {} } = {}) => {
     try {
       return await f(n - 1);
     } catch (e) {
-      if (n >= (policy["not-yet"]?.tries ?? 1)) throw e;
+      if (n >= Math.min(60, policy["not-yet"]?.tries ?? 1)) throw e; // (a refused put is tried for ten minutes: sixty times here)
     }
 };
 const table = init => {
