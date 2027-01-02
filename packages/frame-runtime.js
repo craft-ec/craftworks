@@ -124,7 +124,8 @@ export const SOURCE = `
     // ITS SIZE: a page as tall as what it shows (the host's area scrolls it) — or, an app with panes of its own
     // (\`cw-fill\`, as Board's), the whole area, each pane scrolling itself.
     let filled = false;
-    const tell = () => !filled && parent.postMessage({ event: "height", h: Math.ceil(appEl.getBoundingClientRect().height) + 8 }, "*");
+    let opening = null; // (said in its place while it has drawn nothing yet)
+    const tell = () => !filled && parent.postMessage({ event: "height", h: Math.ceil(appEl.getBoundingClientRect().height + (opening ? opening.getBoundingClientRect().height : 0)) + 8 }, "*");
     new ResizeObserver(tell).observe(appEl);
     const fill = () => {
       if (filled || !appEl.classList.contains("cw-fill")) return;
@@ -143,8 +144,22 @@ export const SOURCE = `
         stateOf: kind => (kind === "sealed" ? "unreadable" : ["absent", "not-yet", "transient", "cancelled", "login-needed", "refused-expected"].includes(kind) ? "unknown" : "failed"),
         theme: () => require("theme"),
       });
-      await require("theme");
+      const theme = await require("theme");
       const m = await importB64(boot.app);
+      // NOTHING DRAWN YET (an app reads where it is before it draws: a node not answering left the page white): said, with
+      // what it waits for. Beside the app's own element, so it is never taken for its content.
+      const t0 = performance.now();
+      const name = (ctx.apps ?? []).find(a => a.route === ctx.route)?.name ?? "this app";
+      const empty = ctx.every(null, 250, () => {
+        const blank = !appEl.innerText.trim() && !appEl.querySelector("img, video, canvas, input");
+        if (!blank) return opening?.remove(), (opening = null), empty();
+        if (opening || performance.now() - t0 < 700) return;
+        opening = theme.loading("Opening " + name + "…");
+        opening.style.padding = "var(--cw-space-4) var(--cw-gutter)";
+        appEl.before(opening);
+        tell();
+        setTimeout(tell, 3500); // (a line more by then)
+      });
       const mounted = m.mount(ctx, appEl);
       // ITS CONTENT THERE, told once (what a visit's "ready after" waits for): held for half a second, so the moment
       // before a screen says it is loading is not taken for it.

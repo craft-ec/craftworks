@@ -58,7 +58,7 @@ export async function run(boot) {
       const s = Math.round((performance.now() - since) / 1000);
       // (Its seconds are not read out: the words are, when they change.)
       const clock = Object.assign(document.createElement("span"), { ariaHidden: "true", textContent: ` (${long ? "at this step for " : ""}${s < 120 ? `${s} s` : `${Math.floor(s / 60)} min`})` });
-      text.replaceChildren(long ? `The step it is at: ${now}. Craftworks keeps trying, and opens by itself once your node answers. If nothing changes, check that Freenet is running on this computer, or restart it, then load this page again.` : now, clock);
+      text.replaceChildren(long ? `The step it is at: ${now}. Craftworks keeps trying, and opens by itself once your node answers. If nothing changes, check that Freenet is running on this computer, or restart it, then load this page again.` : now, s < 3 && !long ? "" : clock);
     };
     const say = t => t !== now && ((now = t), (since = performance.now()), words());
     let clock = 0;

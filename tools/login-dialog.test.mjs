@@ -44,7 +44,7 @@ const page = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
     unnamed: () => new URLSearchParams(location.search).has("old"),
     unread: () => new URLSearchParams(location.search).has("unread"),
     unlock: async (pin, did, o) => (window.said.unlock.push([pin, did, o]), pin === "246810" ? { unlocked: { did } } : --tries ? { wrongPin: { triesLeft: tries } } : { locked: true }),
-    join: async (entropy, pin, o) => (window.said.join.push([entropy, pin, o]), { unlocked: { did: o?.did } }),
+    join: async (entropy, pin, o) => (window.said.join.push([entropy, pin, { did: o?.did }]), { unlocked: { did: o?.did } }),
     accept: a => ((window.opened = a.unlocked.did), a),
   };
   const recovery = {

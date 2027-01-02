@@ -86,9 +86,11 @@ export async function start() {
     mediabunny: "the film reader", "mediabunny-ac3": "the Dolby sound reader", "video-studio": "the video maker", "image-studio": "the picture maker", "book-studio": "the book reader",
     "media-browse": "the pages of Audio and Video", "media-catalog": "the library of songs and films", "media-details": "the details form", "video-player": "the video player",
     cards: "the cards of a list", "text-card": "the cards of a list", directory: "people's names and pictures", "label-menu": "the labels menu", files: "the file reader", "drive-store": "Drive's folders",
-    "request-page": "the requests page", "groups-wasm": "the keys program", "doc-wasm": "the document program", "river-wasm": "the River program", "core-wasm": "the program that talks to your node",
+    "request-page": "the requests page",
     "md-editor": "the text editor", "doc-editor": "the document editor", publisher: "the form to post with", header: "the top bar", "places-side": "the side panel", login: "the login window", report: "the form to report a problem",
   };
-  const part = name => PARTS[name] ?? `“${String(name).replace(/-(wasm|glue|build|config)$/, "").replace(/-/g, " ")}”`;
+  // (The programs, `<name>-wasm`.)
+  const PROGRAMS = { groups: "the keys program", doc: "the document program", river: "the River program", core: "the program that talks to your node" };
+  const part = name => PARTS[name] ?? PROGRAMS[/^(.+)-wasm$/.exec(name)?.[1]] ?? `“${String(name).replace(/-(wasm|glue|build|config)$/, "").replace(/-/g, " ")}”`;
   return { asked, part, table };
 }
