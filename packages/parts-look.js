@@ -40,6 +40,7 @@ export async function start(ctx) {
     .cw-parts .bar { display: block; height: 6px; border-radius: 3px; overflow: hidden; background: var(--cw-hover); } .cw-parts .is .bar { margin-top: 6px; } .cw-parts .bar i { display: block; height: 100%; background: var(--cw-accent); }
     .cw-parts.plain { padding: 0; border: 0; gap: 0; } .cw-parts.plain .part { grid-template-columns: minmax(0, 1fr) 110px minmax(200px, 260px); } .cw-plan .plain .part { grid-template-columns: minmax(0, 1fr) 110px; }
     .cw-plan { display: grid; gap: var(--cw-space-2); } .cw-plan > h2, .cw-plan > p { margin: 0; }
+    .cw-parts .chose { display: grid; gap: var(--cw-space-2); padding: var(--cw-space-3); border: 1px solid var(--cw-accent); border-radius: var(--cw-radius); } .cw-parts [hidden] { display: none !important; } .cw-parts .chose p { margin: 0; overflow-wrap: anywhere; } .cw-parts .row { display: flex; gap: var(--cw-space-2); align-items: center; flex-wrap: wrap; } .cw-parts label.row { flex-wrap: nowrap; }
     .cw-parts .bad { color: var(--cw-danger); }
     @media (max-width: 860px) {
       .cw-parts { padding: var(--cw-space-3); }

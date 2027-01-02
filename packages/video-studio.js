@@ -38,7 +38,7 @@
 //   await studio.still(itemRef) -> { ready, next, here, again } | null   // the same of an item; `again`: its file can be chosen again
 //   await studio.goOn(itemRef, file) -> whether it is that film's file: the rest is made from it
 //   await studio.plan(file, { keepOriginal, lossless }) -> { parts, left: [{ name, why }], note } | null   // before it is uploaded
-//   await studio.isOf(itemRef, file) -> whether it is the file the item was uploaded from, all of it compared
+//   await studio.partsAgainst(itemRef, file) -> { same, has, secs }: whether it is the file the item was uploaded from, all of it compared
 //   studio.adding() -> [{ item, title, left, id (the version), step, p, sent, size }] · onAdding(fn)   // what this page adds to films, now
 //   await studio.partsOf(item) · partsAgain(ref, ids, file, …)   // what it is made of, and chosen parts made again: `media-parts`
 //   studio.MANIFEST   // its type: "application/vnd.craftworks.video+json"
@@ -302,6 +302,11 @@ export async function start(ctx) {
   }
   // THE PLAN of a file just picked, before anything is made or sent (owner 2027-01-02): { parts: [as `partsOf`'s], left: [what is not
   // made, and why], note }. By its header alone: its key frames may still say that its own picture cannot be used as it is.
+  // (Its ladder by its header: `media-parts`, for a part made from it.)
+  async function stepsOf(M, file, have) {
+    const own = await copy.suits(M, file, { rate: rateOf });
+    return ladder(M, await have.input.getPrimaryVideoTrack(), { own: own.codec ? own : null, sound: await soundOf(have.input) });
+  }
   async function plan(file, { keepOriginal = false, lossless = false } = {}) {
     const M = await mb();
     const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
@@ -312,7 +317,7 @@ export async function start(ctx) {
       const at = await input.getPrimaryAudioTrack();
       if (!at) return null;
       const parts = (await soundRates(at)).map(bitrate => versionOf({ audio: true, duration }, { codec: "aac", bitrate }, "plan"));
-      return { parts: [...parts, ...(lossless && at.codec === "flac" ? [{ ...original, id: "lossless", name: "Lossless sound", note: "FLAC, the file's own" }] : []), ...(keepOriginal && !lossless ? [original] : [])], left: [], note: "" };
+      return { parts: [...parts, ...(lossless && at.codec === "flac" ? [{ ...original, id: "lossless", name: "Lossless sound", note: "FLAC, the file's own" }] : []), ...(keepOriginal && !lossless ? [original] : [])], left: [], note: "", duration, lines: 0 };
     }
     const main = await input.getPrimaryAudioTrack();
     const sound = await soundOf(input); // (refused here, before a word is typed, where nobody would hear it)
@@ -323,7 +328,7 @@ export async function start(ctx) {
     if (!own.codec && !steps.some(r => lines(r) === top)) left.unshift({ name: `${top}p`, why: `${own.why}, and this device can't make it` });
     if (!keepOriginal) left.push({ name: "The original file", why: "only kept when you ask for it below" });
     const note = [!own.codec ? `The picture is made again in every quality: ${own.why}.` : "", sound && SOUNDS[main?.codec] ? `Its ${SOUNDS[main.codec]} sound is made into one that every browser plays.` : "", main ? "" : "It has no sound."].filter(Boolean).join(" ");
-    return { parts: [...steps.map(r => versionOf({ duration }, r, "plan")), ...(keepOriginal ? [original] : [])], left, note };
+    return { parts: [...steps.map(r => versionOf({ duration }, r, "plan")), ...(keepOriginal ? [original] : [])], left, note, duration, lines: top };
   }
   // THE BEST QUALITY an item has made, in lines: what a film put in its place has to reach first (`make`'s `atLeast`).
   async function bestOf(item) {
@@ -347,7 +352,7 @@ export async function start(ctx) {
     have.own ??= await ownOf(M, have.file, p => say("preparing the video", p));
     return have.own && storeCopy(have.own, { space, pub, file: have.file, draft, from, say, as: `storing the video ${lines(have.own)}p` });
   }
-  async function encode(file, { space = null, public: pub = false, keepOriginal = false, lossless = false, draft = null, atLeast = 0, onProgress = () => {} } = {}) {
+  async function encode(file, { space = null, public: pub = false, keepOriginal = false, lossless = false, draft = null, atLeast = 0, only = null, onProgress = () => {} } = {}) {
     // (Told with every step: its parts, those made, the one it is at and those to come; `turn`, which of those made before it is posted.)
     let parts = null;
     const say = (stage, p = 0, how = {}) => onProgress({ stage, step: stepOf(stage), p, ...how, ...(parts?.() ?? {}) });
@@ -355,7 +360,7 @@ export async function start(ctx) {
     say("tracks");
     const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
     const track = await input.getPrimaryVideoTrack();
-    if (!track) return makeAudio(M, file, input, { space, pub, keepOriginal, lossless, draft, say });
+    if (!track) return makeAudio(M, file, input, { space, pub, keepOriginal, lossless, draft, only, say });
     const [width, height] = [track.displayWidth, track.displayHeight];
     // (Read before anything else: a film that would be silent is refused at once.)
     const sound = await soundOf(input, say);
@@ -364,7 +369,10 @@ export async function start(ctx) {
     say("poster");
     const posterUrl = await poster(M, track, duration);
     const have = { file, own: await ownOf(M, file, p => say(`preparing the video${sound ? "" : ", silent"}`, p)), due: true, missed: 0, tries: 0 };
-    const steps = await ladder(M, track, { own: have.own, sound });
+    const all = await ladder(M, track, { own: have.own, sound });
+    // (`only`: the parts chosen of it, where it takes another file's place.)
+    const aac = !!only && (await ctx.optional("video-studio: M.canEncodeAudio", M.canEncodeAudio("aac"), () => false));
+    const steps = only ? inOrder(chosenOf(all, only, { width, height }, codec => (sound ? soundFor(codec, aac) : null))) : all;
     say("scrub strip");
     const sp = await ctx.optional("video-studio: strip", strip(M, track, duration), () => null);
     // THE FIRST, the lowest, now (one refused by this encoder: the next) — the rest pending. Beside it THE VIDEO's ID, fixed
@@ -439,7 +447,7 @@ export async function start(ctx) {
   // AUDIO (a song, a podcast, an audiobook): its renditions in AAC, which every browser plays (`soundRates`), and a FLAC's own
   // sound where asked (`lossless`: copied, `video-copy`) — each a fragmented MP4 (streamed and seekable as a video is), its
   // COVER (embedded, or none) and its TAGS (title, artist, album …) kept.
-  async function makeAudio(M, file, input, { space, pub, keepOriginal, lossless, draft = null, say }) {
+  async function makeAudio(M, file, input, { space, pub, keepOriginal, lossless, draft = null, only = null, say }) {
     const at = await input.getPrimaryAudioTrack();
     if (!at) throw new Error("no audio or video in this file");
     const duration = await input.computeDuration();
@@ -448,7 +456,7 @@ export async function start(ctx) {
     // Each made, then each sent: how far it is, by the bytes of them all.
     const made = [];
     if (await ctx.optional("video-studio: M.canEncodeAudio", M.canEncodeAudio("aac"), () => false))
-      for (const bitrate of await soundRates(at)) {
+      for (const bitrate of only ? only.map(id => +id.split("sound-")[1]).filter(Boolean).sort((a, b) => a - b) : await soundRates(at)) {
         const tell = p => say("encoding the sound", p);
         const out = await ctx.optional("video-studio: its sound", rendition(M, file, { codec: "aac", bitrate, audio: { codec: "aac", bitrate }, onProgress: tell }), () => null);
         if (out) made.push({ ...out, codec: "aac", bitrate, name: `${bitrate / 1000}k` });
@@ -784,6 +792,6 @@ export async function start(ctx) {
   const onQueue = async fn => ((await leases()).onChange(fn), items.onChange(fn));
   // (Its part: what one is made of, and chosen parts of it made again.)
   const making = vid => !!picked.get(vid)?.due;
-  const { partsOf, again: partsAgain, isOf, versionOf, idOf } = (await ctx.require("media-parts"))({ files, space, items, kinds, kept, copy, MANIFEST, HEIGHTS: NET_HEIGHTS, mb, rendition, stepMade, ownOf, soundOf, soundFor, strip, canHere, rateOf, widthFor, putManifest, replaceManifest, videoId, baseOf, lines, sent, stepOf, making, LABEL });
-  return { partsOf, partsAgain, isOf, plan, bestOf, make, probe, frames, progress, kick, toCome, still, goOn, queue, onQueue, adding, onAdding, videoId, MANIFEST };
+  const { partsOf, again: partsAgain, against, versionOf, idOf, chosenOf } = (await ctx.require("media-parts"))({ files, space, items, kinds, kept, copy, MANIFEST, HEIGHTS: NET_HEIGHTS, mb, rendition, stepMade, ownOf, soundOf, soundFor, strip, canHere, rateOf, widthFor, putManifest, replaceManifest, videoId, baseOf, lines, sent, stepOf, making, LABEL, stepsOf });
+  return { partsOf, partsAgain, partsAgainst: against, plan, bestOf, make, probe, frames, progress, kick, toCome, still, goOn, queue, onQueue, adding, onAdding, videoId, MANIFEST };
 }

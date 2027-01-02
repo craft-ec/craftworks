@@ -78,9 +78,9 @@
       "requests.one", "roles.mayWrite", "roles.of", "roles.ofPublic", "roles.personalPolicy", "send-panel.open",
       "share.button", "share.isShared", "share.open", "share.people", "share.setAudience", "space.account",
       "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine",
-      "space.shown", "upload-parts.begin", "upload-parts.check", "upload-parts.list", "upload-parts.onChange",
-      "upload-parts.progress", "upload-parts.stillToAdd", "usage.trackItem", "video-studio.frames",
-      "video-studio.isOf", "video-studio.make", "video-studio.plan", "video-studio.probe"
+      "space.shown", "upload-parts.begin", "upload-parts.check", "upload-parts.compare", "upload-parts.list",
+      "upload-parts.onChange", "upload-parts.progress", "upload-parts.stillToAdd", "usage.trackItem",
+      "video-studio.frames", "video-studio.make", "video-studio.plan", "video-studio.probe"
     ],
     "sheets": [
       "app-settings.href", "catalog.names", "codoc.create", "codoc.mark", "codoc.set", "codoc.splice", "codoc.state",

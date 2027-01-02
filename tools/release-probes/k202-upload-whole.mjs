@@ -1,7 +1,7 @@
 // AN UPLOAD FROM THE FILE PICKED TO THE FILE REPLACED (owner 2027-01-02), nothing that played before taken away:
 // the plan is shown before anything is sent; each quality has its line until the last is there; the same film chosen under
-// "Replace the file" is known, and nothing is replaced; the line cut while a quality is being added, it goes on by itself;
-// another film takes its place only once it is as good, and the old one plays until then.
+// "Upload" is known, and nothing is sent; the line cut while a quality is being added, it goes on by itself;
+// one quality made from another film, the other stays; then all of it from that film: the old one plays until the new is as good.
 //   node k202-upload-whole.mjs <fresh>      (needs ffmpeg; SHOTS=<dir>; PID_A: the node to stop and start, its process id; CUT=<s>)
 import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
@@ -16,7 +16,7 @@ const check = (what, ok, got) => (say(ok ? "PASS" : "FAIL", what, got === undefi
 const dir = mkdtempSync("/tmp/k202-");
 const seed = [...fresh].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 1e6, 7);
 const film = (name, n, ...more) => (execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `testsrc2=s=1280x720:r=24:d=${SECS}`, "-f", "lavfi", "-i", `sine=440:r=48000:d=${SECS}`, "-vf", `noise=alls=20:allf=t:all_seed=${seed + n}`, "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "5M", "-maxrate", "5M", "-bufsize", "5M", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "ac3", ...more, `${dir}/${name}`]), `${dir}/${name}`);
-const [one, two] = [film("One.mkv", 1), film("Two.mkv", 2)];
+const [one, two, cut] = [film("One.mkv", 1), film("Two.mkv", 2), film("Cut.mkv", 3, "-t", String(SECS - 8))];
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME, args: ["--autoplay-policy=no-user-gesture-required"] });
 async function open(port, label, hash) {
   const p = await (await b.newContext({ viewport: { width: 1280, height: 1000 }, deviceScaleFactor: process.env.SHOTS ? 2 : 1 })).newPage();
@@ -53,7 +53,7 @@ const seen = ref => G.ev(async ref => {
   while (!(v.currentTime > 0.5) && Date.now() < end) await new Promise(r => setTimeout(r, 100));
   const at = v.currentTime;
   v.remove();
-  return { name: m.name, heights: m.renditions.map(r => r.height), sound: m.renditions.every(r => /mp4a|opus/.test(r.mime)), there: await Promise.all(m.renditions.map(async r => (await files.look(r.ref)).s)), plays: at > 0.5, why };
+  return { name: m.name, heights: m.renditions.map(r => r.height), src: m.renditions.map(r => !!r.src), sound: m.renditions.every(r => /mp4a|opus/.test(r.mime)), there: await Promise.all(m.renditions.map(async r => (await files.look(r.ref)).s)), plays: at > 0.5, why };
 }, ref).catch(e => ({ why: e.message }));
 const whole = s => s?.plays && s.sound && s.there.every(x => x === "whole");
 const mine = title => A.ev(async title => {
@@ -99,17 +99,35 @@ let v;
 await until("a visitor", async () => whole((v = await seen(ref))) && v.heights.length === 2, 120000, { every: 3000 }).catch(() => {});
 check("a visitor has both, with their sound", whole(v) && v.heights.length === 2, v);
 
-// 3. THE SAME FILM under "Replace the file".
-await (await input(".st input[type=file][name=replace]")).setInputFiles(one);
-s = await says(".cw-ask", /same file, so nothing has to be replaced/, 30000);
-check("the same film is known", ok(s), s);
+// 3. THE SAME FILM under "Upload".
+const tick = async want => { for (const f of A.p.frames()) for (const r of await f.locator(".cw-parts [data-part]").all()) { const t = r.locator("input"); if (await t.isEnabled()) await t.setChecked(want.includes(await r.getAttribute("data-part"))); } };
+const picked = ".cw-parts .chose:not([hidden])";
+await (await input(".st input[type=file][name=again]")).setInputFiles(one);
+s = await says(picked, /the same file this was uploaded from, and every part is there already/, 60000);
+check("the same film is known, and with nothing missing nothing is sent", ok(s), s);
 await shot("5-same");
-await (await input(".cw-ask button[type=submit]")).click();
-s = await says(".st", /Every part of it is there already/, 20000);
-check("... and with nothing missing, nothing is sent", ok(s), s.slice(0, 200));
+await (await input(`${picked} button:not(.send)`)).click();
 
-// 4. ANOTHER FILM in its place: the old one plays until the new one is as good.
-await (await input(".st input[type=file][name=replace]")).setInputFiles(two);
+// 4. ONE QUALITY from another cut: said before, and the other stays as it is.
+await (await input(".st input[type=file][name=again]")).setInputFiles(cut);
+s = await says(picked, /another file/, 60000);
+check("every quality is ticked of another film", ok(s) && !/jumps/.test(s), s);
+await tick(["avc-360"]);
+s = await says(picked, /It is 8 seconds shorter.*720p.*jumps.*Take away what isn't ticked/, 10000);
+check("another length is said, with what stays", ok(s), s);
+await shot("6-one-quality");
+await (await input(`${picked} .send`)).click();
+s = await says(".cw-parts .job", /1 part uploaded/, 240000);
+check("the ticked quality is made from it", ok(s), s);
+await until("a visitor", async () => whole((v = await seen(ref))) && v.src.join() === "true,false", 60000, { every: 3000 }).catch(() => {});
+check("... and the other stays, both playing", whole(v) && v.heights.join() === "360,720" && v.src.join() === "true,false", v);
+await shot("7-two-files");
+
+// 5. ANOTHER FILM, all of it: the old one plays until the new one is as good.
+await A.p.waitForTimeout(3000);
+await (await input(".st input[type=file][name=again]")).setInputFiles(two);
+s = await says(picked, /another file/, 60000);
+await (await input(`${picked} .send`)).click();
 s = await says(".st .jobs", /New file for .*360p .*720p/, 60000);
 check("its own list of qualities", ok(s), s);
 const during = [];
@@ -118,7 +136,7 @@ const t = Date.now();
 while (Date.now() - t < 300000) {
   const x = await seen(ref);
   during.push(`${x.name} ${x.heights} ${whole(x) ? "plays" : `NOT ${x.why}`}`);
-  if (during.length === 2) await shot("6-replacing");
+  if (during.length === 2) await shot("8-all-new");
   if (x.name === "Two.mkv") { went = x; break; }
   await A.p.waitForTimeout(1500);
 }

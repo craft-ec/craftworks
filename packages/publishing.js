@@ -79,9 +79,10 @@ export async function start(ctx) {
     if (j.replace) j.place = await items.placeOf(j.replace);
     const up = j.replace ? { space: j.place.place, public: j.place.public } : j.outside ? { space: null, public: true } : await items.uploadPlace({ board: j.space?.id ?? null, audience: j.audience });
     const opts = { space: up.space, public: up.public, app: j.app ?? j.domain, keepOriginal: j.keepOriginal, lossless: !!j.lossless, draft: j.id, onProgress };
-    // (THE OLD FILM PLAYS ON until the new one is as good, unless they want the new one at once: owner 2027-01-02, "why the previous
+    // (THE OLD FILM PLAYS ON until the new one is as good: owner 2027-01-02, "why the previous
     // uploaded version 720p missing from the player?")
-    if (j.replace && !j.atOnce && makerOf(j.domain) === AV) opts.atLeast = await (await ctx.require("video-studio")).bestOf(await items.get.strict(j.replace));
+    if (j.replace && makerOf(j.domain) === AV) opts.atLeast = await (await ctx.require("video-studio")).bestOf(await items.get.strict(j.replace));
+    if (j.only) Object.assign(opts, { only: j.only, keepOriginal: j.only.includes("original"), lossless: j.only.includes("lossless") });
     // (A book was opened in its app's frame — a stranger's PDF is never read in this page: here its bytes are put.)
     if (j.book) return { ...(await files.put(j.file, { space: up.space, public: up.public, app: opts.app, draft: j.id, onProgress: e => e.phase !== "reading" && onProgress({ stage: "uploading", slow: !!e.slow, done: e.done, size: e.size, p: e.done / Math.max(1, e.size) }) })), name: j.file.name, ...j.book };
     const maker = makerOf(j.domain);
@@ -167,7 +168,7 @@ export async function start(ctx) {
       const more = makerOf(j.domain) === AV ? (await ctx.require("video-studio")).toCome(j.ref) : null;
       const adding = more ? ` in ${more.ready}. Adding ${more.next.join(", ")}: keep this page open` : "";
       Object.assign(j, { state: "done", p: 1, said: j.missed.length ? `Published${adding}, but not added: ${j.missed.join(", ")}` : `${j.replace ? "Replaced" : "Published"}${adding}` });
-      j.task.done({ what: `${j.replace ? "Replaced the file of" : "Published"} “${j.title}”${j.missed.length ? `, but not added: ${j.missed.join(", ")}` : ""}`, href: j.href });
+      j.task.done({ what: `${j.replace ? "Uploaded a new file for" : "Published"} “${j.title}”${j.missed.length ? `, but not added: ${j.missed.join(", ")}` : ""}`, href: j.href });
     } catch (e) {
       ctx.failed("publishing", e, `${j.file.name}: ${e.message ?? e}`);
       Object.assign(j, { state: "failed", said: ctx.say(e) });

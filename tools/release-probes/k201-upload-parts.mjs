@@ -1,7 +1,7 @@
 // THE PARTS OF AN UPLOAD, in Studio (`upload-parts`, `media-parts`, `files-mend`; owner 2027-01-02: "It should show which components
 // is available. And user select which components they want to repair or reupload"). A film whose 360p lost a few pieces and whose
 // 720p lost too many: each is said so; Repair puts the first back with no file, and says the second needs it; another film is
-// refused; the film itself brings 720p back, only what was missing sent. What was never made is made when chosen. A photo that lost
+// known as another, and nothing is sent until its person says so; the film itself brings 720p back, only what was missing sent. What was never made is made when chosen. A photo that lost
 // too much comes back from the same photo. Another node then finds all of it.
 //   node k201-upload-parts.mjs <fresh>          (needs ffmpeg; SHOTS=<dir>: pictures of it)
 import { execFileSync } from "node:child_process";
@@ -73,10 +73,11 @@ const upload = (path, { title, kind, lose, all = false }) => A.ev(async ({ data,
 
 // THE PANEL, as it is read: { part: [its name, its words] }, and its line.
 const frame = async () => { for (const f of A.p.frames()) if (await f.locator(".cw-parts").count().catch(() => 0)) return f; };
-const panel = async () => (await frame())?.evaluate(() => ({ parts: Object.fromEntries([...document.querySelectorAll(".cw-parts [data-part]")].map(r => [r.dataset.part, `${r.querySelector("b").textContent} | ${r.querySelector(".is").textContent}${r.querySelector("input").checked ? " | chosen" : ""}`])), line: document.querySelector(".cw-parts .job")?.textContent ?? "", adding: document.querySelector(".cw-parts .adding")?.textContent ?? "", top: document.querySelector(".cw-parts .top")?.textContent ?? "" })).catch(() => null);
+const panel = async () => (await frame())?.evaluate(() => ({ parts: Object.fromEntries([...document.querySelectorAll(".cw-parts [data-part]")].map(r => [r.dataset.part, `${r.querySelector("b").textContent} | ${r.querySelector(".is").textContent}${r.querySelector("input").checked ? " | chosen" : ""}`])), line: document.querySelector(".cw-parts .job")?.textContent ?? "", adding: document.querySelector(".cw-parts .adding")?.textContent ?? "", chose: document.querySelector(".cw-parts .chose:not([hidden])")?.innerText ?? "", top: document.querySelector(".cw-parts .top")?.textContent ?? "" })).catch(() => null);
 const goTo = async ref => (await A.ev(() => (location.hash = "#/studio")), await A.p.waitForTimeout(500), await A.ev(r => (location.hash = `#/studio/e/${encodeURIComponent(r)}`), ref));
 const looked = (what, ok, ms = 120000) => until(what, async () => { const x = await panel(); return x && ok(x) ? x : null; }, ms, { every: 400 }).catch(async () => ({ late: true, ...(await panel()) }));
 const settled = () => looked("looked at", x => /^A few pieces/.test(x.top) && !/Looking/.test(Object.values(x.parts).join()));
+const chosen = re => looked(`chosen: ${re}`, x => re.test(x.chose), 60000);
 const over = re => looked(`over: ${re}`, x => re.test(x.line), 240000);
 const choose = async (...ids) => { const f = await frame(); for (const r of await f.locator(".cw-parts [data-part]").all()) { const id = await r.getAttribute("data-part"); const t = r.locator("input"); if (await t.isEnabled()) await t.setChecked(ids.includes(id)); } };
 const again = async path => (await frame()).locator(".cw-parts input[name=again]").setInputFiles(path);
@@ -107,17 +108,20 @@ check("repaired without the file where enough is left, and said where not", /4 m
 await shot("3-repaired");
 await choose("avc-720");
 await again(other);
-x = await over(/is not the file/);
-check("another film is refused", !x.late, x.line);
+x = await chosen(/is another file/);
+check("another film is known, and nothing is sent yet", !x.late && /the rest stays as it is/.test(x.chose) && /^360p \| (?!.*chosen)/.test(x.parts["avc-360"]) && /chosen$/.test(x.parts["avc-720"]), x);
+await shot("3b-another");
+await (await frame()).locator(".cw-parts .chose button", { hasText: "Cancel" }).click();
+await choose("avc-720");
 await again(harbour);
 x = await looked("the same film looked at", x => /Being uploaded now/.test(Object.values(x.parts).join()), 30000);
 await shot("4-again");
-x = await over(/uploaded again/);
+x = await over(/parts? uploaded/);
 check("the film itself brings 720p back", !x.late && /^720p \| Available/.test(x.parts["avc-720"]), x);
 await shot("5-whole");
 await choose("original");
 await again(harbour);
-x = await looked("the original kept", x => /uploaded again/.test(x.line) && /Available/.test(x.parts.original), 120000);
+x = await looked("the original kept", x => /parts? uploaded/.test(x.line) && /Available/.test(x.parts.original), 120000);
 check("what was not kept is added when chosen", !x.late, x);
 let g;
 await until("all of it, elsewhere", async () => { g = await whole(G, one.item); return g && g.source && Object.values(g).every(s => s === "whole"); }, 90000, { every: 3000 }).catch(() => {});
@@ -131,7 +135,7 @@ check("a version still to be made says so", /^720p \| Needs you: not added yet/.
 await choose("avc-720");
 check("... and is not repaired, having nothing", await (await frame()).locator(".cw-parts .mend").isDisabled());
 await again(other);
-x = await looked("720p made", x => /uploaded again/.test(x.line) && /^720p \| Available/.test(x.parts["avc-720"]), 120000);
+x = await looked("720p made", x => /parts? uploaded/.test(x.line) && /^720p \| Available/.test(x.parts["avc-720"]), 120000);
 check("... and is made from the same file", !x.late, x);
 
 // 3. A PHOTO, one file.
@@ -142,8 +146,8 @@ check("a photo that is gone", /^The photo \| Needs you: missing/.test(x.parts.fi
 await shot("6-photo");
 await choose("file");
 await again(photo);
-x = await over(/uploaded again|is not/);
-check("... comes back from the same photo", /uploaded again/.test(x.line), x);
+x = await over(/parts? uploaded|another/);
+check("... comes back from the same photo", /parts? uploaded/.test(x.line), x);
 await until("the photo, elsewhere", async () => (g = await whole(G, three.item))?.file === "whole", 60000, { every: 3000 }).catch(() => {});
 check("... for another node too", g?.file === "whole", g);
 

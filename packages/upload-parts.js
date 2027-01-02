@@ -4,7 +4,8 @@
 // pictures (`media-parts`); a photo's, a book's or another file's one file; the captions they wrote on it.
 // Only when its person looks: nothing here runs by itself, and nothing warns (what nobody opens, the network may let go of).
 //   REPAIR   every piece asked for, what is gone made again from the rest (`files.mend`). Needs no file.
-//   AGAIN    from the same file, chosen again: only what is not there is sent, where the part comes out the same.
+//   UPLOAD   from a file its person chooses: the same one (only what is not there is sent, where the part comes out the same) or
+//            another (owner: "create only parts user pick. not replace the whole set"). What they did not choose stays as it is.
 // It goes on when Studio is left, as a task in the header's list; the page stays for it (`drafts.holds`).
 //
 //   const parts = await ctx.require("upload-parts");
@@ -12,8 +13,10 @@
 //        // state: "made", "pending" (to be made), "none" (never made, can be), "kept" (in the post itself), "gone" (the list of them), "other" (made elsewhere, none yet)
 //        // file: whether it can be uploaded again here;  is: what was last seen of it here (`check`, a repair), or null
 //   await parts.check(itemRef, id)     // { s: "whole" | "thin" | "part" | "gone" | "unknown", looked, lost, of }: a quick look
-//   await parts.begin(itemRef, ids, file | null)    // repaired, or uploaded again from `file`
-//   await parts.progress(itemRef)      // { job, adding }: of what was begun here { state: "running" | "done" | "failed", at (a part's id), left (those waiting),
+//   await parts.compare(itemRef, file)   // a file chosen: { same (null: nothing says), has (parts made from it already), parts (what it
+//        // can have: `studio.plan`), lines, lossless, off (seconds it runs longer, or less), one (stored as one file, or its list is gone) }
+//   await parts.begin(itemRef, ids, file | null)    // repaired, or made from `file`
+//   await parts.progress(itemRef)      // { job, adding }: of what was begun here { state: "running" | "done" | "failed", at (a part's id), left (those waiting), checking: a file compared { said, p, sent, size },
 //                                      // said, p, sent, size, file, faults } | null; of a film just uploaded, its other versions { id, step, … } | null
 //   await parts.stillToAdd()           // every upload with versions still to add: being added here, or waiting for its person
 //   await parts.onChange(fn)           // fn(), as any of it goes; gives back how to stop
@@ -127,7 +130,7 @@ export async function start(ctx) {
     const at = await items.placeOf(it);
     tell(j, "Checking that it is the same file, all of it");
     const same = await files.isFile(main, j.file, { public: !!at.public });
-    if (!same) throw new Error(`${j.file.name} is not ${same === null ? "known to be " : ""}the file this was uploaded from. Choose that one, or use “Replace the file” to put another in its place.`);
+    if (!same) throw new Error(`${j.file.name} is not ${same === null ? "known to be " : ""}the file this was uploaded from. Choose that one.`);
     j.at = "file";
     const up = await files.put(j.file, { space: at.place, public: !!at.public, app: kinds.domain(it.kind), inline: false, from: from.file ?? {}, onProgress: e => e.phase !== "reading" && tell(j, "Uploading the file", { ...e, p: e.done / Math.max(1, e.size) }) });
     const now = await mine(j.ref);
@@ -137,7 +140,7 @@ export async function start(ctx) {
   // HOW IT WENT, in a sentence.
   const many = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
   function outcome(j, all) {
-    if (j.file) return j.faults.length ? j.faults[0].said : `${many(all.length, "part")} uploaded again`;
+    if (j.file) return j.faults.length ? j.faults[0].said : `${many(all.length, "part")} uploaded`;
     const is = all.map(p => seen.get(keyOf(j.ref, p.id)));
     const back = is.reduce((n, x) => n + (x.back ?? 0), 0);
     const short = all.filter((_, i) => ["part", "gone"].includes(is[i].s)).map(p => p.name);
@@ -149,7 +152,9 @@ export async function start(ctx) {
     try {
       await node.whenAnswers();
       const it = await mine(j.ref);
-      const all = (await partsOf(it)).filter(p => ids.includes(p.id) && (j.file ? p.file : p.state === "made" && p.ref));
+      const has = await partsOf(it);
+      const many = fileOf(it)?.type === studio.MANIFEST && has.some(p => p.id !== "list" && p.file); // (another file may have versions it never had)
+      const all = [...has.filter(p => ids.includes(p.id) && (j.file ? p.file : p.state === "made" && p.ref)), ...(j.file && many ? ids.filter(id => !has.some(p => p.id === id)).map(id => ({ id, name: id, size: 0 })) : [])];
       if (!all.length) throw new Error(j.file ? "None of these can be uploaded from a file." : "These are not made yet, so there is nothing of them to repair. Upload them from your file.");
       j.left = new Set(all.map(p => p.id));
       await (j.file ? sentAgain : repaired)(j, it, all);
@@ -177,6 +182,27 @@ export async function start(ctx) {
   }
   // (A film's other versions, made behind it once it is published: the same list shows them.)
   await studio.onAdding(() => told());
-  const progress = async ref => ({ job: view(jobs.get(ref)) ?? null, adding: studio.adding().find(x => x.item === ref) ?? null });
-  return { list, check, stillToAdd, begin, progress, onChange: async fn => (fns.add(fn), () => fns.delete(fn)) };
+  // A FILE CHOSEN, beside what is there: nothing is begun.
+  const checking = new Map();
+  async function compare(ref, file) {
+    const it = await mine(ref);
+    const f = fileOf(it);
+    const tellIt = (said, { p = 0, done = 0, size = 0 } = {}) => (checking.set(ref, { said, p, sent: done, size }), told(false));
+    tellIt("Checking whether it is the same file, all of it");
+    try {
+      const domain = kinds.domain(it.kind);
+      const plan = ["video", "audio"].includes(domain) ? await studio.plan(file, { lossless: true }) : null;
+      const can = { parts: plan?.parts ?? [], lines: plan?.lines ?? 0, lossless: !!plan?.parts.some(p => p.id === "lossless"), off: 0 };
+      if (f?.type !== studio.MANIFEST) return { ...can, same: plan || !f ? false : await files.isFile(f, file, { public: !!(await items.placeOf(it)).public }), has: [], one: true };
+      const got = await studio.partsAgainst(ref, file, { onProgress: e => tellIt(e.step ?? "Checking whether it is the same file, all of it", e) }).catch(e => {
+        if (e?.kind !== "gone") throw e;
+      });
+      return got ? { ...can, same: got.same, has: got.has, off: got.secs && plan ? Math.round((plan.duration - got.secs) * 10) / 10 : 0, one: false } : { ...can, same: null, has: [], one: true };
+    } finally {
+      checking.delete(ref);
+      told();
+    }
+  }
+  const progress = async ref => ({ checking: checking.get(ref) ?? null, job: view(jobs.get(ref)) ?? null, adding: studio.adding().find(x => x.item === ref) ?? null });
+  return { list, check, compare, stillToAdd, begin, progress, onChange: async fn => (fns.add(fn), () => fns.delete(fn)) };
 }

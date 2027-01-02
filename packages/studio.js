@@ -441,36 +441,6 @@ export async function mount(ctx, el) {
     const name = kinds.attachLabel("caption", it.kind);
     const caps = h("p", { className: "s", textContent: "Looking for its captions…" });
     if (timed) ctx.background("studio: its captions", subs.tracksFor(it.ref).then(ts => (caps.textContent = ts.length ? ts.map(t => t.name).join(", ") : "None yet."), async e => (caps.textContent = await ctx.say(e))));
-    // ANOTHER FILE in its place: the item stays.
-    const spec = kinds.media().find(m => m.domain === domain);
-    const keep = h("input", { type: "checkbox", className: "cw-switch", checked: domain !== "image" });
-    const file = h("input", { type: "file", name: "replace", accept: spec.accept, onchange: async () => {
-      const [x] = file.files;
-      file.value = "";
-      if (!x) return;
-      said.textContent = "";
-      try {
-        const books = domain === "book" ? await ctx.require("book-studio") : null;
-        // (The same film: what is there stays, and only what is missing is made, unless they want all of it new.)
-        if (["video", "audio"].includes(domain)) {
-          said.textContent = "Checking whether it is the same file, all of it…";
-          const same = await studio.isOf(it.ref, x);
-          said.textContent = "";
-          if (same) {
-            const all = await theme.ask(file.parentElement, { text: "This is the same file, so nothing has to be replaced. What is there stays, and only what is missing is made from it and sent.", ok: "Add what is missing" });
-            if (all && !(await made.missing(x))) said.textContent = "Every part of it is there already. To send one again, tick it in the list above.";
-            return;
-          }
-        }
-        if (books ? !books.formatOf(x) : x.type && kinds.mediaOf(x.type)?.domain !== domain) throw new Error(`${x.name} is not ${domain === "audio" || domain === "image" ? "an" : "a"} ${spec.label.toLowerCase()}${domain === "audio" ? " file" : ""}.`);
-        const made = books ? await books.prepare(x) : null;
-        await publishing.begin([{ file: made?.file ?? x, domain, kind: it.kind, title: it.title || x.name, replace: it.ref, keepCover: keep.checked && domain !== "image", atOnce: once.checked, book: made?.about ?? null, app: domain, page: editHref(it.ref) }]);
-      } catch (e) {
-        await fail(e);
-      }
-    } });
-    const studio = await ctx.require("video-studio");
-    const once = h("input", { type: "checkbox", className: "cw-switch" });
     const going = await jobs(j => j.replace === it.ref, () => draw());
     const del = button("Delete", async () => {
       said.textContent = "";
@@ -482,7 +452,7 @@ export async function mount(ctx, el) {
         await fail(e);
       }
     }, " danger");
-    // WHAT IT IS MADE OF, and the parts chosen repaired or uploaded again.
+    // WHAT IT IS MADE OF, and the parts chosen repaired, or uploaded from a file.
     const made = await (await ctx.require("parts-panel")).panel(it);
     const before = quit;
     quit = () => (before?.(), made.stop());
@@ -496,8 +466,7 @@ export async function mount(ctx, el) {
       h("div", { className: "one" }, f, h("aside", {},
         h("section", {}, h("h2", { textContent: "How it is doing" }), nums(numbers(it)), it.comments ? h("a", { href: "#/studio/comments", textContent: "Read the comments" }) : null),
         timed ? h("section", {}, h("h2", { textContent: name }), caps, h("a", { className: "cw-btn", href: `#/caption/for/${encodeURIComponent(it.ref)}`, textContent: `Manage ${name.toLowerCase()}` })) : null,
-        h("section", {}, h("h2", { textContent: "File" }), h("p", { className: "s", textContent: facts }), h("p", { className: "s", textContent: `Replace: another file takes this one's place${domain === "video" ? ", every quality made new from it. This one plays on until the new one is as good" : ""}. Its address, comments and numbers stay.` }),
-          domain === "video" ? h("label", { className: "row s" }, once, "Switch to the new one as soon as its smallest quality is up") : null, domain === "image" ? null : h("label", { className: "row s" }, keep, "Keep the cover it has"), h("div", { className: "row" }, h("label", { className: "cw-btn file" }, file, icon("upload"), "Replace the file"), old)),
+        h("section", {}, h("h2", { textContent: "File" }), h("p", { className: "s", textContent: facts }), old ? h("div", { className: "row" }, old) : null),
         h("section", {}, h("h2", { textContent: "Delete" }), h("p", { className: "s", textContent: "Its page and what was said on it go too." }), del))),
     ];
   }
