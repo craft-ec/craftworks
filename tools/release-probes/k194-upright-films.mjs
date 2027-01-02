@@ -2,7 +2,7 @@
 // 360×640 up to its own; a plain video that is short and upright is on the Shorts page without being called one, and not
 // one that lies; its card there is higher than wide, and in a row of wide ones its picture stands whole. Its page has
 // the player at its own shape, what is said about it beside it on a computer and under it on a phone.
-//   node k192-upright-films.mjs <fresh>          (needs ffmpeg; SHOTS=<dir>: pictures of it)
+//   node k194-upright-films.mjs <fresh>          (needs ffmpeg; SHOTS=<dir>: pictures of it)
 import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
@@ -12,7 +12,7 @@ const [fresh] = process.argv.slice(2);
 const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const fails = [];
 const check = (what, ok, got) => (say(ok ? "PASS" : "FAIL", what, got === undefined ? "" : JSON.stringify(got)?.slice(0, 700)), ok || fails.push(what));
-const dir = mkdtempSync("/tmp/k192-");
+const dir = mkdtempSync("/tmp/k194-");
 // (At a rate too high to be copied as it is: every size is made here.)
 const film = (name, size, hue) => (execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `gradients=s=${size}:r=24:d=3:speed=0.02:seed=${hue}:n=4`, "-f", "lavfi", "-i", "sine=440:r=48000:d=3", "-vf", "noise=alls=60:allf=t", "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "24M", "-minrate", "24M", "-bufsize", "24M", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "aac", `${dir}/${name}`]), `${dir}/${name}`);
 

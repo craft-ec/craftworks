@@ -54,7 +54,7 @@ export const inOrder = steps => [...steps].sort((a, b) => !!a.original - !!b.ori
 const LABEL = { avc: "H.264", hevc: "HEVC", av1: "AV1" };
 // (Its quality: a step's `lines`, where its height is not that; a version's own from its size.)
 const lines = x => x.lines ?? Math.min(x.width || x.height, x.height);
-const named = x => (x.original ? "the original" : `${LABEL[x.codec]} ${lines(x)}p`);
+export const named = x => (x.original ? "the original" : `${LABEL[x.codec]} ${lines(x)}p`);
 const SOUNDS = { dts: "DTS", ac3: "Dolby Digital", eac3: "Dolby Digital Plus" };
 const silent = track => Object.assign(new Error(`The sound of this film is in a format browsers can't read${SOUNDS[track.codec] ? ` (${SOUNDS[track.codec]})` : ""}, so it would have none here. Save it with AAC sound, for example with HandBrake, and upload that file.`), { kind: "refused-expected" });
 
@@ -452,9 +452,14 @@ export async function start(ctx) {
       if (mine !== run) return; // superseded: a newer run does this
       lastBeat = Date.now();
       const f = v.files?.find(x => x.type === MANIFEST);
-      const m = f && (await ctx.optional("video-studio: manifest", manifestOf(f), () => null));
-      const have = m && picked.get(m.vid);
+      const listed = f && (await ctx.optional("video-studio: manifest", manifestOf(f), () => null));
+      const have = listed && picked.get(listed.vid);
       if (!have) continue;
+      // (AS IT IS NOW: right after a version was added the list may still hold the item from before it, and that version was
+      // made and added a second time.)
+      const cur = await latest(v.ref);
+      if (cur?.manifest.vid !== listed.vid) continue;
+      const m = cur.manifest;
       const row = t.rows().find(r => r.key === v.ref)?.value ?? null;
       if (!m.pending?.length) {
         if (!seen.has(have)) have.due = false;
@@ -467,7 +472,7 @@ export async function start(ctx) {
       const held = parsed(row);
       if (held && !held.waiting && held.device !== device && Date.now() - held.at < LEASE_QUIET) continue;
       try {
-        if (await nextOf(v, f, m, have, t)) return void (again = true);
+        if (await nextOf(cur.item, cur.file, m, have, t)) return void (again = true);
       } catch (e) {
         // (Tried again at the next turn. Refused time after time, it no longer keeps the page from an update.)
         if (++have.tries >= TRIES) have.due = false;
@@ -500,7 +505,7 @@ export async function start(ctx) {
     // Applied to the manifest as it is NOW (it may have changed while this was encoding).
     const cur = (await latest(v.ref)) ?? { item: v, manifest: m, file: f };
     const same = x => named(x) === named(r) && !!x.copied === !!r.copied;
-    const next = { ...cur.manifest, renditions: made ? [...cur.manifest.renditions, made] : cur.manifest.renditions, pending: (cur.manifest.pending ?? []).filter(x => !same(x)), ...(original ? { source: original } : {}) };
+    const next = { ...cur.manifest, renditions: made && !cur.manifest.renditions.some(x => named(x) === named(made)) ? [...cur.manifest.renditions, made] : cur.manifest.renditions, pending: (cur.manifest.pending ?? []).filter(x => !same(x)), ...(original ? { source: original } : {}) };
     // All made: nothing more is asked of its file. (An original stored by an upload from before is let go of with it.)
     if (!next.pending.length) {
       delete next.from;
