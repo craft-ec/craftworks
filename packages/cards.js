@@ -184,7 +184,7 @@ export async function start(ctx) {
       played ? null : h(
         "div",
         { className: `thumb${audio ? " sq" : ""}` },
-        f?.preview ? h("img", { src: f.preview, alt: "" }) : blankOf(domain),
+        f?.preview ? (audio ? h("img", { src: f.preview, alt: "" }) : theme.framed(f.preview)) : blankOf(domain),
         f?.duration ? h("span", { className: "dur", textContent: clock(f.duration) }) : null,
         it.kind !== domain ? h("span", { className: "kind", textContent: kinds.of(it.kind)?.label ?? it.kind }) : null,
       ),

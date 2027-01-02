@@ -43,7 +43,7 @@
 const baseOf = ({ v, duration, width, height, vid, renditions: [{ ref, ...copied }], pub }) => ({ v, name: "film", duration, width, height, vid, at: 0, renditions: [{ ...copied, ref: { ...ref, name: "film" } }], pending: [], pub });
 // The smaller heights worth making beside a copy: under its own, at no more than half its rate (else it serves them
 // itself). Beside HEVC or AV1, which not every browser plays: every one there is.
-const beside = (own, heights, rateOf) => (own.codec === "avc" ? heights.filter(hh => hh < own.height && rateOf("avc", hh) <= own.bitrate / 2) : heights);
+const beside = (own, heights, rateOf) => (own.codec === "avc" ? heights.filter(hh => hh < lines(own) && rateOf("avc", hh) <= own.bitrate / 2) : heights);
 
 // A file on its way (`files.put`), said as the stage `what`: how much was SENT. (It is read through first, for its
 // address; told as sent, that put the bar at its end before anything had gone.)
@@ -52,7 +52,9 @@ const sent = (say, what) => e => e.phase !== "reading" && say(what, e.done / Mat
 // THE ORDER they are made in: the lowest first; of two as high the H.264 one, which plays everywhere; the original last.
 export const inOrder = steps => [...steps].sort((a, b) => !!a.original - !!b.original || a.height - b.height || (b.codec === "avc") - (a.codec === "avc"));
 const LABEL = { avc: "H.264", hevc: "HEVC", av1: "AV1" };
-const named = x => (x.original ? "the original" : `${LABEL[x.codec]} ${x.height}p`);
+// (Its quality: a step's `lines`, where its height is not that; a version's own from its size.)
+const lines = x => x.lines ?? Math.min(x.width || x.height, x.height);
+const named = x => (x.original ? "the original" : `${LABEL[x.codec]} ${lines(x)}p`);
 const SOUNDS = { dts: "DTS", ac3: "Dolby Digital", eac3: "Dolby Digital Plus" };
 const silent = track => Object.assign(new Error(`The sound of this film is in a format browsers can't read${SOUNDS[track.codec] ? ` (${SOUNDS[track.codec]})` : ""}, so it would have none here. Save it with AAC sound, for example with HandBrake, and upload that file.`), { kind: "refused-expected" });
 
@@ -94,6 +96,8 @@ export async function start(ctx) {
   // (Opus at 48 kHz, its own rate: written at a song's 44.1 kHz, Chrome refuses the whole rendition — 12-29.)
   const soundAs = (track, { codec, bitrate }) => ({ codec, bitrate, ...(codec === "opus" ? { sampleRate: 48000 } : {}), ...(track.numberOfChannels > 2 ? { numberOfChannels: 2 } : {}), forceTranscode: true });
 
+  // (A film's SIZES are counted by its shorter side (`kinds.linesOf`): an upright one of 1080×1920 has every step one of
+  // 1920×1080 has, and was made 608×1080 at most while its height was counted.)
   // THE LADDER: heights (up to the source's), each family's bitrate at that height (bits/s).
   // THE LADDER, LEAN (every byte is the uploader's upload and the network's keeping): ONE EFFICIENT family at full
   // quality — the one this device encodes in HARDWARE: AV1 if it can, else HEVC — and H.264 only as the small safety
@@ -196,26 +200,30 @@ export async function start(ctx) {
       const isVideo = /^video\//.test(file.type);
       const m = isVideo ? await ctx.optional("video-studio: meta", (await ctx.require("video-player")).meta(file), () => ({})) : {};
       const up = await files.put(file, { space: opts.space ?? null, public: !!opts.public, app: opts.app ?? "video", inline: opts.inline ?? true, draft: opts.draft ?? null, onProgress: sent((stage, p, slow) => opts.onProgress?.({ stage, p, slow }), "uploading") });
-      return { ...up, name: file.name, ...(m.poster ? { preview: m.poster } : {}), ...(m.duration ? { duration: m.duration } : {}) };
+      return { ...up, name: file.name, ...(m.poster ? { preview: m.poster } : {}), ...(m.width && m.height ? { width: m.width, height: m.height } : {}), ...(m.duration ? { duration: m.duration } : {}) };
     }
   }
   // THE LADDER of this film on this device: every version to make, in order, its own packets (`own`) among them.
   async function ladder(M, track, { own, sound }) {
-    const srcH = track.displayHeight;
-    const widthOf = hh => widthFor(track.displayWidth, srcH, hh);
+    const [width, height] = [track.displayWidth, track.displayHeight];
+    const srcH = kinds.linesOf({ width, height });
+    const tall = height > width;
+    const heightOf = hh => (tall ? widthFor(height, width, hh) : hh);
+    const can = (codec, hh, how) => how(codec, widthFor(width, height, heightOf(hh)), heightOf(hh));
     const aac = await ctx.optional("video-studio: M.canEncodeAudio", M.canEncodeAudio("aac"), () => false);
     // Heights up to the source's (the source's own when it is below the ladder).
     const upTo = hs => {
       const out = hs.filter(x => x <= srcH);
       return out.length ? out : [Math.max(2, srcH - (srcH % 2))];
     };
-    const rung = (codec, hh) => ({ codec, height: hh, bitrate: rateOf(codec, hh), audio: sound ? soundFor(codec, aac) : null });
+    const rung = (codec, hh) => ({ codec, height: heightOf(hh), ...(tall ? { lines: hh } : {}), bitrate: rateOf(codec, hh), audio: sound ? soundFor(codec, aac) : null });
     const net = upTo(NET_HEIGHTS);
-    const avc = await ctx.optional("video-studio: M.canEncodeVideo", M.canEncodeVideo("avc", { width: widthOf(net.at(-1)), height: net.at(-1) }), () => false);
-    if (own) return inOrder([...(avc ? beside(own, net, rateOf).map(hh => rung("avc", hh)) : []), { codec: own.codec, height: own.height, bitrate: own.bitrate, copied: true }]);
+    const avc = await ctx.optional("video-studio: M.canEncodeVideo", can("avc", net.at(-1), (codec, width, height) => M.canEncodeVideo(codec, { width, height })), () => false);
+    if (own) return inOrder([...(avc ? beside(own, net, rateOf).map(hh => rung("avc", hh)) : []), { codec: own.codec, height: own.height, ...(tall ? { lines: srcH } : {}), bitrate: own.bitrate, copied: true }]);
     if (!avc) throw new Error("this browser cannot encode H.264 video");
     const top = upTo(EFFICIENT_HEIGHTS)[0];
-    const efficient = (await onHardware(M, "av1", widthOf(top), top)) ? "av1" : (await onHardware(M, "hevc", widthOf(top), top)) ? "hevc" : null;
+    const hardware = codec => can(codec, top, (...a) => onHardware(M, ...a));
+    const efficient = (await hardware("av1")) ? "av1" : (await hardware("hevc")) ? "hevc" : null;
     return inOrder(efficient ? [...net.map(hh => rung("avc", hh)), ...upTo(EFFICIENT_HEIGHTS).map(hh => rung(efficient, hh))] : upTo(AVC_ONLY_HEIGHTS).map(hh => rung("avc", hh)));
   }
   const soundFor = (codec, aac) => (codec === "av1" ? { codec: "opus", bitrate: 96_000 } : { codec: aac ? "aac" : "opus", bitrate: 128_000 });
@@ -383,7 +391,7 @@ export async function start(ctx) {
     if (r.codec === "av1") {
       const hw = await onHardware(M, "av1", width, r.height);
       if (hw) return true;
-      if (r.height > AV1_SOFTWARE_MAX) return false;
+      if (lines(r) > AV1_SOFTWARE_MAX) return false;
     }
     return ctx.optional("video-studio: M.canEncodeVideo", M.canEncodeVideo(r.codec, { width, height: r.height }), () => false);
   }
@@ -515,7 +523,7 @@ export async function start(ctx) {
 
   const manifestOf = async f => (await ctx.require("video-player")).manifest(f);
   // WHAT IS STILL ADDED to a video: one just made here (`ref`, a manifest's), or an item's.
-  const saidOf = (ready, next) => ({ ready: `${ready.height}p`, next: [...new Set(next.map(x => (x.original ? "the original" : `${x.height}p`)))] });
+  const saidOf = (ready, next) => ({ ready: `${lines(ready)}p`, next: [...new Set(next.map(x => (x.original ? "the original" : `${lines(x)}p`)))] });
   const toCome = ref => [...picked.values()].filter(x => x.root === ref.root).map(x => saidOf(x.ready, x.next))[0] ?? null;
   async function still(ref) {
     const m = (await latest(ref))?.manifest;
