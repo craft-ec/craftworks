@@ -5,5 +5,5 @@
 const PARTS = new Set(["identity-keys", "lifecycle-machines", "lifecycle-journal", "storage-keys", "storage-tail", "storage-writers", "storage-merged",
   "items-rooms", "items-counts", "items-read", "items-feed", "items-yours", "items-front", "items-one", "items-write", "items-answers",
   "builder-save", "builder-draw", "builder-tree", "builder-canvas", "builder-left", "builder-right", "builder-insert", "builder-master", "builder-do", "builder-publish", "builder-versions", "builder-agent", "builder-templates", "builder-file",
-  "files-pieces", "node-line", "node-waits", "files-mend", "media-parts", "river-program"]);
+  "files-pieces", "files-notes", "node-line", "node-waits", "files-mend", "media-parts", "river-program"]);
 export const part = async (name, ctx) => (PARTS.has(name) ? (await import(new URL(`../packages/${name}.js`, import.meta.url).href)).start(ctx) : undefined);
