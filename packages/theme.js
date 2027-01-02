@@ -614,6 +614,8 @@ export async function start(ctx) {
     : s === "silent" ? `Your Freenet node has not answered for ${secs(ms + more)}. This goes on by itself when it does.`
     : null;
   // (The node that does not answer, alone: for who says its own step beside it. Null: it does.)
+  // (Edge puts a tab out of view to sleep after a quarter of an hour: said where something long is sent, before it happens. Else "".)
+  const sleeps = /Edg\//.test(globalThis.navigator?.userAgent ?? "") ? " Edge puts a tab in the background to sleep after a while, and this then waits until you open the tab again. To keep it going, add this site in Edge's settings under System and performance, “Always keep these sites active”." : "";
   const nodeDown = () => told && nodeSays(told.node, performance.now() - told.heard);
   function waiting(since = 0) {
     if (!told) return null;
@@ -868,5 +870,5 @@ export async function start(ctx) {
   // HOW MUCH OF A FILE IS SENT: "350.0 MB of 1.20 GB" ("" where nothing is sent yet or nobody says how large it is).
   const sentOf = (done, of) => (of > 0 ? `${size(Math.min(done || 0, of))} of ${size(of)}` : "");
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, framed, row, stats, table, setting, back, head, status, field, make, seen, publishes, dayOf, when, at, time, named, state, size, sentOf, cell, loading, gotOf, getting, sending, waiting, nodeDown, waitLine, action, step, ask, save, print, RELY_ON, relyOn };
+  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, framed, row, stats, table, setting, back, head, status, field, make, seen, publishes, dayOf, when, at, time, named, state, size, sentOf, cell, loading, gotOf, getting, sending, waiting, sleeps, nodeDown, waitLine, action, step, ask, save, print, RELY_ON, relyOn };
 }

@@ -2,10 +2,12 @@
 // published) the browser is not to stop this page, and where it did, that is known and said. A tab nobody looks at is put to sleep by Edge
 // and frozen by Chrome: nothing of it runs, no clock, no answer taken, until it is looked at (onlyabrak, 2027-01-02: an upload in a
 // tab behind others, nothing at all in its record for 9 minutes).
-// Browsers leave a page alone that holds a Web Lock, plays a sound or has a WebRTC channel open. The lock is refused to a page in Freenet's
-// frame (an opaque origin: SecurityError). So a CHANNEL FROM THIS PAGE TO ITSELF, with nothing sent over it, open only
-// while the work is under way AND the page is out of view: Chromium 159 lists it as the reason it does not freeze the page (chrome://discards).
-// Edge's own list does not name it, and it was not tried there: hence `paused`.
+// What keeps a page going, by the browsers' own lists (read 2027-01-02): a Web Lock, an IndexedDB transaction, sound, a call. Lock and
+// database are refused to a page in Freenet's frame (an opaque origin: SecurityError), sound would be a trick on its person. So where
+// Chromium's list holds, a CHANNEL FROM THIS PAGE TO ITSELF, with nothing sent over it, open only while the work is under way AND the page
+// is out of view (chrome://discards gives it as the reason). NOT IN EDGE, whose list does not name it: there the upload says beforehand how its
+// person keeps this site active (`theme.sleeps`). NOT ON A MAC: the system may ask about devices on the local network in the middle of
+// an upload. There, as everywhere, a stop is known, said, and gone on from (`paused`).
 //
 //   const awake = await ctx.require("awake");
 //   const over = awake.hold("an upload"); …; over();
@@ -18,6 +20,8 @@ export async function start(ctx) {
   const SAID_MS = 15 * 60000;
   const LINGER = 60000; // (one piece of work ends, the next begins: not closed between)
   const doc = globalThis.document;
+  const agent = globalThis.navigator?.userAgent ?? "";
+  const channels = /Chrome\//.test(agent) && !/Edg|Macintosh/.test(agent);
   const holds = new Set();
   let line = null;
   let seen = 0;
@@ -29,7 +33,7 @@ export async function start(ctx) {
     line = null;
   };
   function open() {
-    if (line || !globalThis.RTCPeerConnection) return;
+    if (line || !channels || !globalThis.RTCPeerConnection) return;
     const [a, b] = [new RTCPeerConnection(), new RTCPeerConnection()];
     const tell = (end, c) => ctx.optional("awake: a channel", end.addIceCandidate(c), () => null); // (the other end closed meanwhile)
     const mine = (line = { ends: [a, b] });

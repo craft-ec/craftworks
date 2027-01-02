@@ -80,7 +80,7 @@ export async function start(ctx) {
       const uploads = await ctx.require("upload-parts");
       const [list, { adding }] = await Promise.all([uploads.list(ref), uploads.progress(ref)]);
       const its = list.filter(p => ["made", "pending"].includes(p.state) && p.top !== undefined);
-      box.replaceChildren(plain(its, { at: adding?.id, ...adding }), ...(adding ? [h("p", { className: "s", textContent: "Keep this page open until the last one is done." })] : []));
+      box.replaceChildren(plain(its, { at: adding?.id, ...adding }), ...(adding ? [h("p", { className: "s", textContent: `Keep this page open until the last one is done.${theme.sleeps}` })] : []));
     };
     ctx.background("parts-panel: one's versions", (async () => {
       await put();

@@ -19,7 +19,7 @@ const film = (name, n, ...more) => (execFileSync("ffmpeg", ["-v", "error", "-y",
 const [one, two, cut] = [film("One.mkv", 1), film("Two.mkv", 2), film("Cut.mkv", 3, "-t", String(SECS - 8))];
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME, args: ["--autoplay-policy=no-user-gesture-required"] });
 async function open(port, label, hash) {
-  const p = await (await b.newContext({ ...(process.env.PHONE && label === "A" ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 1000 } }), deviceScaleFactor: process.env.SHOTS ? 2 : 1 })).newPage();
+  const p = await (await b.newContext({ ...(process.env.PHONE && label === "A" ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 1000 } }), ...(process.env.AGENT && label === "A" ? { userAgent: process.env.AGENT } : {}), deviceScaleFactor: process.env.SHOTS ? 2 : 1 })).newPage();
   p.on("dialog", d => d.accept().catch(() => {}));
   await traced(p, label, TRACE);
   await p.goto(`http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}${hash}`);
