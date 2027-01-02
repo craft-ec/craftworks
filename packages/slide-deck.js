@@ -147,6 +147,7 @@ export async function start(ctx) {
       strip.replaceChildren(
         ...ss.map((s, i) => {
           const t = h("div", { className: `thumb${s.id === curId ? " on" : ""}`, title: `Slide ${i + 1}` }, h("span", { className: "n", textContent: String(i + 1) }), h("div", { className: "mini" }, slideEl(s, false)));
+          t.dataset.id = s.id; // (`beside`: who else is on it)
           t.onclick = () => ((curId = s.id), draw());
           return t;
         }),

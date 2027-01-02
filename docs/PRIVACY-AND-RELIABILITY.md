@@ -34,6 +34,8 @@ Private things are encrypted, and so are private files. The nodes that store the
 
 **What encryption doesn't hide.** Other nodes can see your internet address, as in any direct network. Someone who watches the network may be able to tell when data changes and roughly how much. Craftworks doesn't try to hide this yet. It does not make you anonymous. A website you open from a link can see your internet address too. For links in posts and messages, Craftworks shows you the whole address and asks first.
 
+**Who else is in a document.** In Docs, Sheets and Slides, the people who may edit a document see each other's names, and where each one is in it, while they have it open. The other members of its space can see this too. Someone who may only read it is not shown. In a public document you are shown only while you type and for a minute or two after, and anyone can see it then.
+
 **Who someone is.** Anyone can choose any name and picture. Don't take a name or a picture as proof of who someone is. When it matters, ask them another way.
 
 **Members of a space** can read what is there, including what was written before they joined, for as long as the network still has it. This is the same in every space, and there is no setting for it. Anyone who can read something can also copy it.

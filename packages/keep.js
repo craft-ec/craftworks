@@ -160,7 +160,7 @@ export async function start(ctx) {
   // THE LIFECYCLE's JOURNALS ARE NOT COPIED (12-29): a table a day, hundreds of pieces each, of which only today's and
   // yesterday's are ever read, and one lost loses the record alone (`lifecycle-journal`). One node's 50 of them took most of
   // the room there is. Those copied before are let go of (`leave`); until then they count, and give way before any other.
-  const isJournal = name => /^moves-\d{8}$/.test(name);
+  const isJournal = name => /^(moves-\d{8}|here)$/.test(name); // (and who has a document open now: `presence`)
   const journal = v => isJournal(v.name);
   const letGone = new Set(); // the journals of which nothing is copied any more, as far as this page knows
   // A TABLE's COPIES LET GO OF, `STEP` pieces a question: the delegate removes two files a piece, each a write of the node's

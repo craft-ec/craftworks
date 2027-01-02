@@ -92,10 +92,11 @@ export async function open(ctx, el, spec) {
       marks: first?.marks ?? [],
       cells: first?.cells ?? {},
       readOnly: !first?.mayEdit,
-      onSplice: (pos, del, ins) => send(() => codoc.splice(ref, pos, del, ins)),
+      onSplice: (pos, del, ins) => (beside.moved(pos, del, ins.length), send(() => codoc.splice(ref, pos, del, ins))),
       onMark: (start, end, name_, value, on) => send(() => codoc.mark(ref, start, end, name_, value, on)),
       onSet: (key, value) => send(() => codoc.set(ref, key, value)),
     });
+    const beside = (await ctx.require("beside")).create({ kind, ed }); // who else edits it, and where
     // A COPY to keep, from what is on the screen (what could not be saved is in it). One whose text is still on its way
     // would be an empty file: said instead.
     let arrived = first?.ready === true;
@@ -133,11 +134,12 @@ export async function open(ctx, el, spec) {
       canvas: ed.canvas,
     });
     shell.status(first?.ready === false ? "Opening its first change…" : first?.mayEdit ? "saved" : "View only");
+    shell.el.querySelector(".acts").prepend(beside.el);
     const gap = lost(ctx, h, noun, fail);
     box.replaceChildren(said, gap.el, shell.el);
     ctx.background("office-app: its use", ctx.require("usage").then(u => u.onPage(shell.el, ref, { kind: it.kind, title: it.title ?? null })));
     const tick = async () => {
-      if (!shell.el.isConnected) return;
+      if (!shell.el.isConnected) return void ctx.background("office-app: closed", codoc.here(ref, false));
       if (!waiting()) {
         const s = await codoc.state(ref).catch(e => (fail(e), null));
         arrived ||= s?.ready === true;
@@ -149,6 +151,7 @@ export async function open(ctx, el, spec) {
           shell.readOnly(!s.mayEdit);
           if (!s.mayEdit) shell.status("View only");
         }
+        if (s) beside.show(await ctx.optional("office-app: who else is here", () => codoc.here(ref, beside.at()), () => []), s);
       }
       setTimeout(tick, 700);
     };

@@ -161,6 +161,9 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("form-fields", "service", app.join("packages/form-fields.js")),
         // DOCS: documents written together, live (`codoc`: each editor's changes merged — `doc`, Automerge).
         ("codoc", "service", app.join("packages/codoc.js")),
+        // Who else has one open to edit, and where: said (`presence`) and drawn (`beside`).
+        ("presence", "service", app.join("packages/presence.js")),
+        ("beside", "service", app.join("packages/beside.js")),
         ("docs", "module", app.join("packages/docs.js")),
         // SHEETS and SLIDES: the other office apps — each a spec of the one office app (`office-app`) and its editor.
         ("office-app", "module", app.join("packages/office-app.js")),

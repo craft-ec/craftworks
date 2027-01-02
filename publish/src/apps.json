@@ -82,7 +82,7 @@
       "video-studio.probe", "video-studio.still"
     ],
     "sheets": [
-      "app-settings.href", "catalog.names", "codoc.create", "codoc.mark", "codoc.set", "codoc.splice", "codoc.state",
+      "app-settings.href", "catalog.names", "codoc.create", "codoc.here", "codoc.mark", "codoc.set", "codoc.splice", "codoc.state",
       "conversation.asked", "conversation.cancelJoin", "conversation.joinOpen", "directory.faceEl",
       "directory.handle", "directory.levelOf", "directory.name", "directory.nameEl", "directory.shown",
       "directory.vouchedOf", "drive-store.add", "drive-store.note", "drive-store.upload", "edge.labels",
@@ -135,7 +135,7 @@
       "video-studio.progress", "vote-tally.pollView", "wiki-pages.of"
     ],
     "slides": [
-      "app-settings.href", "catalog.names", "codoc.create", "codoc.mark", "codoc.set", "codoc.splice", "codoc.state",
+      "app-settings.href", "catalog.names", "codoc.create", "codoc.here", "codoc.mark", "codoc.set", "codoc.splice", "codoc.state",
       "conversation.asked", "conversation.cancelJoin", "conversation.joinOpen", "directory.faceEl",
       "directory.handle", "directory.levelOf", "directory.name", "directory.nameEl", "directory.shown",
       "directory.vouchedOf", "drive-store.add", "drive-store.note", "drive-store.upload", "edge.labels",
@@ -158,7 +158,7 @@
       "usage.trackItem", "video-studio.frames", "video-studio.make", "video-studio.probe"
     ],
     "docs": [
-      "app-settings.href", "catalog.names", "codoc.create", "codoc.mark", "codoc.set", "codoc.splice", "codoc.state",
+      "app-settings.href", "catalog.names", "codoc.create", "codoc.here", "codoc.mark", "codoc.set", "codoc.splice", "codoc.state",
       "conversation.asked", "conversation.cancelJoin", "conversation.joinOpen", "directory.faceEl",
       "directory.handle", "directory.levelOf", "directory.name", "directory.nameEl", "directory.shown",
       "directory.vouchedOf", "drive-store.add", "drive-store.note", "drive-store.upload", "edge.labels",

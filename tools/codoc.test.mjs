@@ -30,7 +30,7 @@ async function page(rows, how) {
   const caps = {
     items: { get: async () => it, outsideOf: async () => null, placeOf: async () => ({ place: null, table: () => how.place ?? "one" }), submit: async () => "me/one", boardOf: { strict: async () => null } },
     storage: {}, roles: {}, space: { me: { strict: async () => how.who ?? "me" } }, node: { hex: b => Buffer.from(b).toString("hex") },
-    "doc-glue": { ...glue, default: () => glue.default({ module_or_path: wasm }) }, "doc-wasm": wasm,
+    presence: { of: () => null }, "doc-glue": { ...glue, default: () => glue.default({ module_or_path: wasm }) }, "doc-wasm": wasm,
     kinds: { coedited: () => true }, content: { table: async n => (at[n] ??= table(how.other, how)) }, drafts: { holds: f => (how.holding = f) }, audience: { initialFor: async () => "private" },
   };
   return start({ require: async n => caps[n], say: e => String(e.message), background: (_, p) => void Promise.resolve(p).catch(() => {}), failed: (_, e) => (how.said ??= []).push(e.message) });

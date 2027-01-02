@@ -243,6 +243,7 @@ impl Doc {
     }
 }
 
+mod cursor;
 #[cfg(test)]
 mod tests;
 
@@ -262,7 +263,7 @@ mod page {
 
     /// A co-edited document (`super::Doc`), as a page holds it.
     #[wasm_bindgen]
-    pub struct Doc(super::Doc);
+    pub struct Doc(pub(crate) super::Doc);
 
     #[wasm_bindgen]
     impl Doc {
