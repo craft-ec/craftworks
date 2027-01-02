@@ -109,7 +109,7 @@ await shot("3-repaired");
 await choose("avc-720");
 await again(other);
 x = await chosen(/is another file/);
-check("another film is known, and nothing is sent yet", !x.late && /the rest stays as it is/.test(x.chose) && /^360p \| (?!.*chosen)/.test(x.parts["avc-360"]) && /chosen$/.test(x.parts["avc-720"]), x);
+check("another film is known, and nothing is sent yet", !x.late && /the rest stays as it is/.test(x.chose) && ["avc-360", "avc-720"].every(id => /chosen$/.test(x.parts[id])) && !/chosen$/.test(x.parts.original), x);
 await shot("3b-another");
 await (await frame()).locator(".cw-parts .chose button", { hasText: "Cancel" }).click();
 await choose("avc-720");

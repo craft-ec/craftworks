@@ -71,6 +71,8 @@ export async function start(ctx) {
   const fits = (p, by) => (p.id === "lossless" ? by.lossless : !by.lines || !p.lines || p.lines <= by.lines + 8);
   function withFile(list, by) {
     const more = by.same ? [] : by.parts.filter(p => p.id !== "original" && !list.some(x => near(x, p))).map(p => ({ ...p, state: "new", file: true }));
+    // (Of another file, each is as large as that one makes it.)
+    if (!by.same) list = list.map(p => { const q = isVersion(p) && by.parts.find(q => near(p, q)); return q ? { ...p, size: q.size, about: true } : p; });
     const last = list.findIndex(p => !isVersion(p));
     const at = last < 0 ? list.length : last;
     return [...[...list.slice(0, at), ...more].sort((a, b) => a.size - b.size), ...list.slice(at)].map(p => (by.one ? { ...p, file: p.id === "file" && !more.length ? true : p.state === "new" } : { ...p, file: p.file && fits(p, by), low: p.file && !fits(p, by) ? by : null }));
