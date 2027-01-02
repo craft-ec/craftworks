@@ -4,6 +4,7 @@
 //   node --test tools/node-large-writes.test.mjs
 // `NODE_JS`: another copy of the file (the negative control: 442a19e2's — the first two tests fail).
 import test, { after } from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -98,7 +99,7 @@ const ctx = {
   failed: () => {},
   background: (w, p) => Promise.resolve(p).catch(() => {}),
   optional: (w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)),
-  require: async name => (name === "fault" ? fault : name === "core-glue" ? glue : new Uint8Array(0)),
+  require: async name => (name === "fault" ? fault : name === "core-glue" ? glue : (await part(name, ctx)) ?? new Uint8Array(0)),
 };
 const fault = await faultMod.start(ctx);
 fault.reportTo(() => {});
