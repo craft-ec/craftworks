@@ -54,7 +54,7 @@ export function progressOf({ stage = "", step = null, p = 0, slow = false } = {}
   const [, said, from, to] = STAGES.find(([re]) => re.test(stage)) ?? [null, "Finishing", 0.95, 0.97];
   const what = step ?? said;
   const held = slow === "refused" ? "Your node does not take more yet, it may still be looking for other nodes. Tried again until it does" : "The network is slow to take some pieces";
-  return { said: slow ? `${what}. ${held}` : what, p: from + (to - from) * Math.max(0, Math.min(1, p || 0)) };
+  return { what, said: slow ? `${what}. ${held}` : what, p: from + (to - from) * Math.max(0, Math.min(1, p || 0)) };
 }
 
 export async function start(ctx) {
@@ -94,14 +94,16 @@ export async function start(ctx) {
   const NO_ANSWER = new Set(["silent", "lost"]);
   function tell(j) {
     const still = Date.now() - j.moved;
-    const waits = theme.nodeDown() ?? (still >= STILL ? `${Math.round(still / 1000)} s` : "");
-    const said = [j.step, j.sent, waits].filter(Boolean).join(" · ");
+    const down = theme.nodeDown(); // (then the network is not what is slow)
+    const waits = down ?? (still >= STILL ? `${Math.round(still / 1000)} s` : "");
+    const said = [down ? j.what : j.step, j.sent, waits].filter(Boolean).join(" · ");
     if (said === j.said) return false;
     j.said = said;
     j.task.update({ p: j.p, step: j.step, where: [j.where, j.sent, waits].filter(Boolean).join(" · ") });
     return true;
   }
-  const doing = (j, step, sent = "") => {
+  const doing = (j, step, sent = "", what = step) => {
+    j.what = what;
     if (j.step !== step || j.sent !== sent) Object.assign(j, { step, sent, moved: Date.now() });
     tell(j);
     told(false);
@@ -141,7 +143,7 @@ export async function start(ctx) {
         j.p = Math.max(j.p, at.p);
         const sent = theme.sentOf(e.done, e.size);
         j.inAll = !!sent && e.stage !== "uploading"; // (a video's bar is over its making too, the amount over one version)
-        doing(j, at.said, sent);
+        doing(j, at.said, sent, at.what);
       }));
       j.inAll = false;
       j.p = Math.max(j.p, 0.97);
