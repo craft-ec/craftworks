@@ -176,13 +176,43 @@ export async function start(ctx) {
     here.push(...outsideOf(t, id).filter(p => !p.wait).map(p => p.name));
     const mine = owing(id).map(o => o.picture);
     const pictures = [...new Set([...here, ...mine])];
+    const late = unsaved.get(id); // (what is not saved yet, as the page that made it has it)
+    if (live === null && late) Object.assign(units, late.units), late.gone.forEach(u => delete units[u]);
     return { left: mine.length, ...shown(t, id), units, pictures, missing: build.named(units).filter(p => !pictures.includes(p)) };
   }
+  // KEPT HERE UNTIL ITS SAVE IS ANSWERED: refused, it is thrown, and sent again by the page itself (5 s later, then twice as long each time, a minute at
+  // most), the editor closed or not, with all that changed since. `load` gives it meanwhile. With nothing new, it is what waits, tried now. (1-2: one
+  // refused said "Not saved" and was sent only with the next change; leaving the page then lost it without a word.)
+  const unsaved = new Map(); // id → { units, gone, me, failed, timer, sending }
   async function keepDraft(id, { units = {}, gone = [] }) {
-    const t = await table("sites");
-    const h = headOf(t, id);
-    await ahead(() => t.putRows([...written(t, id, "d", units), ...gone.flatMap(u => leftOver(t, id, "d", u, 0)), [id, JSON.stringify({ ...h, name: nameIn(units) ?? h.name, at: Date.now() })]]));
-    return true;
+    if (!unsaved.has(id)) {
+      if (!Object.keys(units).length && !gone.length) return true;
+      unsaved.set(id, { units: {}, gone: new Set(), me: await space.me.strict(), failed: 0, timer: null, sending: null });
+    }
+    const u = unsaved.get(id);
+    for (const [k, text] of Object.entries(units)) (u.units[k] = text), u.gone.delete(k);
+    for (const k of gone) delete u.units[k], u.gone.add(k);
+    clearTimeout(u.timer);
+    return (u.sending ??= draftOut(id, u).finally(() => (u.sending = null)));
+  }
+  async function draftOut(id, u) {
+    try {
+      while (unsaved.get(id) === u) {
+        if ((await space.me.strict()) !== u.me) throw refused("Not saved: another account is logged in now.");
+        const t = await table("sites");
+        const h = headOf(t, id);
+        const [units, gone] = [{ ...u.units }, [...u.gone]];
+        await ahead(() => t.putRows([...written(t, id, "d", units), ...gone.flatMap(k => leftOver(t, id, "d", k, 0)), [id, JSON.stringify({ ...h, name: nameIn(units) ?? h.name, at: Date.now() })]]));
+        for (const [k, text] of Object.entries(units)) if (u.units[k] === text) delete u.units[k];
+        gone.forEach(k => u.gone.delete(k));
+        u.failed = 0;
+        if (!Object.keys(u.units).length && !u.gone.size && unsaved.get(id) === u) unsaved.delete(id);
+      }
+      return true;
+    } catch (e) {
+      if (unsaved.get(id) === u) u.timer = setTimeout(() => ctx.background("sites: a draft saved again", keepDraft(id, {})), Math.min(5000 * 2 ** u.failed++, 60_000));
+      throw e;
+    }
   }
 
   // ── PICTURES AND FONTS: private files of the account, named in the site by a short id ──
@@ -305,9 +335,9 @@ export async function start(ctx) {
     telling.delete(id);
     task?.over(wrong, said);
   }
-  const busy = () => owed.size > 0 || uploads.length > 0;
+  const busy = () => owed.size > 0 || uploads.length > 0 || unsaved.size > 0;
   (await ctx.require("drafts")).holds(busy);
-  addEventListener("beforeunload", e => busy() && (e.preventDefault(), (e.returnValue = "Pictures of your website are still being saved, and are lost if you leave.")));
+  addEventListener("beforeunload", e => busy() && (e.preventDefault(), (e.returnValue = `${unsaved.size ? "Your last changes to a website" : "Pictures of your website"} are still being saved, and are lost if you leave.`)));
   function picture(id, name) {
     return ctx.cache(held, `${id}/${name}`, async () => {
       const t = await table("sites");
@@ -666,6 +696,8 @@ export async function start(ctx) {
     if (h.listed) await (await listing()).remove(h.listed);
     for (const v of V.versions(t.rows(), id, h)) if (v.kind === "normal") await empty(id, v);
     for (const o of owing(id)) owed.delete(`${id}/${o.picture}`);
+    clearTimeout(unsaved.get(id)?.timer);
+    unsaved.delete(id);
     await t.putRows([[id, null], ...under(t, `${id}/`)]);
     const keys = await table("site-keys");
     await keys.putRows([[id, null], ...under(keys, `${id}/`)]);

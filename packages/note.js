@@ -248,6 +248,7 @@ export async function mount(ctx, el) {
     // (Every choice of the picker, read before the form resets it: 12-25, who may comment and who may open it were read
     // after, so a note never kept them.)
     const chosen = { audience: who.value(), write: who.write(), level: who.level() };
+    const picked = [...composer.querySelectorAll("select")].map(s => [s, s.value]);
     composer.reset();
     who.sel.dispatchEvent(new Event("change")); // (its button's word, as the choice it went back to)
     cTitle.hidden = true;
@@ -261,6 +262,17 @@ export async function mount(ctx, el) {
     if (!(title || body || files.length)) return;
     // Made while one label is shown: it has that label, as in Keep.
     const key = await save(null, { title, body, color, archived: false, ...chosen, files });
+    // (Not saved: written back where it was, with who was to see it, so nothing typed is lost; unless another is begun by now. 1-2)
+    if (!key && cTitle.hidden) {
+      for (const [s, v] of picked) (s.value = v), s.dispatchEvent(new Event("change", { bubbles: true }));
+      cEd = editorOf("Take a note…", files);
+      cEd.set(body);
+      cHost.replaceChildren(cEd.el);
+      cTitle.value = title;
+      composing = { color };
+      tint(composer, color);
+      open();
+    }
     if (key && label) await labels.set(ref(key), label, true).catch(e => said(`Could not label: ${ctx.say(e)}`));
   };
   cHost.addEventListener("focusin", open);
@@ -316,7 +328,8 @@ export async function mount(ctx, el) {
     editor.close();
     const sameFiles = JSON.stringify(files) === JSON.stringify(was?.files ?? []);
     const changed = !sameFiles || ["title", "body", "color", "archived"].some(k => n[k] !== before[k]);
-    if (changed) await save(n.key, n);
+    // (Not saved: opened again as it was left, so nothing written is lost; unless another note is open by now.)
+    if (changed && !(await save(n.key, n)) && !editing) edit({ ...n, item: n.item && { ...n.item, files } });
   };
   editor.querySelector(".done").onclick = finish;
   editor.addEventListener("cancel", e => (e.preventDefault(), finish()));

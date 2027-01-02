@@ -8,13 +8,16 @@ export const start = async ctx => {
     let safe = partsOf(our.site);
     let timer = null;
     let saving = null;
+    let late = null; // why the last save failed: the page sends it again (`sites.keepDraft`), and here it is asked how it went
     let left = our.info.left; // its pictures still on their way to the account…
     let lost = null; // …and those that could not be saved: { wrong, said }
+    const NOT_YET = "Not saved yet, trying again";
     const count = n => (n === 1 ? "1 picture" : `${n} pictures`);
     const status = (text, bad = false) => (($(".kept").textContent = text), $(".kept").classList.toggle("bad", bad));
     // (What it says once nothing is being done.)
     function rest() {
       waits();
+      if (late) return status(NOT_YET, true);
       if (lost) {
         status(`${count(lost.wrong)} not saved `, true);
         const again = Object.assign(document.createElement("button"), { type: "button", textContent: "Try again", title: lost.said ?? "" });
@@ -71,16 +74,23 @@ export const start = async ctx => {
       const now = partsOf(our.site);
       const units = Object.fromEntries(Object.entries(now).filter(([k, v]) => safe[k] !== v));
       const gone_ = Object.keys(safe).filter(k => !Object.hasOwn(now, k));
-      if (!Object.keys(units).length && !gone_.length) return rest();
+      if (!Object.keys(units).length && !gone_.length && !late) return rest();
+      // (No answer for a while: said before the node gives up.)
+      const slow = setTimeout(() => status(NOT_YET, true), 15_000);
       saving = sites.keepDraft(id, { units, gone: gone_ });
       try {
         await saving;
-        safe = now;
+        [safe, late] = [now, null];
+        $(".kept").title = "";
       } catch (e) {
-        status("Not saved", true);
-        saving = null;
-        await our.say(e);
+        [safe, late, saving] = [now, e, null];
+        status(NOT_YET, true);
+        $(".kept").title = (await ctx.say(e)) ?? ""; // (why: on the line, as Docs has it; no window over the page for what goes on by itself)
+        // (Closed: the page goes on by itself.)
+        if (!our.gone.aborted && !timer) timer = setTimeout(() => ctx.optional("builder: saved again", flush(), () => null), 5000);
         throw e;
+      } finally {
+        clearTimeout(slow);
       }
       saving = null;
       rest();
