@@ -26,7 +26,7 @@
 export async function start(ctx) {
   const { core, glue, ask, idle, get: nodeGet, WAIT } = await ctx.require("node");
   const filesNotes = await ctx.require("files-notes");
-  const [storage, space] = await Promise.all(["storage", "space"].map(n => ctx.require(n)));
+  const [storage, space, awake] = await Promise.all(["storage", "space", "awake"].map(n => ctx.require(n)));
   // (Its part: how one piece is read, by all who need it.)
   const { fetchState, livePiece, asker, lateAfter, once, silent } = (await ctx.require("files-pieces"))({ core, nodeGet });
   core.set_sealed_code(await ctx.require("sealed-wasm"));
@@ -506,8 +506,11 @@ export async function start(ctx) {
           u.failed ??= e;
         }
     };
+    // (Until its last piece is in, the browser is not to stop this page: `awake`.)
     going.add(u.notes);
+    const over = awake.hold(`the upload of ${u.name}`);
     return Promise.all(Array.from({ length: Math.min(GENS_IN_FLIGHT, u.plan.gens) }, worker)).then(() => {
+      over();
       going.delete(u.notes);
       if (u.failed) u.notes.left();
       return true;

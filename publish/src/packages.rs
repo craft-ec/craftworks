@@ -340,6 +340,7 @@ fn builder(app: &Path, built: &Path, contracts: &Path) -> Vec<(&'static str, &'s
         ("webapp-wasm", "bytes", contracts.join("webapp.wasm")),
         ("site-versions", "module", app.join("packages/site-versions.js")),
         ("site-jobs", "service", app.join("packages/site-jobs.js")),
+        ("awake", "service", app.join("packages/awake.js")),
         // …its editor, in parts.
         ("builder-look", "module", app.join("packages/builder-look.js")),
         ("builder-editor", "service", app.join("packages/builder-editor.js")),
