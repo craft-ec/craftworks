@@ -22,6 +22,12 @@ async function loaderMoved(boot) {
   const is = [...new Uint8Array(await crypto.subtle.digest("SHA-256", await r.arrayBuffer()))].map(x => x.toString(16).padStart(2, "0")).join("");
   return !is.startsWith(ran);
 }
+// Its word can be here BEFORE the node serves the new file: the same file still, it is looked at again (`look`, a minute apart).
+function loaderWatch(boot, moved) {
+  let looks = 0;
+  const look = async () => looks > 0 && (looks--, await loaderMoved(boot)) && moved();
+  return { look, word: () => ((looks = 4), look()) };
+}
 
 export async function run(boot) {
   const status = document.getElementById("status");
@@ -1180,14 +1186,15 @@ export async function run(boot) {
       const now = new Uint8Array(await r.arrayBuffer());
       if (now.length !== running.length || now.some((x, i) => x !== running[i])) newer(now);
     };
+    const loaderNew = loaderWatch(boot, () => newer());
     node.listen(said => {
       if (said.kind !== "changed" || !sites.includes(said.key)) return;
-      void (said.key === stack.loaderSite() ? loaderMoved(boot).then(is => is && newer()) : check()).catch(() => {});
+      void (said.key === stack.loaderSite() ? loaderNew.word() : check()).catch(() => {});
     });
     await stack.fresh();
     await check();
     // And the node's copy looked at again now and then, and when the page comes back into view: however it got there.
-    const again = () => !told && check().catch(() => {});
+    const again = () => !told && Promise.all([check(), loaderNew.look()]).catch(() => {});
     // The node connection came back after a loss: what the page followed is followed again by the door (`node`), each
     // contract read once — never a reload (10-15). Only the version looked at.
     addEventListener("craftworks:node-back", () => void check().catch(() => {}));
