@@ -117,7 +117,7 @@ test("codoc: each sees where the other is, in the text as it is now; outside a s
     settled: Promise.resolve(),
     rows: () => [...net[name]].map(([key, x]) => ({ key, ...x })),
     onChange: f => told.push(f),
-    put: async (key, value) => (net[name].set(key, { value, id: dev(n) + "1" }), told.forEach(f => f())),
+    put: async (key, value) => (net[name].set(key, own ? { value } : { value, id: dev(n) + "1" }), told.forEach(f => f())),
   });
   const page = n => {
     const it = { ref: "x", id: "one", kind: "doc", by: "p1", title: "T", meta: {} };

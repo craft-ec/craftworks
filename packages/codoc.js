@@ -76,7 +76,7 @@ export async function start(ctx) {
           const may = (who, when) => who === it.by || R.mayWrite({ action: "edit", item: { kind: it.kind, by: it.by, meta: it.meta }, writer: who, r, at: when }) === true;
           const me = await space.me.strict();
           const near = r || at.public ? presence.of({ doc: it.id, device: sp?.self, me, author: id => (r ? r.author({ id }) : it.by), may, say: sp && !at.public ? word => hereSaid(sp, word) : null }) : null;
-          const words = (rows, first) => near?.saw(rows.map(x => ({ ...parse(x.value), id: x.id })), first);
+          const words = (rows, first) => near?.saw(rows.map(x => ({ ...parse(x.value), id: x.id ?? (r ? null : it.by) })), first); // (a person's own table says no writer: it is theirs)
           const rowsNow = () => t.rows().map(x => ({ key: x.key, c: parse(x.value)?.c })).filter(x => typeof x.c === "string");
           const had = rowsNow();
           const o = { doc: glue.Doc.load(actor, had.map(x => unb64(x.c))), t, seen: new Set(had.map(x => x.key)), v: 1, it, r, sp, me, near, words, members: sp && !at.public, pending: [], slow: false, late: null, why: null, failed: 0, sending: null, timer: null, told: [], gap: null };
