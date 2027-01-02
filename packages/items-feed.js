@@ -232,8 +232,12 @@ export const start = async ctx => our => {
         older: async () => {
           const next = nextOf(back);
           const now = await pointersSoon(kinds, next);
-          // (Slow: the months before are asked for meanwhile, not after it.)
-          if ((late = now.late)) return void ctx.background("items: the public lists' months before", pointersSoon(kinds, nextOf(back + next.length)));
+          // (Slow: the months before are asked for meanwhile, not after it: the next two steps, 01-02: from the fifth month on
+          // there were two, and the second was asked for only after the first.)
+          if ((late = now.late)) {
+            const on = nextOf(back + next.length);
+            return void ctx.background("items: the public lists' months before", pointersSoon(kinds, [...on, ...nextOf(back + next.length + on.length)]));
+          }
           got = [...got, ...now.ps.filter(shows)];
           back += next.length;
         },
