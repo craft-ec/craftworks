@@ -20,6 +20,54 @@
 // draws it under the app's frame.
 // (Light or dark as this person chose, on a frame's root too: the theme there reads it — `theme`.)
 const look = () => (document.documentElement.dataset.look ? ` data-look="${document.documentElement.dataset.look}"` : "");
+
+// A WRITE ONLY ON THE PERSON's GESTURE — one rule for every framed app, either mode: this page's user activation (a
+// click or a key inside the frame activates its ancestors too, so the app cannot fake it). A GESTURE'S CREDIT: a call
+// that arrived while the person had just clicked or typed lets the app WRITE what that one action does — within the
+// next 2 minutes, at most CREDIT_WRITES writes (audit 10-13: a click that saves after a slow read is still the person's).
+// Never ONE write: an action is several (10-30, a person's image upload — the file put, then `items.submit` refused);
+// never unbounded either (11-01 audit: one click let an app write anything for 2 minutes).
+// A FILE CHOSEN is that click still: the browser's file picker may stay open longer than a credit lasts, and choosing in it is
+// no click in the page (2027-01-02, owner: "Replace the file" refused). So the frame says when a click opened one (`picking`:
+// counts only just after a press this page saw itself) and when a file came of it (`picked`): the SAME credit then, its writes not one more, its time
+// from there, PICKED long (a large file is read first). Nor does the time the host itself takes to answer a write count
+// (`during`). LONGEST after the click it is over in any case.
+const CREDIT_WRITES = 16;
+const PRESSED = 2000, CREDIT = 120000, PICKED = 600000, LONGEST = 3600000;
+export function gestures(log, { active = () => !!navigator.userActivation?.isActive, now = Date.now } = {}) {
+  let [at, until, left, busy, picking] = [0, 0, 0, 0, false];
+  // (Each decision LOGGED — 10-30, a person's upload refused at "items.submit": which write had taken the click.)
+  const said = (what, how) => log("app gesture", { what: `${what}: ${how}` });
+  const fresh = () => active() && ((at = now()), (until = at + CREDIT), (left = CREDIT_WRITES), true);
+  const holds = () => at > 0 && now() - at < LONGEST && (busy > 0 || now() < until);
+  return {
+    clicked: () => void fresh(),
+    picking: () => (fresh(), now() - at < PRESSED && (picking = true), true),
+    picked: () => {
+      if (picking && now() - at < LONGEST) (until = now() + PICKED), said("a file chosen", `its click ${Math.round((now() - at) / 1000)} s ago counts again, ${left} write(s) left of it`);
+      picking = false;
+      return true;
+    },
+    gesture: what => {
+      if (fresh()) return void ((left -= 1), said(what, "allowed (a click or key now)"));
+      if (left > 0 && holds()) return void ((left -= 1), said(what, `allowed (a click ${Math.round((now() - at) / 1000)} s ago, ${left} write(s) left of it)`));
+      said(what, "REFUSED (no click or key left for it)");
+      throw Object.assign(new Error("This was not done: it came too long after your last click here. Please do it once more"), { kind: "refused" });
+    },
+    during: async (write, f) => {
+      if (!write) return f();
+      const of = at;
+      busy++;
+      try {
+        return await f();
+      } finally {
+        busy--;
+        if (of === at) until = Math.max(until, now() + CREDIT);
+      }
+    },
+  };
+}
+
 export async function start(ctx) {
   const [storage, items, kinds, { blank, dayOf, when }, { draw }] = await Promise.all(["storage", "items", "kinds", "theme", "audience"].map(n => ctx.require(n)));
   const APPDATA = "appdata";
@@ -75,6 +123,11 @@ export async function start(ctx) {
     };
     // A link in the frame moves the PAGE (the frame has no address of its own).
     addEventListener("click", e => { const a = e.target.closest?.("a[href^='#']"); if (!a) return; e.preventDefault(); call("go", a.getAttribute("href")); }, true);
+    // A FILE PICKER opened by a click, and a file chosen in it: told, so what is written of it is still that click's. (The press
+    // itself too: the browser takes the click away as it opens the picker, before a word of it could be looked at.)
+    for (const t of ["pointerdown", "pointerup", "keydown"]) addEventListener(t, e => { if (!e.key || e.key === "Enter" || e.key === " ") parent.postMessage({ event: "press" }, "*"); }, true);
+    addEventListener("click", e => { if (e.target?.matches?.("input[type=file]")) call("picking"); }, true);
+    addEventListener("change", e => { if (e.target?.matches?.("input[type=file]")) call("picked"); }, true);
     const api = {
       where: () => call("where"), read: o => call("read", o ?? {}), get: r => call("get", r), submit: it => call("submit", it),
       edit: (r, b, m) => call("edit", r, b, m), remove: r => call("removeItem", r), pageOf: r => call("pageOf", r), linkOf: r => call("linkOf", r),
@@ -93,28 +146,6 @@ export async function start(ctx) {
     import(document.currentScript.dataset.src).then(m => m.mount(api, appEl)).catch(e => words(e).then(t => (appEl.textContent = "This app did not start: " + t)));
   `;
 
-  // A WRITE ONLY ON THE PERSON's GESTURE — one rule for every framed app, either mode: this page's user activation (a
-  // click or a key inside the frame activates its ancestors too, so the app cannot fake it). A GESTURE'S CREDIT: a call
-  // that arrived while the person had just clicked or typed lets the app WRITE what that one action does — within the
-  // next 2 minutes, at most CREDIT_WRITES writes (audit 10-13: a click that saves after a slow read is still the person's).
-  // Never ONE write: an action is several (10-30, a person's image upload — the file put, then `items.submit` refused:
-  // "only when you click"); never unbounded either (11-01 audit: one click let an app write anything for 2 minutes).
-  const CREDIT_WRITES = 16;
-  function gestures() {
-    let credit = 0;
-    let left = 0;
-    // (Each decision LOGGED — 10-30, a person's upload refused at "items.submit": which write had taken the click.)
-    const said = (what, how) => ctx.log("app gesture", { what: `${what}: ${how}` });
-    return {
-      clicked: () => navigator.userActivation?.isActive && ((credit = Date.now()), (left = CREDIT_WRITES)),
-      gesture: what => {
-        if (navigator.userActivation?.isActive) return void ((credit = Date.now()), (left = CREDIT_WRITES - 1), said(what, "allowed (a click or key now)"));
-        if (credit && left > 0 && Date.now() - credit < 120000) return void ((left -= 1), said(what, `allowed (a click ${Math.round((Date.now() - credit) / 1000)} s ago, ${left} write(s) left of it)`));
-        said(what, "REFUSED (no click or key left for it)");
-        throw Object.assign(new Error(`${what}: only when you click or type in the app`), { kind: "refused" });
-      },
-    };
-  }
   function mount(el, { app, bytes, kinds: own = [] }) {
     if (!KEY.test(app)) throw new Error(`an app's name is a-z, 0-9 and "-": ${app}`);
     const prefix = `${app}/`;
@@ -157,7 +188,7 @@ export async function start(ctx) {
     // A GESTURE'S CREDIT: a call that arrived while the person had just clicked or typed (`clicked`, below) leaves ONE
     // write for the next 2 minutes — a click that saves after a slow read (a slow node: 30-60 s) is still the person's
     // (audit 10-13: the 5 s activation had run out). Used by the write; a second write needs another gesture.
-    const { clicked, gesture } = gestures();
+    const { clicked, gesture, picking, picked } = gestures((...a) => ctx.log(...a));
     // What an app may set on an item: its own fields — never a level, a gate or write rules (the system's).
     const META_DENY = new Set(["level", "gate", "write", "editions", "members"]);
     const cleanMeta = m => Object.fromEntries(Object.entries(m && typeof m === "object" ? m : {}).filter(([k]) => !META_DENY.has(k)).slice(0, 32));
@@ -176,6 +207,7 @@ export async function start(ctx) {
     };
     const ops = {
       where: async () => (await where()).plain,
+      picking, picked,
       read: async ({ saved = false } = {}) => plain((await (await where()).at.read({ kinds: own })).filter(it => mine.has(it.kind))),
       get: async ref => plain(await ofMine(ref)),
       submit: async it => {
@@ -367,7 +399,7 @@ export async function start(ctx) {
       if (off.length) throw refuse(`${call} of ${off.join(", ")}`, "not its kinds");
     };
     const refuse = (what, why) => (ctx.log("bridge: refused", { what: `${app}: ${what} (${why})` }), Object.assign(new Error(`${app} is not granted ${what}`), { kind: "refused" }));
-    const { clicked, gesture } = gestures();
+    const { clicked, gesture, picking, picked, during } = gestures((...a) => ctx.log(...a));
     // WHAT CROSSES THE BRIDGE (as a phone's IPC parcel): DATA BY VALUE — structured clone, so a Map, a Set, bytes stay
     // what they are; a read's state (a total read's \`.state\`) kept with it — and a FUNCTION BY REFERENCE: a handle
     // whose calls come back here (a place's steps, an unsubscribe), each a write only on a gesture, as any call. A live
@@ -501,7 +533,7 @@ export async function start(ctx) {
     frame.style.minHeight = "0";
     el.replaceChildren(frame);
     const whereNow = () => ({ route: ctx.route, sub: ctx.sub ?? "", space: ctx.space ?? null });
-    const ops = {
+    const ops = { picking, picked, // (a file chosen: `gestures`)
       // (The site's apps, as data: what `where` reads to know an app's places — its public side, its views.)
       boot: async () => ({ where: { ...whereNow(), apps: plain(ctx.apps ?? []), site: `${location.origin}${location.pathname}` }, runtime: b64(await ctx.runtimeBytes()), app: b64(bytes ?? (await ctx.packageOf(module)).bytes) }),
       // A SYSTEM package (the same bytes as the page's) loaded in the frame; a capability the app is granted: a proxy.
@@ -533,7 +565,7 @@ export async function start(ctx) {
         const c = await ctx.require(name);
         const f = c && Object.hasOwn(c, method) ? c[method] : undefined; // (its own calls only: never its prototype's)
         if (typeof f !== "function") throw Object.assign(new Error(`${name} has no call "${method}"`), { kind: "refused" });
-        const out = marshal(await syncSaid(`${name}.${method}`, (strict && typeof f.strict === "function" ? f.strict : f).apply(c, unmarshal(Array.isArray(args) ? args : []))), method);
+        const out = marshal(await during(WRITES.test(method), () => syncSaid(`${name}.${method}`, (strict && typeof f.strict === "function" ? f.strict : f).apply(c, unmarshal(Array.isArray(args) ? args : [])))), method);
         // (A file READ — the call answered — is one this frame may count a view of.)
         if (name === "files" && READ_FILE.has(method) && args?.[0]?.root) readHere.add(String(args[0].root));
         return out;
@@ -550,7 +582,7 @@ export async function start(ctx) {
         const h = handles.get(id);
         if (!h) throw Object.assign(new Error("this step is gone: open it again"), { kind: "refused" });
         if (WRITES.test(h.name)) gesture(h.name);
-        return marshal(await syncSaid(h.name, h.f(...unmarshal(Array.isArray(args) ? args : []))), h.name);
+        return marshal(await during(WRITES.test(h.name), () => syncSaid(h.name, h.f(...unmarshal(Array.isArray(args) ? args : [])))), h.name);
       },
       log: async (step, detail) => (ctx.log(`${app}: ${String(step).slice(0, 40)}`, detail), true),
       // A COPY (the bar's Share): the host writes the clipboard, on the person's gesture, capped — never the frame.
