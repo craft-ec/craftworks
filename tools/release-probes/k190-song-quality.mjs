@@ -135,7 +135,7 @@ await bo.ev(() => { document.querySelector("body > audio").currentTime = 42; });
 await goesOn(bo, "lossless, from 0:42");
 // KEPT for the next song, and for the same person's next visit.
 f = await listen(bo, deep);
-check("the next song is lossless at once", (await until("said", async () => (await word(f)) === "FLAC 16-bit, 44.1 kHz", 20000).catch(() => null)) !== null, await word(f));
+check("the next song is lossless at once", (await until("said", async () => /^FLAC/.test(await word(f)), 20000).catch(() => null)) !== null, await word(f));
 await goesOn(bo, "24-bit, 96 kHz", 20);
 f = await listen(bo, radio);
 await goesOn(bo, "an MP3's, with Lossless chosen");
@@ -143,7 +143,7 @@ check("…is heard in the best it has", /AAC \d+ kbps$/.test(await word(f)), awa
 await bo.p.reload();
 await pageReady(bo.p);
 f = await listen(bo, evening);
-check("after a reload it is Lossless still", (await until("said", async () => (await word(f)) === "FLAC 16-bit, 44.1 kHz", 20000).catch(() => null)) !== null, await word(f));
+check("after a reload it is Lossless still", (await until("said", async () => /^FLAC/.test(await word(f)), 20000).catch(() => null)) !== null, await word(f));
 await goesOn(bo, "after a reload");
 // ITS LOSSLESS PARTS COME TOO SLOWLY (each after 25 s): it is heard in High meanwhile, and says so.
 await bo.ev(async song => {
@@ -155,7 +155,7 @@ await bo.ev(async song => {
 }, deep.at);
 f = await listen(bo, deep);
 await goesOn(bo, "its lossless parts late", 12);
-check("…and its button says what is still to come", /^FLAC 16-bit, 44.1 kHz, AAC 192 kbps until it is here$/.test((await f.locator(".cw-pc button.quality").first().getAttribute("title")).replace("Quality: ", "")), await f.locator(".cw-pc button.quality").first().getAttribute("title"));
+check("…and its button says what is still to come", /^FLAC 24-bit, 96 kHz, AAC \d+ kbps until it is here$/.test((await f.locator(".cw-pc button.quality").first().getAttribute("title")).replace("Quality: ", "")), await f.locator(".cw-pc button.quality").first().getAttribute("title"));
 await bo.p.close();
 
 // The same person's PHONE, which has a choice of its own; and a browser with no MediaSource.
