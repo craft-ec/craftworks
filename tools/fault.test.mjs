@@ -108,7 +108,7 @@ test("say: one wording per kind; a refusal says its own words", () => {
 });
 
 test("an error that carries a known kind keeps it (a refusal back from an app's frame is not a bug)", () => {
-  assert.equal(F.classify(Object.assign(new Error("usage.trackItem: only when you click or type in the app"), { kind: "refused" })).kind, "refused");
+  assert.equal(F.classify(Object.assign(new Error("This was not done: it came too long after your last click here"), { kind: "refused" })).kind, "refused");
   assert.equal(F.classify(Object.assign(new Error("x"), { kind: "no such kind" })).kind, "bug", "an unknown kind is not taken");
   assert.equal(F.classify(new Error("x")).kind, "bug");
 });

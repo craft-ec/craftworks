@@ -99,6 +99,11 @@ export const SOURCE = `
       // THE ADDRESS of what is open already (a new item saved: its own, for a reload or a link): changed, the app kept.
       stay: href => call("stay", String(href)) };
     globalThis.app = ctx;
+    // A FILE PICKER opened by a click, and a file chosen in it: told, so what is written of it is still that click's. (The press
+    // itself too: the browser takes the click away as it opens the picker, before a word of it could be looked at.)
+    for (const t of ["pointerdown", "pointerup", "keydown"]) addEventListener(t, e => { if (!e.key || e.key === "Enter" || e.key === " ") parent.postMessage({ event: "press" }, "*"); }, true);
+    addEventListener("click", e => { if (e.target?.matches?.("input[type=file]")) call("picking"); }, true);
+    addEventListener("change", e => { if (e.target?.matches?.("input[type=file]")) call("picked"); }, true);
     // ITS NAVIGATION is the page's: a link to a place (#/…) or a hash set by the app goes to the host, which routes.
     addEventListener("click", e => {
       const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
