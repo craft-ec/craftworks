@@ -330,6 +330,10 @@ export async function start(ctx) {
       for (const f of changed) f();
       if (!out) ctx.background("roles: relearn", relearn());
     });
+    // (THE FIRST REPLAY NAMED SOMEBODY THE LIST HAD NOT (it was told before the acts were replayed): told now. 1-2: a space
+    // whose one act let a friend in was opened with its owner alone in it, and what the friend had written was missing
+    // until something else moved: 10 s, or more than 5 minutes.)
+    if (!out && [...roster].some(did => !group.some(m => m.did === did))) ctx.background("roles: relearn", relearn());
     // PUBLIC: something of the space is anyone's — an app read by anyone, or joining open to anyone (an open space is
     // listed in Discover: whoever looks must see who is in it and how to join).
     const isPublic = () => gv.is_public();
