@@ -10,23 +10,46 @@ export async function start(ctx) {
   const activity = await ctx.optional("places: ctx.require", ctx.require("activity"), () => null);
   const appOf = route => (ctx.apps ?? []).find(a => a.route === route);
 
-  async function list(route = ctx.route) {
+  // (`now`: for the panel, drawn while it grows — the spaces known so far, and of those the ones whose rules are read
+  // (`rulesRead`); `arriving`: more may come, and `now` is called when it has. 01-02, live v531: the panel, and so every
+  // app's way to its conversations and spaces, waited for every device's list and then for each space's rules in turn.)
+  const rulesRead = new Map(); // space id → its roles here
+  const reading = new Set();
+  const readRules = (sp, then) => {
+    if (reading.has(sp.id)) return;
+    reading.add(sp.id);
+    ctx.background("places: a space's rules", roles.of(sp).then(r => {
+      const first = !rulesRead.has(sp.id);
+      (rulesRead.set(sp.id, r), reading.delete(sp.id));
+      if (first || r) then();
+    }));
+  };
+  // (THE WHOLE LIST: nothing else says so where no space was missing.)
+  let whole = null;
+  const onWhole = then => (whole ??= space.mine().then(l => ((whole = null), l.complete !== false && then())));
+  async function list(route = ctx.route, { now = null } = {}) {
     // SETTINGS and the Space app: every space of yours, each to its own settings.
     if (route === "/settings" || route === "/spaces") {
       const open = route === "/spaces" ? (ctx.sub ?? "").split("/")[0] : "";
-      return !(await space.account()) ? [] : (await space.mine()).filter(s => s.kind === "server" && !space.isGroup(s)).map(sp => ({ id: sp.id, label: space.shown(sp), href: `#/spaces/${sp.id}`, on: open === sp.id, count: 0 }));
+      return !(await space.account()) ? [] : (await space.mine({ here: !!now })).filter(s => s.kind === "server" && !space.isGroup(s)).map(sp => ({ id: sp.id, label: space.shown(sp), href: `#/spaces/${sp.id}`, on: open === sp.id, count: 0 }));
     }
     const app = appOf(route);
     if (!app) return [];
     const key = app.route.slice(1);
     const views = app.views ?? [];
-    const out = [];
+    const out = Object.assign([], { arriving: false });
     if (views.includes("personal")) out.push({ id: "", label: "You", short: "Me", href: `#${app.route}`, on: !ctx.space });
     if (views.includes("shared") && (await space.account())) {
       // (A GROUP — a circle, an audience, a shared item's: `space.isGroup` — is never a space of the panel.)
-      for (const sp of (await space.mine()).filter(s => s.kind === "server" && !space.isGroup(s))) {
-        const r = await roles.of(sp);
-        if (!r || !r.apps().includes(key)) continue;
+      const mine = await space.mine({ here: !!now });
+      out.arriving = !!now && mine.complete === false;
+      if (out.arriving) ctx.background("places: the whole list", onWhole(now));
+      for (const sp of mine.filter(s => s.kind === "server" && !space.isGroup(s))) {
+        const r = now ? rulesRead.get(sp.id) : await roles.of(sp);
+        if (now && !rulesRead.has(sp.id)) (out.arriving = true);
+        if (now && !r) readRules(sp, now); // (one that could not be read: again, whenever the panel is drawn)
+        // (The open one is there whatever is read of it: it is open.)
+        if (!(now && !r && ctx.space === sp.id) && !r?.apps().includes(key)) continue;
         out.push({ id: sp.id, label: space.shown(sp), short: space.shown(sp), href: `#/s/${sp.id}${app.route}`, on: ctx.space === sp.id, count: activity && ["chat", "board"].includes(key) ? activity.of(sp.id, key) : 0 });
       }
     }
@@ -56,7 +79,7 @@ export async function start(ctx) {
     let runs = new Map(); // label → the line's own run (one that is not a link)
     const v = ctx.view(host, {
       read: async () => {
-        const ps = await list();
+        const ps = await list(ctx.route, { now: () => host.isConnected && v.refresh() });
         const acts = ctx.actions?.[ctx.route] ?? [];
         runs = new Map(acts.filter(a => a.run && !a.href).map(a => [a.label, a.run]));
         const own = acts.map(entry);
@@ -71,16 +94,16 @@ export async function start(ctx) {
         const within = open ? of("here") : [];
         if (open && !ctx.route.startsWith("/spaces")) within.push(entry({ label: "Settings", href: await settingsOf(open.id) }));
         // A SPACE SEEN FROM OUTSIDE (in it nowhere: Discover's, a link): Join / Follow there.
-        const here = ctx.space && ctx.space !== "discover" && !open ? ctx.space : null;
+        const here = ctx.space && ctx.space !== "discover" && !open && !ps.arriving ? ctx.space : null;
         if (app.length + inIt.length + (here ? 1 : 0) < 2 && !here) return [];
         // (A VISITOR's foot, the same in every app: Log in.)
         const foot = of("foot").length ? of("foot") : [me ? entry({ label: "Settings", href: "#/settings" }) : entry({ label: "Log in", icon: "person", run: true })];
         if (!me) runs.set("Log in", () => ctx.require("login").then(l => l.enter("login")));
         const shared = ctx.route === "/settings" || ctx.route === "/spaces" || (appOf(ctx.route)?.views ?? []).includes("shared");
-        return { shared, main: of("home"), find: of("find"), you: of("you", "add").filter(a => !a.section), own: [...Map.groupBy(app.filter(a => a.section), a => a.section)], spaces: inIt, within, here, foot, guest: !me };
+        return { shared, main: of("home"), find: of("find"), you: of("you", "add").filter(a => !a.section), own: [...Map.groupBy(app.filter(a => a.section), a => a.section)], spaces: inIt, arriving: ps.arriving, within, here, foot, guest: !me };
       },
       empty: d => Array.isArray(d) && !d.length,
-      draw: async ({ shared, main, find, you, own: sectioned, spaces, within, here, foot, guest }) => {
+      draw: async ({ shared, main, find, you, own: sectioned, spaces, arriving, within, here, foot, guest }) => {
         const directory = you.some(x => x.who) ? await ctx.require("directory") : null;
         const own = theme.has(ctx.route.slice(1)) ? ctx.route.slice(1) : "file";
         const pic = x => (x.who ? directory.faceEl(x.who, 20) : x.face ? face(x.label, x.face, { size: 20, square: true }) : icon(x.role === "add" ? "plus" : (x.icon ?? ICONS[x.role] ?? ICONS[x.label] ?? own)));
@@ -119,6 +142,7 @@ export async function start(ctx) {
               const inner = s.on ? within : [];
               return h("li", {}, line({ ...s, face: s.id, on: s.on && !inner.some(x => x.on) }, s.on ? "open" : ""), inner.length ? lines(inner) : null);
             }),
+            arriving ? h("li", { className: "ctl" }, theme.loading("Still loading…", 1)) : null,
             ...find.map(x => h("li", {}, line(x))),
             guest ? null : h("li", {}, line({ label: "Join or make a space", href: "#/spaces", role: "add" })))));
         if (foot.length) sections.push(h("section", { className: "foot", ariaLabel: "Settings" }, lines(foot)));

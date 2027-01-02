@@ -120,14 +120,18 @@ export async function start(ctx) {
   // Its PUBLIC board (`pub-board`: written in the clear — anyone reads; its members write), when the board reads in
   // public; `outside`: the same seen by someone not in the space (`sp`: its description, { id, name, governance }).
 
-  async function mine() {
+  // (`here`: what is known NOW, for a list shown while it grows: `complete` says whether every device's was read.)
+  async function mine({ here = false } = {}) {
     const acc = await account();
     if (!acc) return [];
     const storage = await ctx.require("storage");
     const t = await storage.table(SPACES);
     // DECIDED before it is read as the list (R5): a page opened straight at a space found nothing in a list shown before
     // its answer, and never looked again (10-13: a space's chat by a direct link showed no channel).
-    const st = await t.decided?.();
+    // (How long that took is a wait of its own in the page's record: 01-02, v531's said Chat was late, not for what.)
+    const began = performance.now();
+    const st = here ? t.state : await t.decided?.();
+    if (!here) (await ctx.require("node")).waited("every device's list of spaces", performance.now() - began);
     // COMPLETE only when every device's list was read (R5): an incomplete list is never the answer "not in it".
     const complete = storage.decided(st);
     return Object.assign(

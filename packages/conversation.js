@@ -348,7 +348,11 @@ export async function start(ctx) {
   }
 
   // This person's conversations (Messages): direct ones and groups.
-  const list = async () => (await space.mine.strict()).filter(s => s.kind === "direct" || s.kind === "group");
+  // (`here`: those known now, `complete` false while a device's list is still on its way — `space.mine`.)
+  const list = async how => {
+    const all = await space.mine.strict(how);
+    return Object.assign(all.filter(s => s.kind === "direct" || s.kind === "group"), { complete: all.complete });
+  };
 
   // A GROUP conversation: a space of several people (no channels, no roles to set up), each told (`tell`).
   async function group(dids, name) {

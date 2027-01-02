@@ -98,7 +98,9 @@ export async function mount(ctx, el) {
       ...(server && ctx.space && may("channels") ? [{ label: "Add a channel", run: addChannel, role: "here", icon: "plus" }] : []),
     ], "/chat");
   const readTalks = async () => {
-    talks = (await conversation.list()).map(sp => ({ id: sp.id, kind: sp.kind, name: sp.name, with: sp.with ?? null, unread: activity.unread(sp.id) }));
+    // (Those known now: the others come as each device's list is read — 01-02, live v531: 60 s for one that was slow.)
+    const now = await conversation.list({ here: true });
+    talks = Object.assign(now.map(sp => ({ id: sp.id, kind: sp.kind, name: sp.name, with: sp.with ?? null, unread: activity.unread(sp.id) })), { complete: now.complete });
     menu();
     return talks;
   };
@@ -324,7 +326,7 @@ export async function mount(ctx, el) {
     personalView?.stop();
     personalView = ctx.view(chans, {
       read: async () => ({
-        list: await readTalks(),
+        list: await readTalks().then(l => (l.length && firstKnown(l), l)),
         open: shownConv?.id ?? null,
         inboxRead,
       }),
@@ -332,6 +334,8 @@ export async function mount(ctx, el) {
       draw: talksBox({ theme, directory, start }),
     });
     const draw = () => personalView.refresh();
+    // (Drawn again once the list is whole: nothing else says so where no conversation was missing.)
+    ctx.background("chat: the whole list", conversation.list().then(() => el.isConnected && !ctx.space && draw()));
     accepted ??= conversation.accept().catch(e => ctx.log("conversation", { what: ctx.say(e) })).then(() => ((inboxRead = true), el.isConnected && !ctx.space && draw().then(() => openAt())));
     const openAt = async () => {
       if (ctx.space || !el.isConnected) return; // (a space opened while this list was read: its page stays)
@@ -365,10 +369,12 @@ export async function mount(ctx, el) {
         if (ctx.sub !== id || ctx.space || !el.isConnected) return;
         sp = f?.kind === "direct" || f?.kind === "group" ? f : null;
       } else if (!shownConv && !$(".room > .empty")) roomEl.replaceChildren(theme.loading("Loading your conversations…"));
-      const l = sp ? null : await conversation.list();
+      let l = sp ? null : await conversation.list({ here: true });
+      // (None known yet: said only once every device's list was read.)
+      if (l && !l.length && !l.complete) l = await Promise.race([conversation.list(), new Promise(r => (firstKnown = r))]);
       if (ctx.space || ctx.sub !== id || !el.isConnected) return;
       showOpen(!!sp);
-      if (!sp) return shownConv ? null : roomEl.replaceChildren(theme.h("div", { className: "empty" }, theme.h("p", { textContent: l.length ? "Pick a conversation, or start one." : "No conversations yet." }), theme.h("button", { type: "button", className: "cw-btn primary", textContent: "New conversation", onclick: start })));
+      if (!sp) return shownConv ? null : roomEl.replaceChildren(theme.h("div", { className: "empty" }, theme.h("p", { textContent: l.length ? "Pick a conversation, or start one." : l.complete ? "No conversations yet." : "Your conversations haven't arrived yet." }), theme.h("button", { type: "button", className: "cw-btn primary", textContent: "New conversation", onclick: start })));
       shownConv = sp;
       server = sp;
       draw();
@@ -386,6 +392,7 @@ export async function mount(ctx, el) {
     await openAt();
   }
   let opening = null; // the conversation being looked for
+  let firstKnown = () => {}; // (told the conversations as the first ones are known)
   let riverTurn = 0, riverOpen = null; // which of River's pages is shown (`river`, `river/<room>`, `river/<room>/<member>`)
   let shownConv = null, personalDraw = null, personalView = null;
   // A NEW conversation: one person (direct) or several (a group), each listed and told.
@@ -491,7 +498,7 @@ const talksBox = ({ theme, directory, start }) => ({ list: l, open, inboxRead: r
       b.onclick = () => (location.hash = `#/chat/${sp.id}`);
       return b;
     }),
-    ...(read ? [] : [theme.loading("Checking your inbox…", 1)]),
+    ...(read && l.complete ? [] : [theme.loading(l.complete ? "Checking your inbox…" : "Loading your conversations…", 1)]),
     theme.h("button", { type: "button", className: "new", onclick: start }, theme.icon("plus"), "New conversation"),
   );
   return box;
