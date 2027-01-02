@@ -394,6 +394,10 @@ export function mount(ctx, el) {
         const tagged = /\s/.test(q) ? [] : (await ctx.optional("header: tags", ctx.require("tags").then(async x => [...(await x.suggest(q, { whole: true }))]), () => [])).filter(x => x.startsWith(t)).slice(0, 4);
         if (n !== asked) return;
         if (tagged.length) groups.push(["Tags", tagged.map(tagRow)]);
+        // (What people wrote to this person: looked for among what is here, on this page alone — `message-search`.)
+        const talk = await ctx.optional("header: messages", ctx.require("chat-search").then(s => s.found(q, () => (close(), (input.value = "")))), () => []);
+        if (n !== asked) return;
+        if (talk.length) groups.push(["Messages", talk]);
         out.replaceChildren(...groups.flatMap(([head, rows]) => [h("div", { className: "head", textContent: head }), ...rows]), h("p", { className: "none", textContent: "Looking in items…" }));
         out.hidden = false;
         const shown = kinds.all().filter(k => !["channel", "folder", "delegation", "request"].includes(k));

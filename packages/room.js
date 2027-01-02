@@ -10,6 +10,7 @@
 //   const room = await ctx.require("room");
 //   const r = await room.show(el, conversation, "# general")   // renders into `el`
 //   r.close()                                                 // stops following it
+// `acts`: buttons at the end of its title bar.
 // A room that is not of a space (`river`) brings its own messages and people — `show(el, { id, kind: "group" }, title, { source })`,
 // `source` as `river.talk` gives it: no files, and a person's card only where they linked their account (`source.did`); `plain`:
 // words alone, with no answer, reaction or change to a message. A message's `act`: a button under it ({ label, run }); `more(m)`:
@@ -159,7 +160,7 @@ export async function start(ctx) {
 
   // `title`: text, or an element (a person's name: `directory.nameEl`, filled in when their card is read).
   // `back`: on a phone, the way back to the list (a button in the head).
-  async function show(host, conversation, title, { back = null, source = null } = {}) {
+  async function show(host, conversation, title, { back = null, source = null, acts = null } = {}) {
     const titleEl = typeof title === "string" ? null : title;
     // (A name still being read is not said in the composer: "Message", never a bare code.)
     title = titleEl ? "" : title;
@@ -184,7 +185,7 @@ export async function start(ctx) {
     form.append(replying, line);
     const theme = await ctx.require("theme");
     const backBtn = back ? el("button", { type: "button", className: "cw-flat back", title: "Back to the list", ariaLabel: "Back to the list", onclick: back }, theme.icon("back")) : null;
-    box.append(el("h2", {}, backBtn, titleEl ?? title), msgs, said, form);
+    box.append(el("h2", {}, acts?.length ? el("span", { className: "acts" }, ...acts) : null, backBtn, titleEl ?? title), msgs, said, form);
     host.replaceChildren(box);
     const say = m => ((said.textContent = m ?? ""), (said.hidden = !m));
     // Until every author's feed has been tried, an empty room is not known to be empty: the theme's placeholder.

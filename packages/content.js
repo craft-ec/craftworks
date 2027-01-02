@@ -25,12 +25,67 @@
 //   room.reactions()                           // every reaction row here [{ item, emoji, by }] (also to items elsewhere)
 //   room.own()   await room.putOwn(key, value)   await room.dropOwn(key)   // this person's rows as stored (a copy's)
 //   await room.settled                        // every author's feed tried once (more may still arrive)
+//   room.back()                               // EARLIER ITEMS LOOKED THROUGH (a search: `message-search`), apart from what the room
+//                                             // shows: { next(n), list(), floor(), done, turn } (`lookBack`, below); paged only
 //
 // A PUBLIC container `{ kind: "public", did, name }` is one person's public tail `name` (`directory.publicOf`): only
 // their account writes it, so every item in it is THEIRS, whatever it claims; anyone reads it. Their reactions there
 // may name items anywhere (`posts` keeps votes and comments on others' posts in the voter's own tail).
 // HISTORY's baseline: the versions of an item shown (a plan raises it later; `storage` keeps its roots 7 days).
 const HISTORY = 20;
+// EARLIER ITEMS LOOKED THROUGH, a page at a time from the newest, never held in the room itself: what a room holds is read
+// again at every change. `page`: the table's; `judge(rows)`: the items among them this person sees; `now()`: what the table
+// says since, { rows, removed }; `onChange`: told when either may say otherwise. `of()`: the writers' feeds it is read from —
+// another one found later may hold items of any time: looked through again from the newest. `unsure()`: writers still being
+// read; `decided()`: once they are. THE END COUNTS ONLY WHEN ALL OF THEM WERE READ (01-02: asked as the page opened, it was
+// "all there are" after 50 of 421 messages, and stayed so).
+function lookBack({ page, judge, now, onChange, of, unsure, decided }) {
+  const held = new Map(); // key → row
+  let before = "", done = false, seen = null, from = of(), some = false, turn = 0, run = 0;
+  onChange(() => ((seen = null), turn++));
+  const again = () => ((before = ""), (done = some = false), (from = of()), run++);
+  const same = () => from === of() || again();
+  return {
+    get done() {
+      return same(), done;
+    },
+    // (Counts up as anything arrives: a page that lacked something is worth asking for again.)
+    get turn() {
+      return turn;
+    },
+    // The next page: how many it brought, and whether it lacked a writer's who did not answer (`late`: the same page next time).
+    async next(n = 200) {
+      same();
+      if (done) return { n: 0, late: false };
+      const mine = run;
+      some ||= unsure();
+      const p = await page({ lo: "t", before, limit: n });
+      for (const row of p.rows) held.set(row.key, row);
+      seen = null;
+      same();
+      if (mine !== run) return { n: p.rows.length, late: false };
+      if (!p.late && !p.next && (some ||= unsure())) {
+        await decided();
+        if (mine === run) again();
+        return { n: p.rows.length, late: unsure() };
+      }
+      if (!p.late) [before, done] = [p.next ?? "", !p.next];
+      return { n: p.rows.length, late: !!p.late };
+    },
+    // (One changed since is as it is now; one taken out is gone.)
+    list() {
+      if (seen) return seen;
+      const { rows, removed } = now();
+      const all = new Map(held);
+      for (const { key } of removed) all.delete(key);
+      for (const row of rows) if (all.has(row.key)) all.set(row.key, row);
+      return (seen = judge([...all.values()]));
+    },
+    // The time down to which every item was looked at (Infinity: none yet; 0: all there are).
+    floor: () => (same(), done ? 0 : timeIn(before)),
+  };
+}
+const timeIn = key => (/^t[0-9a-z]{9}/.test(key ?? "") ? parseInt(key.slice(1, 10), 36) : Infinity);
 export async function start(ctx) {
   const storage = await ctx.require("storage");
   const { newHex } = await ctx.require("node");
@@ -236,12 +291,12 @@ export async function start(ctx) {
         .finally(() => (refreshing = null)));
     // An extra source changed (an outsider wrote): drawn again.
     extra?.onChange(() => changed.forEach(f => f()));
-    const every = () => {
+    const every = (rows = rowsNow(), others = extra?.items() ?? []) => {
       const hidden = m ? m.hidden(container.messages) : new Set();
       const sid = inSpace ? container.scope?.id : null;
       // (THE SPACE's OWN ROWS, not an outsider's of their own profile: what one put out since wrote while in stays.)
-      const written = new Set(rowsNow().filter(row => !hidden.has(row.key)).map(item));
-      return [...written, ...(extra?.items() ?? []).filter(it => !hidden.has(it.id) && !r?.banned?.(it.by))]
+      const written = new Set(rows.filter(row => !hidden.has(row.key)).map(item));
+      return [...written, ...others.filter(it => !hidden.has(it.id) && !r?.banned?.(it.by))]
         .filter(it => it && (it.by || !openList) && !lists.flagged({ by: it.by, id: it.id, space: sid }))
         // A post or message by someone the setting did not allow when it was made: not counted. A REACTION by its
         // signal's policy action (`signals`: a view, a save, a share by who may read; a vote by who may vote).
@@ -351,6 +406,7 @@ export async function start(ctx) {
       return it;
     };
     const changed = [];
+    let back = null; // (one for the room: what was looked through is, for the next who looks)
     // PAGED, while LESS THAN A PAGE is held: the newest page read again on every change — a feed that fills in late
     // (another member's, learned as the group is read, or its pages still coming) may hold items older than the oldest
     // held, which a refresh (what is newer than that) would never bring. Once a page is held, older is "earlier".
@@ -388,9 +444,10 @@ export async function start(ctx) {
       since,
       loadAll,
       ownAll,
+      back: () => (!paged || open ? null : (back ??= lookBack({ page: o => t.page(o), judge: rows => every(rows, []), now: () => ({ rows: t.rows(), removed: t.removed?.() ?? [] }), onChange: f => changed.push(f), of: () => `${t.info?.feeds} ${t.built?.join() ?? ""}`, unsure: () => t.state?.s === "unknown", decided: async () => t.decided?.() }))),
       hasMore: () => paged && more,
       // PAGED: the time (ms) down to which every item is held — 0: all of them; Infinity: no page read yet.
-      floor: () => (!paged || !more ? 0 : /^t[0-9a-z]{9}/.test(oldest ?? "") ? parseInt(oldest.slice(1, 10), 36) : Infinity),
+      floor: () => (!paged || !more ? 0 : timeIn(oldest)),
       paged,
       reactions: () => reactionsOf(every()),
       settled: Promise.all([t.settled, r?.settled, first]).then(() => {}),

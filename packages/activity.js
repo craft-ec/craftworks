@@ -12,6 +12,8 @@
 // A space's BOARD is watched too (its members' and its public table): a new post or comment by someone else counts,
 // and notifies ("sam posted in b/Makers#30fe18: …").
 //   activity.onChange(fn)
+//   activity.talks()             // WHERE PEOPLE TALK, each place watched here (`message-search`, a search): every conversation, channel
+//                                // and River room — [{ id, name, where, with, space, spaceName, river, route, room, settled, open(id) }]
 //   activity.recent()            // NOTIFICATIONS, newest first, READ ONES TOO: a conversation or channel (one entry, its
 //                                // newest message), and each post or comment on a board — [{ key, where, count, at, by,
 //                                // text, read, open() }]
@@ -516,6 +518,7 @@ export async function start(ctx) {
     sent: () => [...watched.values()].flatMap(w => (w.room?.list() ?? []).filter(m => m.by === me?.id && m.files?.length && (w.kind === "chat" || m.kind === "comment")).flatMap(m => m.files.map(ref => ({ ref, at: m.at, app: m.kind === "comment" ? "comment" : w.kind, space: w.scope ?? null })))),
     ready: () => !me || (scanned && !looking),
     unread,
+    talks: () => [...watched.values()].filter(w => w.kind === "chat" && w.room).map(w => ({ id: w.container.id, name: w.container.name, where: whereOf(w), with: w.place ? null : (w.container.with ?? null), space: w.serverId ?? null, spaceName: w.serverName ?? null, river: !!w.place, route: w.route, room: w.room, settled: !!w.settled, open: id => open({ id, scope: w.scope, route: w.route, marks: w.marks }) })),
     // PERSONAL only (direct and group conversations): a space's channels count in that space (`of`), never here.
     total: kind => unreadOf([...watched.values()].filter(w => w.kind === kind && !w.serverId)),
     of: (serverId, kind = null) => unreadOf([...watched.values()].filter(w => w.serverId === serverId && (!kind || w.kind === kind))),
