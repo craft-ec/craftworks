@@ -77,7 +77,7 @@ try {
     if (!t.frame && /New conversation/.test(s)) t.frame = now;
     if (!t.second && shown.includes(`#/chat/${made[1]}`)) t.second = now;
     if (!t.pick && /Pick a conversation/.test(s)) t.pick = now;
-    if (!t.coming && /Still loading/.test(s)) t.coming = now;
+    if (!t.coming && /Still loading|has not sent the whole list/.test(s)) t.coming = now;
     if (!t.first && shown.includes(`#/chat/${made[0]}`)) t.first = now;
     if (!t.two && s.includes(`Two ${RUN}`)) t.two = now;
     if (!t.one && s.includes(`One ${RUN}`)) t.one = now;
