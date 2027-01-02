@@ -24,6 +24,14 @@ export async function start(ctx) {
       .cw-page.audio > .cw-media { grid-column: 1; grid-row: 1 / span 30; }
       .cw-page.audio .line { justify-content: flex-start; }
     }
+    /* AN UPRIGHT FILM (a Short): as high as the window lets it be; on a computer, what is said about it beside it. */
+    .cw-page.upright { --cw-pc-tall: 78dvh; }
+    @media (min-width: 800px) {
+      .cw-page.upright { --cw-pc-tall: 82dvh; grid-template-columns: min(44%, var(--cw-pc-tall) * var(--w) / var(--h)) minmax(0, 1fr); column-gap: var(--cw-space-5); align-items: start; }
+      .cw-page.upright > * { grid-column: 2; }
+      .cw-page.upright > .cw-media { grid-column: 1; grid-row: 1 / span 30; position: sticky; top: var(--cw-space-3); }
+      .cw-page.upright .line { justify-content: flex-start; }
+    }
     .cw-page > .cw-made:empty { display: none; }
     .cw-page h1 { font-size: var(--cw-text-2xl); margin: 0; overflow-wrap: anywhere; }
     .cw-page .line { display: flex; gap: var(--cw-space-3); align-items: center; flex-wrap: wrap; justify-content: space-between; }
@@ -215,6 +223,7 @@ export async function start(ctx) {
     if (parts.look === "player" || parts.look === "picture" || parts.look === "reader") {
       const m = (await ctx.require("media-look")).full(it, { outside, list, turnTo: back ? turnTo : null });
       await m.ready; // (its shape is known: nothing under it moves as it loads)
+      if (m.upright) page.classList.add("upright"), page.style.setProperty("--w", m.shape.width), page.style.setProperty("--h", m.shape.height);
       const k = kinds.of(it.kind);
       // WHO MADE IT, WHAT IT IS OF (`media-catalog`): each a way to everything else of theirs, in this place.
       const M = back && ["audio", "video", "book"].includes(kinds.domain(it.kind)) ? await ctx.require("media-catalog") : null;

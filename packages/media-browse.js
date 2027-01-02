@@ -51,6 +51,7 @@ export async function start(ctx) {
     .cw-lib .tile { display: grid; gap: 2px; align-content: start; min-width: 0; color: inherit; text-decoration: none; }
     .cw-lib .art { display: block; position: relative; aspect-ratio: 1; border-radius: var(--cw-radius); overflow: hidden; background: var(--cw-accent-soft); margin-bottom: 8px; box-shadow: var(--cw-shadow); }
     .cw-lib .art.film { aspect-ratio: 16 / 9; }
+    .cw-lib .art.film.tall { aspect-ratio: 9 / 16; }
     .cw-lib .art.round { border-radius: 50%; }
     .cw-lib .art img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .25s; }
     .cw-lib a:hover > .art img { transform: scale(1.04); }
@@ -215,8 +216,8 @@ export async function start(ctx) {
     el.append(nav(at, domain, one ? NAV_OF[one.by] : sub), said, body);
 
     // ---- PARTS
-    const art = (src, { round = false, film = false, seed = "", none = domain, len = null, done = null } = {}) =>
-      h("span", { className: `art${round ? " round" : ""}${film ? " film" : ""}` }, src ? h("img", { src, alt: "", loading: "lazy" }) : round ? sized(theme.face(seed, seed)) : blank(none), len ? h("span", { className: "len", textContent: cards.clock(len) }) : null, done ? h("i", { className: "done", style: `width:${Math.round(done * 100)}%` }) : null);
+    const art = (src, { round = false, film = false, tall = false, seed = "", none = domain, len = null, done = null } = {}) =>
+      h("span", { className: `art${round ? " round" : ""}${film ? " film" : ""}${tall ? " tall" : ""}` }, src ? (film ? theme.framed(src, { tall, loading: "lazy" }) : h("img", { src, alt: "", loading: "lazy" })) : round ? sized(theme.face(seed, seed)) : blank(none), len ? h("span", { className: "len", textContent: cards.clock(len) }) : null, done ? h("i", { className: "done", style: `width:${Math.round(done * 100)}%` }) : null);
     // (A mark as large as the round it fills.)
     const sized = f => ((f.style.fontSize = "120px"), f);
     // One of what it is browsed by, as a tile.
@@ -245,13 +246,13 @@ export async function start(ctx) {
       return name ? cards.maker(it, pageOf(it), name) : directory.nameEl(it.by, "span");
     };
     // (`title`: it stands for all its versions — its name, its picture, how many — and opens the title's page.)
-    const itemTile = (it, { done = null, title = null } = {}) => {
+    const itemTile = (it, { done = null, title = null, tall = false } = {}) => {
       if (title) return titleTile(title);
       if (kinds.domain(it.kind) === "book") return cards.card(it, { href: pageOf(it), actions: [] });
       const f = fileOf(it);
       const d = lib.details(it);
       const line = it.kind === "movie" ? [d.year, d.genres[0]].filter(Boolean).join(" · ") : it.kind === "episode" && d.show ? [d.show, numbered(d)].filter(Boolean).join(" · ") : null;
-      return h("a", { className: "tile", href: pageOf(it) }, art(coverOf(it), { film: video, len: f?.duration, done }), h("b", { textContent: it.title }), h("span", { className: "s" }, line || by(it)));
+      return h("a", { className: "tile", href: pageOf(it) }, art(coverOf(it), { film: video, tall, len: f?.duration, done }), h("b", { textContent: it.title }), h("span", { className: "s" }, line || by(it)));
     };
     const versions = t => plural(t.versions.length, "version");
     function titleTile(t) {
@@ -444,7 +445,9 @@ export async function start(ctx) {
     const latest = list => [...list].sort(kinds.newer);
     const viewed = list => [...list].sort((a, b) => (b.counts?.view ?? 0) - (a.counts?.view ?? 0) || kinds.newer(a, b));
     const most = gs => [...gs].sort((a, b) => b.views - a.views || b.items.length - a.items.length || b.at - a.at);
-    const of = kind => lib.items.filter(i => i.kind === kind);
+    const of = kind => lib.items.filter(i => (kind === "short" ? kinds.isShort(i) : i.kind === kind));
+    // SHORTS stand upright, side by side, in a row and on a page of their own.
+    const shortTile = it => itemTile(it, { tall: true });
     function home() {
       const all = lib.items;
       const pop = viewed(all).filter(i => i.counts?.view);
@@ -487,6 +490,7 @@ export async function start(ctx) {
             pop.length > 3 ? shelf("Popular", tilesOf(pop).slice(0, n), wide) : null,
             shelf("Movies", tilesOf(latest(of("movie"))).slice(0, n), { href: at.href("movies"), ...wide }),
             shelf("Shows", latest(g("show")).slice(0, n).map(tileOf), { href: at.href("shows"), ...wide }),
+            shelf("Shorts", latest(of("short")).slice(0, n).map(shortTile), { href: at.href("shorts") }),
             shelf("Music videos", latest(of("music-video")).slice(0, n).map(i => itemTile(i)), { href: at.href("music"), ...wide }),
             // A row for each genre with enough in it.
             ...most(g("genre")).filter(x => x.items.length >= 3).slice(0, 4).map(x => shelf(x.name, tilesOf(x.items).slice(0, n), { href: at.href(x.path), ...wide })),
@@ -634,7 +638,7 @@ export async function start(ctx) {
         pop.length > 3 ? row("popular", "Popular", cardsOf(viewed(M.spread(pop, placeOf_, N))), wide) : null,
         ...(audio
           ? [row("albums", "Albums", named("album"), { href: at.href("albums") }), row("artists", "Artists", named("artist"), { href: at.href("artists") }), row("podcasts", "Podcasts", named("show"), { href: at.href("podcasts") }), row("books", "Audiobooks", named("book"), { href: at.href("books") })]
-          : [kindRow("movie", "Movies", "movies"), row("shows", "Shows", named("show"), { href: at.href("shows"), ...wide }), kindRow("music-video", "Music videos", "music")]),
+          : [kindRow("movie", "Movies", "movies"), row("shows", "Shows", named("show"), { href: at.href("shows"), ...wide }), row("short", "Shorts", latest(of("short")).slice(0, N).map(it => ({ key: it.ref, as: JSON.stringify(it), make: () => shortTile(it) })), { href: at.href("shorts") }), kindRow("music-video", "Music videos", "music")]),
         whenNear("genres", genres().map(readGenre)),
         ...genres().map(genreRow),
         row("genres", "Genres", named("genre", wordOf).slice(0, 8), { href: at.href("genres"), words: true }),
@@ -701,7 +705,7 @@ export async function start(ctx) {
       if (OF_KIND[sub]) {
         const list = latest(of(OF_KIND[sub]));
         if (!list.length) return [top, theme.state(NONE[sub])];
-        return [top, audio ? h("section", {}, buttons(list), tracks(list, it => ({ sub: subOf(it) }))) : block(null, tilesOf(list), "tiles wide")];
+        return [top, audio ? h("section", {}, buttons(list), tracks(list, it => ({ sub: subOf(it) }))) : sub === "shorts" ? block(null, list.map(shortTile), "tiles") : block(null, tilesOf(list), "tiles wide")];
       }
       const by = LISTS[sub];
       const gs = lib.groups(by);
@@ -805,7 +809,7 @@ export async function start(ctx) {
       // (A film plays on its own page, a book opens there: its comments and its uploader with it.)
       const go = h("a", { className: "cw-btn primary", style: "display:inline-flex;align-items:center;gap:8px;text-decoration:none", href: pageOf(it) }, domain === "book" ? null : icon("play"), verb);
       const looks = domain === "book" ? "art cover" : "art film";
-      const cover = t.cover ? h("span", { className: looks }, h("img", { src: t.cover, alt: "" })) : Object.assign(art(null, { film: domain !== "book" }), { className: looks });
+      const cover = t.cover ? h("span", { className: looks }, domain === "book" ? h("img", { src: t.cover, alt: "" }) : theme.framed(t.cover)) : Object.assign(art(null, { film: domain !== "book" }), { className: looks });
       return [
         h("header", { className: "top" },
           t.cover ? h("span", { className: "back" }, h("img", { src: t.cover, alt: "" })) : null,

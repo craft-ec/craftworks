@@ -222,6 +222,7 @@ export async function start(ctx) {
     let levels = null;
     let level = null;
     let strip = null;
+    let shape = f;
     const onLevels = (...given) => ((levels = given), c?.levels(...given));
     const onLevel = i => ((level = i), c?.level(i));
     const view = mediaView.create({ file: f, item: v.ref, kind: audio ? "audio" : "video", outside, list, itemKind: v.kind, onLevel, onLevels, cover: audio, place: audio, begin: audio ? null : () => start.click() });
@@ -289,7 +290,9 @@ export async function start(ctx) {
     };
     // (`making`, and `said`: its lyrics or transcript, for the page to place: beside an audio's cover, under a video's title —
     // they come later, and move neither the player nor what it is called.)
-    return { el, start: begin, media: video, said: view.said, making, file: f };
+    // (Its shape: from its reference; of one sent as it was, with none there, its cover's.)
+    const ready = audio || (f?.width && f?.height) ? null : ctx.optional("media-look: its shape", images.shapeOf(f).then(s => void (s && chrome.frame(stage, (shape = s)))), () => null);
+    return { el, ready, get upright() { return !audio && kinds.upright(shape); }, get shape() { return shape; }, start: begin, media: video, said: view.said, making, file: f };
   }
 
   return { full, fileOf };
