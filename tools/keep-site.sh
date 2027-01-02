@@ -7,11 +7,13 @@
 # WITHIN 8 MINUTES OF A START: TEN READS (the second argument; about 30 s). What a node keeps is weighed by its reads, and it
 # begins to let go in the 8th minute. 12-26, four 1.0.0 nodes with 100,000 more items each, 100 min after ONE reading: one read
 # and the loader was on none; four, and 218 of 1,718 pieces were gone from the node that read them; ten or thirty, none.
-#   tools/keep-site.sh <site http base: http://127.0.0.1:<port>/v1/contract/web/<site>> [reads, 1 when left out]
+# "list" in place of the reads: only the contracts' addresses, one a line (the site, the loader's site, every piece), for
+# tools/node-io's `hold`, which FOLLOWS them: 1.0.0 lets go of what nobody follows from its first minutes on, not from the 8th.
+#   tools/keep-site.sh <site http base: http://127.0.0.1:<port>/v1/contract/web/<site>> [reads, 1 when left out | list]
 # Exits 1 when a package has fewer pieces there than rebuild it, or the loader is not there.
 set -euo pipefail
 base=${1%/}; web=${base%/*}; reads=${2:-1}
-[[ $reads =~ ^[1-9][0-9]*$ ]] || { echo "keep-site: the number of reads must be 1 or more, not $reads" >&2; exit 1; }
+[ "$reads" = list ] || [[ $reads =~ ^[1-9][0-9]*$ ]] || { echo "keep-site: the number of reads must be 1 or more, not $reads" >&2; exit 1; }
 dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
 loader=$(curl -sf -m 120 "$base/boot.js" | sed -n 's/^const LOADER_SITE = "\([A-Za-z0-9]*\)";$/\1/p') || true
 [ -n "$loader" ] || { echo "keep-site: the site's boot.js names no loader" >&2; exit 1; }
@@ -22,6 +24,7 @@ for f in sorted(glob.glob(sys.argv[1] + "/p/*.json")):
     j = json.load(open(f))
     for p in j["pieces"]: print(j["sha256"][:16], j["k"], p["address"])
 PY
+if [ "$reads" = list ]; then echo "${base##*/}"; echo "$loader"; cut -d' ' -f3 "$dir/pieces" | sort -u; exit; fi
 # Eight at a time: a piece not here any more is fetched from the network by its read. The last read is the one reported.
 for ((i = 0; i < reads; i++)); do
   curl -s -o /dev/null -m 90 "$base/boot.js" || true

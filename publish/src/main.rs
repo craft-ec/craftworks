@@ -315,12 +315,13 @@ async fn main() -> Result<()> {
     let package_of = |cuts: &[(String, String, Cut, bool)], address: &str| -> String {
         cuts.iter().find(|c| c.2.pieces.iter().any(|p| p.address == address)).map_or_else(|| "?".into(), |c| c.0.clone())
     };
+    let mut following = Following::default();
     let t = Instant::now();
     let all_ix = sending(&cuts);
     let mut missing = {
         let refs: Vec<&Piece> = all_ix.iter().map(|&(i, j)| &cuts[i].2.pieces[j]).collect();
         let rebuildable = |missing: &std::collections::HashSet<String>| cuts.iter().filter(|c| !c.3).all(|c| c.2.pieces.iter().filter(|p| !missing.contains(&p.address)).count() >= c.2.k);
-        put_all(&ws, &refs, |a| package_of(&cuts, a), rebuildable).await?
+        put_all(&ws, &mut following, &refs, |a| package_of(&cuts, a), rebuildable).await?
     };
     println!("pieces: {} of {} accepted in {} ms", all_ix.len() - missing.len(), all_ix.len(), t.elapsed().as_millis());
     // SERVED, not only accepted: every accepted piece asked for again (a GET) — a PUT's ack can come before the node
@@ -334,7 +335,7 @@ async fn main() -> Result<()> {
         }
         println!("pieces: {} accepted but not served yet (round {round}): put again", unserved.len());
         let again: Vec<&Piece> = accepted.into_iter().filter(|p| unserved.contains(&p.address)).collect();
-        let still = put_all(&ws, &again, |a| package_of(&cuts, a), |_| false).await?;
+        let still = put_all(&ws, &mut following, &again, |a| package_of(&cuts, a), |_| false).await?;
         if round == 3 {
             missing.extend(still);
             missing.extend(not_served(&ws, &again).await?);
@@ -372,7 +373,7 @@ async fn main() -> Result<()> {
                 }
             }
             let refs: Vec<&Piece> = moved.iter().map(|&(i, j)| &cuts[i].2.pieces[j]).collect();
-            let refused = put_all(&ws, &refs, |a| package_of(&cuts, a), |_| false).await?;
+            let refused = put_all(&ws, &mut following, &refs, |a| package_of(&cuts, a), |_| false).await?;
             missing.extend(refused);
         }
     }
@@ -524,5 +525,6 @@ async fn main() -> Result<()> {
     Driver::signer(&ws, as_held(), t0).await?.publish(&site_name, &site_code, app_web).await?;
     println!("OPEN: /v1/contract/web/{app_site}/");
     println!("SITE {app_site}");
+    hand_over(&following).await;
     Ok(())
 }

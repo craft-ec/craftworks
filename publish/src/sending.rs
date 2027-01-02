@@ -63,11 +63,13 @@ pub(crate) async fn not_served_within(ws: &str, pieces: &[&Piece], wait: Duratio
 /// each names, never by order. A PUT of the same container is the same PUT, so when the node has answered nothing for
 /// QUIET the pieces it still owes are sent again, up to TRIES times, unless `enough` says they no longer matter.
 /// EACH TRY IS A CONNECTION OF ITS OWN: freenet 0.2.180 runs 4 large PUTs of a connection at a time, queues 64 and
-/// refuses the rest without naming them; what an earlier try left queued goes with its connection, and never counts
+/// refuses the rest without naming them; what an earlier try left queued stays with its connection, and never counts
 /// against the next (12-25: peers silent for 75 s, the second try sent on top of the first one's queue was refused).
+/// EVERY PIECE IS FOLLOWED FROM BEFORE IT IS PUT, and `following` keeps its connection open after: see [`Following`].
 /// Returns the pieces still unanswered.
 pub(crate) async fn put_all(
     ws: &str,
+    following: &mut Following,
     pieces: &[&Piece],
     package_of: impl Fn(&str) -> String,
     enough: impl Fn(&std::collections::HashSet<String>) -> bool,
@@ -78,20 +80,54 @@ pub(crate) async fn put_all(
         if owed.is_empty() {
             break;
         }
-        let (silent, said) = put_once(ws, &mut owed).await?;
+        let mut rest = Ended::default();
+        let keys: Vec<String> = owed.keys().cloned().collect();
+        for part in keys.chunks(A_CONNECTION) {
+            let before = owed.len();
+            let ended = put_once(ws, following, part, &mut owed).await?;
+            let silent = ended.unanswered > 0 && owed.len() == before;
+            rest.and(ended);
+            // (A node that took none of these and said nothing: the next part would wait out the same silence.)
+            if silent {
+                break;
+            }
+        }
         if owed.is_empty() {
             break;
         }
-        eprintln!("{} piece(s) not taken: {said} (try {attempt} of {TRIES})", owed.len());
+        eprintln!("{} piece(s) not taken: {} (try {attempt} of {TRIES})", owed.len(), rest.said());
         for p in owed.values() {
             eprintln!("  still owed: {} of package {}, {} B", p.address, package_of(&p.address), p.state.len());
         }
         // Every package can be rebuilt already: the rest are spares, not worth waiting out another silence.
-        if silent && enough(&owed.keys().cloned().collect()) {
+        if rest.unanswered > 0 && enough(&owed.keys().cloned().collect()) {
             break;
         }
     }
     Ok(owed.into_keys().collect())
+}
+
+/// WHAT FOLLOWS FOR GOOD TAKES OVER (`FOLLOW_ASK`, `FOLLOW_ANSWER`: two files; unset, nothing is waited for): the site is
+/// out, so whoever keeps the list of what the node must hold is asked to take the new version's pieces in, and the
+/// connections above stay open until it says they are held. Asked only here: a publish that stopped before never asks.
+/// The site is out by now, so nothing here is an error: what could not be asked for is followed after the publish.
+pub(crate) async fn hand_over(following: &Following) {
+    let (Ok(ask), Ok(answer)) = (std::env::var("FOLLOW_ASK"), std::env::var("FOLLOW_ANSWER")) else {
+        return println!("{}", following.said());
+    };
+    const WAIT: Duration = Duration::from_secs(720);
+    if let Err(e) = std::fs::write(&ask, "the site is out\n") {
+        return println!("{}; not asked to take over ({ask}: {e})", following.said());
+    }
+    let t = Instant::now();
+    let said = loop {
+        match std::fs::read_to_string(&answer) {
+            Ok(a) if a.ends_with('\n') => break a.trim().to_string(),
+            _ if t.elapsed() > WAIT => break format!("no answer in {} s, let go", WAIT.as_secs()),
+            _ => tokio::time::sleep(Duration::from_millis(500)).await,
+        }
+    };
+    println!("{}; taken over after {} s: {said}", following.said(), t.elapsed().as_secs());
 }
 
 /// The node's own words in an error that names no contract (`wire` keeps its code only).
@@ -110,9 +146,76 @@ pub(crate) fn named_in(words: &str, in_flight: &std::collections::HashSet<String
     in_flight.iter().find(|key| words.contains(key.as_str())).cloned()
 }
 
-/// One try of [`put_all`], on a connection of its own: each piece in `owed` sent once, those the node took removed
-/// from it. Whether the node went silent over any, and how the rest ended.
-pub(crate) async fn put_once(ws: &str, owed: &mut std::collections::HashMap<String, &Piece>) -> Result<(bool, String)> {
+/// At most this many pieces on one connection: freenet gives a client 500 subscriptions (`MAX_SUBSCRIPTIONS_PER_CLIENT`)
+/// and refuses what comes past them, a PUT that subscribes with it. The same number as `tools/node-io` `hold`.
+const A_CONNECTION: usize = 450;
+
+/// THE PIECES SENT, FOLLOWED while the publish runs: a node keeps what a client follows, and only 8,192 contracts nobody
+/// does; a full one lets a new piece go the moment it took it (1-02, v532: 6, 33 and 32 of 467 accepted pieces gone when
+/// asked for, each put again). So each is put WITH its subscription, which the node (1.0.0 `client_events.rs`) registers
+/// before the PUT itself; a subscription asked for after the answer comes too late. It lasts as long as its connection: a
+/// publish that stops leaves nothing followed, and no list to clean.
+#[derive(Default)]
+pub(crate) struct Following {
+    connections: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Following {
+    /// Kept open and read, so the node's pings are answered and nothing waits unread.
+    fn keep(&mut self, mut rx: futures::stream::SplitStream<Socket>) {
+        use futures::StreamExt;
+        self.connections.push(tokio::spawn(async move { while let Some(Ok(_)) = rx.next().await {} }));
+    }
+
+    /// Said at the end: how many connections followed, and how many the node closed on the way.
+    pub(crate) fn said(&self) -> String {
+        let closed = self.connections.iter().filter(|c| c.is_finished()).count();
+        format!("followed while sent: {} connection(s), {closed} closed by the node", self.connections.len())
+    }
+}
+
+type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// A PUT that follows what it puts. (Here and not beside `wire::frame_put`: `wire` is compiled into the login program, whose
+/// bytes are its name, so a change there is a new login program for everyone. The chunking is stdlib's, as in `wire`.)
+pub(crate) fn frame_put_followed(contract: ContractContainer, state: WrappedState, stream_id: u32) -> Result<Vec<Vec<u8>>> {
+    use freenet_stdlib::client_api::streaming::{chunk_request, ensure_chunkable, CHUNK_THRESHOLD};
+    use freenet_stdlib::client_api::{ClientRequest, ContractRequest};
+    let put = ContractRequest::Put { contract, state, related_contracts: RelatedContracts::default(), subscribe: true, blocking_subscribe: false };
+    let body = bincode::serialize(&ClientRequest::ContractOp(put))?;
+    if body.len() <= CHUNK_THRESHOLD {
+        return Ok(vec![body]);
+    }
+    ensure_chunkable(body.len()).map_err(|e| anyhow::anyhow!("{e}"))?;
+    chunk_request(body, stream_id).iter().map(|c| Ok(bincode::serialize(c)?)).collect()
+}
+
+/// How the pieces a try did not get taken ended.
+#[derive(Default)]
+pub(crate) struct Ended {
+    refused: usize,
+    nameless: usize,
+    unanswered: usize,
+    quiet: u64,
+    not_sent: usize,
+}
+
+impl Ended {
+    fn and(&mut self, o: Ended) {
+        self.refused += o.refused;
+        self.nameless += o.nameless;
+        self.unanswered += o.unanswered;
+        self.quiet = o.quiet;
+        self.not_sent += o.not_sent;
+    }
+    fn said(&self) -> String {
+        format!("{} refused, {} refused without a name, {} unanswered for {} s, {} not sent", self.refused, self.nameless, self.unanswered, self.quiet, self.not_sent)
+    }
+}
+
+/// One try of [`put_all`] for the pieces of `part`, on a connection of its own: each sent once, those the node took
+/// removed from `owed`.
+async fn put_once(ws: &str, following: &mut Following, part: &[String], owed: &mut std::collections::HashMap<String, &Piece>) -> Result<Ended> {
     use futures::StreamExt;
     use std::sync::atomic::{AtomicU64, Ordering};
     // LONGER THAN THE NODE's OWN WAIT for a silent peer (60 s an attempt, freenet 0.2.160 and 0.2.180), after which it
@@ -137,7 +240,7 @@ pub(crate) async fn put_once(ws: &str, owed: &mut std::collections::HashMap<Stri
         anyhow::Ok(())
     });
     let mut r = wire::Reassembler::new();
-    let mut todo: Vec<&Piece> = owed.values().copied().collect();
+    let mut todo: Vec<&Piece> = part.iter().filter_map(|a| owed.get(a).copied()).collect();
     let mut in_flight: std::collections::HashSet<String> = Default::default();
     // REFUSED pieces: a peer on the way would not store one (a full peer's disk budget, say). A piece is one of a
     // package's n, any k of which rebuild it, so a refusal is a missing piece like an unanswered one: tried again
@@ -153,7 +256,7 @@ pub(crate) async fn put_once(ws: &str, owed: &mut std::collections::HashMap<Stri
         while in_flight.len() < WINDOW {
             let Some(p) = todo.pop() else { break };
             stream += 1;
-            for f in wire::frame_put(p.contract.clone(), WrappedState::new(p.state.clone()), stream).map_err(|e| anyhow::anyhow!(e))? {
+            for f in frame_put_followed(p.contract.clone(), WrappedState::new(p.state.clone()), stream)? {
                 queue.send(f).context("the sender stopped")?;
             }
             in_flight.insert(p.address.clone());
@@ -201,8 +304,9 @@ pub(crate) async fn put_once(ws: &str, owed: &mut std::collections::HashMap<Stri
     for (said, n) in &words {
         eprintln!("{n} piece(s) refused without a name: {said}");
     }
+    following.keep(rx);
     let unanswered = in_flight.len().saturating_sub(nameless);
-    Ok((unanswered > 0, format!("{refused} refused, {nameless} refused without a name, {unanswered} unanswered for {} s, {} not sent", QUIET.as_secs(), todo.len())))
+    Ok(Ended { refused, nameless, unanswered, quiet: QUIET.as_secs(), not_sent: todo.len() })
 }
 
 #[cfg(test)]
