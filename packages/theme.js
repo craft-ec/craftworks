@@ -584,7 +584,7 @@ export async function start(ctx) {
   const sendOf = e => {
     const pct = `${Math.round(100 * (e?.p ?? (e?.size ? e.done / e.size : 0)))}%`;
     if (!e) return "Asking your node where it is to be kept";
-    if (e.phase === "reading") return `Checking the file: ${size(e.done)} of ${size(e.size)}`;
+    if (e.phase === "reading") return e.done < e.size ? `Checking the file: ${size(e.done)} of ${size(e.size)}` : "Checked. Asking your node what it has of it already";
     const held = e.slow === "refused" ? "Your node does not take more yet. Tried again until it does" : "";
     return [e.step ?? (!e.done ? "Sending it to your node" : ""), sentOf(e.done, e.size), pct, held].filter(Boolean).join(" · ");
   };
