@@ -214,7 +214,7 @@ test("a ballot is for the proposal as it was worded: changed since, it is said a
   const turned = { ...asked, edited: 500, meta: { ...asked.meta, action: { act: "grant", did: D("P"), role: "admin" } } };
   const [a, b] = [await V.whatOf(asked), await V.whatOf(turned)];
   assert.notEqual(a.of, b.of);
-  assert.equal((await V.sha256(a.text)).slice(0, 32), a.of);
+  assert.equal(await V.sha256(a.text), a.of); // (whole: a ballot carries it for good, and two texts under one short hash could be made)
   const of = (x, w) => ({ ...x, meta: { ...x.meta, of: w.of } });
   const items = [of(ballot("A", "yes", 1), a), of(ballot("B", "yes", 1), a), of(ballot("B", "no", 2), b), ballot("C", "yes", 1, { at: 400 })];
   const t = await tally(items, ["A", "B", "C"], { ...asked, of: a.of });

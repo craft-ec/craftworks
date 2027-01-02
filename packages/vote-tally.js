@@ -125,7 +125,7 @@ const said = r => JSON.stringify([r.kind, r.ref, r.by, r.on ?? null, r.seq, r.at
 // WHAT IS VOTED ON, in text, and its hash: `{ of, text }` — who proposes what, its words, its outcome, what it needs.
 export async function whatOf(p) {
   const text = JSON.stringify({ id: String(p.ref).slice(String(p.ref).lastIndexOf("/") + 1), by: p.by, action: p.meta?.action ?? null, quorum: Number(p.meta?.quorum) || 1, text: await sha256(`${p.title ?? ""}\0${p.body ?? ""}`) });
-  return { of: (await sha256(text)).slice(0, SHORT), text };
+  return { of: await sha256(text), text };
 }
 // Is a ballot for the proposal as it is now (`of`: `whatOf`'s)? One from before ballots said so: while nothing changed since.
 const forThis = (r, proposal) => (r.of ? !proposal.of || r.of === proposal.of : !(proposal.edited > r.at));
