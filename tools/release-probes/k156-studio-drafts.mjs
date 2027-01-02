@@ -147,6 +147,8 @@ await whoSees("friends");
 await until("all saved", () => u.ev(async () => (await (await app.require("publishing")).drafts())[0]?.who === "Your friends"), 60000);
 await u.p.waitForTimeout(1500);
 check("changed back, what was sent counts again", (await sofar()) === had, await sofar());
+// (The choice saved too, behind those held above: a browser killed before that shows the one before it.)
+await until("its choice saved", () => u.ev(async () => (await (await app.require("storage")).table("uploads")).rows().some(r => /^d\/[^/]+$/.test(r.key) && r.value && JSON.parse(r.value).audience === "friends")), 60000);
 await u.p.setViewportSize({ width: 390, height: 844 });
 await shot(u, "2c-continue-phone");
 await u.p.setViewportSize({ width: 1280, height: 900 });
@@ -166,7 +168,7 @@ await home(v);
 await goTo(v, "#/studio");
 await says(v, ".st .drafts", /% sent/).catch(() => {});
 d = await kept(v);
-check("after the browser was killed the draft is there, further on", d.length === 1 && d[0].sent >= 0.5, d.map(x => x.sent));
+check("after the browser was killed the draft is there, further on", d.length === 1 && d[0].sent >= 0.5, { drafts: d.map(x => [x.sent, x.sents]), uploads: await v.ev(async () => (await app.require("files")).uploads()) });
 const task = await until("the task", () => v.ev(async () => (await (await app.require("tasks")).list()).find(t => /not finished/.test(t.what))), 40000).catch(() => null);
 check("the header's list says it too, and opens it", /% sent/.test(task?.where) && task.href === `#/studio/up/video/draft/${d[0]?.id}`, task && { what: task.what, where: task.where, href: task.href });
 // (Picked as if it were new: the draft is found by the file.)

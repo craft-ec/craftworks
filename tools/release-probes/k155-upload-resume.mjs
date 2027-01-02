@@ -59,7 +59,7 @@ if (await u.ev(async () => !!(await (await app.require("auth")).check()))) {
 await register(u, PIN, { say: () => {} });
 say("registered");
 // (What a film takes when it is not cut: measured once, `RATE` times its size.)
-const RATE = Number(process.env.RATE ?? 4.9);
+const RATE = Number(process.env.RATE ?? 2.5);
 const need = path => statSync(path).size * RATE;
 
 // A REFRESH.
