@@ -4,9 +4,10 @@
 //! reach the same document. Its MAKER writes the first change (the text object); everyone else starts from it, so no
 //! two editors ever make two texts. Positions count UTF-16 units — what a page's text field counts.
 
+use automerge::legacy::{Key, OpType};
 use automerge::marks::{ExpandMark, Mark};
 use automerge::transaction::Transactable;
-use automerge::{ActorId, AutoCommit, ObjId, ObjType, ReadDoc, ScalarValue, Value, ROOT};
+use automerge::{ActorId, AutoCommit, Change, ObjId, ObjType, ReadDoc, ScalarValue, Value, ROOT};
 
 /// The document's text object's key at its root.
 const TEXT: &str = "text";
@@ -18,6 +19,16 @@ pub struct Doc {
     am: AutoCommit,
 }
 
+/// CHANGES HERE THAT WAIT FOR ONE THAT IS NOT (every change builds on those before it: until they are here, nothing of it shows). `texts`: what each
+/// typed, in the order made; `cells`: what they set, the last write of a key.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Waiting {
+    pub changes: usize,
+    pub missing: usize,
+    pub texts: Vec<String>,
+    pub cells: Vec<(String, Option<String>)>,
+}
+
 /// A mark over a span: `[start, end)`, its name, its value (none: a flag, e.g. bold).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Span {
@@ -25,6 +36,25 @@ pub struct Span {
     pub end: usize,
     pub name: String,
     pub value: Option<String>,
+}
+
+/// A row's changes, each apart: they lie one after another (magic 4 bytes, checksum 4, type 1, the length of the rest in LEB128).
+fn chunks(row: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut rest = row;
+    std::iter::from_fn(move || {
+        let (mut len, mut at) = (0usize, 9);
+        loop {
+            let b = *rest.get(at)?;
+            len |= usize::from(b & 0x7f).checked_shl(7 * (at as u32 - 9))?;
+            at += 1;
+            if b & 0x80 == 0 {
+                break;
+            }
+        }
+        let one = rest.get(..at.checked_add(len)?)?;
+        rest = &rest[one.len()..];
+        Some(one)
+    })
 }
 
 impl Doc {
@@ -60,6 +90,40 @@ impl Doc {
         }
         let _ = self.am.save_incremental();
         Ok(self.am.get_heads() != before)
+    }
+
+    /// What waits, of `rows` (the document's, all of them), for changes that are not here.
+    pub fn waiting(&mut self, rows: &[&[u8]]) -> Waiting {
+        let missing = self.am.get_missing_deps(&[]).len();
+        if missing == 0 {
+            return Waiting::default();
+        }
+        let mut late = std::collections::BTreeMap::new(); // by the order they were made (their first operation), then their writer
+        for r in rows {
+            for c in chunks(r).filter_map(|b| Change::from_bytes(b.to_vec()).ok()) {
+                if self.am.get_change_by_hash(&c.hash()).is_none() {
+                    late.insert((c.start_op(), c.actor_id().clone(), c.seq()), c);
+                }
+            }
+        }
+        let mut w = Waiting { changes: late.len(), missing, ..Default::default() };
+        let mut cells = std::collections::BTreeMap::new();
+        for c in late.values() {
+            let mut typed = String::new();
+            for op in c.decode().operations {
+                match (&op.key, &op.action) {
+                    (_, OpType::Put(ScalarValue::Str(s))) if op.insert => typed.push_str(s),
+                    (Key::Map(k), OpType::Put(v)) => drop(cells.insert(k.to_string(), v.as_str().map(str::to_string))),
+                    (Key::Map(k), OpType::Delete) => drop(cells.insert(k.to_string(), None)),
+                    _ => {}
+                }
+            }
+            if !typed.is_empty() {
+                w.texts.push(typed);
+            }
+        }
+        w.cells = cells.into_iter().collect();
+        w
     }
 
     fn text_obj(&self) -> Result<ObjId, String> {
@@ -293,6 +357,20 @@ mod page {
             js_sys::JSON::stringify(&o)
                 .map(String::from)
                 .map_err(|_| JsValue::from_str("cells not written"))
+        }
+        /// Its rows' changes that wait for a missing one: `{ changes, missing, texts: […], cells: { key: value | null } }` (JSON).
+        pub fn waiting(&mut self, rows: js_sys::Array) -> Result<String, JsValue> {
+            let rows = rows_of(&rows);
+            let w = self.0.waiting(&rows.iter().map(Vec::as_slice).collect::<Vec<_>>());
+            let (o, cells) = (js_sys::Object::new(), js_sys::Object::new());
+            for (k, v) in w.cells {
+                js_sys::Reflect::set(&cells, &JsValue::from_str(&k), &v.map_or(JsValue::NULL, |v| JsValue::from_str(&v)))?;
+            }
+            let texts: js_sys::Array = w.texts.into_iter().map(JsValue::from).collect();
+            for (k, v) in [("changes", (w.changes as u32).into()), ("missing", (w.missing as u32).into()), ("texts", texts.into()), ("cells", cells.into())] {
+                js_sys::Reflect::set(&o, &JsValue::from_str(k), &v)?;
+            }
+            js_sys::JSON::stringify(&o).map(String::from).map_err(|_| JsValue::from_str("what waits not written"))
         }
         pub fn heads(&mut self) -> js_sys::Array {
             self.0.heads().into_iter().map(JsValue::from).collect()

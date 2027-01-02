@@ -11,6 +11,8 @@
 //   await codoc.state(ref)                     // { text, marks, mayEdit, v, title, saving } — `v` grows with every change seen
 //       // `saving`: { left, how, why } — how many of this page's changes are not saved yet; "saved", "saving" or "unsaved" (refused,
 //       // or slow: kept and sent again); why the last try failed
+//       // `gap`: null, or { changes, missing, text, cells } — changes here that build on `missing` others which have not come: they can't
+//       // be shown in their place; `text` is what they typed, `cells` what they set
 //   await codoc.splice(ref, pos, del, insert)  // an edit (positions: UTF-16 units, a text field's) → { text, v }
 //   await codoc.mark(ref, start, end, name, value, on)
 //   await codoc.set(ref, key, value)   // a cell (a sheet's `c:A1`, a slide's `s:<id>:title`; null: cleared); state's `cells`
@@ -70,18 +72,34 @@ export async function start(ctx) {
           }
           const rowsNow = () => t.rows().map(x => ({ key: x.key, c: parse(x.value)?.c })).filter(x => typeof x.c === "string");
           const had = rowsNow();
-          const o = { doc: glue.Doc.load(actor, had.map(x => unb64(x.c))), t, seen: new Set(had.map(x => x.key)), v: 1, it, r, sp, me: await space.me.strict(), pending: [], slow: false, late: null, why: null, failed: 0, sending: null, timer: null, told: [] };
+          const o = { doc: glue.Doc.load(actor, had.map(x => unb64(x.c))), t, seen: new Set(had.map(x => x.key)), v: 1, it, r, sp, me: await space.me.strict(), pending: [], slow: false, late: null, why: null, failed: 0, sending: null, timer: null, told: [], gap: null };
           all.add(o);
+          gapOf(o, LATE_MS);
           t.onChange(() => {
             const fresh = rowsNow().filter(x => !o.seen.has(x.key));
             if (!fresh.length) return;
             fresh.forEach(x => o.seen.add(x.key));
             if (o.doc.apply(fresh.map(x => unb64(x.c)))) o.v += 1;
+            gapOf(o, LATE_MS);
           });
           return o;
         })().catch(e => (open_.delete(ref), Promise.reject(e))),
       );
     return open_.get(ref);
+  }
+
+  // CHANGES THAT WAIT FOR ONE THAT IS NOT HERE: nothing of them shows until it comes. Another writer's may just be late, so it counts only after
+  // LATE_MS; and then it is said, with what they typed, to be copied out (`state`: `gap`), and reported: how many, never what.
+  // (1-2: until the release that keeps a change whose save failed, one lost left all that page made after it out, and nobody was told.)
+  const LATE_MS = 60_000;
+  function gapOf(o, after) {
+    clearTimeout(o.gapTimer);
+    o.gapTimer = setTimeout(() => {
+      const w = JSON.parse(o.doc.waiting(o.t.rows().map(x => parse(x.value)?.c).filter(c => typeof c === "string").map(unb64)));
+      const was = o.gap;
+      o.gap = w.changes ? { changes: w.changes, missing: w.missing, text: w.texts.join("\n"), cells: w.cells } : null;
+      if (o.gap && !was) ctx.failed("codoc: changes that wait", new Error(`${w.changes} change(s) of a ${o.it.kind} wait for ${w.missing} that never came`));
+    }, after);
   }
 
   const moving = new Map(); // ref → until it has moved (`lift`)
@@ -182,7 +200,7 @@ export async function start(ctx) {
     } catch {
       // (Its maker's first change not read yet: empty, said by `ready`.)
     }
-    return { text, marks, cells, v: o.v, ready: o.seen.size > 0, mayEdit: await mayEdit(o), title: o.it.title, kind: o.it.kind, saving: standing(o) };
+    return { text, marks, cells, v: o.v, ready: o.seen.size > 0, mayEdit: await mayEdit(o), title: o.it.title, kind: o.it.kind, saving: standing(o), gap: o.gap };
   }
 
   async function splice(ref, pos, del, insert = "") {

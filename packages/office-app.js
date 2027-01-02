@@ -37,6 +37,8 @@ export async function open(ctx, el, spec) {
       .oa .when { color: var(--cw-muted); font-size: var(--cw-text-xs); }
       .oa .leaves { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
       .oa .said { color: var(--cw-danger); margin: 0; }
+      .oa .gap { grid-row: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-2) var(--cw-space-3); padding: var(--cw-space-2) var(--cw-gutter); background: var(--cw-surface); border-bottom: 1px solid var(--cw-line); font-size: var(--cw-text-sm); }
+      .oa .gap[hidden] { display: none; }
     }</style>
     <div class="oa"></div>`;
   const root = el.querySelector(".oa");
@@ -131,13 +133,14 @@ export async function open(ctx, el, spec) {
       canvas: ed.canvas,
     });
     shell.status(first?.ready === false ? "Opening its first change…" : first?.mayEdit ? "saved" : "View only");
-    box.replaceChildren(said, shell.el);
+    const gap = lost(ctx, h, noun, fail);
+    box.replaceChildren(said, gap.el, shell.el);
     const tick = async () => {
       if (!shell.el.isConnected) return;
       if (!waiting()) {
         const s = await codoc.state(ref).catch(e => (fail(e), null));
         arrived ||= s?.ready === true;
-        if (s) stand(s.saving);
+        if (s) stand(s.saving), gap.show(s.gap);
         if (s && s.v !== v && !waiting() && !ed.busy()) {
           v = s.v;
           ed.set(s);
@@ -200,6 +203,28 @@ export async function open(ctx, el, spec) {
     },
     hold: () => !!editing(),
   });
+}
+
+// SOME CHANGES CAN'T BE SHOWN: they build on one that was never saved (`codoc.state`: `gap`). Said over the page, and what was typed in them copied.
+function lost(ctx, h, noun, fail) {
+  const words = h("span");
+  const copy = h("button", { type: "button", className: "cw-btn", textContent: "Copy that text" });
+  const el = h("div", { className: "gap", role: "status", hidden: true }, words, copy);
+  let now = null;
+  // (A sheet's cells by their name; a slide's words alone, not where it stands.)
+  const cell = ([k, v]) => (!v || /:(pos|layout)$/.test(k) ? "" : k.startsWith("c:") ? `${k.slice(2)}: ${v}` : k.startsWith("s:") ? v : "");
+  const typed = g => [g.text, ...Object.entries(g.cells).map(cell)].filter(Boolean).join("\n");
+  copy.onclick = () => ctx.copy(typed(now)).then(() => (copy.textContent = "Copied ✓"), fail);
+  const show = g => {
+    if (g?.changes === now?.changes) return;
+    now = g;
+    el.hidden = !g;
+    if (!g) return;
+    words.textContent = `${g.changes === 1 ? "One change" : `${g.changes} changes`} to this ${noun} can't be shown, because an earlier one was never saved.`;
+    copy.hidden = !typed(g);
+    copy.textContent = "Copy that text";
+  };
+  return { el, show };
 }
 
 // THIS PAGE's CHANGES to the open document, made in order (`send`), and HOW THEY STAND by its own word (`codoc.state`: `saving`), never

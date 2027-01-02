@@ -33,7 +33,7 @@ async function page(rows, how) {
     "doc-glue": { ...glue, default: () => glue.default({ module_or_path: wasm }) }, "doc-wasm": wasm,
     kinds: { coedited: () => true }, content: { table: async n => (at[n] ??= table(how.other, how)) }, drafts: { holds: f => (how.holding = f) }, audience: { initialFor: async () => "private" },
   };
-  return start({ require: async n => caps[n], say: e => String(e.message), background: (_, p) => void Promise.resolve(p).catch(() => {}) });
+  return start({ require: async n => caps[n], say: e => String(e.message), background: (_, p) => void Promise.resolve(p).catch(() => {}), failed: (_, e) => (how.said ??= []).push(e.message) });
 }
 const read = async rows => (await (await page(rows, {})).state("me/one")).text;
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -122,4 +122,25 @@ test("a long document moves whole, and where it was goes only once it is there",
   await wait(600);
   assert.equal(rows.size, 0);
   assert.equal(await read(how.other), `after ${long}`, "what was typed meanwhile goes where it is now");
+});
+
+test("changes that wait for one never saved: said after a minute, how many, and what they typed", async t => {
+  const rows = new Map(), how = {};
+  const c = await page(rows, how);
+  await c.create({ title: "T" });
+  let gone;
+  for (const w of ["alpha ", "beta ", "gamma ", "delta "]) {
+    const before = new Set(rows.keys());
+    await c.splice("me/one", 0, 0, w);
+    await wait(500);
+    if (w === "beta ") gone = [...rows].find(([k]) => !before.has(k));
+  }
+  rows.delete(gone[0]);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const told = {}, d = await page(rows, told);
+  const first = await d.state("me/one");
+  assert.deepEqual([first.text, first.gap], ["alpha ", null]);
+  t.mock.timers.tick(60_000);
+  assert.deepEqual((await d.state("me/one")).gap, { changes: 2, missing: 1, text: "gamma \ndelta ", cells: {} });
+  assert.deepEqual(told.said, ["2 change(s) of a doc wait for 1 that never came"]); // (never what)
 });

@@ -131,3 +131,29 @@ fn cells_merge_per_key() {
         );
     }
 }
+
+/// A CHANGE THAT WAS NEVER SAVED (12-31, live: refused, and let go): what the same page made after it can't be shown, but is counted and can be read,
+/// typed text and cells; another editor's are not touched. Once it comes, nothing waits.
+#[test]
+fn what_waits_for_a_missing_change_can_be_read() {
+    let (mut a, first) = Doc::create(A).unwrap();
+    let one = a.splice(0, 0, "alpha ").unwrap();
+    let lost = a.splice(6, 0, "bravo ").unwrap();
+    let mut two = a.splice(12, 0, "charlie \u{1f600}").unwrap();
+    two.extend(a.set("c:A1", Some("5")).unwrap()); // (a burst: two changes in one row)
+    let three = a.set("c:B1", Some("7")).unwrap();
+    let four = a.set("c:A1", None).unwrap();
+    let mut b = Doc::load(B, &[&first]).unwrap();
+    let other = b.splice(0, 0, "beta ").unwrap();
+    let rows: Vec<&[u8]> = vec![&four, &three, &two, &first, &one, &other];
+    let mut d = Doc::load(&[0xC; 16], &rows).unwrap();
+    let shown = d.text().unwrap();
+    assert!(shown.contains("alpha") && shown.contains("beta") && !shown.contains("charlie"), "{shown}");
+    let w = d.waiting(&rows);
+    assert_eq!((w.changes, w.missing), (4, 1));
+    assert_eq!(w.texts, ["charlie \u{1f600}"]);
+    assert_eq!(w.cells, [("c:A1".to_string(), None), ("c:B1".to_string(), Some("7".to_string()))]);
+    d.apply(&[&lost]).unwrap();
+    assert_eq!(d.waiting(&rows), Waiting::default());
+    assert!(d.text().unwrap().contains("bravo charlie"));
+}
