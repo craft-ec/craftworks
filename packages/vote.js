@@ -7,8 +7,7 @@
 //   space in v1, transitive — `vote-tally.resolve`); a direct vote overrides one's delegation. FINALIZED by the
 //   proposer or an admin: the result and a snapshot of what it counted; later records change nothing. An OUTCOME (a
 //   role granted or assigned, a policy set) is applied, once passed, as the space's own act by a member who may do that
-//   act — by the first such member whose page opens it (or presses Apply); nobody with that right online: it waits,
-//   shown "passed — waiting to be applied", until one opens Vote (no delegate does it with no page open).
+//   act — when one of them presses Apply, never by a page opening it, and only what this page's own count agrees with.
 // - THE DELEGATION screen (your delegate in this space: change, revoke) and the DELEGATION GRAPH (who delegates to whom,
 //   ending at each direct vote; a proposal's, with its choices).
 // PERSONAL view (`#/vote`): your polls, and the open proposals of every space you are in that uses Vote, with your part
@@ -172,13 +171,8 @@ export async function mount(ctx, el) {
     const sp = await spaceOfRef(p.ref);
     if (!sp) return root.replaceChildren(theme.state("A proposal is a space's: you are not in this one."));
     const S = await V.inSpace(sp);
-    let v = await S.proposalView(p);
+    const v = await S.proposalView(p);
     await learnNames([...S.members, p.by, ...(v.final ? [v.final.by] : []), ...(v.outcome?.did ? [v.outcome.did] : [])]);
-    // THE OUTCOME applied by the first page of one who may (`mayApply`) — once finalized PASSED and checked.
-    if (v.outcome && v.final?.final.result.passed && !v.applied && v.mayApply && !["forged", "mismatch"].includes(v.verified?.status)) {
-      await S.applyOutcome(p).catch(e => ctx.failed("vote", e, `applying ${p.ref}'s outcome: ${e.message}`));
-      v = await (await V.inSpace(sp)).proposalView(p);
-    }
     const said = h("p", { className: "said" });
     const res = v.result;
     const status = v.final ? (res.passed ? "Passed" : "Not passed") : "Open";
@@ -214,6 +208,7 @@ export async function mount(ctx, el) {
       const liveRes = v.tally.result;
       if (liveRes.yes !== res.yes || liveRes.no !== res.no || liveRes.abstain !== res.abstain) box.append(h("p", { className: "s", textContent: `Written since (not counted): today it would be ${liveRes.yes} yes · ${liveRes.no} no · ${liveRes.abstain} abstain.` }));
     } else box.append(h("p", { className: "s", textContent: `${res.yes + res.no + res.abstain} of ${res.electorate} count — directly or through their delegates; passes with more yes than no and at least ${res.quorum} vote(s).` }));
+    if (v.before && !v.final) box.append(h("p", { className: "s", textContent: `${people(v.before, "voted")} before this proposal was changed: not counted unless they vote again.` }));
     page.append(box);
     if (v.mayFinalize) {
       const fin = h("button", { type: "button", className: "cw-btn primary", textContent: "Finalize now" });
@@ -230,8 +225,8 @@ export async function mount(ctx, el) {
         const b = h("button", { type: "button", className: "cw-btn primary", textContent: "Apply it" });
         const run = theme.action(b, () => S.applyOutcome(p), { busy: "Applying…" });
         b.onclick = () => run().then(() => draw(), e => fail(said, e));
-        o.append(b);
-      } else o.append(h("p", { className: "s", textContent: "Passed — waiting to be applied: a member who may do this act applies it when they open Vote (nobody with that right has yet)." }));
+        o.append(h("p", { className: "help", textContent: "Look at the result, then apply it." }), h("div", { className: "tools" }, b));
+      } else o.append(h("p", { className: "s", textContent: ["forged", "mismatch"].includes(v.verified?.status) ? "Not applied: the recorded result does not check." : v.verified?.status === "partial" ? "Not applied yet: some of its votes are still arriving here." : !v.holds ? "Not applied: as this space's members voted, it does not pass." : "Passed. Waiting to be applied by someone who may do this." }));
       page.append(o);
     }
   }

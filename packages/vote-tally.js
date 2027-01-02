@@ -21,7 +21,11 @@
 // neither voted nor delegated, that leaves the electorate, or that is longer than DEPTH hops contributes NOTHING.
 // Records of accounts outside the electorate count for nothing (they neither vote nor carry others' votes).
 // FINALIZED (by the proposer or an admin): the result as it was over exactly the records named in its inputs;
-// readers show that result whatever is written later, and check it (`verifyFinal`).
+// readers show that result whatever is written later, and check it (`verifyFinal`): over the proposal's own quorum, its
+// electorate people who are or were members — what the finalizer wrote of either is never taken.
+// A BALLOT IS FOR THOSE WORDS (`meta.of`, the hash of what was voted on: `whatOf`): a proposal changed since has none of
+// the votes given before (they are said, not counted).
+// ITS OUTCOME IS APPLIED by a member who may do the act, who presses Apply: never by a page opening it.
 //
 //   const V = await ctx.require("vote-tally");
 //   const place = await V.of(at)     // `where.of(…)`'s place: yours, a person's, a space's
@@ -101,6 +105,7 @@ export function recordOf(it) {
   const r = { ref: String(it.ref ?? ""), kind, by: it.by, at: Number(it.at) || 0, seq, on: kind === DELEGATION ? null : targetOf(it), cred: typeof m.cred === "string" ? m.cred : null };
   if (kind === BALLOT) {
     if (!r.on) return null;
+    if (typeof m.of === "string") r.of = m.of;
     r.choice = Array.isArray(m.choice) ? m.choice.map(String) : typeof m.choice === "string" ? m.choice : null;
   } else if (kind === DELEGATION) {
     if (m.to !== null && !(typeof m.to === "string" && DID.test(m.to))) return null;
@@ -117,6 +122,13 @@ const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, 
 export const sha256 = async s => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
 // What a record SAYS, in one canonical form (its reference included: two records never share a hash).
 const said = r => JSON.stringify([r.kind, r.ref, r.by, r.on ?? null, r.seq, r.at, r.kind === BALLOT ? (r.choice ?? null) : r.kind === DELEGATION ? (r.to ?? null) : r.final.hash]);
+// WHAT IS VOTED ON, in text, and its hash: `{ of, text }` — who proposes what, its words, its outcome, what it needs.
+export async function whatOf(p) {
+  const text = JSON.stringify({ id: String(p.ref).slice(String(p.ref).lastIndexOf("/") + 1), by: p.by, action: p.meta?.action ?? null, quorum: Number(p.meta?.quorum) || 1, text: await sha256(`${p.title ?? ""}\0${p.body ?? ""}`) });
+  return { of: (await sha256(text)).slice(0, SHORT), text };
+}
+// Is a ballot for the proposal as it is now (`of`: `whatOf`'s)? One from before ballots said so: while nothing changed since.
+const forThis = (r, proposal) => (r.of ? !proposal.of || r.of === proposal.of : !(proposal.edited > r.at));
 export const recordHash = r => sha256(said(r));
 export const withHashes = async records => Promise.all(records.filter(Boolean).map(async r => ({ ...r, h: await recordHash(r) })));
 
@@ -215,7 +227,8 @@ export function proposalTally({ proposal, records, electorate, quorum = null }) 
   const E = [...new Set(electorate)].sort();
   const inE = new Set(E);
   const ref = proposal?.ref;
-  const ballots = newest(records.filter(r => r && r.kind === BALLOT && r.on === ref && inE.has(r.by)));
+  const given = records.filter(r => r && r.kind === BALLOT && r.on === ref && inE.has(r.by));
+  const ballots = newest(given.filter(r => forThis(r, proposal)));
   const dels = newest(records.filter(r => r && r.kind === DELEGATION && inE.has(r.by)));
   const direct = new Map([...ballots].filter(([, r]) => CHOICES.includes(r.choice)).map(([by, r]) => [by, r.choice]));
   const delegations = new Map([...dels].map(([by, r]) => [by, r.to ?? null]));
@@ -226,7 +239,9 @@ export function proposalTally({ proposal, records, electorate, quorum = null }) 
   result.quorum = q;
   result.passed = result.yes > result.no && result.yes + result.no + result.abstain >= q;
   const inputs = [...ballots.values(), ...dels.values()];
-  return { result, resolution, direct, delegations, inputs };
+  // (Who voted before it was changed, and not since.)
+  const before = new Set(given.map(r => r.by).filter(by => !ballots.has(by))).size;
+  return { result, resolution, direct, delegations, inputs, before };
 }
 
 // THE SNAPSHOT a finalization records: the result, the electorate, its inputs' hashes (short, sorted) and one hash over
@@ -244,16 +259,20 @@ const sameResult = (a, b) => RESULT_KEYS.every(k => (a?.[k] ?? null) === (b?.[k]
 
 // A FINALIZATION checked against what this reader holds: its hash over what it names ("forged" if not); every input
 // it names held? ("partial": `missing` of them not here); the result recomputed over exactly those inputs and its
-// electorate ("verified" | "mismatch"). Later records never enter: only the named inputs are counted.
-export async function verifyFinal(final, proposal, records) {
+// electorate ("verified" | "mismatch"). Later records never enter: only the named inputs are counted. The quorum is the
+// proposal's; `known(did)`: who is, or ever was, a member — an electorate with anyone else in it is a "mismatch".
+export async function verifyFinal(final, proposal, records, known = () => true) {
   const f = final?.final ?? final;
   if ((await snapshotHash(proposal.ref, f.result, f.electorate, f.inputs)) !== f.hash) return { status: "forged" };
   const byShort = new Map(records.filter(r => r?.h).map(r => [r.h.slice(0, SHORT), r]));
   const held = f.inputs.map(h => byShort.get(h)).filter(Boolean);
   if (held.length < f.inputs.length) return { status: "partial", missing: f.inputs.length - held.length };
-  const t = proposalTally({ proposal, records: held, electorate: f.electorate, quorum: f.result.quorum });
-  return sameResult(t.result, f.result) ? { status: "verified", result: t.result } : { status: "mismatch", result: t.result };
+  const t = proposalTally({ proposal, records: held, electorate: f.electorate });
+  return sameResult(t.result, f.result) && f.electorate.every(known) ? { status: "verified", result: t.result } : { status: "mismatch", result: t.result };
 }
+// MAY ITS OUTCOME BE APPLIED: the finalization checks, all of it here, as passed — and this reader's OWN count (`t`: every
+// vote it holds, over the members there are now) passes too: a finalizer can leave people and their votes out.
+const holds = (verified, t) => verified?.status === "verified" && verified.result.passed && t.result.passed;
 // THE FINALIZATION that stands: the earliest (then lowest hash) tally record on the proposal by one who may finalize
 // (`mayFinalize(by, at)`: the proposer, an admin) whose hash checks. Later ones change nothing.
 export async function pickFinal(proposal, records, mayFinalize) {
@@ -386,6 +405,7 @@ export async function start(ctx) {
     return { meta, tally, mine: mineRec?.choice ?? null, may, records };
   }
   // A BALLOT written: a new record in this person's own feed, its seq one above their last on this item.
+  // A proposal's ballot is for its words as they are now.
   async function vote(item, choice) {
     const self = await me();
     if (item.kind === POLL) {
@@ -397,7 +417,9 @@ export async function start(ctx) {
     const mine = (await hashed(await items.attached(item.ref, BALLOT))).filter(x => x.by === self);
     const sp = await spaceOf(item.ref);
     const cred = sp ? null : await ctx.optional("vote-tally: roles.credToCite", roles.credToCite(item, "vote"), () => null);
-    return items.attach(item.ref, BALLOT, "", { meta: { seq: nextSeq(mine, self), choice, ...(cred ? { cred } : {}) } });
+    const seq = nextSeq(mine, self);
+    const of = item.kind === PROPOSAL ? (await whatOf(item)).of : null;
+    return items.attach(item.ref, BALLOT, "", { meta: { seq, choice, ...(of ? { of } : {}), ...(cred ? { cred } : {}) } });
   }
 
   // A SPACE's proposals and delegations, read once (every record of the vote kinds in its room), hashed.
@@ -413,11 +435,14 @@ export async function start(ctx) {
     // proposer, or one who held the owner's or an admin's role then (`Gov::role_at`, the replay's). Now (`at`
     // Infinity): as the roles are now.
     const mayFinalize = p => (by, at = Infinity) => by === p.by || r.isAdmin(by, at);
-    async function proposalView(p) {
+    // (Who is, or ever was, a member: as the acts name them.)
+    const ever = new Set([...members(), ...r.acts().flatMap(a => [a.did, a.by])]);
+    async function proposalView(shown) {
+      const p = { ...shown, of: (await whatOf(shown)).of };
       const E = electorate(p);
       const t = proposalTally({ proposal: p, records, electorate: E });
       const fin = await pickFinal(p, records, mayFinalize(p));
-      const verified = fin ? await verifyFinal(fin.final, p, records) : null;
+      const verified = fin ? await verifyFinal(fin.final, p, records, d => ever.has(d)) : null;
       const outcome = p.meta?.action ?? null;
       const applied = outcome ? appliedAct(r.acts(outcome.act), p.ref) : null;
       const need = outcome ? r.needOf(outcome) : null;
@@ -431,7 +456,9 @@ export async function start(ctx) {
         myDelegate: t.delegations.get(self) ?? null,
         outcome,
         applied,
-        mayApply: !!(outcome && need && r.can(self, need)),
+        before: t.before,
+        holds: holds(verified, t),
+        mayApply: !!(outcome && need && r.can(self, need)) && holds(verified, t),
         mayFinalize: !fin && mayFinalize(p)(self),
         mayVote: !fin && E.includes(self),
       };
@@ -458,8 +485,9 @@ export async function start(ctx) {
       const v = await proposalView(p);
       if (!v.outcome) throw new Error("this proposal has no outcome to apply");
       if (!v.final || !v.final.final.result.passed) throw new Error("only a finalized, passed proposal is applied");
-      if (v.verified?.status === "forged" || v.verified?.status === "mismatch") throw new Error(`its finalization does not check (${v.verified.status})`);
+      if (v.verified?.status !== "verified") throw new Error(`its finalization does not check (${v.verified.status})`);
       if (v.applied) return v.applied;
+      if (!v.holds) throw new Error("it does not pass as this space's members voted: the recorded result leaves some of them out");
       if (!v.mayApply) throw new Error("you may not do this act in this space");
       await r.act({ ...v.outcome, proposal: p.ref });
       return null;

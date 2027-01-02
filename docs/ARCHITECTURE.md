@@ -683,9 +683,10 @@ a snapshot).
    cycle, a chain ending without a vote or leaving the electorate counts nothing. FINALIZE (proposer or admin): result
    + electorate + inputs' hashes + one hash over them; the earliest valid one stands, readers re-check it over exactly
    its inputs ("verified" / "partial" / "mismatch" / "forged"). OUTCOMES: grant (owner), assign a composed role
-   (`roles`), set a policy (`apps`; read: owner) — applied as the space's own act, tagged with the proposal, by the first
-   page of a member who may do it (or Apply); nobody with that right opening Vote: it stays "passed — waiting to be
-   applied" (no delegate applies it with no page open). Limits (v1): delegation global per space; the electorate a
+   (`roles`), set a policy (`apps`; read: owner) — applied as the space's own act, tagged with the proposal, when a
+   member who may do it presses Apply, never by a page opening it: the recorded result must check over the proposal's own
+   quorum, and that page's own count over the members there are now must pass too. Each vote is for the proposal AS IT WAS
+   WORDED (`whatOf`): changed afterwards, earlier votes don't count. Limits (v1): delegation global per space; the electorate a
    finalization names is the finalizer's view of the members then; a poll's "results after close" is a display rule
    (records are readable by its readers); a ballot's time is its writer's claim (a closed poll's cut-off is honour; a
    proposal's is the finalization's snapshot); at most 3000 inputs per finalization.

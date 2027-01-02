@@ -207,3 +207,79 @@ test("participation in words, the graph laid out, outcomes checked", async () =>
   // (The permission each outcome needs is the replay's one table: `gov::act_need`, tested there.)
   assert.equal(V.appliedAct([{ act: "grant", proposal: "x" }, { act: "grant", proposal: PROP.ref }], PROP.ref).proposal, PROP.ref);
 });
+
+// ── WHAT IS VOTED ON, AND WHO APPLIES IT ──
+test("a ballot is for the proposal as it was worded: changed since, it is said and not counted; voted again, counted", async () => {
+  const asked = { ...PROP, title: "Paint it", body: "blue", meta: { quorum: 1, action: { act: "policy", path: "", action: "post", who: "admins" } } };
+  const turned = { ...asked, edited: 500, meta: { ...asked.meta, action: { act: "grant", did: D("P"), role: "admin" } } };
+  const [a, b] = [await V.whatOf(asked), await V.whatOf(turned)];
+  assert.notEqual(a.of, b.of);
+  assert.equal((await V.sha256(a.text)).slice(0, 32), a.of);
+  const of = (x, w) => ({ ...x, meta: { ...x.meta, of: w.of } });
+  const items = [of(ballot("A", "yes", 1), a), of(ballot("B", "yes", 1), a), of(ballot("B", "no", 2), b), ballot("C", "yes", 1, { at: 400 })];
+  const t = await tally(items, ["A", "B", "C"], { ...asked, of: a.of });
+  assert.deepEqual([t.result.yes, t.result.no], [3, 0]);
+  const t2 = await tally(items, ["A", "B", "C"], { ...turned, of: b.of });
+  assert.deepEqual([t2.result.yes, t2.result.no, t2.before], [0, 1, 2], "nobody's yes is carried over to another outcome");
+  // …and a finalization from before the change does not check any more.
+  const E = ["A", "B", "C"].map(D);
+  const final = await V.snapshot(PROP.ref, t, E);
+  assert.equal((await V.verifyFinal(final, { ...asked, of: a.of }, await recs(items))).status, "verified");
+  assert.equal((await V.verifyFinal(final, { ...turned, of: b.of }, await recs(items))).status, "mismatch");
+});
+
+test("a finalizer's own quorum, or electorate of strangers, is never taken", async () => {
+  const p = { ...PROP, meta: { quorum: 3 } };
+  const records = await recs([ballot("P", "yes", 1)]);
+  const low = V.proposalTally({ proposal: p, records, electorate: [D("P")], quorum: 1 });
+  assert.equal(low.result.passed, true);
+  assert.equal((await V.verifyFinal(await V.snapshot(p.ref, low, [D("P")]), p, records)).status, "mismatch");
+  const puppets = await recs([ballot("X", "yes", 1), ballot("Y", "yes", 1), ballot("P", "yes", 1)]);
+  const E = ["P", "X", "Y"].map(D);
+  const f = await V.snapshot(p.ref, V.proposalTally({ proposal: p, records: puppets, electorate: E }), E);
+  assert.equal((await V.verifyFinal(f, p, puppets, d => E.includes(d))).status, "verified");
+  assert.equal((await V.verifyFinal(f, p, puppets, d => d === D("P"))).status, "mismatch");
+});
+
+// THE SERVICE over a small space: who votes, finalizes and applies.
+async function spaceOf(self, { may = [D("o")], items = [] } = {}) {
+  const sp = { id: "a".repeat(64), name: "S" };
+  const did = { acts: [] };
+  const strict = f => Object.assign(f, { strict: f });
+  const caps = {
+    space: { me: strict(async () => self), mine: strict(async () => [sp]), tableOf: (s, n) => `x-${n}` },
+    roles: { of: strict(async () => ({ settled: Promise.resolve(), role: d => ({ [D("o")]: "owner", [D("m")]: "member", [D("P")]: "member" })[d] ?? null, members: () => ["o", "m", "P"].map(x => ({ did: D(x) })), isAdmin: d => d === D("o"), acts: () => did.acts, needOf: () => "grant", can: d => may.includes(d), act: async a => void did.acts.push(a), roles: () => [], domains: () => [], allowsIn: () => true })), mayWrite: () => true },
+    items: {
+      spaceIdOf: () => sp.id, mayWriteOn: async () => true, attached: async (ref, kind) => items.filter(x => x.kind === kind), inPlaces: strict(async () => items),
+      attach: async (ref, kind, b, { meta }) => void items.push({ kind, ref: `${SP}/ta${String(++n).padStart(10, "0")}`, by: self, at: 200 + n, in: ref.slice(ref.lastIndexOf("/") + 1), meta }),
+      submit: async o => void items.push({ kind: o.kind, ref: `${SP}/tx${String(++n).padStart(10, "0")}`, by: self, at: 200 + n, meta: o.meta }),
+    },
+  };
+  const ctx = { require: async x => caps[x], background: async (w, p) => p, optional: async (w, p) => p };
+  return { V: await V.start(ctx), sp, did, items };
+}
+// A MEMBER FINALIZES their own proposal (to be made an admin) with a false list of voters and a false quorum, every way
+// there is: the owner's page does not offer it, and applying it anyway is refused. One that holds is applied.
+test("a false finalization is never applied: strangers, people or votes left out, a lower quorum, votes not here", async () => {
+  const E = ["o", "m", "P"].map(D);
+  const ask = quorum => ({ ...PROP, title: "T", body: "", meta: { quorum, action: { act: "grant", did: D("P"), role: "admin" } } });
+  const tried = async (p, votes, { electorate = E, quorum = null, hide = 0 } = {}) => {
+    const { of } = await V.whatOf(p);
+    const ballots = votes.map(([who, c]) => { const b = ballot(who, c, 1); return { ...b, meta: { ...b.meta, of } }; });
+    const records = await recs(ballots.filter(b => electorate.includes(b.by)));
+    const final = await V.snapshot(p.ref, V.proposalTally({ proposal: { ...p, of }, records, electorate, quorum }), electorate);
+    assert.equal(final.result.passed, true, "it says passed");
+    const o = await spaceOf(D("o"), { items: [p, ...ballots.slice(hide), { kind: "tally", ref: `${SP}/tf0000000001`, by: D("P"), at: 900, in: p.ref.slice(p.ref.lastIndexOf("/") + 1), meta: { seq: 1, final } }] });
+    const S = await o.V.inSpace(o.sp);
+    const offered = (await S.proposalView(p)).mayApply;
+    const no = await S.applyOutcome(p).then(() => null, e => e.message);
+    assert.equal(o.did.acts.length, no ? 0 : 1);
+    return [offered, no && no.replace(/:.*/, "")];
+  };
+  const P = ["P", "yes"], not = why => [false, why];
+  assert.deepEqual(await tried(ask(3), [P, ["X", "yes"], ["Y", "yes"]], { electorate: ["P", "X", "Y"].map(D) }), not("its finalization does not check (mismatch)"), "strangers");
+  assert.deepEqual(await tried(ask(3), [P], { electorate: [D("P")], quorum: 1 }), not("its finalization does not check (mismatch)"), "its own quorum");
+  assert.deepEqual(await tried(ask(1), [P, ["o", "no"], ["m", "no"]], { electorate: [D("P")] }), not("it does not pass as this space's members voted"), "those who said no left out");
+  assert.deepEqual(await tried(ask(1), [P, ["m", "yes"]], { hide: 1 }), not("its finalization does not check (partial)"), "a vote nobody here has");
+  assert.deepEqual(await tried(ask(2), [P, ["o", "yes"]]), [true, null], "one that holds is applied");
+});
