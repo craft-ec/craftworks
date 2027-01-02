@@ -15,7 +15,7 @@
 //
 // PEOPLE: table `people`, a row `<relation>/<did>` per link (one table: the relations are one mechanism).
 // PINS: table `pins`, a row per pinned ref. PREFS: the account's own settings (every device), rows `pref:<name>` of
-//   the same table (`edge.prefs()`: `prefs.get(name)`, `await prefs.set(name, value)`, `prefs.onChange(fn)`) — e.g.
+//   the same table (`edge.prefs()`: `prefs.get(name)`, `await prefs.set(name, value)`, `prefs.names(prefix)`, `prefs.onChange(fn)`) — e.g.
 //   `nsfw`: Adult items shown; `mature`: "hide": Mature ones not (`items.rule`). LABELS: table `tags` (its name from before; private tags):
 //   `l/<id>` { name } a label;  `a/<id>/<ref>` { at } that label on a thing.
 // EACH KIND OVER ITS TABLE (`t`: the account's table — { rows(), put(k, v), remove(k), onChange(fn), settled }).
@@ -124,7 +124,8 @@ function prefsOver(t) {
     }
   };
   const set = (name, v) => (v === undefined || v === false ? t.remove(`pref:${name}`) : t.put(`pref:${name}`, JSON.stringify({ v, at: Date.now() })));
-  return { get, set, onChange: t.onChange };
+  const names = prefix => t.rows().filter(r => r.key.startsWith(`pref:${prefix}`)).map(r => r.key.slice(5));
+  return { get, set, names, onChange: t.onChange };
 }
 export async function start(ctx) {
   const storage = await ctx.require("storage");

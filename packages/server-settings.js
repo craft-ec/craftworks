@@ -132,6 +132,13 @@ export async function start(ctx) {
         main.append(
           el("p", { className: "note" }, "Owner: ", r.owner ? directory.nameEl(r.owner) : "nobody provable (made before owners were proven)"),
         );
+        // WHAT THIS PERSON WANTS TO HEAR of it (`mute`): theirs alone, whatever their role.
+        const hear = el("section");
+        main.append(hear);
+        if (mine()) {
+          const how = el("span", { role: "status" });
+          ctx.background("server-settings: notifications", ctx.require("mute").then(async m => (await m.ready(), hear.replaceChildren(theme.setting(el("span", {}, "Your notifications", how), "From its channels and its board. Only for you, on all your devices. A channel can have its own choice: the bell button at its top.", m.select({ key: server.id, name: server.name, label: "Your notifications from this space", said: t => (how.textContent = t) }))))));
+        }
         // THE SPACE's OWN SETTINGS (`app-settings`: Visibility — public or private —, joining, inviting, posting, its
         // about and history): drawn here, the one place (10-16, Ivvor: not shown anywhere — no way to make a space public).
         const own = el("section", {}, el("p", { className: "note", textContent: "Reading its settings…" }));
