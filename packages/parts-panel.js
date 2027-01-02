@@ -3,7 +3,7 @@
 //   (await ctx.require("parts-panel")).open()   // over Studio's list: every upload with versions still to add, and what needs its person
 //   const el = await (await ctx.require("parts-panel")).panel(it)   // el.stop(): no longer shown
 export async function start(ctx) {
-  const [parts, theme, kinds, publishing, { CSS, low, bar, put }] = await Promise.all(["upload-parts", "theme", "kinds", "publishing", "parts-look"].map(n => ctx.require(n)));
+  const [parts, theme, kinds, publishing, { CSS, low, bar, far, put }] = await Promise.all(["upload-parts", "theme", "kinds", "publishing", "parts-look"].map(n => ctx.require(n)));
   const { h, icon } = theme;
   const refused = message => Object.assign(new Error(message), { kind: "refused-expected" });
 
@@ -11,14 +11,14 @@ export async function start(ctx) {
   // WHAT IS SAID OF ONE: [its look, its words].
   const looked = is => (is.mended ? `${is.lost} of ${is.of} sections` : `${is.lost} of ${is.looked} places looked at`);
   function said(p, { job, adding, looking }) {
-    if (job?.state === "running" && job.at === p.id) return ["busy", [`${job.file ? "Being uploaded" : "Being repaired"} now: ${low(job.said)}`, theme.sentOf(job.sent, job.size)].filter(Boolean).join(" · ")];
+    if (job?.state === "running" && job.at === p.id) return ["busy", [`${job.file ? "Being uploaded" : "Being repaired"} now: ${low(job.said)}`, far(job)].filter(Boolean).join(" · ")];
     if (job?.state === "running" && job.left.includes(p.id)) return ["wait", "Waiting its turn"];
     if (p.state === "kept") return ["whole", "Available, kept in the post itself"];
     if (p.state === "other") return ["none", "None yet. Add below"];
     if (p.state === "gone") return ["gone", "missing. Press Upload and choose the same file"];
     if (p.low) return ["none", p.low.lines ? `${p.state === "made" ? "Stays. " : ""}This file is only ${p.low.lines}p` : "This file's sound is not lossless"];
     if (p.state === "new") return ["none", "New: this file can have it"];
-    if (p.here && adding?.id === p.id) return ["busy", [`Being added now: ${low(adding.step)}`, theme.sentOf(adding.sent, adding.size)].filter(Boolean).join(" · ")];
+    if (p.here && adding?.id === p.id) return ["busy", [`Being added now: ${low(adding.step)}`, far(adding)].filter(Boolean).join(" · ")];
     if (p.here) return ["wait", "Waiting its turn"];
     if (p.sent && p.state !== "made") return ["needs", `its upload stopped at ${theme.sentOf(p.sent, p.size)}. Choose the same file again`];
     if (p.state === "pending") return ["needs", "not added yet. Choose the same file again"];
@@ -138,7 +138,7 @@ export async function start(ctx) {
   function working({ job, adding, checking, fault, given }) {
     const busy = job?.state === "running";
     const bad = fault || job?.state === "failed";
-    const step = x => [h("p", { className: "s job", role: "status", textContent: [x.said, theme.sentOf(x.sent, x.size)].filter(Boolean).join(" · ") }), bar(x)];
+    const step = x => [h("p", { className: "s job", role: "status", textContent: [x.said, far(x)].filter(Boolean).join(" · ") }), bar(x)];
     return [
       ...(checking ? step(checking) : []),
       ...(busy && !job.at ? step(job) : []),
@@ -258,7 +258,7 @@ export async function start(ctx) {
       const needs = x.state !== "adding";
       const text = x.state === "needs" ? [h("b", { className: "n", textContent: "Needs you: " }), `${x.next.join(" and ")} not added yet. Open it and choose the same file again.`]
         : x.state === "away" ? [h("b", { className: "n", textContent: "Needs you: " }), `${x.next.join(" and ")} was being added in another page. If you closed that page, open this and choose the same file again.`]
-        : [[`${more(x.left)} to add`, x.step, theme.sentOf(x.sent, x.size), "keep this page open"].filter(Boolean).join(" · ")];
+        : [[`${more(x.left)} to add`, x.step, far(x), "keep this page open"].filter(Boolean).join(" · ")];
       return h("div", { className: needs ? "needs" : "going" }, h("p", {}, h("b", { textContent: x.title }), h("br"), h("span", { className: "s" }, ...text)), x.ref ? h("a", { className: "cw-btn", href: `#/studio/e/${encodeURIComponent(x.ref)}`, textContent: needs ? "Open it" : "See its parts" }) : null, needs ? null : bar(x));
     };
     let [left, stop] = [false, null];

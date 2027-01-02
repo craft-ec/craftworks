@@ -389,6 +389,7 @@ export async function mount(ctx, el) {
   async function jobs(mine, done = () => {}) {
     const box = h("div", { className: "jobs" });
     const look = await ctx.require("parts-look");
+    const inPart = j => j.state === "running" && !!j.parts?.some(p => p.id === j.at); // (its line there has the bar)
     const over = new Set();
     let first = true;
     const paint = list => {
@@ -396,9 +397,9 @@ export async function mount(ctx, el) {
       for (const j of its) if (j.state === "done" && !over.has(j.id)) over.add(j.id), first || done(j);
       first = false;
       box.replaceChildren(...its.filter(j => j.state !== "done").map(j => h("div", { className: "job" },
-        h("div", {}, h("b", { textContent: j.replace ? `New file for “${j.title}”` : j.title }), h("span", { className: j.state === "failed" ? "said" : "s", textContent: j.state === "failed" ? j.said : `${j.said} · ${j.pct}` })),
+        h("div", {}, h("b", { textContent: j.replace ? `New file for “${j.title}”` : j.title }), h("span", { className: j.state === "failed" ? "said" : "s", textContent: j.state === "failed" ? j.said : inPart(j) ? "" : `${j.said} · ${j.pct}` })),
         j.parts && j.state === "running" ? look.plain(j.parts, { at: j.at, step: j.step, sent: j.sent, size: j.size, p: j.part }) : null,
-        j.state === "failed" ? h("div", { className: "row" }, button("Try again", () => ctx.background("studio: again", publishing.retry(j.id))), button("Dismiss", () => ctx.background("studio: dismiss", publishing.forget(j.id)))) : h("div", { className: "bar" }, h("i", { style: `width:${Math.round(j.p * 100)}%` })))));
+        j.state === "failed" ? h("div", { className: "row" }, button("Try again", () => ctx.background("studio: again", publishing.retry(j.id))), button("Dismiss", () => ctx.background("studio: dismiss", publishing.forget(j.id)))) : inPart(j) ? null : h("div", { className: "bar" }, h("i", { style: `width:${Math.round(j.p * 100)}%` })))));
     };
     paint(await publishing.list());
     const stop = await publishing.onChange(l => paint(l));

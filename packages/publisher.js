@@ -211,8 +211,10 @@ export async function start(ctx) {
         rows.set(j.id, r);
       }
       const pct = Math.round(j.p * 100);
-      r.word.textContent = j.said;
-      r.pct.textContent = j.state === "running" ? j.pct : "";
+      // (One bar: of the part it is at, in its line, where the parts are listed.)
+      const inPart = j.state === "running" && !!look && !!j.parts?.some(p => p.id === j.at);
+      r.word.textContent = inPart ? "" : j.said;
+      r.pct.textContent = j.state === "running" && !inPart ? j.pct : "";
       r.bar.style.width = `${pct}%`;
       r.track.ariaValueNow = String(pct);
       // ITS PARTS, each with how far it is, until the last one is there (`parts-panel`).
@@ -220,7 +222,7 @@ export async function start(ctx) {
         if (j.state === "done" && !r.live) r.parts.replaceChildren((r.live = look.live(j.item)));
         else if (j.state !== "done") r.parts.replaceChildren(look.plain(j.parts, { at: j.at, step: j.step, sent: j.sent, size: j.size, p: j.part }));
       }
-      r.track.hidden = !["running", "waiting"].includes(j.state);
+      r.track.hidden = inPart || !["running", "waiting"].includes(j.state);
       if (r.state !== j.state) {
         r.state = j.state;
         r.el.dataset.state = j.state;
@@ -562,7 +564,7 @@ export async function start(ctx) {
       const n = shown.length;
       heading.textContent = left ? (n > 1 ? `Uploading ${left} of ${n}` : "Uploading") : failed ? (n > 1 ? `${failed} of ${n} not published` : "Not published") : n > 1 ? "All published" : "Published";
       heading.hidden = n === 1 && status.isConnected; // (said beside the title)
-      note.textContent = left ? `${n > 1 ? "They are" : "It is"} published automatically when the upload finishes. You can use other apps meanwhile, but keep this browser tab open.` : "";
+      note.textContent = left ? `${n > 1 ? "They are" : "It is"} published automatically ${av ? `as soon as the smallest quality ${n > 1 ? "of each " : ""}is up, and the others are added after it` : "when the upload finishes"}. You can use other apps meanwhile, but keep this browser tab open.` : "";
       note.hidden = !left;
       showStatus(left ? "uploading" : failed ? "failed" : "published", !left && !failed && new Set(shown.map(j => j.who)).size === 1 ? shown[0].who : null);
       after.hidden = !!left;

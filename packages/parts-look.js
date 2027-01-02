@@ -52,6 +52,8 @@ export async function start(ctx) {
 
   const low = s => s.charAt(0).toLowerCase() + s.slice(1);
   const bar = x => h("span", { className: "bar" }, h("i", { style: `width:${Math.round((x.size ? x.sent / x.size : x.p) * 100)}%` }));
+  // (How much of it: what is sent, else how far the making is.)
+  const far = x => theme.sentOf(x.sent, x.size) || (x.p > 0 ? `${Math.round(x.p * 100)}%` : "");
   // WHAT CHANGED put in place, the rest left as it stands: what is under way is told a few times a second, and a button or a tick
   // replaced between press and release takes no click.
   const state = e => [e.outerHTML, e.querySelector("input")?.checked].join();
@@ -64,7 +66,7 @@ export async function start(ctx) {
   function plain(list, now = {}) {
     return h("div", { className: "cw-parts plain" }, h("style", { textContent: CSS }), ...list.map(p => {
       const busy = now.at === p.id;
-      const words = p.state === "plan" ? null : busy ? [`Being added now: ${low(now.step)}`, theme.sentOf(now.sent, now.size)].filter(Boolean).join(" · ") : p.state === "made" ? "Uploaded" : "Waiting its turn";
+      const words = p.state === "plan" ? null : busy ? [`Being added now: ${low(now.step)}`, far(now)].filter(Boolean).join(" · ") : p.state === "made" ? "Uploaded" : "Waiting its turn";
       const is = words && h("span", { className: "is" }, h("span", {}, words, busy ? bar(now) : null));
       if (is) is.dataset.is = busy ? "busy" : p.state === "made" ? "whole" : "wait";
       const r = h("div", { className: "part" }, h("span", { className: "what" }, h("b", { textContent: p.name }), p.note ? h("span", { className: "s", textContent: p.note }) : null), h("span", { className: "size", textContent: p.size ? `${p.about ? "about " : ""}${theme.size(p.size)}` : "" }), is);
@@ -106,5 +108,5 @@ export async function start(ctx) {
     draw();
     return box;
   }
-  return { CSS, low, bar, put, plain, plan, planned, live };
+  return { CSS, low, bar, far, put, plain, plan, planned, live };
 }
