@@ -25,7 +25,8 @@
 //   await files.publicity(refs, space, pub, dom)        // the items holding them are (not) read by anyone now; dom: their domain
 export async function start(ctx) {
   const { core, glue, ask, idle, get: nodeGet, WAIT } = await ctx.require("node");
-  const [storage, space] = await Promise.all(["storage", "space"].map(n => ctx.require(n)));
+  const filesNotes = await ctx.require("files-notes");
+  const [storage, space, awake] = await Promise.all(["storage", "space", "awake"].map(n => ctx.require(n)));
   // (Its part: how one piece is read, by all who need it.)
   const { fetchState, livePiece, asker, lateAfter, once, silent } = (await ctx.require("files-pieces"))({ core, nodeGet });
   core.set_sealed_code(await ctx.require("sealed-wasm"));
@@ -356,48 +357,13 @@ export async function start(ctx) {
   // STORE a file under `key`: each generation (`slice(from, to)` → its plaintext) coded and put, then the index.
   // RESUMES from its PROGRESS: an upload's in the account's table `uploads` (by the key); a re-key's in the space's
   // table (`p/<id>`: whichever member takes the work over goes on from there). Returns the index root.
-  // IN PARTS (a row holds 64 KiB: one row for the whole of it was refused past the first 150 MB of a file, and from there
-  // nothing was remembered): the upload's own row, and `<key>/<n>` for each PART_GENS of its generations, only those that
-  // changed written. (`made` on a part: an older page lists none of them. A row from before has its `stored` in it.)
-  const PART_GENS = 16;
-  const uploadsProgress = async keyHex => {
-    const ups = await storage.table("uploads");
-    await ups.settled;
-    const rows = () => ups.rows().filter(r => r.value && (r.key === keyHex || r.key.startsWith(`${keyHex}/`)));
-    const parsed = v => { try { return JSON.parse(v); } catch { return null; } };
-    const has = new Map(rows().map(r => [r.key, r.value]));
-    return {
-      read: () => {
-        const own = parsed(has.get(keyHex));
-        if (!own) return null;
-        const stored = [...(own.stored ?? [])];
-        for (const [k, v] of has) if (k !== keyHex) parsed(v)?.stored?.forEach((x, i) => x && (stored[Number(k.slice(keyHex.length + 1)) * PART_GENS + i] = x));
-        return JSON.stringify({ ...own, stored });
-      },
-      write: async v => {
-        const { stored, at, ...own } = JSON.parse(v);
-        const put = async (key, x) => {
-          const said = JSON.stringify(x);
-          if (has.get(key) === said) return;
-          await ups.put(key, said);
-          has.set(key, said);
-        };
-        for (let n = 0; n * PART_GENS < stored.length; n++) await put(`${keyHex}/${n}`, { made: true, stored: stored.slice(n * PART_GENS, (n + 1) * PART_GENS) });
-        await put(keyHex, { ...own, at, n: stored.reduce((n, s) => n + (s?.length ?? 0), 0) });
-      },
-      // (`full`: kept until what it is for is posted — `sent` — so that a page closed in between sends nothing again.)
-      done: async full => {
-        if (full) return ups.put(keyHex, JSON.stringify({ ...parsed(has.get(keyHex)), full: true, late: undefined, at: Date.now() }));
-        await gone(ups, rows());
-      },
-    };
-  };
-  const gone = async (ups, rows) => rows.length && ups.putRows(rows.map(r => [r.key, null]));
+  // (How an upload's is kept: `files-notes`.)
   // THE UPLOADS OF ONE DRAFT (`publishing`) over: posted, or thrown away. One with pieces still on their way (`late`) stays
   // remembered until they are stored, no draft's any more. (What this page still notes of it is written first.)
   const over = new Set();
   const whole = new Set(); // keys stored whole here, no draft's: no list shows them while their rows go
   const noting = new Map(); // draft → its uploads' notes under way here
+  const { uploadsProgress, notesOf, going, gone } = filesNotes({ storage, over, noting });
   async function sent(draft, { posted = false } = {}) {
     over.add(draft);
     await Promise.all((noting.get(draft) ?? []).map(f => f()));
@@ -510,28 +476,6 @@ export async function start(ctx) {
     const held = () => still !== false && tell(now(), "refused");
     return { quiet, held, sending: () => tell(now()) };
   }
-  // WHAT IS STORED, REMEMBERED: one write waits at most, saying what is stored when its turn comes.
-  // PIECES are remembered as they are stored, not whole generations alone: six at a time are on their way, all of a
-  // file of 25 MB, and a page closed then had sent them for nothing. (Every RECORD_MS: each is a write.)
-  const RECORD_MS = 2000;
-  function notesOf(u) {
-    const { extra, prog } = u;
-    let recording = Promise.resolve();
-    let waiting = false;
-    let last = Date.now();
-    const tag = () => ({ ...extra, ...(u.late ? { late: u.late } : {}), ...(over.has(extra.draft) ? { draft: undefined, made: true } : {}) });
-    const said = () => JSON.stringify({ key: u.keyHex, name: u.name, size: u.size, type: u.type, stored: u.stored, at: Date.now(), ...tag() });
-    const record = () => waiting || ((waiting = true), (recording = recording.then(() => ((waiting = false), ctx.background("files: prog.write", prog.write(said()))))));
-    const finished = () => prog.done(!!extra.draft && !over.has(extra.draft));
-    if (extra.draft) noting.set(extra.draft, [...(noting.get(extra.draft) ?? []), () => recording]);
-    return {
-      record,
-      now: () => Date.now() - last > RECORD_MS && ((last = Date.now()), record()),
-      settled: () => recording,
-      finished,
-      done: () => (recording = recording.then(() => ctx.background("files: prog.done", finished()))),
-    };
-  }
   // ENOUGH IS STORED BEFORE ALL OF IT IS (12-29: one photo's 24 pieces, the slowest taking 74 s, and it was in no list until
   // then): any `k` of a generation's rebuild it, so with SPARE more in each the file is whole for whoever reads it, and what
   // is on its way goes on in the background, asked for again until stored, after a reload too (`finishLate`).
@@ -562,7 +506,15 @@ export async function start(ctx) {
           u.failed ??= e;
         }
     };
-    return Promise.all(Array.from({ length: Math.min(GENS_IN_FLIGHT, u.plan.gens) }, worker)).then(() => true);
+    // (Until its last piece is in, the browser is not to stop this page: `awake`.)
+    going.add(u.notes);
+    const over = awake.hold(`the upload of ${u.name}`);
+    return Promise.all(Array.from({ length: Math.min(GENS_IN_FLIGHT, u.plan.gens) }, worker)).then(() => {
+      over();
+      going.delete(u.notes);
+      if (u.failed) u.notes.left();
+      return true;
+    });
   }
   // NONE OF IT TAKEN, or too little: a node back from a stop has no neighbours and refuses every piece for a minute (a film
   // given up 1 s after its node answered again, 2027-01-02). That says nothing of these pieces: the SAME ones again a little
@@ -612,7 +564,7 @@ export async function start(ctx) {
       if (await putOne(f, `${name}: generation ${g}, fragment ${f[0]}`)) ok.push([f[0], f[3]]);
     }
     if (!u.late) stored[g] = byPlace(ok);
-    u.notes.record();
+    u.notes.now();
     u.bar.sending();
   }
   // THE INDEX of what is listed, put (each list once): hash-addressed, so nobody meets it before the reference is given out,

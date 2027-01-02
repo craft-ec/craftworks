@@ -59,6 +59,7 @@ async function page(space) {
     space: { shared: x => !!x, tableOf: (_s, n) => n, mine: async () => [sp] },
     fault: { Fault: Error, attempt: again, say: x => x.kind },
     auth: { identity: { decide: async () => true } },
+    awake: { hold: () => () => {} },
   };
   const ctx = {
     require: async n => mods[n] ?? (await part(n, ctx)) ?? {}, optional: async (_w, p, fb) => { try { return await p; } catch { return fb(); } },

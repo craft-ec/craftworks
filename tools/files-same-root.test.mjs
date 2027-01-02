@@ -62,6 +62,7 @@ async function upload(text, refuse = () => false, { kept = null, opts = {}, cut 
   core.file_index = (...a) => { const i = file_index(...a); return { ...i, puts: i.puts.map(p => [p[0], { id: p[0] }]) }; };
   const node = { core, glue, WAIT: { save: 90000 }, idle: () => new Promise(() => {}), ask: (frames, want) => ask(frames, want, frames), get: async () => null, hex, bytes: h => new Uint8Array(Buffer.from(h, "hex")) };
   const parts = {
+    awake: { hold: () => () => {} },
     node, storage: { table: async name => kept.table(name) }, space: { shared: () => false }, "sealed-wasm": 0, "piece-wasm": 0,
     fault: { Fault: class extends Error { constructor(kind, _w, o = {}) { super(o.message ?? kind); } }, say: String, attempt: async (_s, _w, f) => { for (let n = 0; ; n++) try { return await f(n); } catch (e) { if (n > 3) throw e; } } },
   };

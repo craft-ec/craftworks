@@ -2,6 +2,7 @@
 // was called silent and opened again, or nothing of it held here to ask "are you there" with. Before, the page asked nothing more until a reload.
 //   node --test tools/node-silent-back.test.mjs      (`NODE_JS`: another copy of the file; 270e52ef's fails both). 50 s.
 import test from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -60,7 +61,7 @@ const ctx = {
   failed: () => {},
   background: (w, p) => Promise.resolve(p).catch(() => {}),
   optional: (w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)),
-  require: async name => (name === "fault" ? fault : name === "core-glue" ? glue : new Uint8Array(0)),
+  require: async name => (name === "fault" ? fault : name === "core-glue" ? glue : (await part(name, ctx)) ?? new Uint8Array(0)),
 };
 const fault = await faultMod.start(ctx);
 fault.reportTo(() => {});

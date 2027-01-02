@@ -100,7 +100,7 @@ const SOUNDS = { dts: "DTS", ac3: "Dolby Digital", eac3: "Dolby Digital Plus" };
 const silent = track => Object.assign(new Error(`The sound of this film is in a format browsers can't read${SOUNDS[track.codec] ? ` (${SOUNDS[track.codec]})` : ""}, so it would have none here. Save it with AAC sound, for example with HandBrake, and upload that file.`), { kind: "refused-expected" });
 
 export async function start(ctx) {
-  const [stored, storage, space, items, kinds, node, copy, kept] = await Promise.all(["files", "storage", "space", "items", "kinds", "node", "video-copy", "upload-drafts"].map(n => ctx.require(n)));
+  const [stored, storage, space, items, kinds, node, copy, kept, awake] = await Promise.all(["files", "storage", "space", "items", "kinds", "node", "video-copy", "upload-drafts", "awake"].map(n => ctx.require(n)));
   // (What failed in KEEPING it is marked: `made` takes no such failure for a film this browser cannot make.)
   const files = { ...stored, put: (...a) => stored.put(...a).catch(e => Promise.reject(Object.assign(e, { storing: true }))) };
   const { Fault } = await ctx.require("fault");
@@ -609,14 +609,19 @@ export async function start(ctx) {
   // run started again takes over: the hung one, superseded (`run`), stops at its next step.
   let lastBeat = 0;
   let run = 0;
+  let holding = null;
   async function kick() {
     // (A node that does not answer is no hang: what is under way goes on once it does, and a second run beside it would send twice.)
-    if (working && away()) lastBeat = Date.now();
+    // (Nor is a page the browser stopped for a while: it goes on where it was.)
+    if (working && (away() || awake.paused()?.at > lastBeat)) lastBeat = Date.now();
     if (working && Date.now() - lastBeat < LEASE_QUIET) return void (again = true);
     if (working) ctx.log("video", { what: "background: no progress for 2 minutes — started again" });
     const mine = ++run;
     working = true;
     lastBeat = Date.now();
+    // (Made and sent, all of it: the browser is not to stop this page meanwhile. One run holds it, the newest.)
+    holding?.();
+    holding = picked.size ? awake.hold("further versions of a video") : null;
     try {
       do {
         again = false;
@@ -625,7 +630,7 @@ export async function start(ctx) {
     } catch (e) {
       ctx.failed("video", e, `background: ${e.message ?? e}`);
     } finally {
-      if (mine === run) working = false;
+      if (mine === run) (working = false), holding?.(), (holding = null);
       tellAdding();
     }
   }

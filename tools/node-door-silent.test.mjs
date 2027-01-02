@@ -6,6 +6,7 @@
 //   node --test tools/node-door-silent.test.mjs
 // `NODE_JS`: another copy of the file (the negative control: 9d8cf1e's — fails the first test).
 import test from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -61,7 +62,7 @@ const ctx = {
   failed: () => {},
   background: (w, p) => Promise.resolve(p).catch(() => {}),
   optional: (w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)),
-  require: async name => (name === "fault" ? fault : name === "core-glue" ? glue : new Uint8Array(0)),
+  require: async name => (name === "fault" ? fault : name === "core-glue" ? glue : (await part(name, ctx)) ?? new Uint8Array(0)),
 };
 const fault = await faultMod.start(ctx);
 fault.reportTo(() => {});

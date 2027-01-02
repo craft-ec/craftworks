@@ -6,6 +6,7 @@ export async function start(ctx) {
   const { Fault } = await ctx.require("fault");
   const glue = await ctx.require("core-glue");
   await glue.default({ module_or_path: await ctx.require("core-wasm") });
+  const [nodeLine, nodeWaits] = await Promise.all(["node-line", "node-waits"].map(n => ctx.require(n)));
   ctx.log("core started", { what: "wire framing (wasm)" });
 
   // HEX (`identity::hex`, every crate's and every package's): bytes ↔ lower-case hex.
@@ -30,6 +31,7 @@ export async function start(ctx) {
   // (below) follows each contract again, read once; the page stays.
   const waiters = [];
   const listeners = [];
+  const { note, waits, answers, answered, noteRefused, missed, sentLarge } = nodeWaits({ inFlight: () => inFlight() });
   const notThere = new Map(); // id → { at, n }: what the node said is not there, the last time and how often (`get`); put, it is there
   const late = []; // (what the main connection was asked and nobody waits for any more: its answer may still come)
   let ws = null;
@@ -82,7 +84,7 @@ export async function start(ctx) {
   // four times what they should take, and the 5 s, up to BEHIND_MS.
   const SLOW_OPEN_MS = [5000, 10000, 20000];
   const BEHIND_MS = 45000;
-  const behind = () => (line.out ? Math.min(BEHIND_MS, Math.round(SLOW_OPEN_MS[0] + (4 * FILL * line.out) / line.fits)) : 0);
+  const behind = () => (line.out ? Math.min(BEHIND_MS, Math.round(SLOW_OPEN_MS[0] + (4 * line.FILL * line.out) / line.fits)) : 0);
   const open = (side = null) =>
     new Promise((resolve, reject) => {
       const begin = n => {
@@ -241,7 +243,7 @@ export async function start(ctx) {
     at.sent.push(it);
     if (bounded && at === main && at.busy >= RUNS) lookLater(main.sent[0].there ?? main.sent[0].at);
     clearTimeout(at.idle);
-    if (at !== main) at.up.then(() => listensStill(at, performance.now()), () => {});
+    if (at !== main) ctx.background("node: a side connection", ctx.optional("node: a side connection", at.up.then(() => listensStill(at, performance.now())), () => null));
     try {
       const said = await f(at === main ? null : at);
       if (it.more) trials += 1;
@@ -294,62 +296,19 @@ export async function start(ctx) {
         w.gone?.();
       }), () => null);
   };
-  // HOW MUCH THE LINE HOLDS (2027-01-02). Everything between page and node goes over one line, and where that is slow (an ssh tunnel, a
-  // home's way up) large writes stand on it in a row, whatever is asked next behind them all: a tap 24 s, a new connection never
-  // (`BEHIND_MS`). So no more is handed over than it carries in about FILL: `out`, the bytes sent and not known to have
-  // ARRIVED. The node reads a connection in order, so an answer says that all sent before its question has. While large ones are
-  // under way a small question is asked for that (`gauge`: the smallest contract held here, one at a time), and the time it
-  // takes says how much fits, `fits`. Not by the write's own answer: that comes when other nodes have it, up to 75 s later.
-  const FILL = 1500;
-  const QUICK = 600; // (nothing stood before it: room for twice as much)
-  const LEAST = 256 * 1024;
-  const line = { out: 0, fits: 1024 * 1024, sent: [], full: () => line.out >= line.fits && !!smallest(), holds: at => !!line.sent.length && line.sent[0].at <= at + 100 && !!smallest() }; // (`at`, a write's: noted a moment before its bytes are sent)
+  // HOW MUCH THE LINE HOLDS (`node-line`): no more is handed to it than it carries in about FILL.
+  const { line, smallest, bytesOf, onTheLine, passed, roomOnIt } = nodeLine({
+    reads: () => reads,
+    small: (id, what) => asked(plainGet(id), isIt(id), what, WAIT.ask),
+    answers: () => ws.readyState === 1 && !held(),
+    arrived: () => {
+      for (const it of main.sent) if (!it.there && !line.holds(it.at)) it.there = performance.now();
+      if (bounded && main.busy >= RUNS) lookLater(main.sent[0].there);
+    },
+    room: () => largeSlot.look(),
+  });
   // (For the record: what was sent and has not arrived, and what waits for an answer or for a connection.)
   const onTheWay = () => `${Math.round(line.out / 1024)} KB on the way, ${main.busy} large write(s) sent, ${waiters.filter(w => !w.on).length} of ${waiters.length} question(s) not sent yet`;
-  let lastSmall = null;
-  const smallest = () => {
-    let best = null;
-    for (const [id, x] of reads) if (x.s === "HELD" && (!best || (x.said?.bytes ?? 1e9) < best.n)) best = { id, n: x.said?.bytes ?? 1e9 };
-    // (A new connection, and what was held is being read again: the last one.)
-    return (lastSmall = best?.id ?? lastSmall);
-  };
-  const bytesOf = frames => frames.reduce((n, f) => n + (f.byteLength ?? f.length ?? 0), 0);
-  function onTheLine(frames) {
-    const n = bytesOf(frames);
-    line.out += n;
-    line.sent.push({ at: performance.now(), n });
-    if (n > LEAST / 4) gauge();
-  }
-  // (What was sent before `at` has arrived.)
-  function passed(at) {
-    if (!line.sent.length || !(line.sent[0].at < at)) return;
-    while (line.sent.length && line.sent[0].at < at) line.out -= line.sent.shift().n;
-    for (const it of main.sent) if (!it.there && !line.holds(it.at)) it.there = performance.now();
-    if (bounded && main.busy >= RUNS) lookLater(main.sent[0].there);
-    roomAgain();
-  }
-  const roomFor = [];
-  const roomAgain = () => {
-    largeSlot.look();
-    while (roomFor.length && !line.full()) roomFor.shift()();
-  };
-  let gauging = false;
-  function gauge() {
-    const id = !gauging && ws.readyState === 1 && !held() && smallest();
-    if (!id) return;
-    gauging = true;
-    const before = line.out;
-    const at = performance.now();
-    ctx.background("node: how full the line is", ctx.optional("node: how full the line is", asked(plainGet(id), isIt(id), "how full the line is", WAIT.ask), () => null).then(a => {
-      gauging = false;
-      if (!a) return line.out && gauge();
-      const ms = performance.now() - at;
-      if (ms > QUICK) line.fits = Math.max(LEAST, Math.round((before * FILL) / ms));
-      else if (before >= line.fits / 2) line.fits = Math.min(line.fits * 2, 32 * 1024 * 1024);
-      roomAgain();
-      if (line.out > LEAST / 4) gauge();
-    }));
-  }
   // WHETHER THE NODE ANSWERS (onlyabrak, 2027-01-02: a node that had stopped answering, and a page that stood at "Reading the file
   // 0%" and went on asking it: 455 looks for a write, each thing again after every wait). `standing()`: { s, ms it has been so, tries }
   //   "ok"      it answers, or nothing is asked of it
@@ -390,7 +349,7 @@ export async function start(ctx) {
     for (const w of [...waiters]) if (w.side || w.on !== ws) bytesOf(w.frames ?? []) > LARGE ? large.push(w) : sendOn(w);
     ctx.background("node: large writes again", (async () => {
       for (const w of large) {
-        if (line.full()) await new Promise(r => roomFor.push(r));
+        await roomOnIt();
         if (waiters.includes(w)) sendOn(w);
         await up;
       }
@@ -448,58 +407,6 @@ export async function start(ctx) {
   // reason (`ms`, and whether the node was being reconnected to). `ms`: WAIT.ask unless said.
   // `signal` (an AbortSignal): no longer wanted — taken off the list at once (a race won by another: its losers), a
   // `cancelled` fault.
-  // WAITS RECORDED (owner 10-12: "those long waits also need to be recorded, so we know what stalls, what blocks and
-  // what can be optimized"): every question's time to its answer, by what it was (its label with ids taken out) —
-  // how many, how many SLOW (over SLOW_MS), the longest, the total, how many never answered. The visit report carries
-  // the worst (`waits()`); never content.
-  const SLOW_MS = 3000;
-  const LOG_MS = 10000;
-  const stats = new Map();
-  // (An id is hex, or a contract's in base58; both taken out.)
-  const label = what => String(what).replace(/[0-9a-f]{8,}|[1-9A-HJ-NP-Za-km-z]{32,}/gi, "…").replace(/\d{2,}/g, "#").slice(0, 60);
-  // HOW FAST THE NODE ANSWERS, all of it (12-25): every answer counted by how long it took — up to each of LAT's ms, and
-  // over the last — so two releases, or two freenet versions, are compared by their share of slow answers.
-  const LAT = [100, 300, 1000, 3000, 10000, 30000];
-  const lat = Array(LAT.length + 1).fill(0);
-  let unanswered = 0;
-  let large = 0; // writes over LARGE sent (each carries its contract's code)
-  // WHAT THE NODE REFUSED, by its words and the question that heard it. A refusal often names nobody (0.2.180's large
-  // writes, a delegate's full queue): counted here, where it arrives, however the question it reached took it.
-  const refused = new Map();
-  const noteRefused = (said, what) => {
-    // (The core's own shape around a refusal's words and code taken off.)
-    const plain = String(said ?? "no reason given").replace(/^Refused \{ said: "(.*?)", code: "(\w+)".*$/s, "$1 ($2)");
-    const k = `${label(plain)} | ${label(what)}`;
-    if (refused.size < 40 || refused.has(k)) refused.set(k, (refused.get(k) ?? 0) + 1);
-  };
-  const note = (what, ms, timedOut = false) => {
-    const k = label(what);
-    const x = stats.get(k) ?? { n: 0, slow: 0, max: 0, total: 0, timeouts: 0 };
-    x.n += 1;
-    x.total += ms;
-    x.max = Math.max(x.max, ms);
-    if (ms >= SLOW_MS) x.slow += 1;
-    if (timedOut) x.timeouts += 1;
-    stats.set(k, x);
-    // A SLOW ANSWER SAID AS IT HAPPENS (owner 10-25: "put more log, don't assume"): what waited, and how long — the
-    // trace names every wait over LOG_MS, not only the totals the visit report carries.
-    if (!timedOut && ms >= LOG_MS) ctx.log("slow answer", { what: `${what}: answered after ${(ms / 1000).toFixed(1)} s` });
-  };
-  const waits = (top = 8) =>
-    [...stats]
-      .filter(([, x]) => x.slow || x.timeouts)
-      .sort((a, b) => b[1].total - a[1].total)
-      .slice(0, top)
-      .map(([what, x]) => ({ what, ...x, total: Math.round(x.total), max: Math.round(x.max) }));
-  const answered = ms => (lat[LAT.findIndex(x => ms <= x) >= 0 ? LAT.findIndex(x => ms <= x) : LAT.length] += 1);
-  // The node's part of a visit report: answers by how long they took, never answered, refused, and what waits now.
-  const answers = () => ({
-    lat: [...lat],
-    unanswered,
-    large,
-    refused: Object.fromEntries([...refused].sort((a, b) => b[1] - a[1]).slice(0, 8)),
-    open: inFlight().slice(0, 3).map(w => ({ what: label(w.what), ms: w.ms })),
-  });
   const asked = (frames, match, what, ms, signal, side = null, gone = null) =>
     new Promise((resolve, reject) => {
       const w = { match, what, frames, side, gone, at: performance.now(), resolve: v => (clearTimeout(t), answered(performance.now() - w.at), note(what, performance.now() - w.at), resolve(v)) };
@@ -509,7 +416,7 @@ export async function start(ctx) {
         const i = waiters.indexOf(w);
         if (i >= 0) waiters.splice(i, 1);
         if (!w.side) late.push(match), late.length > 200 && late.shift();
-        unanswered += 1;
+        missed();
         note(what, ms, true);
         reject(new Fault("transient", what, { message: `${what}: no answer from the node in ${ms / 1000} s${lost ? " (reconnecting to it)" : ""}`, d: { ms, reconnecting: lost } }));
       }, ms);
@@ -570,7 +477,7 @@ export async function start(ctx) {
               grant();
             });
         });
-        note(`queued for a ${kind} (${urgent ? "urgent" : "background"})`, performance.now() - q0);
+        note(`queued for a ${kind} (${urgent ? "urgent" : "background"})`, performance.now() - q0, false, true);
       }
       try {
         return wanted() ? await f() : undefined;
@@ -615,7 +522,7 @@ export async function start(ctx) {
     const freed = new Promise(r => (free = r));
     const goOn = answer => (own ? goneOn(own, what, frames, out, answer, () => (bounded || free(), !quiet), found => alive(on, since, found && own), () => since) : answer);
     if (frames.reduce((n, f) => n + (f.byteLength ?? 0), 0) <= LARGE) return goOn(send());
-    large += 1;
+    sentLarge();
     const answer = new Promise(give => {
       const placed = () => {
         let on = false;
