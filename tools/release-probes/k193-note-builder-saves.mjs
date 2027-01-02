@@ -63,6 +63,8 @@ try {
     await until("the second note", async () => /second words/.test(await cards()), 60000).catch(() => {});
   }
   check("Note: saved the next time, once", ((await cards()).match(/T second words/g) ?? []).length === 1, await cards());
+  // (What was refused is said no longer once it is saved: its card is there before the save is answered.)
+  check("Note: what a failed save said goes once one is saved", await until("the line gone", async () => !(await a.locator(".keep > .said").textContent()), 60000).then(() => true, () => false), await a.locator(".keep > .said").textContent());
   // (A note changed.)
   await a.locator(".keep .notes").getByText("first words").last().click();
   await until("the editor", async () => a.locator("dialog.editor[open]").count(), 20000);
