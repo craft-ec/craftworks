@@ -17,7 +17,8 @@ const check = (what, ok, got) => (say(ok ? "PASS" : "FAIL", what, got === undefi
 const dir = mkdtempSync("/tmp/k156-");
 const seed = [...fresh].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 1e6, 7);
 const ff = (...a) => execFileSync("ffmpeg", ["-v", "error", "-y", ...a]);
-const film = (name, n, secs = 20) => (ff("-f", "lavfi", "-i", `testsrc2=s=1280x720:r=24:d=${secs}`, "-f", "lavfi", "-i", `sine=440:d=${secs}`, "-vf", `noise=alls=20:allf=t:all_seed=${seed + n}`, "-c:v", "libx264", "-preset", "veryfast", "-b:v", "5M", "-maxrate", "5M", "-bufsize", "5M", "-pix_fmt", "yuv420p", "-c:a", "aac", `${dir}/${name}`), `${dir}/${name}`);
+// (Small enough to go up as they are, in one version.)
+const film = (name, n, secs = 67) => (ff("-f", "lavfi", "-i", `testsrc2=s=640x360:r=24:d=${secs}`, "-f", "lavfi", "-i", `sine=440:d=${secs}`, "-vf", `noise=alls=20:allf=t:all_seed=${seed + n}`, "-c:v", "libx264", "-preset", "veryfast", "-b:v", "1500k", "-maxrate", "1500k", "-bufsize", "1500k", "-pix_fmt", "yuv420p", "-c:a", "aac", `${dir}/${name}`), `${dir}/${name}`);
 
 let b = null;
 const dialogs = [];

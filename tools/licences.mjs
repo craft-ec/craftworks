@@ -82,6 +82,8 @@ for (const [who, licence, url, text] of [
   ["PDF.js 6.4.299", "Apache-2.0", "https://github.com/mozilla/pdf.js", APACHE],
   ["mp4box.js, build of 2022-03-19", "BSD-3-Clause", "https://github.com/gpac/mp4box.js", bsd.slice(bsd.indexOf("Copyright (c)"))],
   ["Mediabunny 1.61.0, unchanged", "MPL-2.0", "https://github.com/Vanilagy/mediabunny", own("vendor/mediabunny/LICENSE")],
+  ["@mediabunny/ac3 1.61.0, unchanged", "MPL-2.0", "https://github.com/Vanilagy/mediabunny/tree/main/packages/ac3", own("vendor/mediabunny-ac3/LICENSE")],
+  ["FFmpeg's AC-3 and E-AC-3 coders, in @mediabunny/ac3", "LGPL-2.1", "https://github.com/FFmpeg/FFmpeg", own("vendor/mediabunny-ac3/COPYING.LGPLv2.1")],
   ["The Rust standard library, dlmalloc and hashbrown", "Apache-2.0", "https://github.com/rust-lang/rust", APACHE],
 ]) list.push([who, licence, url]), add(licence, text, who);
 add("GPL-3.0, which the LGPL-3.0 adds to", GPL3, "as the LGPL-3.0's");

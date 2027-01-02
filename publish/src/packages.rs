@@ -253,6 +253,8 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("mp4box", "bytes", app.join("vendor/mp4box/mp4box.all.min.js")),
         // Mediabunny (vendor/mediabunny, MPL-2.0): run by `video-studio` to make a video's renditions.
         ("mediabunny", "bytes", app.join("vendor/mediabunny/mediabunny.min.mjs")),
+        // Its AC-3 and E-AC-3 decoder (vendor/mediabunny-ac3, MPL-2.0 and LGPL-2.1): fetched for a film with that sound.
+        ("mediabunny-ac3", "bytes", app.join("vendor/mediabunny-ac3/mediabunny-ac3.min.mjs")),
         // PDF.js (vendor/pdfjs, Apache-2.0): run by `book-studio` to read a PDF book.
         ("pdfjs", "bytes", app.join("vendor/pdfjs/pdf.min.mjs")),
         ("pdfjs-worker", "bytes", app.join("vendor/pdfjs/pdf.worker.min.mjs")),

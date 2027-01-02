@@ -8,6 +8,7 @@
 //   await kept.one(id)         // all of it, or null
 //   await kept.check(id, file, going)   // whether it is that draft's file; no id: the draft whose file it is, or null
 //   await kept.again(job, going)        // (another file for an item) the draft it was, or null
+//   await kept.markOf(file)    // by which bytes a file is known again
 //   kept.saving()              // whether one is still being saved
 //   await kept.drop(id, { posted })   // gone, with what its uploads remember (posted: but for pieces still on their way)
 // A LONG TEXT IN ROWS (pure): a table's row holds 64 KiB, and a letter takes up to three bytes.
@@ -142,5 +143,5 @@ export async function start(ctx) {
   }
   const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const onChange = async fn => (await space.account()) && (await storage.table("uploads")).onChange(fn);
-  return { keep, list, one, check, drop, again, newId, onChange, saving: () => saving > 0 };
+  return { keep, list, one, check, drop, again, newId, onChange, markOf, saving: () => saving > 0 };
 }

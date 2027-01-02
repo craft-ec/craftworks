@@ -446,6 +446,8 @@ export async function mount(ctx, el) {
       said.textContent = "";
       try {
         const books = domain === "book" ? await ctx.require("book-studio") : null;
+        // (The same film, not all of its qualities made: the rest is, and nothing is sent again.)
+        if (left?.again && (await studio.goOn(it.ref, x))) return void (await draw());
         if (books ? !books.formatOf(x) : x.type && kinds.mediaOf(x.type)?.domain !== domain) throw new Error(`${x.name} is not ${domain === "audio" || domain === "image" ? "an" : "a"} ${spec.label.toLowerCase()}${domain === "audio" ? " file" : ""}.`);
         const made = books ? await books.prepare(x) : null;
         await publishing.begin([{ file: made?.file ?? x, domain, kind: it.kind, title: it.title || x.name, replace: it.ref, keepCover: keep.checked && domain !== "image", book: made?.about ?? null, app: domain, page: editHref(it.ref) }]);
@@ -453,6 +455,9 @@ export async function mount(ctx, el) {
         await fail(e);
       }
     } });
+    const studio = await ctx.require("video-studio");
+    const left = domain === "video" && (await ctx.optional("studio: still to make", studio.still(it.ref), () => null));
+    const more = !left ? null : h("p", { className: "s", textContent: `Plays in ${left.ready}. ${left.here ? `Adding ${left.next.join(", ")}: keep this page open.` : left.again ? `To add ${left.next.join(", ")}, choose the same file again below.` : `To add ${left.next.join(", ")}, replace the file with the same one.`}` });
     const going = await jobs(j => j.replace === it.ref, () => draw());
     const del = button("Delete", async () => {
       said.textContent = "";
@@ -474,7 +479,7 @@ export async function mount(ctx, el) {
       h("div", { className: "one" }, f, h("aside", {},
         h("section", {}, h("h2", { textContent: "How it is doing" }), nums(numbers(it)), it.comments ? h("a", { href: "#/studio/comments", textContent: "Read the comments" }) : null),
         timed ? h("section", {}, h("h2", { textContent: name }), caps, h("a", { className: "cw-btn", href: `#/caption/for/${encodeURIComponent(it.ref)}`, textContent: `Manage ${name.toLowerCase()}` })) : null,
-        h("section", {}, h("h2", { textContent: "File" }), h("p", { className: "s", textContent: facts }), h("p", { className: "s", textContent: "A new file takes this one's place. Its address, comments and numbers stay." }), domain === "image" ? null : h("label", { className: "row s" }, keep, "Keep the cover it has"), h("div", { className: "row" }, h("label", { className: "cw-btn file" }, file, icon("upload"), "Replace the file"), old)),
+        h("section", {}, h("h2", { textContent: "File" }), h("p", { className: "s", textContent: facts }), more, h("p", { className: "s", textContent: "A new file takes this one's place. Its address, comments and numbers stay." }), domain === "image" ? null : h("label", { className: "row s" }, keep, "Keep the cover it has"), h("div", { className: "row" }, h("label", { className: "cw-btn file" }, file, icon("upload"), left?.again && !left.here ? "Choose the file" : "Replace the file"), old)),
         h("section", {}, h("h2", { textContent: "Delete" }), h("p", { className: "s", textContent: "Its page and what was said on it go too." }), del))),
     ];
   }

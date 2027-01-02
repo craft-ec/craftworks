@@ -20,6 +20,7 @@ const BUILT_WITH = [
   ["PDF.js", "Reading PDF books.", "Apache-2.0", "https://github.com/mozilla/pdf.js"],
   ["mp4box.js", "Playing a video while it arrives.", "BSD-3-Clause", "https://github.com/gpac/mp4box.js"],
   ["Mediabunny", "Preparing a video for upload.", "MPL-2.0", "https://github.com/Vanilagy/mediabunny"],
+  ["FFmpeg", "Reading Dolby Digital sound in a video, as part of @mediabunny/ac3.", "LGPL-2.1", "https://github.com/FFmpeg/FFmpeg"],
 ];
 
 export async function mount(ctx, el) {

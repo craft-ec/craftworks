@@ -117,19 +117,19 @@ if (process.env.OLD_STUDIO) {
   check("... plays", good((r = await plays(G, was.item))), r);
 }
 const av1 = await upload(B, { film: film(seed + 4, "-c:v", "libsvtav1", "-preset", "10", "-g", "120", "-b:v", "500k"), title: "An AV1 film" });
-check("an AV1 film is copied, with an H.264 one beside it for who cannot play it", av1.first.copied && av1.made.join() === "av1 360,avc 360", { made: av1.made, pending: av1.pending });
+check("an AV1 film is posted in H.264, which everyone plays, its own still to add", !av1.first.copied && av1.made.join() === "avc 360" && av1.pending.join() === "av1 360", { made: av1.made, pending: av1.pending });
 check("... and plays", good((r = await plays(G, av1.item))), r);
-// A LARGER FILM: posted as it is, a small one made behind it; its item then names both, and its base still.
+// A LARGER FILM: posted in a small version, itself added behind it; its item then names both, and its base.
 const big = await upload(B, { film: film(seed + 5, "-s", "1280x720", "-b:v", "4M"), title: "A larger film" });
-check("a larger film is posted copied, a smaller one still to make", big.first.copied && big.made.join() === "avc 720" && big.pending.join() === "avc 360", { made: big.made, pending: big.pending, ms: big.ms });
+check("a larger film is posted in a smaller version, itself still to add", !big.first.copied && big.made.join() === "avc 360" && big.pending.join() === "avc 720" && !big.ref.base, { made: big.made, pending: big.pending, ms: big.ms });
 const now = item => B.ev(async item => {
   const it = await (await app.require("items")).get(item);
   const m = await (await app.require("video-player")).manifest(it.files[0]);
   return { made: m.renditions.map(r => `${r.codec} ${r.height}`), pending: m.pending.length, source: !!m.source, base: it.files[0].base?.root };
 }, item);
 let n = null;
-await until("the smaller one made", async () => (n = await now(big.item)).pending === 0, 90000, { every: 2000 }).catch(() => {});
-check("... made, the copy still its source's only one, its base still named", n?.made.join() === "avc 720,avc 360" && !n.source && n.base === big.ref.base.root, n);
+await until("itself added", async () => (n = await now(big.item)).pending === 0, 90000, { every: 2000 }).catch(() => {});
+check("... added, no original kept, its base named", n?.made.join() === "avc 360,avc 720" && !n.source && !!n.base, n);
 await until("the visitor has it", async () => good((r = await plays(G, big.item))), 60000).catch(() => {});
 check("... and plays", good(r), r);
 console.log("RESULT", fails.length ? `FAIL ${fails.length}: ${fails.join("; ")}` : "PASS");

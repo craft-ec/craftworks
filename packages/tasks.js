@@ -178,9 +178,9 @@ export async function start(ctx) {
         id: `video|${v.ref}`,
         s: "doing",
         at: 0,
-        what: `Preparing your video “${v.title}”`,
-        where: `${v.done} of ${v.of} versions · ${v.stage}${v.p ? ` ${pct(v.p)}` : ""}${v.stalled ? " · an open page of yours takes it over within a minute" : ""}`,
-        href: `#/video/p/${v.ref}`,
+        what: v.stopped ? `Higher quality not added yet: “${v.title}”` : `Adding higher quality to “${v.title}”`,
+        where: `${v.done} of ${v.of} versions${v.stopped ? " · open it and choose the same file again to go on" : ` · ${v.stage}${v.p ? ` ${pct(v.p)}` : ""} · keep this page open`}`,
+        href: v.stopped ? `#/studio/e/${encodeURIComponent(v.ref)}` : `#/video/p/${v.ref}`,
         ...seenAt(`video|${v.ref}`, upper(v.stage)),
       })),
     ];
