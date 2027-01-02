@@ -40,6 +40,9 @@ try {
   const [m, t, r] = await Promise.all([who(M, "2468101", "Mona"), who(T, "1357911", "Tomas"), who(R, "9753124", "Rina")]);
   const first = await M.ev(async () => (await app.require("moderators")).holders()[0]?.did ?? null);
   if (first !== m) {
+    // (Closed only once each name is saved: another node reads it.)
+    for (const [u, did, name] of [[T, m, "Mona"], [R, t, "Tomas"], [M, r, "Rina"]])
+      await until(`${name}'s name read on another node`, () => u.ev(async ([d, n]) => String(await (await app.require("directory")).name(d)).startsWith(n), [did, name]), 120000, { every: 2000 });
     const file = process.env.MODERATORS_CONFIG ?? "/tmp/moderators.json";
     writeFileSync(file, JSON.stringify({ list: m }));
     say(`the site names ${first} as its first moderator, not this one: publish again with MODERATORS_CONFIG=${file}, then run this again`);
