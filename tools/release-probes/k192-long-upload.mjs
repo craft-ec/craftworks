@@ -1,7 +1,9 @@
 // A WHOLE FILM PAST 2 GB UPLOADED FROM STUDIO (`video-studio`, `video-copy`, `files`): published in its lowest quality,
 // its full quality added behind it, each with sound; someone at another node plays it from start to end. The browser's
 // memory is watched (a page that runs out of it is loaded again by the browser, and its picked file is gone).
-//   node k192-long-upload.mjs <fresh> <film>      (nodes that hold it: more than 4 GB of hosting each, no bandwidth cap)
+//   node k192-long-upload.mjs <fresh> <film>      (ITEM=<its address>: played only, uploaded before)
+// (A 2.3 GB film is some 14,000 pieces, and a 1.0.0 node keeps 8,192 items nobody follows: four nodes, each of which gets
+// every piece, lose a part of it. Ten nodes, no bandwidth cap, and 12 GB of hosting each.)
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, statSync } from "node:fs";
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
@@ -44,6 +46,8 @@ const now = (u, title) => u.ev(async title => {
   return { ref: it.ref, made: m.renditions.map(r => `${r.codec} ${r.height}`), mb: m.renditions.map(r => Math.round(r.ref?.size / 1e6)), sound: m.renditions.map(r => /opus|mp4a/.test(r.mime)), pending: m.pending.length, source: !!m.source };
 }, title);
 
+let m = { ref: process.env.ITEM };
+if (!m.ref) {
 const title = "A long film";
 const A = await open(process.env.PORT_A ?? 17691, "A", "#/settings");
 // (Someone still logged in on the node, from a run before: out first.)
@@ -61,7 +65,7 @@ await (await input(A, ".cw-up input[name=title]")).fill(title);
 await (await input(A, ".cw-up select[name=audience]")).selectOption("public");
 await A.p.waitForTimeout(1500);
 await (await input(A, ".cw-up button.go")).click();
-let most = 0, first = null, last = "", m = null;
+let most = 0, last = "";
 const loaded = A.loads.n;
 const follow = async () => {
   const mb = A.mb();
@@ -72,7 +76,7 @@ const follow = async () => {
 };
 // 1. IN ITS LOWEST QUALITY FIRST.
 await until("published", async () => /Published in \d+p|can't|not published|failed/i.test(await follow()), 3 * 3600e3, { every: 5000 });
-m = first = await now(A, title);
+m = await now(A, title);
 check("published in its lowest quality, with sound", m?.made.join() === "avc 360" && m.sound.every(Boolean) && m.pending > 0, { ...m, min: mins() });
 // 2. ITS FULL QUALITY BEHIND IT.
 for (let i = 0; ; i++) {
@@ -86,7 +90,9 @@ for (let i = 0; ; i++) {
   await A.p.waitForTimeout(10000);
 }
 check("its full quality added, with sound, the original stored nowhere", m.pending === 0 && m.made.length > 1 && m.sound.every(Boolean) && !m.source, { ...m, min: mins() });
-check("the page was never loaded again, its memory small", A.loads.n === loaded && most < 2500, { loads: A.loads.n - loaded, mostMB: most });
+// (Chrome keeps up to 2 GB of Blobs in its own process before they go to disk; the tab itself is 1.3 GB at most.)
+check("the page was never loaded again, its memory bounded", A.loads.n === loaded && most < 4500, { loads: A.loads.n - loaded, mostMB: most });
+}
 
 // 3. SOMEONE ELSE PLAYS IT, TO THE END.
 const G = await open(process.env.PORT_G ?? 17693, "G", "#/");
@@ -111,11 +117,12 @@ const played = await G.ev(async item => {
 }, m.ref);
 check("another person plays it at the start and at three places sought, and hears it", played.got?.every(x => x.ok && x.sound), played);
 await G.ev(() => { __v.currentTime = 0; __v.playbackRate = 16; __v.play(); __v.onended = () => (window.__ended = true); });
-let at = -1, still = 0, end = null;
+let at = -1, still = 0, end = null, n = 0;
 while (!(end = await G.ev(() => window.__ended ?? false)) && still < 24) {
-  const t = await G.ev(() => __v.currentTime);
+  // (Its speed set again each time: loading anew puts it back to one.)
+  const t = await G.ev(() => ((__v.playbackRate = 16), __v.paused && !window.__ended && __v.play().catch(() => {}), __v.currentTime));
   still = t > at ? 0 : still + 1;
-  if (still === 4) say("stands still at", t);
+  if (still === 4 || n++ % 6 === 0) say(still ? "stands still at" : "at", Math.round(t), "s");
   at = t;
   await G.p.waitForTimeout(5000);
 }
