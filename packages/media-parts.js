@@ -7,7 +7,7 @@
 // A version copied from the file's own packets is the same bytes again, so only what is not there is sent (`from`: id → what
 // `files.mend` saw stored). One encoded may come out as other bytes: it goes up whole, and takes the old one's place once it is there.
 export const start = async ctx => our => {
-  const { files, space, items, kinds, kept, copy, MANIFEST, HEIGHTS, mb, rendition, stepMade, ownOf, soundOf, soundFor, strip, canHere, rateOf, widthFor, putManifest, replaceManifest, videoId, baseOf, lines, sent, stepOf, making, LABEL, stepsOf } = our;
+  const { files, space, items, kinds, kept, copy, MANIFEST, HEIGHTS, mb, rendition, stepMade, ownOf, soundOf, soundFor, strip, canHere, rateOf, widthFor, putManifest, replaceManifest, letGo, videoId, baseOf, lines, sent, stepOf, making, LABEL, stepsOf } = our;
   const mainOf = item => item?.files?.find(f => f.type === MANIFEST) ?? null;
   const read = async f => (await ctx.require("video-player")).manifest(f);
   const refused = message => Object.assign(new Error(message), { kind: "refused-expected" });
@@ -177,6 +177,7 @@ export const start = async ctx => our => {
         const copied = now.renditions.find(r => r.copied && !now.audio && !r.src);
         const [list, base] = await Promise.all([putManifest(now, how.sp, how.pub), copied ? putManifest(baseOf({ ...now, renditions: [copied] }), how.sp, how.pub) : null]);
         await replaceManifest(item, f, { ...list, ...(base ? { base } : how.src ? { base: undefined } : {}) });
+        if (!now.pending?.length) ctx.background("media-parts: its row", letGo(ref));
         onPart(p.id, null);
       } catch (e) {
         onPart(p.id, e);

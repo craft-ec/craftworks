@@ -213,7 +213,7 @@ export async function start(ctx) {
       const pct = Math.round(j.p * 100);
       // (One bar: of the part it is at, in its line, where the parts are listed.)
       const inPart = j.state === "running" && !!look && !!j.parts?.some(p => p.id === j.at);
-      r.word.textContent = inPart ? "" : j.said;
+      r.word.textContent = inPart ? j.waits : j.said;
       r.pct.textContent = j.state === "running" && !inPart ? j.pct : "";
       r.bar.style.width = `${pct}%`;
       r.track.ariaValueNow = String(pct);

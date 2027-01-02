@@ -185,6 +185,13 @@ export async function start(ctx) {
   }
   // (A film's other versions, made behind it once it is published: the same list shows them.)
   await studio.onAdding(() => told());
+  // (A node that does not answer moves nothing: told once a second all the same, so its line says since when — and once it is back.)
+  let down = false;
+  addEventListener("craftworks:steps", ({ detail: { node } }) => {
+    const was = down;
+    down = node.s === "silent" || node.s === "lost";
+    if ((down || was) && (studio.adding().length || [...jobs.values()].some(j => j.state === "running"))) told();
+  });
   // A FILE CHOSEN, beside what is there: nothing is begun.
   const checking = new Map();
   async function compare(ref, file) {

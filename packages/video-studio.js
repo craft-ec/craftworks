@@ -794,7 +794,13 @@ export async function start(ctx) {
   // Told when the queue may have changed (a lease moved, a video listed or made): what shows it redraws then.
   const onQueue = async fn => ((await leases()).onChange(fn), items.onChange(fn));
   // (Its part: what one is made of, and chosen parts of it made again.)
+  // (Nothing more to make of one: what a page said of its making goes, one closed long ago too.)
+  const letGo = async ref => {
+    const t = await leases();
+    await t.settled;
+    if (t.rows().some(r => r.key === ref && r.value)) await t.remove(ref);
+  };
   const making = vid => !!picked.get(vid)?.due;
-  const { partsOf, again: partsAgain, against, versionOf, idOf, chosenOf } = (await ctx.require("media-parts"))({ files, space, items, kinds, kept, copy, MANIFEST, HEIGHTS: NET_HEIGHTS, mb, rendition, stepMade, ownOf, soundOf, soundFor, strip, canHere, rateOf, widthFor, putManifest, replaceManifest, videoId, baseOf, lines, sent, stepOf, making, LABEL, stepsOf });
+  const { partsOf, again: partsAgain, against, versionOf, idOf, chosenOf } = (await ctx.require("media-parts"))({ files, space, items, kinds, kept, copy, MANIFEST, HEIGHTS: NET_HEIGHTS, mb, rendition, stepMade, ownOf, soundOf, soundFor, strip, canHere, rateOf, widthFor, putManifest, replaceManifest, letGo, videoId, baseOf, lines, sent, stepOf, making, LABEL, stepsOf });
   return { partsOf, partsAgain, partsAgainst: against, plan, bestOf, make, probe, frames, progress, kick, toCome, still, goOn, queue, onQueue, adding, onAdding, videoId, MANIFEST };
 }

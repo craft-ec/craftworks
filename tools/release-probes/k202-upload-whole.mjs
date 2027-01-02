@@ -88,7 +88,8 @@ if (process.env.PID_A) {
   say("the node stands still");
   await A.p.waitForTimeout(Number(process.env.CUT ?? 40) * 1000);
   await shot("4-silent");
-  say("as the page says it:", (await words(".st .cw-parts")).slice(0, 500));
+  s = await words(".st .cw-parts");
+  check("meanwhile it says the node does not answer", /Being added now: [^·]* · .*Your Freenet node has not answered for \d+ s/.test(s), s);
   process.kill(Number(process.env.PID_A), "SIGCONT");
 }
 s = await says(".st .cw-parts", /720p .*Available.*/, 20000);

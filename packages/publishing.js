@@ -61,7 +61,7 @@ export async function start(ctx) {
   const [kinds, items, files, tasks, catalog, kept, theme, node, fault] = await Promise.all(["kinds", "items", "files", "tasks", "media-catalog", "upload-drafts", "theme", "node", "fault"].map(n => ctx.require(n)));
   const jobs = new Map(); // id → the job
   const fns = new Set();
-  const view = j => ({ id: j.id, replace: j.replace ?? null, who: j.who ?? null, domain: j.domain, title: j.title, state: j.state, said: j.said, p: j.p, pct: `${Math.round(j.p * 100)}%${j.inAll ? " in all" : ""}`, href: j.href, parts: j.parts ?? null, at: j.at ?? null, step: j.what ?? null, sent: j.done ?? 0, size: j.size ?? 0, part: j.part ?? 0, item: j.item });
+  const view = j => ({ id: j.id, replace: j.replace ?? null, who: j.who ?? null, domain: j.domain, title: j.title, state: j.state, said: j.said, p: j.p, pct: `${Math.round(j.p * 100)}%${j.inAll ? " in all" : ""}`, href: j.href, parts: j.parts ?? null, at: j.at ?? null, step: j.what ?? null, waits: j.waits ?? "", sent: j.done ?? 0, size: j.size ?? 0, part: j.part ?? 0, item: j.item });
   const all = () => [...jobs.values()].map(view);
   let owed = null;
   const told = (now = true) => {
@@ -103,6 +103,8 @@ export async function start(ctx) {
     const said = [down ? j.what : j.step, j.sent, waits].filter(Boolean).join(" · ");
     if (said === j.said) return false;
     j.said = said;
+    // (What is beside the step: the network slow, how long nothing came, the node away. Said too where its parts tell the step.)
+    j.waits = [!down && j.what && j.step.startsWith(`${j.what}. `) ? j.step.slice(j.what.length + 2) : "", waits].filter(Boolean).join(" · ");
     j.task.update({ p: j.p, step: j.step, where: [j.where, j.sent, waits].filter(Boolean).join(" · ") });
     return true;
   }
