@@ -443,6 +443,9 @@ export async function start(ctx) {
     .cw-back { display: inline-flex; align-items: center; gap: 4px; justify-self: start; padding: 6px 10px 6px 4px; margin-left: -4px; border-radius: var(--cw-radius-sm); color: var(--cw-muted); text-decoration: none; font-size: var(--cw-text-sm); font-weight: 600; }
     .cw-back:hover { background: var(--cw-hover); color: var(--cw-fg); }
     /* NO PICTURE of it (a track, a file, a book without a cover): its app's icon, on a soft ground. */
+    /* A PICTURE OF THE OTHER SHAPE than its frame (framed): whole in the middle, over itself, blurred. */
+    img.cw-whole.cw-whole.cw-whole { position: relative; object-fit: contain; }
+    img.cw-under.cw-under.cw-under { position: absolute; inset: -10%; width: 120%; height: 120%; max-width: none; object-fit: cover; filter: blur(18px) brightness(.7); }
     .cw-blank { display: grid; place-items: center; width: 100%; height: 100%; background: var(--cw-accent-soft); color: var(--cw-accent); font-size: 2.4rem; }
     /* A LIST's ROW: what it is (an icon, a picture, a face), its name over a quiet line, what is done at its end. */
     .cw-rows { list-style: none; margin: 0; padding: 0; display: grid; }
@@ -763,8 +766,20 @@ export async function start(ctx) {
   };
   // NOTHING THERE, or it FAILED: the one look (`cw-state`) — words, and what can be done about it. A whole PAGE with
   // nothing on it yet: with its picture too (`icon`: a route, or one of LINES).
+  // A FILM's PICTURE in a frame wider than high, or higher than wide (`tall`): it fills it. One of the other shape (an upright
+  // film in a row of wide ones) stands whole in the middle, never cut to a strip of itself. The frame: `position: relative`.
+  const framed = (src, { tall = false, ...more } = {}) => {
+    const img = h("img", { alt: "", ...more, src });
+    img.addEventListener("load", () => {
+      const [w, hh] = [img.naturalWidth, img.naturalHeight];
+      if (w === hh || hh > w === tall || img.classList.contains("cw-whole")) return;
+      img.before(h("img", { className: "cw-under", src, alt: "" }));
+      img.classList.add("cw-whole");
+    });
+    return img;
+  };
   const state = (text, { failed = false, act = null, icon: pic = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, pic ? h("span", { className: "round" }, blank(pic)) : null, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, status, field, make, seen, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask, save, print, RELY_ON, relyOn };
+  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, framed, row, stats, table, setting, back, head, status, field, make, seen, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask, save, print, RELY_ON, relyOn };
 }

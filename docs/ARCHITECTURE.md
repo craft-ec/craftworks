@@ -521,6 +521,10 @@ one file each, its fragments indexed by byte range and time; a MANIFEST names th
 network's keeping: ONE EFFICIENT family at full quality up to the source's height (4K included), the one the device
 encodes in HARDWARE, measured (AV1 + Opus where it can; else HEVC + AAC — Macs, iPhones, most GPUs), and H.264 + AAC
 only at 720p and 360p as the safety net; a device with no efficient hardware encoder makes an H.264 ladder alone.
+Every size is counted by the SHORTER side (`kinds.linesOf`), so an upright film of 1080×1920 has every step one of 1920×1080
+has. UPRIGHT FILMS: a Short is what its uploader called one, or a plain upright video of three minutes at most
+(`kinds.isShort`); Shorts stand upright in a row and on a page of their own, and in a frame of the other shape a film's
+picture stands whole over itself, blurred (`theme.framed`). Its page has the player at its own shape, as high as the window.
 COPIED, NOT ENCODED, where the source already suits streaming (12-29, `video-copy`): 8-bit H.264, HEVC or AV1 with
 AAC (or Opus beside AV1), a key frame at least every 12 s, at most twice the ladder's rate for its size. Its packets are
 repackaged as they are and that IS the full-quality rendition: the same bytes on every device (encoding never is), so

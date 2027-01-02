@@ -13,6 +13,7 @@
 //   const kinds = await ctx.require("kinds");
 //   kinds.of("movie")        // { kind, domain: "video", label: "Movie", fields: ["year", …] } or null
 //   kinds.domain("short")    // "video"
+//   kinds.isShort(item)      // a Short by its kind, or an upright video of at most three minutes
 //   kinds.inDomain("video")  // ["video", "movie", "episode", "music-video", "short"]
 //   kinds.all()              // every kind that stands on its own (a comment answers one; a message is a conversation's)
 //   kinds.attaching()        // kinds that ATTACH to another item (`in`): a subtitle to a video or an audio item
@@ -39,6 +40,14 @@ const LEAVES = "Craftworks is not an archive: if you stay away for a long time, 
 // first has it last until its day, and no period holds it: one dated next year stood first in New for a year. (`AHEAD`: a
 // clock some minutes fast is an honest one.) `newer`: THE order "newest first", for every list of items.
 const AHEAD = 10 * 60e3;
+// UPRIGHT: a film higher than it is wide, as a phone held up makes it (its file's own size, kept at upload; not known: no).
+const fileOf = it => it?.files?.find(f => f?.width && f?.height) ?? null;
+const upright = f => !!f?.width && f.height > f.width;
+// THE QUALITY of a picture, "1080p": its SHORTER side, so an upright film says the same as one that lies.
+const linesOf = ({ width, height }) => Math.min(width || height, height);
+// A SHORT: what its uploader called one, or a plain video that is one (upright, three minutes at most) whoever forgot to say.
+const SHORT = 180;
+const isShort = it => it?.kind === "short" || (it?.kind === "video" && upright(fileOf(it)) && fileOf(it).duration > 0 && fileOf(it).duration <= SHORT + 1);
 const dated = at => (at > Date.now() + AHEAD ? 0 : (at ?? 0));
 const newer = (a, b) => dated(b.at) - dated(a.at) || (b.at ?? 0) - (a.at ?? 0);
 // The domains kept private at first in their maker's own space (`yoursStartsAs`).
@@ -304,6 +313,9 @@ export async function start() {
     LEAVES,
     dated,
     newer,
+    upright,
+    linesOf,
+    isShort,
     // (A BUNDLE's page is a card — its members listed by its app — with votes, comments and its about.)
     parts: kind => (kind === "bundle" ? { look: "list", votes: true, comments: true, about: true } : PARTS[byKind.get(kind)?.domain] ?? { look: "card", votes: false, comments: false, about: false }),
     of: kind => byKind.get(kind) ?? onTo.get(kind) ?? null,

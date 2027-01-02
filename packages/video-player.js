@@ -19,7 +19,7 @@
 //   await player.manifest(ref)                              // a manifest's contents (its strip, subtitles, renditions)
 //   player.meta(file) -> { poster (a data URL), duration (s), width, height }   // at upload, from the file itself
 export async function start(ctx) {
-  const files = await ctx.require("files");
+  const [files, kinds] = await Promise.all(["files", "kinds"].map(n => ctx.require(n)));
 
   // mp4box.js: its build as bytes, run once as a script (it sets `window.MP4Box`).
   let loading = null;
@@ -239,7 +239,7 @@ export async function start(ctx) {
       if (f.length) families.push(f);
     }
     if (!families.length) return false;
-    const reach = f => f.at(-1).height;
+    const reach = f => kinds.linesOf(f.at(-1));
     const need = Math.min(screenH, Math.max(...families.map(reach)));
     const best = families.find(f => reach(f) >= need) ?? families[0];
     // BELOW IT, what only another family has: a film kept as it came (HEVC, AV1) has its smaller ones in H.264 alone, and a
@@ -253,8 +253,8 @@ export async function start(ctx) {
       ms.duration = m.duration;
     } catch {}
     // Start at what the element shows (not above 720p before anything is measured).
-    const start_ = Math.min(720, (video.clientHeight || 360) * (devicePixelRatio || 1));
-    const upTo = tall => Math.max(0, rs.findLastIndex(r => r.height <= tall));
+    const start_ = Math.min(720, (kinds.linesOf({ width: video.clientWidth, height: video.clientHeight }) || 360) * (devicePixelRatio || 1));
+    const upTo = tall => Math.max(0, rs.findLastIndex(r => kinds.linesOf(r) <= tall));
     // WHAT WAS CHOSEN BEFORE (`want`): a height (the nearest one here, not above it), "data" (automatic, never above SAVER),
     // or null: automatic.
     const top = sound ? unasked(rs) : rs.length - 1;
@@ -297,7 +297,7 @@ export async function start(ctx) {
       ctx.background("video-player: measured", ctx.optional("video-player: measured", p, () => null).then(over)); // (its failure is its asker's to tell)
       return p;
     };
-    const label = r => ({ name: `${r.height}p`, height: r.height, note: r.copied ? "As uploaded" : r.height >= 2160 ? "4K" : "" });
+    const label = r => ({ name: `${kinds.linesOf(r)}p`, height: kinds.linesOf(r), note: r.copied ? "As uploaded" : kinds.linesOf(r) >= 2160 ? "4K" : "" });
     // A FRAGMENT's bytes (`lv`, `i`), asked once: `urgent` when playback needs it next (first in the node's queue); a
     // fragment first asked ahead (background) and then needed asks again, urgently, and takes whichever comes first.
     const fetchSeg = (lv, i, urgent = false) => {

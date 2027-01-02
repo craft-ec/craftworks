@@ -305,7 +305,7 @@ export function make(kinds) {
         if (!kinds.catalogsOf(x.it.kind).includes(by) || !clean(x.it.title)) continue;
         const t = nameOfTitle(x.it.title);
         const f = x.it.files?.find(f => f?.duration || f?.height) ?? x.it.files?.[0];
-        const y = { it: x.it, d: x.d, name: t.name, edition: t.edition, makers: x.d[makers], year: x.d.year ?? t.year, issue: x.d.issue, trusted: !!trusts(x.it), long: f?.duration ?? 0, height: f?.height ?? 0 };
+        const y = { it: x.it, d: x.d, name: t.name, edition: t.edition, makers: x.d[makers], year: x.d.year ?? t.year, issue: x.d.issue, trusted: !!trusts(x.it), long: f?.duration ?? 0, height: f?.height ? kinds.linesOf(f) : 0 };
         (named.get(norm(t.name)) ?? named.set(norm(t.name), []).get(norm(t.name))).push(y);
       }
       const out = [];

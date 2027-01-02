@@ -25,10 +25,10 @@
 //   chrome.icon(name)                          // the controls' icons (play, pause, prev, next, sound…), for a player around it
 const CSS = `@layer components {
 
-    /* ONE SHAPE, the video's own (--cw-pc-w / --cw-pc-h), never taller than 70% of the screen: the box never resizes
+    /* ONE SHAPE, the video's own (--cw-pc-w / --cw-pc-h), never taller than 70% of the screen (--cw-pc-tall): the box never resizes
        as renditions change; the picture fits inside it. Its colour (--cw-pc-on): the app's own, light enough on a picture. */
-    .cw-pc { --cw-pc-on: color-mix(in srgb, var(--cw-accent) 62%, #fff); position: relative; width: 100%; aspect-ratio: var(--cw-pc-w, 16) / var(--cw-pc-h, 9); max-height: 70vh;
-      max-width: calc(70vh * var(--cw-pc-w, 16) / var(--cw-pc-h, 9)); margin-inline: auto; background: #000; border-radius: var(--cw-radius, 8px);
+    .cw-pc { --cw-pc-on: color-mix(in srgb, var(--cw-accent) 62%, #fff); position: relative; width: 100%; aspect-ratio: var(--cw-pc-w, 16) / var(--cw-pc-h, 9); max-height: var(--cw-pc-tall, 70vh);
+      max-width: calc(var(--cw-pc-tall, 70vh) * var(--cw-pc-w, 16) / var(--cw-pc-h, 9)); margin-inline: auto; background: #000; border-radius: var(--cw-radius, 8px);
       overflow: hidden; user-select: none; -webkit-tap-highlight-color: transparent; }
     .cw-pc.cw-pc > video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; max-height: none; object-fit: contain; background: #000; border-radius: 0; }
     .cw-pc:fullscreen { max-width: none; max-height: none; aspect-ratio: auto; width: 100%; height: 100%; border-radius: 0; }
@@ -339,7 +339,7 @@ export async function start(ctx) {
     let chosen = null; // a rendition's index, "data" (the small ones only), or null: Auto
     let reading = null; // the rendition read now
     const shown = () => {
-      const tall = video.videoHeight;
+      const tall = Math.min(video.videoWidth, video.videoHeight); // (by its shorter side, as `kinds.linesOf`)
       if (!levels.length) return tall ? `${tall}p` : "";
       if (!tall) return levels[reading]?.name ?? "";
       return levels.reduce((a, b) => (Math.abs(b.height - tall) < Math.abs(a.height - tall) ? b : a)).name;

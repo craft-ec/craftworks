@@ -30,7 +30,7 @@ const CSS = `@layer components {
   .cw-widget .bar > i { display: block; height: 100%; border-radius: inherit; background: var(--cw-accent); }
   .cw-widget .covers { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--least), 1fr)); justify-content: space-between; gap: ${COVER_GAP}px; padding: 0 var(--cw-space-2); }
   .cw-widget .cover { min-width: 0; display: grid; align-content: start; gap: 2px; color: inherit; text-decoration: none; }
-  .cw-widget .cover > .pic { aspect-ratio: var(--shape); border-radius: var(--cw-radius-sm); overflow: hidden; background: var(--cw-accent-soft); }
+  .cw-widget .cover > .pic { position: relative; aspect-ratio: var(--shape); border-radius: var(--cw-radius-sm); overflow: hidden; background: var(--cw-accent-soft); }
   .cw-widget .cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .cw-widget .cover > :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35; height: 1.35em; }
   .cw-widget .cover > b { font-size: var(--cw-text-sm); font-weight: 600; margin-top: 4px; }
@@ -157,7 +157,7 @@ const covers = (k, list, { shape, least }) => {
   const box = h("div", { className: "covers" }, ...list.map(it => {
     const pic = pictureOf(it);
     return h("a", { className: "cover", href: hrefOf(it), title: it.title ?? "" },
-      h("span", { className: "pic" }, pic ? h("img", { src: pic, alt: "" }) : theme.blank(kinds.domain(it.kind))),
+      h("span", { className: "pic" }, pic ? (kinds.domain(it.kind) === "video" ? theme.framed(pic) : h("img", { src: pic, alt: "" })) : theme.blank(kinds.domain(it.kind))),
       h("b", { textContent: it.title || "Untitled" }),
       h("small", {}, whose(k, it)));
   }));
