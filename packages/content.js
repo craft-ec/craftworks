@@ -465,7 +465,14 @@ export async function start(ctx) {
       // `until` (when the tree holding it was replaced), one per version, newest first, at most `HISTORY` (the plan's).
       async history(id) {
         const seen = new Set();
-        return (await (t.history?.(id) ?? []))
+        // A PERSON's PUBLIC table is one feed, its old values as its tree held them (bytes): each a row as the others' (1-2:
+        // read as they came, not one was understood, and every public post had "No earlier versions"). Its author's to
+        // see: to everyone else a public post is what it says now.
+        if (open && container.did !== me) return [];
+        const versions = (await (t.history?.(id) ?? [])).filter(row => row.value);
+        const text = new TextDecoder();
+        const was = open ? versions.map(v => ({ at: v.at, key: id, value: text.decode(v.value) })).map(v => ({ ...v, id: v.value })) : versions;
+        return was
           .sort((a, b) => b.at - a.at)
           .filter(row => !seen.has(row.id) && seen.add(row.id))
           .map(row => {
