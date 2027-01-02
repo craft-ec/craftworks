@@ -627,8 +627,9 @@ document's table — storage already gives each writer its own feed and readers 
 page applies all feeds' changes and all reach the same document, also after editing offline. Who edits: the space's
 roles or the shared item's editors; each change signed by its device. LIVE: changes travel as contract updates to the
 other editors' nodes, the path a Chat message takes — Chat's delivery delay is how live it feels (NOT YET MEASURED:
-measure Chat between two nodes before committing; seconds = live, much slower = near-live). Cursors and presence:
-short-lived updates outside the document. Feeds compacted into snapshots now and then; history kept. Per app: DOCS a
+measure Chat between two nodes before committing; seconds = live, much slower = near-live). Cursors and presence
+(`presence`): an edit says where its writer is, in its own row; the rest is one short-lived row a device, written over, outside
+the document (the space's `here` table: never filed, never copied), sent only while somebody else is there. Feeds compacted into snapshots now and then; history kept. Per app: DOCS a
 text CRDT with formatting; SHEETS a key per cell (latest write wins per cell), rows and columns inserted as a list CRDT,
 formulas recomputed on each page; SLIDES an ordered list of slides, each a small document. Open decision: ONE library
 for all three — Yjs or Loro (JS) or Automerge (Rust, compiles to wasm, fits the core).
@@ -697,12 +698,12 @@ a snapshot).
    once, on the shared pieces (owner 10-20: no single-author Slides first, built again co-edited). Sheets with a formula
    engine and CSV/XLSX import and export; Slides with a presenter view, themes and PDF export.
    STATUS (live): built — shared items (`share`), the document (`codoc`, on Automerge), Docs, Sheets and Slides, edited
-   together; copies downloaded as Word, Markdown, Excel, CSV and PowerPoint, and printed. A slide is edited as it looks,
+   together, each editor seeing who else is there and where (`presence`, `beside`); copies downloaded as Word, Markdown, Excel, CSV and PowerPoint, and printed. A slide is edited as it looks,
    not as Markdown; the presenter view shows the speaker the notes, the next slide and the time, the audience the slides in a
    window of their own. Word, Excel, PowerPoint, CSV, Markdown and text files open in them (`office-open`; read in the page,
    what has no place is said). Sheets: several sheets, 161 functions, `$` references, rows and columns inserted and
    deleted for everybody at once (each row and column has a lasting name, which formulas are kept by: `sheet-book`), up to
-   100,000 rows and 702 columns. NOT built: pictures, charts, merged cells and frozen rows; cursors and presence.
+   100,000 rows and 702 columns. NOT built: pictures, charts, merged cells and frozen rows.
 
 **Commerce — RESALE of editions (after the token is released and stable):** selling a copy you own, ON THE ITEM'S PAGE
 (owner 10-10: no separate shop): "sell for X" escrows the copy into a SWAP and posts the offer to the item's public

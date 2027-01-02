@@ -109,57 +109,37 @@ export async function open(ctx, el, spec) {
       marks: first?.marks ?? [],
       cells: first?.cells ?? {},
       readOnly: !first?.mayEdit,
-      onSplice: (pos, del, ins) => send(() => codoc.splice(ref, pos, del, ins)),
+      onSplice: (pos, del, ins) => (beside.moved(pos, del, ins.length), send(() => codoc.splice(ref, pos, del, ins))),
       onMark: (start, end, name_, value, on) => send(() => codoc.mark(ref, start, end, name_, value, on)),
       onSet: (key, value) => send(() => codoc.set(ref, key, value)),
       onSets: cells => send(() => codoc.fill(ref, { cells })),
     });
+    const beside = (await ctx.require("beside")).create({ kind, ed }); // who else edits it, and where
     const opening = { label: "Open a file…", run: () => file.choose() };
-    // A COPY to keep, from what is on the screen (what could not be saved is in it). One whose text is still on its way
-    // would be an empty file: said instead.
     let arrived = first?.ready === true;
-    const copies = await ctx.require("office-copy");
-    async function taken(use) {
-      said.textContent = "";
-      if (!arrived) return void (said.textContent = `This ${noun} is still arriving. Try again in a moment.`);
-      try {
-        await use(shell.name() || `Untitled ${noun}`, ed.value());
-      } catch (e) {
-        await fail(e);
-      }
-    }
-    const saveCopy = id =>
-      taken(async (title, value) => {
-        const { name: file, blob } = await copies.make(kind, id, title, value);
-        await ctx.save(file, blob);
-      });
-    // PRINTED the same way: all of it, on pages of its own (the screen shows one slide, and a sheet's empty rows).
-    const onPaper = () =>
-      taken(async (title, value) => {
-        const { html, css } = await copies.paper(kind, value);
-        await ctx.print(title, html, css);
-      });
+    const copies = copiesOf(ctx, await ctx.require("office-copy"), { kind, noun, said, fail, open: () => (arrived ? [shell.name() || `Untitled ${noun}`, ed.value()] : null) });
     shell = (await ctx.require("office-shell")).create({
       app: { name, icon, home: at.base },
       title: it.title || `Untitled ${noun}`,
       readOnly: !first?.mayEdit,
       onRename: first?.mayEdit ? title => items.editItem(ref, it.body ?? "", { title }).catch(fail) : null,
       actions: actionsCap.bar(it, { comments: false, tight: true }),
-      menus: { ...ed.menus, File: [...(at.guest ? [] : [opening]), ...copies.formats(kind).map(({ id, label }) => ({ label: `Download as ${label}`, run: () => ctx.background("office-app: a copy", saveCopy(id)) }))] },
+      menus: { ...ed.menus, File: [...(at.guest ? [] : [opening]), ...copies.menu] },
       tools: ed.tools,
       edit: { undo: ed.undo, redo: ed.redo },
-      onPrint: () => ctx.background("office-app: printing", onPaper()),
+      onPrint: () => copies.print(),
       canvas: ed.canvas,
       fits: ed.fits,
     });
     shell.status(first?.ready === false ? "Opening its first change…" : first?.mayEdit ? "saved" : "View only");
     // (Just made from a file: all it holds is still on its way.)
     if (first?.saving?.left) owe();
+    shell.el.querySelector(".acts").prepend(beside.el);
     const gap = lost(ctx, h, noun, fail);
     box.replaceChildren(said, file.input, gap.el, shell.el);
     ctx.background("office-app: its use", ctx.require("usage").then(u => u.onPage(shell.el, ref, { kind: it.kind, title: it.title ?? null })));
     const tick = async () => {
-      if (!shell.el.isConnected) return;
+      if (!shell.el.isConnected) return void ctx.background("office-app: closed", codoc.here(ref, false));
       if (!waiting()) {
         const s = await codoc.state(ref, { since: v, own: kind === "sheet" }).catch(e => (fail(e), null));
         arrived ||= s?.ready === true;
@@ -171,6 +151,7 @@ export async function open(ctx, el, spec) {
           shell.readOnly(!s.mayEdit);
           if (!s.mayEdit) shell.status("View only");
         }
+        if (s) beside.show(await ctx.optional("office-app: who else is here", () => codoc.here(ref, beside.at()), () => []), s);
       }
       setTimeout(tick, 700);
     };
@@ -213,6 +194,35 @@ export async function open(ctx, el, spec) {
     },
     hold: () => !!editing() || making,
   });
+}
+
+// A COPY to keep, or on paper, from what is on the screen (what could not be saved is in it: `open`). One whose text is still on its way
+// (null) would be an empty file: said instead. Printed, all of it, on pages of its own (the screen shows one slide, and a sheet's empty rows).
+function copiesOf(ctx, copies, { kind, noun, said, fail, open }) {
+  async function taken(use) {
+    said.textContent = "";
+    const now = open();
+    if (!now) return void (said.textContent = `This ${noun} is still arriving. Try again in a moment.`);
+    try {
+      await use(...now);
+    } catch (e) {
+      await fail(e);
+    }
+  }
+  const save = id =>
+    taken(async (title, value) => {
+      const { name: file, blob } = await copies.make(kind, id, title, value);
+      await ctx.save(file, blob);
+    });
+  const onPaper = () =>
+    taken(async (title, value) => {
+      const { html, css } = await copies.paper(kind, value);
+      await ctx.print(title, html, css);
+    });
+  return {
+    menu: copies.formats(kind).map(({ id, label }) => ({ label: `Download as ${label}`, run: () => ctx.background("office-app: a copy", save(id)) })),
+    print: () => ctx.background("office-app: printing", onPaper()),
+  };
 }
 
 // ONE OF THE LIST: what it is, drawn as what it is, its name, when it was last written.

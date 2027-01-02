@@ -503,7 +503,7 @@ export async function start(ctx) {
       // (12-31: what wiki pages listed from many wikis say, `wiki-pages`.)
       "texts",
       // (2027-01-02: what is still added to a video, and the pictures of one picked, `video-studio`; the window a person opened, `slides-window`.)
-      "still", "frames", "toSlide", "endSlides"]);
+      "still", "frames", "toSlide", "endSlides", "here"]); // (`codoc.here`: where this person is in a document open here, said as the others are read)
     // THE WRITES (the person's gesture): every call an app's frame makes that is not a READ is named here — the build's
     // frame rules (`tools/app-check.mjs`) fail a call on neither list, so a read is never refused for want of a name
     // (10-30: \`share.groups\`, \`editions.section\` were). The gate itself: anything not a READ.

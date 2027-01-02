@@ -688,6 +688,7 @@ export async function start(ctx) {
       value: () => ({ text: doc.text, marks: doc.marks.map(m => ({ ...m })) }),
       insert,
       swap,
+      at: () => selection() ?? caret, // where the cursor is, or was last
       focus: () => page.focus(),
       busy: () => Date.now() - typing < 1500 || !!composing,
       readOnly: on => ((readOnly = on), (page.contentEditable = on ? "false" : "true")),

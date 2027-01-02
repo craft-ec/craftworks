@@ -104,7 +104,8 @@ export const start = async ctx => our => {
     const name = Core.id_name(id);
     const isJournal = /^moves-\d{8}$/.test(app); // (the lifecycle's: its writes go behind every other, `node.ask`)
     const ownList = app === "unsent"; // (`sending`'s own list, for this node's next page: never noted in it itself)
-    const last = isJournal || ownList || app === "uploads"; // (their trees behind every other write; `uploads`: how far an upload is, noted every 2 s: its blocks took every place before the pieces themselves, k168)
+    const passing = app === "here"; // (`presence`: one row, true for a minute, written over: never filed, 9 to 23 blocks, nor copied)
+    const last = passing || isJournal || ownList || app === "uploads"; // (their trees behind every other write; `uploads`: how far an upload is, noted every 2 s: its blocks took every place before the pieces themselves, k168)
     let rows = [];
     let lastRaw = null; // its rows as stored, as last read (`raw`)
     let rawFailed = false;
@@ -670,7 +671,7 @@ export const start = async ctx => our => {
     let quiet = null;
     function whenQuiet() {
       clearTimeout(quiet);
-      quiet = setTimeout(() => {
+      quiet = passing ? null : setTimeout(() => {
         if (core.tail_pending(id) > 0) queue = ctx.background("storage: queue", queue).then(() => core.tail_pending(id) > 0 && flush(true)).catch(e => ctx.failed("flush failed", e, `${app}: ${e?.message ?? e}`));
       }, filedAfter(app)); // spread: tables quiet together do not flush together
     }
@@ -712,7 +713,7 @@ export const start = async ctx => our => {
         // node's `write::signed_with` too). Not waited on: a copy is for a reader behind, never for this write. (The
         // lifecycle JOURNAL — `moves-<day>`, ~275 steps a probe — has none: no record anywhere names its steps, so no
         // reader is ever behind one by evidence, and each copy is one more contract a node holds: nodes evict by count.)
-        const copy = isJournal || ownList ? null : core.tail_versioned_put(id);
+        const copy = isJournal || ownList || passing ? null : core.tail_versioned_put(id);
         // (Its waiter matches ITS OWN put by name — a bare "put" matcher took the step's own answer: live k87-rot on 4411bbf,
         // "saving to pins: no answer from the node in 60 s".)
         if (copy) ctx.background("storage: a step's copy", ctx.optional("storage: a step's copy put", ask(Array.from(copy[1]), x => x.kind === "put" && x.key === copy[0], `${app}: its copy at seq ${p.seq}`, WAIT.save, null, { last: true }), () => null));

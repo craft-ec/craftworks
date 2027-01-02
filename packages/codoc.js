@@ -16,6 +16,8 @@
 //   await codoc.splice(ref, pos, del, insert)  // an edit (positions: UTF-16 units, a text field's) → { text, v }
 //   await codoc.mark(ref, start, end, name, value, on)
 //   await codoc.set(ref, key, value)   // a cell (a sheet's `c:A1`, a slide's `s:<id>:title`; null: cleared); state's `cells`
+//   await codoc.here(ref, at)   // this person has it open, at `at` ("3" or "3-9" in a text; a cell, a slide by its name) → the
+//       // others editing it now, `[{ id, who, at, on }]` (`presence`). `at` false: closed
 //   await codoc.fill(ref, { text, marks, cells })   // MANY AT ONCE (a file opened, a paste): `text` put first, `marks` [{ start, end, name,
 //       // value }], `cells` [[key, value]] — as few changes as fit in rows, not one each
 //   await codoc.state(ref, { since: v })   // with what it holds left out while `v` is still that (`own: true`: or all since is this page's own)
@@ -23,7 +25,7 @@
 // Every call takes and gives plain values: an app in its own frame reaches it through the host.
 export async function start(ctx) {
   const [items, storage, space, roles, node] = await Promise.all(["items", "storage", "space", "roles", "node"].map(n => ctx.require(n)));
-  const glue = await ctx.require("doc-glue");
+  const [glue, presence] = await Promise.all([ctx.require("doc-glue"), ctx.require("presence")]);
   await glue.default({ module_or_path: await ctx.require("doc-wasm") });
   // THIS PAGE's ACTOR: its own (every concurrent writer one of its own — two devices of one account too).
   const actor = crypto.getRandomValues(new Uint8Array(16));
@@ -73,14 +75,22 @@ export async function start(ctx) {
             r.onChange?.(() => t.admit(admitted));
             r.onWriters?.(() => t.admit(admitted));
           }
+          // (A document's OTHERS: its editors, by who signed what they wrote. In a person's own public place nobody else writes.)
+          const may = (who, when) => who === it.by || R.mayWrite({ action: "edit", item: { kind: it.kind, by: it.by, meta: it.meta }, writer: who, r, at: when }) === true;
+          const me = await space.me.strict();
+          const near = r || at.public ? presence.of({ doc: it.id, device: sp?.self, me, author: id => (r ? r.author({ id }) : it.by), may, say: sp && !at.public ? word => hereSaid(sp, word) : null }) : null;
+          const words = (rows, first) => near?.saw(rows.map(x => ({ ...parse(x.value), id: x.id ?? (r ? null : it.by) })), first); // (a person's own table says no writer: it is theirs)
           const rowsNow = () => t.rows().map(x => ({ key: x.key, c: parse(x.value)?.c })).filter(x => typeof x.c === "string");
           const had = rowsNow();
-          const o = { doc: glue.Doc.load(actor, had.map(x => unb64(x.c))), t, seen: new Set(had.map(x => x.key)), v: 1, theirs: 1, it, r, sp, me: await space.me.strict(), pending: [], slow: false, late: null, why: null, failed: 0, sending: null, timer: null, told: [], gap: null };
+          const o = { doc: glue.Doc.load(actor, had.map(x => unb64(x.c))), t, seen: new Set(had.map(x => x.key)), v: 1, theirs: 1, it, r, sp, me, near, words, members: sp && !at.public, pending: [], slow: false, late: null, why: null, failed: 0, sending: null, timer: null, told: [], gap: null };
           all.add(o);
+          words(t.rows(), true);
           gapOf(o, LATE_MS);
           t.onChange(() => {
             const fresh = rowsNow().filter(x => !o.seen.has(x.key));
             if (!fresh.length) return;
+            const keys = new Set(fresh.map(x => x.key));
+            words(t.rows().filter(x => keys.has(x.key)), false);
             fresh.forEach(x => o.seen.add(x.key));
             if (o.doc.apply(fresh.map(x => unb64(x.c)))) o.theirs = o.v += 1;
             gapOf(o, LATE_MS);
@@ -131,7 +141,9 @@ export async function start(ctx) {
       try {
         const key = await keyOf(bytes);
         o.seen.add(key);
-        await o.t.put(key, JSON.stringify({ at: Date.now(), c: b64(bytes) }));
+        const p = o.caret ?? undefined; // (where its writer is: `presence`)
+        await o.t.put(key, JSON.stringify({ at: Date.now(), c: b64(bytes), p }));
+        if (p != null) o.near?.edited(p);
       } catch (e) {
         o.why = ctx.say(e) ?? String(e?.message ?? e);
         clearTimeout(o.timer);
@@ -160,7 +172,7 @@ export async function start(ctx) {
     o.timer = setTimeout(() => ctx.background("codoc: write", flush(o)), 400);
   };
   const standing = o => ({ left: o.pending.length, how: !o.pending.length ? "saved" : o.why || o.slow ? "unsaved" : "saving", why: o.why });
-  addEventListener("pagehide", () => open_.forEach(p => ctx.background("codoc: flush on leaving", p.then(o => flush(o)))));
+  addEventListener("pagehide", () => open_.forEach(p => ctx.background("codoc: flush on leaving", p.then(o => (o.near?.left(), flush(o))))));
   // NOT SAVED YET: the browser asks before the page closes, and an update of the app waits (`drafts.holds`).
   const all = new Set(); // every document opened here
   const owing = () => [...all].some(o => o.pending.length > 0);
@@ -220,6 +232,7 @@ export async function start(ctx) {
       at += n;
       text = text.slice(n);
     }
+    o.caret = placed(o, String(pos + String(insert).length));
     return { text: o.doc.text(), v: o.v };
   }
 
@@ -236,6 +249,56 @@ export async function start(ctx) {
     if (!(await mayEdit(o))) throw new Error("you may read this, not edit it");
     write(o, o.doc.set(String(key), value == null ? undefined : String(value)));
     return { v: o.v };
+  }
+
+  // WHO ELSE EDITS IT NOW, AND WHERE (`presence`). In a text a place is said by the characters it stands by, and read back where they are now.
+  const placed = (o, at) => (o.it.kind !== "doc" ? String(at).slice(0, 64) : String(at).split("-").slice(0, 2).map(n => o.doc.cursor(Number(n) || 0)).join("|"));
+  const readAt = (o, p) => {
+    if (o.it.kind !== "doc" || !p) return p || null;
+    const at = p.split("|").slice(0, 2).map(c => o.doc.place(c));
+    return at.includes(undefined) ? null : at.join("-");
+  };
+  // (The words of a space's documents: one table, read only while one of them is open here.)
+  const hereOf = new Map(); // space id → Promise<its table>
+  const hereTable = sp => {
+    if (!hereOf.has(sp.id)) hereOf.set(sp.id, storage.table("here", sp).catch(e => (hereOf.delete(sp.id), Promise.reject(e))));
+    return hereOf.get(sp.id);
+  };
+  // (One on its way at a time, and the newest after it: on a slow line none waits behind older ones.)
+  const saying = new Map(); // space id → the word to be written next, or null
+  function hereSaid(sp, word) {
+    const busy = saying.has(sp.id);
+    saying.set(sp.id, word);
+    if (!busy) ctx.background("codoc: here", hereWritten(sp).finally(() => saying.delete(sp.id)));
+  }
+  async function hereWritten(sp) {
+    const t = await hereTable(sp);
+    for (let w; (w = saying.get(sp.id)); ) saying.set(sp.id, null), await t.put(`at-${String(sp.self).slice(0, 16)}`, JSON.stringify({ ...w, at: Date.now() }), false);
+  }
+  async function listen(o) {
+    const t = await hereTable(o.sp);
+    const ours = () => t.rows().filter(x => parse(x.value)?.d === o.it.id);
+    o.words(ours(), true);
+    t.onChange(() => o.words(ours(), false));
+  }
+  const AWAY_MS = 20_000; // (not asked for so long: closed, or a tab nobody looks at)
+  async function here(ref, at = "") {
+    const o = await opened(ref);
+    if (!o.near) return [];
+    clearTimeout(o.away);
+    if (at === false) return o.near.left(), [];
+    if (o.members) o.listening ??= ctx.background("codoc: who is here", listen(o).catch(e => ((o.listening = null), Promise.reject(e))));
+    await o.listening;
+    try {
+      if (at !== "" && at != null) o.caret = placed(o, at);
+    } catch {
+      // (Its text is not here yet, or shorter than the editor's for a moment: where it was before.)
+    }
+    o.away = setTimeout(() => o.near.left(), AWAY_MS);
+    // (Nobody else could have it open: nothing is said.)
+    if (o.members && (o.r.members?.().length ?? 0) < 2) return [];
+    const found = document.hidden || !(await mayEdit(o)) ? o.near.others() : o.near.here(o.caret);
+    return found.map(x => ({ ...x, at: readAt(o, x.at) }));
   }
 
   // MANY AT ONCE: each change as large as surely fits in a row (what it says counted whole: packed, it is a fraction of that).
@@ -288,5 +351,5 @@ export async function start(ctx) {
     return { into, done: () => (moving.delete(ref), free()) };
   }
 
-  return { create, state, splice, mark, set, fill, lift };
+  return { create, state, splice, mark, set, fill, here, lift };
 }
