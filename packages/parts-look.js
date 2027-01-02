@@ -34,7 +34,7 @@ export async function start(ctx) {
     .cw-parts input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: var(--cw-accent); }
     .cw-parts .acts { gap: var(--cw-space-2) var(--cw-space-3); align-items: center; padding-top: var(--cw-space-2); border-top: 1px solid var(--cw-line); }
     .cw-parts .acts { display: grid; grid-template-columns: max-content minmax(0, 1fr); } .cw-parts .acts > .s { margin: 0; } .cw-parts .acts > .hint { grid-column: 1 / -1; } .cw-parts .acts > .hint:empty { display: none; }
-    .cw-parts label.file { position: relative; } .cw-parts label.file > input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    .cw-parts label.file { position: relative; justify-content: center; } .cw-parts label.file > input { position: absolute; width: 1px; height: 1px; opacity: 0; }
     .cw-parts label.file:focus-within { outline: 2px solid var(--cw-accent); outline-offset: 2px; }
     .cw-parts label.file[aria-disabled="true"] { opacity: .5; pointer-events: none; }
     .cw-parts .bar { display: block; height: 6px; border-radius: 3px; overflow: hidden; background: var(--cw-hover); } .cw-parts .is .bar { margin-top: 6px; } .cw-parts .bar i { display: block; height: 100%; background: var(--cw-accent); }

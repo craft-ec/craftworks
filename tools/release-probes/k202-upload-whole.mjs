@@ -2,7 +2,7 @@
 // the plan is shown before anything is sent; each quality has its line until the last is there; the same film chosen under
 // "Upload" is known, and nothing is sent; the line cut while a quality is being added, it goes on by itself;
 // one quality made from another film, the other stays; then all of it from that film: the old one plays until the new is as good.
-//   node k202-upload-whole.mjs <fresh>      (needs ffmpeg; SHOTS=<dir>; PID_A: the node to stop and start, its process id; CUT=<s>)
+//   node k202-upload-whole.mjs <fresh>      (needs ffmpeg; SHOTS=<dir>; PID_A: the node to stop and start, its process id; CUT=<s>; PHONE=1: A at a phone's width)
 import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
@@ -19,7 +19,7 @@ const film = (name, n, ...more) => (execFileSync("ffmpeg", ["-v", "error", "-y",
 const [one, two, cut] = [film("One.mkv", 1), film("Two.mkv", 2), film("Cut.mkv", 3, "-t", String(SECS - 8))];
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME, args: ["--autoplay-policy=no-user-gesture-required"] });
 async function open(port, label, hash) {
-  const p = await (await b.newContext({ viewport: { width: 1280, height: 1000 }, deviceScaleFactor: process.env.SHOTS ? 2 : 1 })).newPage();
+  const p = await (await b.newContext({ ...(process.env.PHONE && label === "A" ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 1000 } }), deviceScaleFactor: process.env.SHOTS ? 2 : 1 })).newPage();
   p.on("dialog", d => d.accept().catch(() => {}));
   await traced(p, label, TRACE);
   await p.goto(`http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}${hash}`);
@@ -115,6 +115,7 @@ check("every quality is ticked of another film", ok(s) && !/jumps/.test(s), s);
 await tick(["avc-360"]);
 s = await says(picked, /It is 8 seconds shorter.*720p.*jumps.*Take away what isn't ticked/, 10000);
 check("another length is said, with what stays", ok(s), s);
+await (await input(picked)).scrollIntoViewIfNeeded();
 await shot("6-one-quality");
 await (await input(`${picked} .send`)).click();
 s = await says(".cw-parts .job", /1 part uploaded/, 240000);
@@ -143,6 +144,12 @@ while (Date.now() - t < 300000) {
 check("the old one played in both qualities until the new one had both", went && during.every(d => /360,720 plays$/.test(d)), during);
 s = await says(".st .cw-parts", /720p .*Available/, 60000);
 check("its page shows the new one's parts", ok(s), s);
+// (DOWNLOAD, the best first, as it looks: k203 saves with it.)
+await A.ev(async ref => { const items = await app.require("items"); const it = await items.get(ref); location.hash = items.pageOf(it.ref, it.kind); }, ref);
+await (await input('.cw-acts button[title="Download"]')).click();
+s = await says(".cw-down", /720p .*MB.*360p .*MB/, 30000);
+check("Download lists both", ok(s), s);
+await shot("9-download");
 console.log("RESULT", fails.length ? `FAIL ${fails.length}: ${fails.join("; ")}` : "PASS");
 await b.close();
 process.exit(fails.length ? 1 : 0);
