@@ -30,7 +30,7 @@ test("a delete names what it is of, and changes its words as it ends", () => {
 test("a failure stays until the same thing is saved; a document's change is each its own", async () => {
   globalThis.addEventListener ??= () => {};
   let procs = [];
-  const mods = { lifecycle: { procs: () => procs, putAway: ids => (procs = procs.filter(p => !ids.includes(p.id))) }, signals: { byMark: e => ({ id: names.signalOf(e) }) }, kinds: { of: k => ({ label: names.labelOf(k) }) }, space: { mine: async () => [], account: async () => null, shown: s => s.name }, items: { get: async () => null }, auth: { current: () => null } };
+  const mods = { lifecycle: { procs: () => procs, putAway: ids => (procs = procs.filter(p => !ids.includes(p.id))) }, signals: { byMark: e => ({ id: names.signalOf(e) }) }, kinds: { of: k => ({ label: names.labelOf(k) }) }, space: { mine: async () => [], account: async () => null, shown: s => s.name }, items: { get: async () => null }, auth: { current: () => null }, awake: { hold: () => () => {}, words: () => "" } };
   const ctx = { require: async n => mods[n], optional: (_, p, f) => Promise.resolve(p).catch(f), background: (_, p) => p, cache: (m, k, f) => f() };
   const realTimeout = globalThis.setTimeout;
   globalThis.setTimeout = (f, ms) => { const t = realTimeout(f, ms); t.unref?.(); return t; };
