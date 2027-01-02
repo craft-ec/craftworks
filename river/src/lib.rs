@@ -27,7 +27,9 @@ pub mod talk;
 const AUTHOR: &str = "9Ebskq4y7NvJpTQTrF1FAxU8g6bR4Rhe4TRikXba55EJ";
 const POINTER: &[u8] = b"river.room-contract";
 /// The newest version this package knows: never one below it, whatever a pointer read late says.
-const KNOWN: (u32, &str) = (21, "8c0379f77b65ea796445da4df0ff628d226c86f962ff8a374582b7a7d5d09bf7");
+const KNOWN: (u32, &str) = (22, "392571fc44bf854a9a809de9b938c2ec17501f4b152de3a916ff51f17e3d1bb9");
+/// Versions before it that `river-core` does not list yet, the newest first: rooms left there are found too.
+const SINCE: &[&str] = &["8c0379f77b65ea796445da4df0ff628d226c86f962ff8a374582b7a7d5d09bf7"];
 /// The owner of River's official room: a room everybody's client reads, so the current program can be had from it.
 const OFFICIAL: &str = "4uNUKFzZQCnzo4K2ecZ16cMsYEEfoaRS35z6exEsbvm4";
 
@@ -113,7 +115,12 @@ pub fn params(owner: &str) -> Result<Vec<u8>, String> {
 /// Every version this package knows, the newest first: where a room that slept through some of them is looked for.
 pub fn versions() -> Vec<String> {
     let mut v = vec![KNOWN.1.to_string()];
-    v.extend(LEGACY_ROOM_CONTRACT_CODE_HASHES.iter().rev().map(hex::encode).filter(|h| h != KNOWN.1));
+    v.extend(SINCE.iter().map(|h| h.to_string()));
+    for h in LEGACY_ROOM_CONTRACT_CODE_HASHES.iter().rev().map(hex::encode) {
+        if !v.contains(&h) {
+            v.push(h);
+        }
+    }
     v
 }
 pub fn official() -> Result<String, String> {
