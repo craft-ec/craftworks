@@ -92,7 +92,8 @@ await until("the composer", () => A.f.locator(".cw-room .compose .rich[contented
 writeFileSync(plain, randomBytes(24e6));
 await A.f.locator(".cw-room .compose button.insert").click();
 await (await input("dialog.cw-insert input[type=file]")).setInputFiles(plain);
-l = await said(".cw-room .compose", x => x.some(t => /9\d%/.test(t)), "5-chat", 60000);
+// (Behind the file in Drive, still on its way: "reading" until its own first pieces are sent.)
+l = await said(".cw-room .compose", x => x.some(t => /9\d%/.test(t)), "5-chat", 240000);
 check("a file attached in a chat", amounts(l).length > 0, amounts(l).slice(0, 3).concat(l.slice(0, 3)));
 }
 console.log("RESULT", fails.length ? `FAIL ${fails.length}: ${fails.join("; ")}` : "PASS");
