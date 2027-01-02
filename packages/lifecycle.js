@@ -31,7 +31,7 @@ export async function start(ctx) {
     if (quiet) MACHINES.group.quiet.push(name);
   }
   journalPart(our);
-  const { pending, cameFromLogin, adopt, chosenName, carry, flush, clearOldMoves, keepNow, journal } = our;
+  const { pending, cameFromLogin, adopt, chosenName, afterReload, carry, flush, clearOldMoves, keepNow, journal } = our;
 
   const states = new Map(); // `${machine}|${key}` → { s, since, event, detail }
   const listeners = new Map(); // machine → [fn]
@@ -172,6 +172,8 @@ export async function start(ctx) {
     return to;
   }
 
+  our.transition = transition;
+
   // A JOB: `run()` every `every` ms (and once at the start, after `delay`), only while `needs()` says true; its why-not
   // otherwise (a string: the job is PAUSED with it, and resumes when it holds again). One run at a time; a run that
   // throws is met as a fault and the job goes on. `stop()` ends it for good. The page's jobs, as they stand: `jobs()`.
@@ -297,5 +299,5 @@ export async function start(ctx) {
   job("journal: old moves cleared", { every: 600e3, delay: 90e3, needs: async () => !!(await (await ctx.require("space")).account()) || "nobody is logged in", run: () => clearOldMoves() });
 
   // (`accountsOf`: whom a build's state says it holds — the one reading, its guards' too; `names`: whether it names one.)
-  return { MACHINES, accountsOf, names, state, count, transition, become, on, logOnce, snapshot, procs: () => [...procs.values()], putAway, step, tellAbout, job, jobs, deleting, journal, keepNow, carry, chosenName, cameFromLogin };
+  return { MACHINES, accountsOf, names, state, count, transition, become, on, logOnce, snapshot, procs: () => [...procs.values()], putAway, step, tellAbout, job, jobs, deleting, journal, keepNow, carry, chosenName, afterReload, cameFromLogin };
 }

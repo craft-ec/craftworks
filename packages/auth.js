@@ -109,23 +109,43 @@ export async function start(ctx) {
       if (r.movedFrom || ctx.identityPrior.some(p => holdsStill(p, who))) {
         tell("Your PIN is right. Bringing your keys over from the version before");
         await bounded(retireEarlier(pin, r.movedFrom ?? null, r.movedWhole ?? false, who), 120_000, "the retirement walk");
-      } else {
-        // (Not known within a second: the next login's.)
-        let sought = null;
-        await bounded(missing.then(m => (sought = m)), 1000, "whether a key is missing");
-        if (sought) {
-          tell("Your PIN is right. Looking for an older key on your node");
-          await bounded(seekKeys(pin, who, sought), SEEK_MS, "a missing key looked for in the earlier builds");
-        }
+      }
+      // (Not known within a second: the next login's, which waits for it — `noteMissing`. Until 1-02 no login did, a node that
+      // reads the account's directory slowly never looked; nor did one whose earlier build still named the account.)
+      let sought = null;
+      const noted = Array.isArray((await ctx.optional("auth: parked", (keptOnce ??= keptHere()), () => new Map())).get(missingAt(who)));
+      await bounded(missing.then(m => (sought = m)), noted ? 15_000 : 1000, "whether a key is missing");
+      if (sought) {
+        tell("Your PIN is right. Looking for an older key on your node, a minute at most");
+        const said = { of: sought.gaps.length, found: 0, asked: [], cut: true }, t = Date.now();
+        await bounded(seekKeys(pin, who, sought, said), SEEK_MS, "a missing key looked for in the earlier builds");
+        sayAfter(said, Date.now() - t);
       }
     }
     return r;
   }
   // A KEY THIS ACCOUNT ASKED FOR IN VAIN (`storage`'s gaps), LEFT WITH THE ENTRY A WORDS LOGIN REPLACED (12-30: before the
   // words took its keys over, `keysBefore`): an earlier build still knows that entry. Looked for once for each newest
-  // earlier build and each key more that is missing (SOUGHT, on the account's directory; cut off at SEEK_MS or closed half-way: twice more), at a PIN login:
+  // earlier build and each key more that is missing (SOUGHT, on the account's directory; cut off at SEEK_MS, closed half-way, or one not asked: twice more), at a PIN login:
   // the one moment the account's secret can be read, and the page forgets it as it loads again. Nothing missing: nothing asked.
-  const SEEK_MS = 10_000, SEEK_BUILDS = 3, SOUGHT = "sought";
+  // (SEEK_MS was 10 s until 1-02: a slow node takes a minute to start a build put away. Kept under a name of its own since, so the
+  // tries of that search don't count.)
+  const SEEK_MS = 60_000, SEEK_BUILDS = 3, SEEK_AMONG = 8, SOUGHT = "sought-2";
+  // THAT A KEY IS MISSING, kept beside the lists of accounts (`Park`), where a login reads it before the account is open.
+  const missingAt = did => `missing:${did}`;
+  async function noteMissing(did) {
+    const kept = await (keptOnce ??= keptHere()), m = await ctx.optional("auth: keys missing", missingKeys(), () => undefined);
+    if (m === undefined || !!m === Array.isArray(kept.get(missingAt(did)))) return;
+    if (!m && !kept.has(missingAt(did))) return;
+    if (!(await ctx.optional("auth: park", id.park(missingAt(did), m ? [] : null), () => null))?.parked) return;
+    kept.set(missingAt(did), m ? [] : null);
+    if (m) move(ctx.identityPrior[0], "seek", { why: `${m.gaps.length} key(s) asked for in vain, not looked for yet: the next PIN login looks` });
+  }
+  // WHAT A SEARCH CAME TO, in a health record of the page after the login's reload (numbers alone, and how each build took it).
+  function sayAfter({ of, found, asked, cut, self }, ms) {
+    const why = `looked for ${of} key(s) in ${Math.round(ms / 1000)} s${cut ? ", CUT OFF" : ""}: ${found} found; ${self ?? (asked.map((how, i) => `${i + 1}: ${how}`).join(", ") || "no earlier build asked")}`;
+    life.afterReload("build", keyOf(ctx.identityPrior[0]), "seek", { why, found, of, cut, asked });
+  }
   async function missingKeys() {
     const storage = await ctx.require("storage"), newest = ctx.identityPrior[0];
     if (!newest) return null;
@@ -137,47 +157,59 @@ export async function start(ctx) {
   // Newest build first, until every missing key is found. Proven by the account's own secret (`memberByWords`): never another
   // account's entry, and no PIN tried there. That entry's PIN there becomes the present one (never an older one again),
   // in one write: closed at any moment, the build is as a login with the words leaves it.
-  async function seekKeys(pin, did, { gaps, note, before }) {
+  async function seekKeys(pin, did, { gaps, note, before }, said) {
     await note(before + 1);
     const here = new TextDecoder().decode(await ctx.require("identity-build"));
     const me = (await id.handoverFrom(here, pin, did))?.handed;
-    if (!me?.data) return;
+    if (!me?.data) return void (said.self = "this build did not hand the account's secret");
     const names = (await id.namesFrom(here, pin, did))?.names;
     const data = hexBytes(names ? names + me.data : me.data);
     const nameOf = (space, e) => `${hex(space).slice(0, 16)}|${e}`, lacks = new Set(gaps);
     for (const [space, epochs] of await id.keysOfMember(null, did, pin, null, here)) for (const [e] of epochs) lacks.delete(nameOf(space, e));
-    let whole = true;
-    for (const prior of ctx.identityPrior.slice(0, SEEK_BUILDS)) {
-      if (!lacks.size) break;
-      const got = await seekIn(prior, me.seed, did, pin, data);
-      if (!got) {
-        whole = false;
-        continue;
-      }
+    said.of = lacks.size;
+    let whole = true, asked = 0;
+    for (const prior of ctx.identityPrior.slice(0, SEEK_AMONG)) {
+      if (!lacks.size || asked === SEEK_BUILDS) break;
+      const k = said.asked.push("not answered yet") - 1;
+      const { how, got } = await seekIn(prior, me.seed, did, pin, data);
+      said.asked[k] = how;
+      if (got) asked += 1;
+      else if (how !== NOT_THERE) whole = false;
+      if (!got) continue;
       const found = got.flatMap(([space, epochs]) => epochs.filter(([e]) => lacks.has(nameOf(space, e))));
       if (found.length) await handOver({ keys: got });
+      said.found += found.length;
       ctx.log("earlier build", { what: `${keyOf(prior).slice(0, 12)}…: ${lacks.size} missing key(s) looked for with the entry before: ${found.length} there` });
       for (const [space, epochs] of got) for (const [e] of epochs) lacks.delete(nameOf(space, e));
     }
-    // (One did not answer, a build the node is still loading: the next PIN login looks again.)
+    // (One could not be asked, a build the node is still loading: the next PIN login looks again.)
     if (whole || !lacks.size) await note(3);
+    said.cut = false;
   }
-  // One build: registered again for this only where it was put away, and put away again after. Null: it did not answer.
+  // One build: registered again for this only where it was put away, and put away again after. `how` it took it, in words for
+  // the record; `got`: its keys, where it was asked to the end.
+  const NOT_THERE = "not there, no code to start it";
   async function seekIn(prior, mine, did, pin, data) {
     await going.get(prior);
     let r = await id.memberByWords(did, data, prior);
     let open = false;
-    const away = !!r?.missing && (await id.archived()).has(prior);
+    const away = !!r?.missing;
+    if (away && !(await id.archived()).has(prior)) return { how: NOT_THERE };
     const back = away && !!(await id.registerPrior(prior)).registered;
+    if (away && !back) return { how: "could not be started" };
     try {
       if (back) r = await id.memberByWords(did, data, prior);
-      if (r?.silent || (away && r?.missing)) return null;
+      const on = back ? "started again" : "there";
+      if (r?.silent || r?.missing) return { how: `${on}, no answer` };
+      if (r === null) return { how: `${on}, can't read the question`, got: [] };
       const seed = r?.handed?.seed;
-      if (!seed || seed === mine) return [];
+      if (!seed) return { how: `${on}, not this account`, got: [] };
+      if (seed === mine) return { how: `${on}, present entry only`, got: [] };
       open = true;
-      if (!(await id.setPinFrom(prior, hexBytes(seed), did, pin, data))) return null;
+      if (!(await id.setPinFrom(prior, hexBytes(seed), did, pin, data))) return { how: `${on}, entry before: not opened` };
       const got = await id.keysOfMember(null, did, pin, null, prior);
-      return got.whole ? got.filter(([, epochs]) => epochs.length) : null;
+      const n = got.reduce((n, [, epochs]) => n + epochs.length, 0);
+      return got.whole ? { how: `${on}, entry before: ${n} key(s)`, got: got.filter(([, epochs]) => epochs.length) } : { how: `${on}, entry before: keys not all answered` };
     } finally {
       if (open) await ctx.optional("auth: its session closed", id.lockFrom(prior), () => null);
       if (back) await id.unregisterPrior(prior);
@@ -494,6 +526,7 @@ export async function start(ctx) {
     if (housekept || !current) return;
     housekept = true;
     const did = current.did;
+    await noteMissing(did);
     if (!life.cameFromLogin && !heldBack.length) {
       const newest = ctx.identityPrior.slice(0, 8);
       await readList(newest, "whether an earlier build is still on this node");

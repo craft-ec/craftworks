@@ -258,11 +258,15 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   asked), only when it was put away before, and not while any login's mark is on it, this page's or another's, nor when
   who uses it is not answered. A PIN walk that wants it meanwhile waits, and registers it again. **A sweep held back by a
   mark goes again** at the housekeeping's next run (10 minutes), until nothing is.
-- **B15** a key asked for in vain is looked for in the newest three earlier builds, at a PIN login (12-30: a login with the
-  words left the keys with the entry before it, which an earlier build still knows). Only where one is missing
-  (`gaps`), once for each new build and each key more missing, 10 s at most: the page forgets the PIN as it loads again, so it cannot
-  wait for the spaces. The entry there is proven by the account's own secret, never by trying a PIN; its PIN there becomes the
-  present one; the build is put away again (`auth.seekKeys`; closed half-way, B14 puts it away).
+- **B15** a key asked for in vain is looked for in the earlier builds, at a PIN login (12-30: a login with the words left the
+  keys with the entry before it, which an earlier build still knows). Only where one is missing (`gaps`), once for each new
+  build and each key more missing (tried twice more when cut off): the newest eight, until three were asked to the end, a
+  minute at most — a slow node takes that long to start one put away (10 s until 1-02) — and the dialog says so. The page
+  forgets the PIN as it loads again, so it cannot wait for the spaces. That a key is missing is kept beside the lists as
+  `missing:<did>` by the housekeeping: a login that finds it waits up to 15 s to read which, any other 1 s. The entry there is
+  proven by the account's own secret, never by trying a PIN; its PIN there becomes the present one; the build is put away
+  again (`auth.seekKeys`; closed half-way, B14 puts it away). **What it came to is a health record** of the page after the
+  reload (`lifecycle.afterReload`): how many keys, found, cut off or not, what each build answered — no key, no id.
 
 **Events** (the walk's answers and its acts; `—` impossible, `·` nothing). `take` (the member moved here from it) is a
 step of `LISTS`, `CANNOT_SAY` and `SILENT`, refused where a newer build names the account (B8):

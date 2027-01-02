@@ -413,9 +413,9 @@ test("the keys of the member before the words are read before another is made, a
   }
 });
 // (12-30: an account restored before the words took its keys over: the entry before is known to an earlier build only.)
-async function seeking({ gaps = { "a|5": [2, 0] }, mark = null, held = [], builds, away = [] }) {
+async function seeking({ gaps = { "a|5": [2, 0] }, mark = null, held = [], builds, away = [], codeOf = null }) {
   const n = routed(builds.map(() => ({ lists: [OTHER], holds: "O" })), { current: [DID], ownPin: true });
-  const id = await n.ctx.require("identity"), require = n.ctx.require, marks = { gaps, sought: mark && [n.prior[0].split(":")[0], 3, mark] }, regs = new Set(away.map(i => n.prior[i]));
+  const id = await n.ctx.require("identity"), require = n.ctx.require, marks = { gaps, "sought-2": mark && [n.prior[0].split(":")[0], 3, mark] }, regs = new Set(away.map(i => n.prior[i]));
   const at = p => builds[n.prior.indexOf(p)];
   n.ctx.require = async name => (name === "identity-build" ? new TextEncoder().encode("own:x") : name === "storage" ? { upkeepMark: async k => marks[k], setUpkeepMark: async (k, v) => void (marks[k] = v) } : require(name));
   Object.assign(id, {
@@ -431,16 +431,19 @@ async function seeking({ gaps = { "a|5": [2, 0] }, mark = null, held = [], build
     keysOfMember: async (_s, _d, _p, _x, p) => (p === "own:x" ? [["a", held.map(e => [e, "k"])]] : (n.ev.push(["keys", p]), Object.assign([["a", at(p).keys.map(e => [e, "k"])]], { whole: true }))),
     keepLacking: async (epochs, space) => (n.ev.push(["keep", space, epochs.map(e => e[0])]), epochs.length),
   });
+  const said = []; // (what the page after the login's reload puts into its health record)
+  life.afterReload = (...move) => void said.push(move);
+  if (codeOf) id.archived = async () => new Set(codeOf.map(i => n.prior[i]));
   const r = await (await authMod.start(n.ctx)).unlock("4321", DID);
   assert.ok(r.unlocked);
-  return { n, marks, of: k => n.ev.filter(e => e[0] === k).map(e => e[1]) };
+  return { n, marks, said, of: k => n.ev.filter(e => e[0] === k).map(e => e[1]) };
 }
 test("a key asked for in vain is looked for at a PIN login, newest earlier build first, up to the one that gives it", async () => {
   const { n, marks, of } = await seeking({ builds: [{ seed: "11", keys: [] }, { seed: "22", keys: [5, 7] }, { seed: "33", keys: [5] }] });
   assert.deepEqual(of("keys"), [n.prior[1]], JSON.stringify(n.ev));
   assert.deepEqual(n.ev.filter(e => e[0] === "pin"), [["pin", n.prior[1], DID, "4321"]], "its PIN there: the present one");
   assert.deepEqual(n.ev.filter(e => e[0] === "keep").map(e => e[2]), [[7, 5]]);
-  assert.equal(marks.sought[1], 3);
+  assert.equal(marks["sought-2"][1], 3);
 });
 test("two missing keys in two earlier builds: both found; one more missing than last time: looked for again", async () => {
   const { n, of } = await seeking({ gaps: { "a|5": [2, 0], "a|6": [1, 0] }, mark: 1, builds: [{ seed: "22", keys: [5] }, { seed: "33", keys: [6] }, { seed: "44", keys: [5, 6] }] });
@@ -454,12 +457,26 @@ test("nothing missing, held by now, or looked for already: no earlier build aske
 });
 test("a build that does not answer is not taken for one without the key: looked for again at the next PIN login", async () => {
   const { marks, of } = await seeking({ builds: [{ silent: true, keys: [] }] });
-  assert.deepEqual([of("pin"), marks.sought[1]], [[], 1]);
+  assert.deepEqual([of("pin"), marks["sought-2"][1]], [[], 1]);
 });
 test("another account's build gives nothing and gets no PIN; one put away goes away again, also when it has nothing", async () => {
   const { n, of } = await seeking({ builds: [{ keys: [5] }, { seed: "22", keys: [9] }], away: [1] });
   assert.deepEqual([of("pin"), of("register"), of("unregister"), of("lock")], [[n.prior[1]], [n.prior[1]], [n.prior[1]], [n.prior[1]]]);
   assert.deepEqual(of("keep"), []);
+});
+test("what the look came to is said after the reload: how many keys, found, each build's answer, never a key or a space", async () => {
+  const { n, said } = await seeking({ gaps: { "a|5": [2, 0], "a|6": [1, 0] }, builds: [{ seed: "11", keys: [] }, { seed: "22", keys: [5] }, { silent: true, keys: [] }] });
+  const [machine, , event, d] = said[0];
+  assert.deepEqual([said.length, machine, event, d.of, d.found, d.cut], [1, "build", "seek", 2, 1, false]);
+  assert.deepEqual(d.asked, ["there, present entry only", "there, entry before: 1 key(s)", "there, no answer"]);
+  assert.match(d.why, /^looked for 2 key\(s\) in \d+ s: 1 found; 1: there/);
+  assert.ok(!/a\|5|4321|did:/.test(JSON.stringify(d)) && !JSON.stringify(d).includes(n.prior[1]));
+});
+test("a build gone from the node whose code nobody kept is passed over, and an older one asked in its place", async () => {
+  const { said, of, marks } = await seeking({ builds: [{ seed: "22", keys: [5] }, { seed: "22", keys: [] }, { seed: "22", keys: [] }, { seed: "22", keys: [5] }], away: [0, 3], codeOf: [3] });
+  assert.equal(said[0][3].asked[0], "not there, no code to start it");
+  assert.equal(said[0][3].found, 1, JSON.stringify(said));
+  assert.deepEqual([of("register").length, of("unregister").length, marks["sought-2"][1]], [1, 1, 3]);
 });
 test("a registration, and an account not on this node: no earlier build asked for a member", async () => {
   const { n, by } = await resetting([{ lists: [OTHER], holds: "O" }], { current: [], handed: true });

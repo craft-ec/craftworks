@@ -226,6 +226,7 @@ const MACHINES = {
         "keys-gathered": { from: "*" },
         "keys-not-read": { from: "*" },
         "epochs-kept": { from: "*" },
+        seek: { from: "*" }, // (a key asked for in vain, looked for in the earlier builds: under the newest one's name)
       },
     },
     // A BACKGROUND JOB (upkeep, sync, the usage flush, keeping): runs every `every` ms only while what it NEEDS holds;

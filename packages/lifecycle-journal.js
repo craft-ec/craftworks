@@ -43,6 +43,7 @@ export const start = async ctx => our => {
     carried = null;
     if (!our.owner || c?.did !== our.owner) return;
     called ??= c.called ?? null;
+    if (c.after?.length) setTimeout(() => c.after.forEach(x => our.transition(...x)));
     if (!c.moves?.length) return;
     pending.unshift(...c.moves);
     ctx.log("lifecycle", { what: `${c.moves.length} move(s) carried over the login's reload` });
@@ -52,9 +53,13 @@ export const start = async ctx => our => {
   // card once the account is open, and gives it up (null) when it is there.
   let called = null;
   const chosenName = (...given) => (given.length && (called = given[0] || null), called);
+  // A MOVE SAID BY THE PAGE AFTER that reload (`afterReload(machine, key, event, detail)`): its health record is sent by a page that
+  // stays, where one sent just before the reload was lost with the page (1-02).
+  const after = [];
+  const afterReload = (...move) => void after.push(move);
   // …named just before that reload (`login`).
   function carry() {
-    if (our.owner) globalThis.name = CARRY + JSON.stringify({ did: our.owner, moves: [...inFlight, ...pending], ...(called ? { called } : {}) });
+    if (our.owner) globalThis.name = CARRY + JSON.stringify({ did: our.owner, moves: [...inFlight, ...pending], ...(after.length ? { after } : {}), ...(called ? { called } : {}) });
   }
   function flush() {
     our.flushing = null;
@@ -179,5 +184,5 @@ export const start = async ctx => our => {
     return pending.map(e => ({ ...e, device }));
   }
 
-  Object.assign(our, { pending, cameFromLogin, adopt, chosenName, carry, flush, clearOldMoves, keepNow, journal });
+  Object.assign(our, { pending, cameFromLogin, adopt, chosenName, afterReload, carry, flush, clearOldMoves, keepNow, journal });
 };

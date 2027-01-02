@@ -506,10 +506,13 @@ test("a login's owed moves are carried over its reload, taken by that account's 
   before.carry();
   assert.equal(globalThis.name, "", "nobody logged in: nothing named");
   before.transition("session", "me", "open", { did: "did:a" });
+  before.afterReload("build", "looked-1", "seek", { why: "looked for 1 key(s)" });
   before.carry();
   const name = globalThis.name;
   const kept = () => Object.values(store.rows).flatMap(m => [...m.values()].map(v => JSON.parse(v).key)).filter(k => k === "carried-1").length;
-  const other = await page();
+  const other = await page(), looked = [], others = [];
+  const hear = (l, to) => l.on("build", (key, _to, _from, event, d) => event === "seek" && to.push(`${key} ${d.why}`));
+  hear(other, others);
   assert.equal(globalThis.name, "", "read once");
   assert.equal(other.cameFromLogin, true);
   other.transition("session", "me", "open", { did: "did:b" });
@@ -517,9 +520,12 @@ test("a login's owed moves are carried over its reload, taken by that account's 
   assert.equal(kept(), 0, "another account's session never takes them");
   globalThis.name = name;
   const after_ = await page();
+  hear(after_, looked);
   after_.transition("session", "me", "open", { did: "did:a" });
   assert.equal(await after_.keepNow(), true);
   assert.equal(kept(), 1, "written by the page after the reload");
+  await new Promise(r => setTimeout(r));
+  assert.deepEqual([looked, others], [["looked-1 looked for 1 key(s)"], []], "what the login left to say: a move of the page after it, that account's");
   await before.keepNow();
   store = null;
 });
