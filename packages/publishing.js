@@ -47,11 +47,14 @@ const STAGES = [
 ];
 export function progressOf({ stage = "", p = 0, slow = false } = {}) {
   const [, said, from, to] = STAGES.find(([re]) => re.test(stage)) ?? [null, "Finishing", 0.95, 0.97];
-  return { said: slow ? `${said}. The network is slow to take some pieces` : said, p: from + (to - from) * Math.max(0, Math.min(1, p || 0)) };
+  // (A video's goes version by version: which one it is now.)
+  const which = /^(storing|encoding) .*?(\d+p)$/.exec(stage)?.[2];
+  const what = which ? `${/^enc/.test(stage) ? "Making" : said} ${which}` : said;
+  return { said: slow ? `${what}. The network is slow to take some pieces` : what, p: from + (to - from) * Math.max(0, Math.min(1, p || 0)) };
 }
 
 export async function start(ctx) {
-  const [kinds, items, files, tasks, catalog, kept] = await Promise.all(["kinds", "items", "files", "tasks", "media-catalog", "upload-drafts"].map(n => ctx.require(n)));
+  const [kinds, items, files, tasks, catalog, kept, theme] = await Promise.all(["kinds", "items", "files", "tasks", "media-catalog", "upload-drafts", "theme"].map(n => ctx.require(n)));
   const jobs = new Map(); // id → the job
   const fns = new Set();
   const view = j => ({ id: j.id, replace: j.replace ?? null, who: j.who ?? null, domain: j.domain, title: j.title, state: j.state, said: j.said, p: j.p, href: j.href });
@@ -72,7 +75,7 @@ export async function start(ctx) {
     const up = j.replace ? { space: j.place.place, public: j.place.public } : j.outside ? { space: null, public: true } : await items.uploadPlace({ board: j.space?.id ?? null, audience: j.audience });
     const opts = { space: up.space, public: up.public, app: j.app ?? j.domain, keepOriginal: j.keepOriginal, lossless: !!j.lossless, draft: j.id, onProgress };
     // (A book was opened in its app's frame — a stranger's PDF is never read in this page: here its bytes are put.)
-    if (j.book) return { ...(await files.put(j.file, { space: up.space, public: up.public, app: opts.app, draft: j.id, onProgress: e => e.phase !== "reading" && onProgress({ stage: "uploading", slow: !!e.slow, p: e.done / Math.max(1, e.size) }) })), name: j.file.name, ...j.book };
+    if (j.book) return { ...(await files.put(j.file, { space: up.space, public: up.public, app: opts.app, draft: j.id, onProgress: e => e.phase !== "reading" && onProgress({ stage: "uploading", slow: !!e.slow, done: e.done, size: e.size, p: e.done / Math.max(1, e.size) }) })), name: j.file.name, ...j.book };
     const maker = makerOf(j.domain);
     if (maker === AV) return (await ctx.require("video-studio")).make(j.file, opts);
     if (maker === "image-studio") return (await ctx.require("image-studio")).make(j.file, opts);
@@ -90,9 +93,10 @@ export async function start(ctx) {
       // (Tried again after its file was up: the file is not sent twice.)
       j.ref ??= await make(j, e => {
         const at = progressOf(e);
-        j.said = at.said;
+        const sent = theme.sentOf(e.done, e.size);
+        j.said = [at.said, sent].filter(Boolean).join(" · ");
         j.p = Math.max(j.p, at.p);
-        j.task.update({ p: j.p, step: at.said });
+        j.task.update({ p: j.p, step: at.said, where: [j.where, sent].filter(Boolean).join(" · ") });
         told(false);
       });
       j.said = "Uploaded. Publishing it";

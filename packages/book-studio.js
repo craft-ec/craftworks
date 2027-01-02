@@ -198,7 +198,7 @@ export async function start(ctx) {
   async function make(file, { space = null, public: pub = false, app = "book", onProgress = () => {} } = {}) {
     onProgress({ stage: "reading", p: 0 });
     const r = await prepare(file);
-    const up = await files.put(r.file, { space, public: !!pub, app, onProgress: p => onProgress({ stage: "uploading", p: p.done / Math.max(1, p.size) }) });
+    const up = await files.put(r.file, { space, public: !!pub, app, onProgress: p => onProgress({ stage: "uploading", done: p.done, size: p.size, p: p.done / Math.max(1, p.size) }) });
     return { ...up, name: file.name, ...r.about };
   }
 

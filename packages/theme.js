@@ -780,6 +780,8 @@ export async function start(ctx) {
   };
   const state = (text, { failed = false, act = null, icon: pic = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, pic ? h("span", { className: "round" }, blank(pic)) : null, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
+  // HOW MUCH OF A FILE IS SENT: "350.0 MB of 1.20 GB" ("" where nothing is sent yet or nobody says how large it is).
+  const sentOf = (done, of) => (of > 0 ? `${size(Math.min(done || 0, of))} of ${size(of)}` : "");
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, framed, row, stats, table, setting, back, head, status, field, make, seen, publishes, dayOf, when, at, time, named, state, size, cell, loading, action, ask, save, print, RELY_ON, relyOn };
+  return { h, pictureOf, addressOf, colourOf, icon, has, copy, appIcon, face, blank, framed, row, stats, table, setting, back, head, status, field, make, seen, publishes, dayOf, when, at, time, named, state, size, sentOf, cell, loading, action, ask, save, print, RELY_ON, relyOn };
 }

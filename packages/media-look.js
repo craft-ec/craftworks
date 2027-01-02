@@ -246,7 +246,7 @@ export async function start(ctx) {
     const showMaking = async () => {
       if (!el.isConnected || v.by !== (await space.me.strict())) return;
       const pr = await studio.progress(v.ref);
-      making.textContent = pr ? `Processing ${pr.done} of ${pr.of}: ${pr.stage}${pr.p ? ` ${Math.round(pr.p * 100)}%` : ""}` : "";
+      making.textContent = pr ? `Processing ${pr.done} of ${pr.of}: ${pr.stage}${pr.size ? ` · ${theme.sentOf(pr.sent, pr.size)}` : ""}${pr.p ? ` · ${Math.round(pr.p * 100)}%` : ""}` : "";
       quiet = pr ? 0 : quiet + 1;
       if (quiet < 6) setTimeout(showMaking, 3000);
     };

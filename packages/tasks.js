@@ -159,7 +159,7 @@ export async function start(ctx) {
   const pct = p => `${Math.round((p || 0) * 100)}%`;
   async function queued() {
     if (!followed || !(await ctx.require("auth")).current()) return [];
-    const [files, studio, publishing] = await Promise.all([ctx.require("files"), ctx.require("video-studio"), ctx.require("publishing")]);
+    const [files, studio, publishing, theme] = await Promise.all(["files", "video-studio", "publishing", "theme"].map(n => ctx.require(n)));
     const drafts = await soon("drafts", ctx.optional("tasks: drafts", publishing.drafts(), () => []), []);
     const [ups, vids] = await Promise.all([soon("uploads", ctx.optional("tasks: files.uploads", files.uploads(), () => []), []), soon("videos", ctx.optional("tasks: studio.queue", studio.queue(), () => []), [])]);
     return [
@@ -169,17 +169,17 @@ export async function start(ctx) {
         s: "doing",
         at: d.at,
         what: `Upload not finished: “${d.title}”`,
-        where: `${pct(d.sent)} sent · open it to go on`,
+        where: `${theme.sentOf(d.sent * d.size, d.size)} sent · ${pct(d.sent)} · open it to go on`,
         href: d.replace ? d.page : `#/studio/up/${d.domain}/draft/${d.id}`,
         ...seenAt(`draft|${d.id}`, "Sending the file in pieces"),
       })),
-      ...ups.filter(u => !u.draft).map(u => ({ id: `up|${u.name}|${u.size}`, s: "doing", at: u.at ?? 0, what: `Uploading “${u.name}”`, where: `${pct(u.done)} of ${(u.size / 1e6).toFixed(u.size < 1e7 ? 1 : 0)} MB · if it stopped, pick the file again to go on`, ...seenAt(`up|${u.name}|${u.size}`, "Sending the file in pieces") })),
+      ...ups.filter(u => !u.draft).map(u => ({ id: `up|${u.name}|${u.size}`, s: "doing", at: u.at ?? 0, what: `Uploading “${u.name}”`, where: `${theme.sentOf(u.done * u.size, u.size)} · ${pct(u.done)} · if it stopped, pick the file again to go on`, ...seenAt(`up|${u.name}|${u.size}`, "Sending the file in pieces") })),
       ...vids.map(v => ({
         id: `video|${v.ref}`,
         s: "doing",
         at: 0,
         what: v.stopped ? `Higher quality not added yet: “${v.title}”` : `Adding higher quality to “${v.title}”`,
-        where: `${v.done} of ${v.of} versions${v.stopped ? " · open it and choose the same file again to go on" : ` · ${v.stage}${v.p ? ` ${pct(v.p)}` : ""} · keep this page open`}`,
+        where: `${v.done} of ${v.of} versions${v.stopped ? " · open it and choose the same file again to go on" : ` · ${v.stage}${v.size ? ` · ${theme.sentOf(v.sent, v.size)}` : ""}${v.p ? ` · ${pct(v.p)}` : ""} · keep this page open`}`,
         href: v.stopped ? `#/studio/e/${encodeURIComponent(v.ref)}` : `#/video/p/${v.ref}`,
         ...seenAt(`video|${v.ref}`, upper(v.stage)),
       })),

@@ -363,7 +363,7 @@ export async function mount(ctx, el) {
           if (!(await theme.ask(drop, { text: `Delete the draft “${d.title}”?`, ok: "Delete" }))) return;
           await publishing.remove(d.id).then(() => paint(), async e => (said.textContent = (await ctx.say(e)) ?? ""));
         }, " danger");
-        const how = d.said ? d.said : d.begun ? `Upload not finished · ${pct}% sent` : "Not uploaded yet";
+        const how = d.said ? d.said : d.begun ? `Upload not finished · ${theme.sentOf(d.sent * d.size, d.size)} sent · ${pct}%` : "Not uploaded yet";
         return h("div", { className: "draft" },
           h("span", { className: `pic ${d.domain}` }, d.thumb ? h("img", { src: d.thumb, alt: "" }) : blank(d.domain)),
           h("div", { className: "what" },

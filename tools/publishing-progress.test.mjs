@@ -16,3 +16,9 @@ for (const [what, stages] of Object.entries(RUNS))
     at.forEach((x, i) => i && assert.ok(x.p >= at[i - 1].p, `${stages[i >> 1]}: ${x.p} after ${at[i - 1].p}`));
     assert.deepEqual(at.map(x => x.said === "Finishing"), at.map((_, i) => i >= at.length - 2));
   });
+
+test("a video's upload says which version it is at", () => {
+  assert.equal(progressOf({ stage: "encoding H.264 360p", p: 0.5 }).said, "Making 360p");
+  assert.equal(progressOf({ stage: "storing H.264 360p", p: 0.5 }).said, "Uploading 360p");
+  assert.equal(progressOf({ stage: "uploading", p: 0.5 }).said, "Uploading");
+});

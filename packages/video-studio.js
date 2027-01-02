@@ -49,7 +49,7 @@ const beside = (own, heights, rateOf) => (own.codec === "avc" ? heights.filter(h
 
 // A file on its way (`files.put`), said as the stage `what`: how much was SENT. (It is read through first, for its
 // address; told as sent, that put the bar at its end before anything had gone.)
-const sent = (say, what) => e => e.phase !== "reading" && say(what, e.done / Math.max(1, e.size), !!e.slow);
+const sent = (say, what) => e => e.phase !== "reading" && say(what, e.done / Math.max(1, e.size), { slow: !!e.slow, done: e.done, size: e.size });
 
 // THE ORDER they are made in: the lowest first; of two as high the H.264 one, which plays everywhere; the original last.
 export const inOrder = steps => [...steps].sort((a, b) => !!a.original - !!b.original || a.height - b.height || (b.codec === "avc") - (a.codec === "avc"));
@@ -218,7 +218,7 @@ export async function start(ctx) {
       ctx.failed("video-studio", err, `${file.name}: not encoded here (${err?.message ?? err}): the file as it is`);
       const isVideo = /^video\//.test(file.type);
       const m = isVideo ? await ctx.optional("video-studio: meta", (await ctx.require("video-player")).meta(file), () => ({})) : {};
-      const up = await files.put(file, { space: opts.space ?? null, public: !!opts.public, app: opts.app ?? "video", inline: opts.inline ?? true, draft: opts.draft ?? null, onProgress: sent((stage, p, slow) => opts.onProgress?.({ stage, p, slow }), "uploading") });
+      const up = await files.put(file, { space: opts.space ?? null, public: !!opts.public, app: opts.app ?? "video", inline: opts.inline ?? true, draft: opts.draft ?? null, onProgress: sent((stage, p, how) => opts.onProgress?.({ stage, p, ...how }), "uploading") });
       return { ...up, name: file.name, ...(m.poster ? { preview: m.poster } : {}), ...(m.width && m.height ? { width: m.width, height: m.height } : {}), ...(m.duration ? { duration: m.duration } : {}) };
     }
   }
@@ -263,7 +263,7 @@ export async function start(ctx) {
   }
   async function encode(file, { space = null, public: pub = false, keepOriginal = false, lossless = false, draft = null, onProgress = () => {} } = {}) {
     const M = await mb();
-    const say = (stage, p = 0, slow = false) => onProgress({ stage, p, slow });
+    const say = (stage, p = 0, how = {}) => onProgress({ stage, p, ...how });
     const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
     const track = await input.getPrimaryVideoTrack();
     if (!track) return makeAudio(M, file, input, { space, pub, keepOriginal, lossless, draft, say });
@@ -538,7 +538,7 @@ export async function start(ctx) {
     const count = { done: m.renditions.length, of: m.renditions.length + m.pending.length };
     const lease = (stage, p, more = {}) => ((lastBeat = Date.now()), t.put(v.ref, JSON.stringify({ device, at: Date.now(), stage, p: Math.round((p || 0) * 100) / 100, ...count, ...more })));
     let beat = 0;
-    const say = (stage, p) => ((lastBeat = Date.now()), lastBeat - beat > SAY_EVERY && ((beat = lastBeat), ctx.background("video-studio: lease", lease(stage, p))));
+    const say = (stage, p, { done, size } = {}) => ((lastBeat = Date.now()), lastBeat - beat > SAY_EVERY && ((beat = lastBeat), ctx.background("video-studio: lease", lease(stage, p, size ? { sent: done, size } : {}))));
     const M = await mb();
     let r = null;
     for (const x of m.pending) if (!r && (await canHere(M, x, widthFor(m.width, m.height, x.height)))) r = x;
@@ -632,6 +632,7 @@ export async function start(ctx) {
         next: m.pending.map(named),
         stage: !l || (quiet && !l.waiting) ? "waiting for its turn" : l.stage,
         p: quiet ? 0 : l.p,
+        ...(!quiet && l.size ? { sent: l.sent, size: l.size } : {}),
         here: !!l && l.device === device && !quiet,
         // (Nobody is making it: its page was closed, and its file has to be chosen again.)
         stopped: quiet && !picked.has(m.vid),

@@ -208,7 +208,7 @@ export async function start(ctx) {
         const m = kinds.mediaOf(file.type);
         const at = await uploadAt();
         const inline = row.claim(it, file.size);
-        const opts = { space: at.space, app: from?.app, public: at.public, inline, onProgress: e => (pct.textContent = e.stage === "uploading" ? `${Math.round((e.p || 0) * 100)}%` : `${e.stage} ${Math.round((e.p || 0) * 100)}%`) };
+        const opts = { space: at.space, app: from?.app, public: at.public, inline, onProgress: e => (pct.textContent = [e.stage === "uploading" ? "" : e.stage, theme.sentOf(e.done, e.size), `${Math.round((e.p || 0) * 100)}%`].filter(Boolean).join(" · ")) };
         // PUBLISHED: the one upload form over the editor (`publisher.dialog`: kind, title, fields, who sees it — for whom
         // the item being written is, to start) — cancelled, nothing is sent and the file leaves the editor.
         if (m?.maker && publish) {
@@ -228,7 +228,7 @@ export async function start(ctx) {
         }
         const ref = m?.maker
           ? await (await ctx.require(m.maker)).make(file, opts)
-          : await drive.upload(file, { space: at.space, from, public: opts.public, inline, onProgress: e => (pct.textContent = e.phase === "reading" ? "reading…" : `${Math.round((100 * e.done) / e.size)}%`) });
+          : await drive.upload(file, { space: at.space, from, public: opts.public, inline, onProgress: e => (pct.textContent = e.phase === "reading" ? "reading…" : `${theme.sentOf(e.done, e.size)} · ${Math.round((100 * e.done) / Math.max(1, e.size))}%`) });
         it.ref = { ...ref, name: file.name };
         if (!ref.inline) it.holds = 0;
         sent.push(it.ref);
