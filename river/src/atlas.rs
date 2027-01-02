@@ -1,4 +1,4 @@
-//! River's own reader of Atlas's index, from `discover/src/atlas.rs` of https://github.com/freenet/river at f523500,
+//! River's own reader of Atlas's index, from `discover/src/atlas.rs` of https://github.com/freenet/river at b37361bf,
 //! © the Freenet Project, LGPL-3.0-only, kept as it is there but for this head and its test fixtures. A signature is checked
 //! over a record encoded again, so what is here must encode exactly as Atlas does: change it only for a newer one of River's.
 #![allow(dead_code)]
@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
+
+use super::activity::Activity;
 
 /// Atlas's `MAX_ENTRIES`.
 const MAX_ENTRIES: usize = 20_000;
@@ -22,6 +24,8 @@ pub const LANDING_GENERAL: &str = "general";
 
 const EXT_SNIPPET_SRC: &str = "ss";
 const EXT_CONFIG_VERSION: &str = "cv";
+/// How active the room is ([`Activity::decode`]).
+const EXT_ACTIVITY: &str = "ac";
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct SubjectId(String);
@@ -308,6 +312,9 @@ pub struct RoomHit {
     pub landing: Option<String>,
     pub has_adult_sections: Option<bool>,
     pub config_version: Option<u32>,
+    /// How active the room was when Atlas last read it. `None` unless that
+    /// reading succeeded.
+    pub activity: Option<Activity>,
 }
 
 #[derive(Clone, Debug)]
@@ -440,6 +447,12 @@ fn hit(e: &IndexEntry, f: &RoomFilter) -> Option<RoomHit> {
             .as_ref()
             .and_then(|m| m.get(EXT_CONFIG_VERSION))
             .and_then(|v| v.parse().ok()),
+        activity: e
+            .ext
+            .as_ref()
+            .filter(|_| e.verified.as_ref().is_some_and(|v| v.status.0 == "live"))
+            .and_then(|m| m.get(EXT_ACTIVITY))
+            .and_then(|v| Activity::decode(v)),
     })
 }
 

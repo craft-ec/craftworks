@@ -18,6 +18,7 @@ export async function start(ctx) {
     .river-room .what > a:hover { text-decoration: underline; }
     .river-room .what { flex: 1 1 220px; min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
     .river-room .what p { color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .river-room .what .active { color: var(--cw-text); }
     .river-room .what .bad { color: var(--cw-danger); }
     .river-room .link { flex: 1 1 100%; display: flex; gap: var(--cw-space-3); align-items: flex-start; margin-top: var(--cw-space-2); cursor: pointer; }
     .river-room .link span { display: grid; gap: 2px; min-width: 0; }
@@ -293,6 +294,7 @@ export async function start(ctx) {
       theme.face(r.name, r.owner, { size: 40, square: true }),
       h("div", { className: "what" },
         h("a", { href: mine ? hrefOf(r) : `#/chat/river/see/${r.owner}`, textContent: r.name || "A River room" }),
+        r.active ? h("p", { className: "active", textContent: r.active, title: "As Atlas last measured it, from the messages the room still keeps" }) : null,
         r.words ? h("p", { textContent: r.words, title: r.by ? `Written by ${r.by}` : "" }) : null,
         h("p", { textContent: [...r.tags.map(t => `#${t}`), r.live ? null : "may be unavailable"].filter(Boolean).join(" · ") })),
       h("div", { className: "acts" }, h("a", { className: `cw-btn${mine ? "" : " primary"}`, href: mine ? hrefOf(r) : `#/chat/river/see/${r.owner}`, textContent: mine ? "Open" : "Read it" })));
@@ -316,7 +318,7 @@ export async function start(ctx) {
     });
     box.replaceChildren(h("div", { className: "river" },
       h("div", {}, h("a", { className: "cw-back", href: "#/chat/river" }, theme.icon("back"), "River rooms")),
-      theme.head("Public River rooms", { sub: "Listed and described by Atlas, Freenet's directory. Read a room first, then join it if you like it. Have a room's link? Paste it under River rooms, Add a River room." }),
+      theme.head("Public River rooms", { sub: "Listed and described by Atlas, Freenet's directory, the most active first. Read a room first, then join it if you like it. Have a room's link? Paste it under River rooms, Add a River room." }),
       h("div", { className: "river-find" }, seek), tags, list));
     return { close: () => view.stop() };
   }

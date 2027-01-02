@@ -13,6 +13,7 @@ use river_core::room_state::{identity::IdentityExport, member::MemberId, member_
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+mod activity;
 pub mod atlas;
 pub mod direct;
 pub mod find;
@@ -283,8 +284,8 @@ mod page {
         plain(crate::find::at(pointer))
     }
     #[wasm_bindgen]
-    pub fn listed(state: &[u8]) -> Result<String, JsError> {
-        plain(crate::find::listed(state)).map(|v| v.to_string())
+    pub fn listed(state: &[u8], now: u32) -> Result<String, JsError> {
+        plain(crate::find::listed(state, now.into())).map(|v| v.to_string())
     }
     #[wasm_bindgen]
     pub fn settled(token: &str, state: &[u8]) -> Result<Option<String>, JsError> {

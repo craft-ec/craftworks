@@ -31,7 +31,7 @@
 //   await river.sendInvite(owner, { room, member, name }, note)
 //   await river.kindOf(text)          // "invite", "room" (the public address of one), or ""
 //   await river.visit(text, name)     // → its owner's key: a room anyone can join, read at once, joined with the first message
-//   await river.find()                // → { rooms, hidden }: the public rooms River's own list names
+//   await river.find()                // → { rooms, hidden }: the public rooms River's own list names, the most active first
 //   await river.peek(owner)           // a public room to be read before it is joined: `talk` has it from then on
 //   await river.addressOf(owner)      // River's public link to a room
 //   await river.inviteIn(owner, id)    // the invite a direct message brought: text for `join`
@@ -589,7 +589,7 @@ export async function start(ctx) {
     const at = p && g.list_at(p);
     const state = at && (await stateOf(at, false));
     if (!state) throw new Fault("refused-expected", "river: public rooms", { message: "The list of public rooms can't be reached right now. Try again in a few minutes." });
-    return JSON.parse(g.listed(state));
+    return JSON.parse(g.listed(state, Date.now() / 1000));
   }
   // A PUBLIC ROOM LOOKED AT, not joined: nothing kept, nothing written, for as long as this page is open.
   const looking = new Map(); // owner → as a room's row, its key nobody's
