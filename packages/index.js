@@ -21,6 +21,7 @@
 //   await index.bag.long.read(name, k)      // … and read from it: { items, before } — its newest bag, then `before`
 //   await index.about(ref)                           // who has something about it, and its tally: { from, tally, more }
 //   await index.tallied(ref, item, { s, day })        // this person's entry in it: a mark, never who
+//   index.tallyRound(s)                              // a time (seconds) as an entry says it: from 5 s on, rounded down
 //   await index.markOn(item)                         // this person's mark on it (null: a guest, or no key)
 //   await index.watch(ref, fn)                       // fn() whenever its bag changes (the node pushes it)
 //   await index.openSpaces()   // that list made, if nobody has (by the page of a public space's owner)
@@ -149,6 +150,13 @@ export async function start(ctx) {
   // A THING's POINTERS (comments and votes on a post: `posts`): a public bag at an address its ref gives, so anyone who
   // knows the thing finds it. A pointer is plain and unsigned: it says where to look, the reader checks what is there.
   const openPointers = async ref => drop(await refAddress(ref), new Uint8Array(0), "making a pointer bag");
+  // …made unless it is there (what was made before every list was: `items.settleLists`, a public space's by its owner).
+  // No answer throws: nothing is decided on silence. Whether it had to be made.
+  async function ensurePointers(ref) {
+    if ((await read(await refAddress(ref), `the bag of ${ref}`, { absent: true, strict: true })) !== null) return false;
+    await openPointers(ref);
+    return true;
+  }
   const point = async (ref, item) => drop(await refAddress(ref), enc.encode(JSON.stringify(item)), "pointing");
   const pointers = async (ref, { show = false, strict = false } = {}) => parse(await read(await refAddress(ref), `the bag of ${ref}`, { show, strict }));
   // WHAT AN ITEM's (or a space's) LIST SAYS: who has something about it in their profile (`from`: comments, votes), and
@@ -431,5 +439,5 @@ export async function start(ctx) {
   const reports = await ctx.require("health");
   reports.whose(() => space.account());
   const health = reports.report;
-  return { bag, addressOf: refAddress, inboxId, spaceBags, pointersId: async ref => Core.bag_id(bagCode, await refAddress(ref)), onChange, send, isFrom, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, about: ctx.total("index.about", () => ({ from: [], tally: [], more: false }), about), pointAbout, tallied, markOn, tallyAbout: item => Core.tally_about(item), pointers: ctx.total("index.pointers", () => [], pointers), watch, watchRequests, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthsKept, monthBefore, monthsSince, OPEN };
+  return { bag, addressOf: refAddress, inboxId, spaceBags, pointersId: async ref => Core.bag_id(bagCode, await refAddress(ref)), onChange, send, isFrom, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, ensurePointers, openSpaces, point, about: ctx.total("index.about", () => ({ from: [], tally: [], more: false }), about), pointAbout, tallied, markOn, tallyAbout: item => Core.tally_about(item), tallyRound: s => Core.tally_round(s), pointers: ctx.total("index.pointers", () => [], pointers), watch, watchRequests, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthsKept, monthBefore, monthsSince, OPEN };
 }

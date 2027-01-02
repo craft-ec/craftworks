@@ -196,7 +196,7 @@ export const start = async ctx => our => {
   }
 
   // A VIEW AND ITS TIME TOLD (owner 12-25: never who viewed). A PUBLIC item: in its TALLY alone (`index.tallied`: this
-  // person's mark on it, the day and the time as a power of two) — a person's item in its own list, a space's in the
+  // person's mark on it, the day and the time from 5 s on, rounded down) — a person's item in its own list, a space's in the
   // space's, its members' too — and never in their profile, which anyone reads. Entries are never taken back, so one is
   // added only when it says more. One viewed before 12-25 is counted by the reaction it left then: not told twice.
   // An item only its members read: their reaction in its room, sealed to them, as before.
@@ -205,14 +205,15 @@ export const start = async ctx => our => {
     const inSpace = String(ref).startsWith("space:");
     if (inSpace ? !it.pub : it.private) {
       await signal(ref, "view", true, { outside });
-      if (s) await signal(ref, "time", s, { outside });
+      if (index.tallyRound(s)) await signal(ref, "time", index.tallyRound(s), { outside });
       return;
     }
     const mark = await index.markOn(ref);
     if (!mark || it.signaled?.view) return;
     const list = inSpace ? spaceBag({ id: spaceIdOf(ref) }) : ref;
-    const had = (await index.about(list)).tally.find(e => e.viewer === mark && e.about === index.tallyAbout(ref));
-    if (had && s < Math.max(60, had.s * 2)) return;
+    const had = (await our.aboutOf(list)).tally.find(e => e.viewer === mark && e.about === index.tallyAbout(ref));
+    // (Another of their devices may have said it: a quarter more, at least, or it is not said again — `usage`.)
+    if (had && !(index.tallyRound(s) >= Math.max(5, had.s * 1.25))) return;
     await index.tallied(list, ref, { s, day: had?.day });
   }
 

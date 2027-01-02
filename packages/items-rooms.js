@@ -79,7 +79,7 @@ export const start = async ctx => async our => {
       const t0 = performance.now();
       const took = (what, p) => p.then(v => ((t[what] = Math.round(performance.now() - t0)), v));
       const t = {};
-      const [a, b, r] = await Promise.all([took("board", content.in(space.board(sp), { paged: true })), took("public board", content.in(space.board(sp, { pub: true }), { paged: true, extra: our.outsideSource(sp) })), took("roles", roles.of.strict(sp))]);
+      const [a, b, r] = await Promise.all([took("board", content.in(space.board(sp), { paged: true })), took("public board", content.in(space.board(sp, { pub: true }), { paged: true, extra: our.outsideSource(sp, roles.of(sp)) })), took("roles", roles.of.strict(sp))]);
       if (performance.now() - t0 > 3000) ctx.log("posts", { what: `${sp.name}: its board opened slowly — ${Object.entries(t).map(([k, v]) => `${k} ${v} ms`).join(", ")}` });
       // PUBLIC is per item, by its own APP's setting now (a video: Videos'; a post: Board's) — what attaches to an item
       // (a comment, a vote, a subtitle) as that item is. Not bound to Board: a space's place holds every kind.
@@ -399,7 +399,18 @@ export const start = async ctx => async our => {
     (await Promise.all([...new Set(dids)].map(d => ctx.optional("items: profileRoom", profileRoom(d, { listed: listed.includes(d) }), () => null)))).filter(Boolean);
   const profilesSoon = async (dids, how = {}) =>
     (await Promise.all([...new Set(dids)].map(d => ctx.optional("items: profileRoom", profileSoon(d, how).then(async r => (await our.within(r.settled, our.WAIT.hint), r)), () => null)))).filter(Boolean);
-  const pointersTo = async ref => (await index.about(ref)).from;
+  // AN ITEM's LIST IS ASKED FOR ONLY WHERE IT WAS MADE: every public item has one, made with it (`submit`); one "only you"
+  // has none (onlyabrak, 2027-01-02: never ask for what was never put, the network cannot tell it from what is late).
+  const NONE = { from: [], tally: [], more: false };
+  async function aboutOf(ref, how) {
+    if (!String(ref).startsWith("space:") && whereOf(ref) === (await our.me())) {
+      const mine = await profileRoom(whereOf(ref));
+      await mine.whenPrivate?.();
+      if (mine.isPrivate?.(ref)) return NONE;
+    }
+    return index.about(ref, how);
+  }
+  const pointersTo = async ref => (await aboutOf(ref)).from;
   // WHAT OTHERS SAID OF WHAT IS SHOWN NEVER HOLDS IT UP: an item's list (`index.about`), and each person who answered, waited
   // for a moment; one slower is gone on without, and what asked is read again once it is here. (12-30, live v523, Video: one
   // film's list of who answered it took 50 s, and every film waited for it.)
@@ -410,7 +421,7 @@ export const start = async ctx => async our => {
       if (!slow.has(key)) slow.add(key), ctx.background("items: what others said, slow to come", p.then(x => any(x) && our.nodeDoor.dataChanged()).finally(() => slow.delete(key)));
       return none;
     });
-  const aboutSoon = (ref, how) => inTime(ref, index.about(ref, how), our.WAIT.hint, { from: [], tally: [], more: false }, x => x.from.length || x.tally.length);
+  const aboutSoon = (ref, how) => inTime(ref, aboutOf(ref, how), our.WAIT.hint, NONE, x => x.from.length || x.tally.length);
   const profilesInTime = async dids => {
     const got = await Promise.all([...new Set(dids)].map(d => inTime(d, profiles([d]), 2 * our.WAIT.hint, [], ([r]) => r && (r.list().length || r.reactions().length))));
     return got.flat();
@@ -420,6 +431,6 @@ export const start = async ctx => async our => {
 
   Object.assign(our, {
     roomNow, roomOf, roles, boards, boardOf, notInBoard, domainReads, publicIn, boardRoom, discovered, pointersIn, pointersSoon,
-    outsideRoom, timeOf, profileSoon, profileRoom, profiles, profilesSoon, profilesInTime, aboutSoon, pointersTo, idOf, whereOf,
+    outsideRoom, timeOf, profileSoon, profileRoom, profiles, profilesSoon, profilesInTime, aboutOf, aboutSoon, pointersTo, idOf, whereOf,
   });
 };

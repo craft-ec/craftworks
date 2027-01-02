@@ -86,6 +86,11 @@ export async function mount(ctx, el) {
   }
 
   // ── POLLS ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+  // ITS NUMBERS, and its use counted (`usage`), as any item's page.
+  async function used(page, it, tools) {
+    tools.append((await ctx.require("item-stats")).button(it));
+    ctx.background("vote: its use", ctx.require("usage").then(u => u.onPage(page, it.ref, { kind: it.kind, title: it.title ?? null })));
+  }
   async function pollPage(poll, at) {
     const v = await V.pollView(poll);
     const said = h("p", { className: "said" });
@@ -109,6 +114,7 @@ export async function mount(ctx, el) {
       h("div", {}, h("h1", { textContent: poll.title }), h("p", { className: "by" }, chip(m.open ? "Open" : "Closed", m.open), directory.nameEl(poll.by), h("span", { textContent: m.multiple ? "Choose any" : "Choose one" }), !m.open && m.closedAt ? h("span", { textContent: `closed ${theme.at(m.closedAt)}` }) : null)),
     );
     root.replaceChildren(page);
+    await used(page, poll, tools);
     if (m.open && v.may) {
       const name = `o-${Math.random().toString(36).slice(2)}`;
       const ins = m.options.map(o => h("input", { type: m.multiple ? "checkbox" : "radio", name, value: o, checked: !!v.mine?.includes(o) }));
@@ -186,6 +192,7 @@ export async function mount(ctx, el) {
       h("p", { className: "s", textContent: `If it passes: ${V.outcomeText(v.outcome, nameOf)}.` }),
       h("p", { className: "you", textContent: v.tally.resolution.has(me) ? V.participation(me, v.tally.resolution, nameOf) : "You may not vote on this proposal." }),
     ].filter(Boolean));
+    await used(page, p, page.firstElementChild);
     if (v.mayVote) {
       const cast = h("div", { className: "cast" });
       let withdraw = null;

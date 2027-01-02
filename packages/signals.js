@@ -55,10 +55,15 @@ export async function start() {
   const markOf = e => (byMark.has(e) ? e : ([...byMark.keys()].find(m => ["many", "sum"].includes(byMark.get(m).value) && String(e).startsWith(m)) ?? null));
   const isEmoji = e => /\p{Extended_Pictographic}/u.test(String(e ?? ""));
   const signalOf = e => byMark.get(markOf(e)) ?? (isEmoji(e) ? REACT : null);
-  // A SUM in words: "1 h 3 min spent", "12 MB fetched".
+  // A SUM in words: "20 s spent", "3 min 10 s spent", "1 h 3 min spent", "12 MB fetched".
+  const spent = n => {
+    n = Math.round(n);
+    if (n >= 3600) return `${Math.floor(n / 3600).toLocaleString()} h${Math.floor((n % 3600) / 60) ? ` ${Math.floor((n % 3600) / 60)} min` : ""}`;
+    return n >= 60 ? `${Math.floor(n / 60)} min${n % 60 && n < 600 ? ` ${n % 60} s` : ""}` : `${n} s`;
+  };
   const amount = (s, n) =>
     s.unit === "seconds"
-      ? `${n >= 3600 ? `${Math.floor(n / 3600)} h ${Math.round((n % 3600) / 60)} min` : n >= 60 ? `${Math.round(n / 60)} min` : `${Math.round(n)} s`} spent`
+      ? `${spent(n)} spent`
       : `${n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`} fetched`;
   return {
     all: () => CATALOG,
@@ -91,6 +96,8 @@ export async function start() {
       if (s.value === "sum") return `${s.mark}${Math.max(0, Math.round(Number(value) || 0))}`;
       return s.mark;
     },
+    // A time in words, the one wording.
+    spent,
     summary: it =>
       CATALOG.filter(s => s.counted && it?.counts?.[s.id])
         // (`countsMore`: a list read the first of its tally only — at least so many.)

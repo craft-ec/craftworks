@@ -167,6 +167,7 @@ export const start = async ctx => our => {
     await (await profileRoom(await me())).setPrivate(idOf(ref), audience === "private");
     await our.placeFiles(it.files ?? [], null, audience === "public", dom);
     await our.settleSaid(said);
+    if (audience === "public") ctx.background("items: its list", our.index.openPointers(ref));
     if (audience === "public" && !it.meta?.unlisted) await listPublic(ref, { kind: it.kind, at: it.at }, { did: await me() }).catch(e => ctx.failed("posts", e, `listing ${ref}: ${e.message}`));
     await carry.after?.(kept);
     return ref;

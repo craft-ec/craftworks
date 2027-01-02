@@ -13,7 +13,7 @@ const PAGE = 50;
 const DOMAINS = ["video", "audio", "image", "book"];
 
 export async function mount(ctx, el) {
-  const [items, kinds, theme, space, cards, where, M, subs, publishing, bulk, rating] = await Promise.all(["items", "kinds", "theme", "space", "cards", "where", "media-catalog", "caption-store", "publishing", "bulk", "rating"].map(n => ctx.require(n)));
+  const [items, kinds, theme, space, cards, where, M, subs, publishing, bulk, rating, signals] = await Promise.all(["items", "kinds", "theme", "space", "cards", "where", "media-catalog", "caption-store", "publishing", "bulk", "rating", "signals"].map(n => ctx.require(n)));
   const { h, icon, head, blank, state, when } = theme;
   const ALL = DOMAINS.flatMap(d => kinds.inDomain(d));
   const nameOf = d => kinds.domainName(d);
@@ -128,7 +128,7 @@ export async function mount(ctx, el) {
   let view = null; // the list open, stopped when the page changes
   let quit = null; // what else of it to stop
   const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-  const spent = s => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`);
+  const spent = signals.spent;
   const mainOf = it => it.files?.find(f => f?.duration || f?.preview) ?? it.files?.[0] ?? null;
   const domainOf = it => kinds.domain(it.kind);
   const editHref = ref => `#/studio/e/${encodeURIComponent(ref)}`;
@@ -477,7 +477,7 @@ export async function mount(ctx, el) {
       head(it.title || "Untitled", { status: theme.status("published", who ? null : seenBy(it)), sub: [placeName(it) ? `In ${placeName(it)}` : null, `uploaded ${when(it.at)}`, it.edited ? `changed ${when(it.edited)}` : null].filter(Boolean).join(" · "), acts: [h("a", { className: "cw-btn", href: items.pageOf(it.ref, it.kind), textContent: "Open its page" })] }),
       going, said,
       h("div", { className: "one" }, f, h("aside", {},
-        h("section", {}, h("h2", { textContent: "How it is doing" }), nums(numbers(it)), it.comments ? h("a", { href: "#/studio/comments", textContent: "Read the comments" }) : null),
+        h("section", {}, h("h2", { textContent: "How it is doing" }), (await ctx.require("item-stats")).panel(it), it.comments ? h("a", { href: "#/studio/comments", textContent: "Read the comments" }) : null),
         timed ? h("section", {}, h("h2", { textContent: name }), caps, h("a", { className: "cw-btn", href: `#/caption/for/${encodeURIComponent(it.ref)}`, textContent: `Manage ${name.toLowerCase()}` })) : null,
         h("section", {}, h("h2", { textContent: "File" }), h("p", { className: "s", textContent: facts }), more, h("p", { className: "s", textContent: "A new file takes this one's place. Its address, comments and numbers stay." }), domain === "image" ? null : h("label", { className: "row s" }, keep, "Keep the cover it has"), h("div", { className: "row" }, h("label", { className: "cw-btn file" }, file, icon("upload"), left?.again && !left.here ? "Choose the file" : "Replace the file"), old)),
         h("section", {}, h("h2", { textContent: "Delete" }), h("p", { className: "s", textContent: "Its page and what was said on it go too." }), del))),

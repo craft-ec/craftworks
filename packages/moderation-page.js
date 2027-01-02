@@ -51,7 +51,7 @@ export async function mount(ctx, el) {
     };
     return void mods.onChange(() => ctx.background("moderation: named meanwhile", look()));
   }
-  const [desk, where, items, directory, kinds] = await Promise.all(["moderation-desk", "where", "items", "directory", "kinds"].map(n => ctx.require(n)));
+  const [desk, items, directory, kinds] = await Promise.all(["moderation-desk", "items", "directory", "kinds"].map(n => ctx.require(n)));
   const why = id => mods.WHY[id]?.name ?? "No reason given";
   const people = x => (x.n ? many(x.n, "person", "people") : "its uploader");
 
@@ -61,11 +61,8 @@ export async function mount(ctx, el) {
     const had = new Set(all.map(x => x.ref));
     return [...all, ...mods.all().filter(d => !had.has(d.ref)).map(d => ({ ref: d.ref, title: null, kind: d.kind, by: d.author, reports: [], looks: [], n: 0, first: d.at, at: d.at, decision: d, open: false }))];
   };
-  const menu = async (tab, n = null) => where.menu([
-    { label: n ? `To decide (${n})` : "To decide", icon: "inbox", href: "#/moderation", on: tab === "open" },
-    { label: "Decided", icon: "check", href: "#/moderation/decided", on: tab === "decided" },
-    { label: "Moderators", icon: "people", href: "#/moderation/moderators", on: tab === "moderators" },
-  ], "/moderation");
+  const menus = await ctx.require("moderation-menu");
+  const menu = async (tab, waiting = null) => menus.show(tab, { waiting });
   const redraw = v => desk.onChange(() => el.isConnected && v.refresh());
   if (sub === "moderators") return moderators(ctx, { h, theme, mods, desk, directory, plain, menu });
 

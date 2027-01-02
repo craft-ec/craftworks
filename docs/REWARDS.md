@@ -81,11 +81,18 @@ the keepers' share alone. Opens and views are never paid.
 - **A public total is its giver's own word.** Nothing bounded it: a made-up 10^12 s would have been added in as given. Now it is bounded by
   the time since the item was made (`signals`' `most`), which makes a false one smaller, not true.
 - **THE TALLY (`core::tally`, `index.about`/`tallied`/`markOn`):** who used a public item is counted in the item's
-  own list (an item of a public space: in the space's), one 39-byte entry a person: which item, the viewer's MARK, the
-  day they first viewed it, and the time as a power of two of minutes. A reader has the count from that one list, with no
+  own list (an item of a public space: in the space's), one 44-byte entry a person: which item, the viewer's MARK, the
+  day they first viewed it, and the time in seconds, from 5 on, rounded down (`core::tally::round`: to 5 s under a minute, 10 s
+  under ten, then a minute; onlyabrak, 2027-01-02: a Short of under a minute was never counted. Before, a power of two of
+  minutes in 39 bytes: both are read, and a page from before reads the minutes of a new one). The public count is for
+  showing; what is ever paid by is the payer's own sealed record, kept in tenths of a second however short. A reader has the count from that one list, with no
   profile opened. It continues past a full bag (`bags.chained`), so it has no limit at 1,024: a feed reads its first 4
   bags (the views found there with a "+" when there are more), the item's page up to 64. Entries cannot be taken back, so
-  another is added only once the time doubled; a public time can be up to half behind. Any login build can write it.
+  another is added when the person stops and their time grew by a quarter, and while they go on only as it doubles past a
+  minute; a public time can be a fifth behind. What a closed page did not say, their next one does (`usage` `caughtUp`).
+  EVERY PUBLIC ITEM's LIST IS MADE WITH IT, empty, listed in Discover or not, and a public space's when it opens
+  (`items.submit`, `roles`); what is from before is looked over by its author's page, a few at a time (`items.settleLists`).
+  So whoever reads one asks for something that is there; for an item "only you" nothing is asked. Any login build can write it.
   Before, a pointer named each viewer and every reader opened every viewer's profile: with 1,024 made-up viewers a reader
   sent 1,090 messages, against 62 with one; with a tally of 1,101, 64 (`k112-tally`, two private nodes, freenet 0.2.180).
   Still so: comments and votes are found by opening the profiles pointed to, so made-up pointers still cost a reader.

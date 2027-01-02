@@ -494,5 +494,6 @@ export async function start(ctx) {
   }
 
   // (`table`: a container's table, the one way — `items.placeOf(...).table(name)` names an item's sibling table.)
-  return { in: in_, table: tableOf };
+  // (`newId`: an id for an item about to be made: what is kept beside it is put before anyone can ask for it.)
+  return { in: in_, table: tableOf, newId };
 }

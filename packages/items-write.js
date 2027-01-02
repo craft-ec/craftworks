@@ -2,7 +2,7 @@
 // copies kept as their place reads.
 export const start = async ctx => our => {
   const {
-    space, kinds, TOP, domainOf, listPublic, me, roles, boards, boardOf, notInBoard, domainReads, publicIn, boardRoom,
+    space, index, kinds, TOP, domainOf, listPublic, me, roles, boards, boardOf, notInBoard, domainReads, publicIn, boardRoom,
     profileRoom, idOf, whereOf, pointToSpace, route, placeOf, openNow, within,
   } = our;
   const LIST_MS = 5000;
@@ -44,6 +44,28 @@ export const start = async ctx => our => {
       for (const x of await room.elsewhere()) if ((await openNow(x.about, known)) === false) await room.editFull(x.id, x.body, { aud: "members" });
       await room.sync();
     }
+  }
+
+  // THE LISTS OF THIS PERSON's PUBLIC ITEMS, each there (`upkeep`): those made before every item had one (unlisted ones, requests),
+  // and any the node did not take. Oldest first, a few a run, how far it got kept on the account's directory: each is
+  // looked at once. Whether there are more.
+  const LISTS = "lists";
+  async function settleLists() {
+    const self = await me();
+    if (!self) return false;
+    const storage = await ctx.require("storage");
+    const room = await profileRoom(self);
+    await Promise.all([room.settled, room.whenPrivate?.()]);
+    const from = Number(await storage.upkeepMark(LISTS)) || 0;
+    await room.since(from);
+    const ref = it => `${self}/${it.id}`;
+    const due = room.list().filter(it => it.by === self && TOP.has(it.kind) && !it.meta?.space && !room.isPrivate?.(ref(it)) && it.at > from && it.at < Date.now() - 120e3).sort((a, b) => a.at - b.at);
+    const now = due.slice(0, 8);
+    if (!now.length) return false;
+    const made = (await Promise.all(now.map(it => index.ensurePointers(ref(it))))).filter(Boolean).length;
+    await storage.setUpkeepMark(LISTS, now.at(-1).at);
+    if (made) ctx.log("posts", { what: `${made} of this person's items had no list: made` });
+    return due.length > now.length;
   }
 
   // WHERE AN ITEM's FILES ARE UPLOADED, before it is made (the one rule — every picker, the publisher, Drive ask it,
@@ -120,8 +142,12 @@ export const start = async ctx => our => {
     const self = await me();
     // Its files: yours, public exactly when the post is (one picked while "Everyone" was chosen, posted "Only you": re-keyed).
     files = await placeFiles(files, null, !only, kinds.policyDomain(kind));
-    const ref = `${self}/${await (await profileRoom(self)).post(kind, body, { title, private: only, files, meta, at })}`;
-    // Listed in Discover (its own bag made with it: nobody reading it waits on one that does not exist).
+    // ITS LIST (who answered it, its views and their time) put BEFORE it is said: every public item has one, listed or not,
+    // empty until somebody does, so nobody ever asks for one that was never made. (Not taken: `settleLists` looks again.)
+    const id = our.content.newId(at);
+    if (!only) ctx.background("items: its list", index.openPointers(`${self}/${id}`));
+    const ref = `${self}/${await (await profileRoom(self)).post(kind, body, { title, private: only, files, meta, at, id })}`;
+    // Listed in Discover.
     // (A request is no post: it is found in the list of what is asked for, `catalog`.)
     // UNLISTED (`meta.unlisted`): public — anyone with its link reads it — but never listed in Discover.
     // (The post is saved by now, and its followers read it: a listing the network is slow to take is waited for LIST_MS, then
@@ -209,6 +235,6 @@ export const start = async ctx => our => {
   }
 
   Object.assign(our, {
-    settleSaid, settleAll, uploadPlace, placeFiles, submit, remove, syncPublic, editItem, history, setFiles,
+    settleSaid, settleAll, settleLists, uploadPlace, placeFiles, submit, remove, syncPublic, editItem, history, setFiles,
   });
 };

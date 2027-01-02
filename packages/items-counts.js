@@ -6,6 +6,13 @@ export const start = async ctx => our => {
   // SIGNALS COUNTED, from reactions — within a WINDOW when one is given (`since`, ms: a list's counts match its window,
   // as Grid's did). VOTES: ref → (did → 1 | -1) (both at once — a change half-made — counts as neither); every other
   // signal beside them (`votes.counts`: ref → signal → (did → its values)).
+  // (`votes.days`: an item → the day (since 1970, UTC) → how many viewed it first on it.)
+  const firstOn = (votes, key, day) => {
+    votes.days ??= new Map();
+    const of = votes.days.get(key) ?? {};
+    of[day] = (of[day] ?? 0) + 1;
+    votes.days.set(key, of);
+  };
   function tally(reactions, votes = new Map(), since = 0) {
     votes.counts ??= new Map();
     for (const x of reactions) {
@@ -19,6 +26,7 @@ export const start = async ctx => our => {
       }
       const of = votes.counts.get(x.item) ?? new Map();
       const by = of.get(s.id) ?? new Map();
+      if (s.id === "view" && x.at && !by.has(x.by)) firstOn(votes, x.item, Math.floor(x.at / 86400000));
       by.set(x.by, (by.get(x.by) ?? new Set()).add(signals.valueOf(x.emoji)));
       of.set(s.id, by);
       votes.counts.set(x.item, of);
@@ -33,6 +41,7 @@ export const start = async ctx => our => {
     const of = votes.counts.get(key) ?? new Map();
     for (const e of entries) {
       if (e.day * 86400000 < since) continue;
+      firstOn(votes, key, e.day);
       for (const [id, v] of [["view", true], ["time", e.s]]) {
         if (!v) continue;
         const people = of.get(id) ?? new Map();
@@ -71,7 +80,7 @@ export const start = async ctx => our => {
       } else counts[id] = by.size;
       if (by.has(self)) signaled[id] = many ? [...by.get(self)] : true;
     }
-    return { score: vs.reduce((n, v) => n + v, 0), ups: vs.filter(v => v > 0).length, downs: vs.filter(v => v < 0).length, mine: on?.get(self) ?? 0, ...near, counts, signaled, ...(votes.more?.has(key) ? { countsMore: true } : {}) };
+    return { score: vs.reduce((n, v) => n + v, 0), ups: vs.filter(v => v > 0).length, downs: vs.filter(v => v < 0).length, mine: on?.get(self) ?? 0, ...near, counts, signaled, ...(votes.days?.has(key) ? { viewDays: votes.days.get(key) } : {}), ...(votes.more?.has(key) ? { countsMore: true } : {}) };
   };
   // Who may give a signal, by its policy action: a READ one (a view, a save, a share) whoever reads it — they read it.
   const signalPasses = (emoji, check) => {

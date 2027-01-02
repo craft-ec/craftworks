@@ -1,7 +1,7 @@
 // K11.2 VIEWS COUNTED FROM THE ITEM's OWN LIST, NEVER WHO VIEWED (docs/REWARDS.md §3a: its TALLY, an entry a person by a
 // mark), on fx and fy: A (fx) reads what B (fy) posted. One view, with nothing of A in the entry, no pointer to A and no
 // row in A's public profile; another mark on another item; the same mark, so one view, on A's second device; time told
-// again only once it doubled; a viewer counted the old way (a reaction) not told again; an item with 1,100 made-up
+// again only once it grew by a quarter; a viewer counted the old way (a reaction) not told again; an item with 1,100 made-up
 // viewers (more than one bag holds) still takes and shows a real one and opens no profile for them; a view of a public
 // space's item, by an outsider and then by a member, told in the space's list alone; one of a members-only item, in its room.
 //   node k112-tally.mjs <fresh>
@@ -36,7 +36,7 @@ say("B posted", refs);
 const about = (u, ref, o = {}) => u.ev(async ([ref, o]) => (await app.require("index")).about(ref, o), [ref, o]);
 const seen = (u, ref) => u.ev(async ref => { const i = await (await app.require("items")).get(ref); return i && { counts: i.counts, line: (await app.require("signals")).summary(i) }; }, ref);
 const sees = async (what, u, ref, ok, ms = CROSS_DEVICE_MS) => { let got; await until(what, async () => ok((got = await seen(u, ref))), ms, { every: 1000 }).catch(() => {}); check(what, !!got && ok(got), got); };
-const entries = (u, ref) => u.ev(async ref => { const b = await app.require("bags"); const all = await b.chain((r, k) => b.refAddress(k ? `${r} #${k}` : r), ref, "a list"); return all.filter(x => x.length === 39 && x[0] === 67 && x[1] === 87 && x[2] === 86 && x[3] === 1).length; }, ref);
+const entries = (u, ref) => u.ev(async ref => { const b = await app.require("bags"); const all = await b.chain((r, k) => b.refAddress(k ? `${r} #${k}` : r), ref, "a list"); return all.filter(x => x.length === 44 && x[0] === 67 && x[1] === 87 && x[2] === 86 && x[3] === 1).length; }, ref);
 
 // Whatever A says in public of a view: rows in A's profile, or in a space's public table.
 const named = sp => A.ev(async ([id, did]) => {
@@ -56,13 +56,13 @@ await sees("B sees one view", B, refs[0], x => x?.counts?.view === 1);
 const l = await about(B, refs[0]), bytes = await raw(B, refs[0]);
 const ids = await B.ev(async did => { const d = await (await app.require("directory")).devices(did); return [...(Array.isArray(d) ? d : (d?.keys?.() ?? []))].map(String); }, aDid);
 const text = bytes.map(h => Buffer.from(h, "hex").toString("latin1")).join();
-check("its list holds one 39-byte entry, nothing of A's in it", bytes.length === 1 && bytes[0].length === 78 && l.from.length === 0 && ids.length > 0 && !text.includes(aDid) && !ids.some(k => bytes[0].includes(k.slice(0, 16).toLowerCase())), { bytes, l, ids });
+check("its list holds one 44-byte entry, nothing of A's in it", bytes.length === 1 && bytes[0].length === 88 && l.from.length === 0 && ids.length > 0 && !text.includes(aDid) && !ids.some(k => bytes[0].includes(k.slice(0, 16).toLowerCase())), { bytes, l, ids });
 check("nothing in A's public profile says it", (await named()).length === 0, await named());
-// 2. time, told as it doubles: a power of two of minutes
-for (const s of [90, 100, 150, 200, 250]) await A.ev(async ([ref, s]) => (await app.require("items")).used(ref, { s, b: 1000 }), [refs[0], s]);
+// 2. time, told again once it grew by a quarter: in seconds, from 5 on
+for (const s of [4, 90, 100, 150, 200, 250]) await A.ev(async ([ref, s]) => (await app.require("items")).used(ref, { s, b: 1000 }), [refs[0], s]);
 const held = await about(A, refs[0]);
-check("90, 100, 150, 200, 250 s: told as 1, 2 and 4 minutes", held.tally.length === 1 && held.tally[0].s === 240 && (await entries(A, refs[0])) === 4, { held, entries: await entries(A, refs[0]) });
-await sees("still one view", B, refs[0], x => x?.counts?.view === 1 && x.counts.time === 240 && !x.counts.data);
+check("4, 90, 100, 150, 200, 250 s: told as 90, 150, 200 and 250", held.tally.length === 1 && held.tally[0].s === 250 && (await entries(A, refs[0])) === 5, { held, entries: await entries(A, refs[0]) });
+await sees("still one view", B, refs[0], x => x?.counts?.view === 1 && x.counts.time === 250 && !x.counts.data);
 check("still nothing in A's public profile", (await named()).length === 0);
 // 3. another item: another mark; and one viewed the old way (a reaction in A's profile) is not told again
 const r4 = await B.ev(async () => (await app.require("items")).submit({ title: "four", body: "x", kind: "post", audience: "public" }));
@@ -116,7 +116,7 @@ if (reached) {
   const [open, shut] = await B.ev(async () => { const i = await app.require("items"); const o = []; for (const audience of ["public", "members"]) o.push(await i.submit({ title: `for ${audience}`, body: "x", kind: "post", board: window.__sp.id, audience })); return o; });
   for (const ref of [open, shut]) await until("A reads it", () => A.ev(async ref => !!(await (await app.require("items")).get(ref)), ref).catch(() => false), 120000, { every: 1000 });
   for (const ref of [open, shut]) await A.ev(async ref => { const i = await app.require("items"); await i.view(ref); await i.used(ref, { s: 90 }); }, ref);
-  await sees("a member's view of a public item", B, open, x => x?.counts?.view === 1 && x.counts.time === 60);
+  await sees("a member's view of a public item", B, open, x => x?.counts?.view === 1 && x.counts.time === 90);
   await sees("a member's view of a members-only item", B, shut, x => x?.counts?.view === 1 && x.counts.time === 90);
   const rows = await A.ev(async ([id, did]) => { const [space, content] = await Promise.all(["space", "content"].map(n => app.require(n))); const r = await content.in(space.board((await space.mine()).find(s => s.id === id))); await r.settled; return r.reactions().filter(x => x.by === did).map(x => `${x.item} ${x.emoji}`); }, [id, aDid]);
   check("the public one in the list alone, the other in the room alone", rows.length === 2 && rows.every(x => shut.endsWith(x.split(" ")[0])) && (await about(B, list)).tally.length === 2, rows);
@@ -133,7 +133,7 @@ await until("A on fy", () => B.ev(async () => (await (await app.require("space")
 await until("keys", () => B.ev(async () => !!(await (await app.require("keys")).ready())), 120000, { every: 1000 });
 await B.ev(async ref => { const i = await app.require("items"); await i.view(ref); await i.used(ref, { s: 600 }); }, refs[0]);
 const two = await about(B, refs[0]);
-check("A's second device: the same mark, one view, the time theirs now", two.tally.length === 1 && two.tally[0].viewer === held.tally[0].viewer && two.tally[0].s === 480, two);
+check("A's second device: the same mark, one view, the time theirs now", two.tally.length === 1 && two.tally[0].viewer === held.tally[0].viewer && two.tally[0].s === 600, two);
 console.log(failed ? `RESULT FAIL (${failed})` : "RESULT PASS");
 await b.close();
 process.exit(failed ? 1 : 0);

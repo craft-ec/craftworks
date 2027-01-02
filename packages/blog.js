@@ -334,7 +334,6 @@ export async function mount(ctx, el) {
     const inlined = markdown.inlined(it.body);
     const cover = press.coverOf(it, { kindOf: markdown.kindOf, keyOf: markdown.keyOf, inlined });
     const toc = press.headingsOf(it.body);
-    items.view(ref, { outside });
     const col = h("div", { className: "col" });
     // REVIEW COPY: said, and — an editor's — approved or declined here.
     if (b.review === "pending") {
@@ -406,8 +405,8 @@ export async function mount(ctx, el) {
     // (Its blog's top, small: read from Discover too, it says whose it is and leads there.)
     const top = at.who === "discover" ? h("div", { className: "head" }, link("Back to public articles", at.base), link("Open this blog", home)) : mast(front, null, { slim: true });
     const page = h("div", { className: "art" }, col, nav);
-    // ITS TIME read (`usage`), as every item page counts it.
-    ctx.background("blog: ctx.require", ctx.require("usage").then(u => (u.opened(it.ref, { kind: it.kind, title: it.title ?? null }), u.reading(page, it.ref, { kind: it.kind, title: it.title ?? null }))));
+    // ITS VIEW and its TIME read (`usage`), as every item page counts them.
+    ctx.background("blog: ctx.require", ctx.require("usage").then(u => u.onPage(page, it.ref, { kind: it.kind, title: it.title ?? null }, { outside })));
     return h("div", { className: "pg" }, top, page);
   }
 

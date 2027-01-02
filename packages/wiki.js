@@ -464,9 +464,11 @@ export async function mount(ctx, el) {
         lineage,
         editor ? null : h("span", { textContent: writer ? "You can suggest changes" : "Read only" }),
       ),
-      h("div", { className: "tools" }, editPage, historyBtn, copy, propose));
+      h("div", { className: "tools" }, editPage, historyBtn, copy, propose, p.ref ? (await ctx.require("item-stats")).button({ ...p, kind: "wiki" }) : null));
     const main = h("div", { className: "main" }, ...[p.conflicts ? said(`${p.conflicts} section${p.conflicts > 1 ? "s are" : " is"} in conflict below: nothing is lost — settle each.`) : null, msg, pendingEl, sectionsEl].filter(Boolean));
-    root.replaceChildren(h("div", { className: "open" }, top, toc?.el, main, after(at, p, all)));
+    const open = h("div", { className: "open" }, top, toc?.el, main, after(at, p, all));
+    root.replaceChildren(open);
+    if (p.ref) ctx.background("wiki: its use", ctx.require("usage").then(u => u.onPage(open, p.ref, { kind: "wiki", title: p.title ?? null })));
     // (Once it is on the page.)
     const first = goTo;
     goTo = null;

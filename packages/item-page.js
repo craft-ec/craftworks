@@ -223,8 +223,6 @@ export async function start(ctx) {
       }
     }
     const parts = kinds.parts(it.kind);
-    // VIEWED: its page opened counts once for this reader (`items.view`; never one's own), where votes are kept.
-    if (parts.votes) items.view(ref, { outside });
     const page = h("div", { className: `cw-page${parts.look === "player" || parts.look === "picture" || parts.look === "reader" ? " wide" : ""}${kinds.domain(it.kind) === "audio" ? " audio" : ""}` });
     // REMOVED BY A MODERATOR: its uploader alone is here (`items.covered`), and is told why.
     const gone = shown ? null : await items.removal(it.ref);
@@ -232,12 +230,11 @@ export async function start(ctx) {
     if (!shown) follow(page, it.ref, gone, again);
     // ADD TO A BUNDLE: its place in the ⋯ menu, filled once it is known what there is to add to (`offerBundles`).
     const bundleAt = (page.bundleAt = h("span", { style: "display:contents" }));
-    // OPENED: counted in this person's month (`usage`).
-    // Its TIME: what played, for a video or an audio (`media-look`); else the time on this page.
-    ctx.background("item-page: ctx.require", ctx.require("usage").then(u => {
+    // ITS USE (`usage`): viewed, opened, and its time: what played, for a video or an audio (`media-look`), else on this page.
+    ctx.background("item-page: its use", ctx.require("usage").then(u => {
       const info = { kind: it.kind, title: it.title ?? null };
-      u.opened(it.ref ?? ref, info);
-      if (kinds.parts(it.kind).look !== "player") u.reading(page, it.ref ?? ref, info);
+      if (parts.look === "player") u.pageOpened(it.ref ?? ref, info, { outside });
+      else u.onPage(page, it.ref ?? ref, info, { outside });
     }));
     const redraw = async () => page.replaceWith(await show(ref, { outside, app, back, discover, list }));
     // ANOTHER ITEM IN ITS PLACE (the picture before or after): its page drawn here, the address with it; the app is not begun

@@ -315,6 +315,7 @@ export async function start(ctx) {
     const said = h("span", { className: "said", hidden: true });
     const fail = e => ((said.textContent = ctx.say(e)), (said.hidden = false));
     const btn = (textContent, run, extra = {}) => h("button", { type: "button", textContent, ...extra, onclick: e => (e.stopPropagation(), e.preventDefault(), run(e)) });
+    const stats = () => ctx.background("actions: statistics", Promise.all([ctx.require("item-stats"), outsideOf(outside)]).then(([s, o]) => s.open(it, { outside: o })));
     const el = h("div", { className: `cw-acts${tight ? " tight" : ""}${iconic ? " short" : ""}` });
 
     // SHARING (`share`: the one sharing piece): one's own personal item, or an item shared with chosen people.
@@ -363,6 +364,8 @@ export async function start(ctx) {
           ...own,
           // TAG: a public tag on it (the tag signal: counted, everyone sees it — its author's own are set in the composer).
           tagButton(it),
+          // ITS NUMBERS (`item-stats`): whoever reads it sees them.
+          it.kind === "comment" ? null : btn("Statistics", () => (menu.close(), stats())),
           // LABEL: this person's private tags on it (any kind, as Notes' — `label-menu`).
           btn("Label…", () => (menu.close(), labelUI.menu(menu.dots, labelUI.key(it.ref), { title: "Label" }))),
           // EDIT one's own, wherever it is shown (Discover, a space this person is not in: their own copy is edited).
@@ -387,7 +390,7 @@ export async function start(ctx) {
           comments && open ? h("button", { type: "button", className: "count", title: "Comments", onclick: e => (e.stopPropagation(), e.preventDefault(), open(e)) }, icon("comment"), h("span", { textContent: String(it.comments ?? 0) }), h("span", { className: "w", textContent: ` Comment${it.comments === 1 ? "" : "s"}` })) : null,
           sharing,
           // VIEWS: how many people opened it (counted, never pressed).
-          !iconic && countOf(it, "view") ? h("span", { className: "n views", title: "People who opened it", textContent: `${short(countOf(it, "view"))} view${countOf(it, "view") === 1 ? "" : "s"}` }) : null,
+          !iconic && countOf(it, "view") ? h("button", { type: "button", className: "n views", title: "People who opened it: its statistics", onclick: e => (e.stopPropagation(), e.preventDefault(), stats()), textContent: `${short(countOf(it, "view"))} view${countOf(it, "view") === 1 ? "" : "s"}` }) : null,
           tight ? null : save,
           menu,
           said,

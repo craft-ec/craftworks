@@ -59,7 +59,7 @@ async function absorb({ decided, dropped = [], journal }) {
     directory: { publish: nop },
     "blog-press": { publishDue: nop },
     circles: { sync: nop },
-    items: { syncPublic: nop, settleAll: nop },
+    items: { syncPublic: nop, settleAll: nop, settleLists: nop },
     storage: { listPublicTables: nop },
   };
   const ctx = {

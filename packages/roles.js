@@ -370,7 +370,8 @@ export async function start(ctx) {
     const listable = () => {
       if (out || listMade || !me || owner !== me.id || sp.kind !== "server" || !gv.is_public()) return;
       listMade = true;
-      ctx.background("roles: Discover's list", index.openSpaces().catch(e => ((listMade = false), Promise.reject(e))));
+      // (…and the list of what people outside it say and view: asked for by every reader of a public space.)
+      ctx.background("roles: Discover's list", Promise.all([index.openSpaces(), index.ensurePointers(`space:${sp.id}`)]).catch(e => ((listMade = false), Promise.reject(e))));
     };
     // The policy set at exactly a path.
     const policyAt = (path, action, at) => gv.policy_at(path, action, at) || null;

@@ -192,7 +192,9 @@ export async function start(ctx) {
         if (e?.kind === "not-yet") return null;
         throw e;
       });
-      if (kept === null || has(kept) || !full(kept)) return;
+      if (kept === null || !full(kept)) return;
+      // (FULL with this one: a reader goes on to the next from now on, so it is made, empty.)
+      if (has(kept)) return drop(await addressOf(epoch, k + 1), new Uint8Array(0), what);
     }
     throw new Error(`${what}: its bags are full`);
   }
