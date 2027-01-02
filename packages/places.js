@@ -8,6 +8,7 @@
 export async function start(ctx) {
   const [space, roles] = await Promise.all([ctx.require("space"), ctx.require("roles")]);
   const activity = await ctx.optional("places: ctx.require", ctx.require("activity"), () => null);
+  const mute = await ctx.require("mute");
   const appOf = route => (ctx.apps ?? []).find(a => a.route === route);
 
   // (`now`: for the panel, drawn while it grows — the spaces known so far, and of those the ones whose rules are read
@@ -67,7 +68,7 @@ export async function start(ctx) {
   // THE SAME IN EVERY APP (onlyabrak 12-24: "rework on the sidebar navigation so that it is consistent across"):
   //   EVERYONE (the public items; "Home" is the desktop alone); YOU — what is yours in this app; SPACES — each of yours that has the app, the open one with its own lines
   //   beneath it (channels, Delegation …, its Settings last), then Find spaces and Join or make one; at the foot, your Settings (a guest: Log in).
-  // An app gives only its lines (`ctx.actions`, through `where`): { label, href | run, on, icon, count, role, section, menu }.
+  // An app gives only its lines (`ctx.actions`, through `where`): { label, href | run, on, icon, count, role, section, menu, muted }.
   //   role: "home" | "find" (public spaces to join) | "you" (default) | "here" (the open space's) | "add" (makes a line of the panel:
   //     a conversation, a channel) | "foot" | "create" (making an item is the page's own button: not drawn here)
   //   section: the heading of a section of their own, after You, for the lines that name it (Chat's River rooms)
@@ -75,7 +76,7 @@ export async function start(ctx) {
   const ICONS = { home: "globe", find: "search", Following: "follow", Friends: "people", Saved: "bookmark", Shared: "shared", Archive: "archive", Sent: "send", Inbox: "inbox", Manage: "list", Settings: "settings", Delegation: "reply", Graph: "shared" };
   function side(host) {
     host.classList.add("cw-side");
-    const entry = a => ({ label: a.label, href: a.href ?? null, on: !!a.on, role: a.role ?? (a.end ? "create" : "you"), icon: a.icon ?? null, who: a.who ?? null, face: a.face ?? null, count: a.count ?? 0, section: a.section ?? null, menu: a.menu ? a.menu.map(entry) : null });
+    const entry = a => ({ label: a.label, href: a.href ?? null, on: !!a.on, role: a.role ?? (a.end ? "create" : "you"), icon: a.icon ?? null, who: a.who ?? null, face: a.face ?? null, count: a.count ?? 0, section: a.section ?? null, muted: !!a.muted, menu: a.menu ? a.menu.map(entry) : null });
     let runs = new Map(); // label → the line's own run (one that is not a link)
     const v = ctx.view(host, {
       read: async () => {
@@ -88,7 +89,7 @@ export async function start(ctx) {
         const finds = appOf(ctx.route)?.entry === "personal";
         const app = own.some(a => a.role !== "here" && a.role !== "foot") ? own : [...ps.filter(p => (p.id === "" && me) || p.id === "discover").map(p => entry(p.id !== "discover" ? { label: p.label, href: p.href, on: p.on } : finds ? { label: "Find spaces", href: p.href, on: p.on, role: "find" } : { label: "Everyone", href: p.href, on: p.on, role: "home" })), ...own];
         const of = (...roles) => app.filter(a => roles.includes(a.role));
-        const inIt = ps.filter(p => p.id && p.id !== "discover").map(p => ({ label: p.label, id: p.id, href: p.href, on: p.on, count: p.count ?? 0 }));
+        const inIt = ps.filter(p => p.id && p.id !== "discover").map(p => ({ label: p.label, id: p.id, href: p.href, on: p.on, count: p.count ?? 0, muted: mute.own(p.id) === "none" }));
         const open = inIt.find(p => p.on);
         // THE OPEN SPACE's own lines, then its settings (the Space app's page, at this app's own section where it has one).
         const within = open ? of("here") : [];
@@ -114,6 +115,7 @@ export async function start(ctx) {
           else (a.type = "button"), (a.onclick = () => runs.get(x.label)?.());
           if (x.on) a.setAttribute("aria-current", "page");
           if (x.count) a.append(h("span", { className: "cw-badge", textContent: String(x.count) }));
+          if (x.muted) a.append(h("span", { className: "quiet", title: "Muted", role: "img", ariaLabel: "Muted" }, icon("mute")));
           return a;
         };
         const lines = xs => h("ul", {}, ...xs.map(x => h("li", {}, line(x.menu?.some(m => m.on) ? { ...x, on: false } : x, x.menu?.some(m => m.on) ? "open" : ""), x.menu && (x.on || x.menu.some(m => m.on)) ? lines(x.menu) : null)));
@@ -151,6 +153,7 @@ export async function start(ctx) {
       looks: { empty: () => document.createTextNode(""), loading: () => document.createTextNode(""), failed: () => document.createTextNode("") },
     });
     for (const e of ["craftworks:actions", "craftworks:route", "craftworks:address", "craftworks:auth"]) addEventListener(e, () => (host.isConnected ? v.refresh() : null));
+    mute.onChange(() => (host.isConnected ? v.refresh() : null));
     return v;
   }
   // A SPACE's SETTINGS, from the app open: its own section there where it has one (`app-settings`), else the first.

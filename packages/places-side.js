@@ -26,6 +26,8 @@ export async function mount(ctx, el) {
       .cw-side .line.open { font-weight: 600; }
       .cw-side .line.add { color: var(--cw-muted); }
       .cw-side .line .cw-badge { flex: none; margin: 0; }
+      .cw-side .line > .quiet { flex: none; display: grid; color: var(--cw-muted); }
+      .cw-side .line > .quiet .cw-i { width: 15px; height: 15px; }
       .cw-side li > ul { margin: 2px 0 var(--cw-space-2) 19px; padding-left: 6px; border-left: 1px solid var(--cw-line); }
       .cw-side h4 { margin: 0 0 4px; padding: 0 10px; font-size: var(--cw-text-xs); color: var(--cw-muted); font-weight: 600; }
       .cw-side .ctl { padding: var(--cw-space-2) 10px; }

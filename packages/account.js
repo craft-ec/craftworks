@@ -630,7 +630,7 @@ export async function mount(ctx, el) {
     const prefs = await (await ctx.require("edge")).prefs();
     const KINDS = [["messages", "Messages", "In your conversations, your spaces' channels and River rooms. A River room starts with mentions and answers to you only: its bell button changes that."], ["mentions", "Mentions", "When someone writes your name, or answers you in a River room."], ["posts", "Posts and comments", "On the boards of spaces you are in."]];
     box.append(h("section", {},
-      h("p", { className: "note", textContent: "What your browser shows while Craftworks is open. The bell at the top always lists everything." }),
+      h("p", { className: "note", textContent: "What your browser shows while Craftworks is open. The bell at the top lists everything, except from places you muted." }),
       ...KINDS.map(([k, name, note]) => {
         const on = h("input", { type: "checkbox", className: "cw-switch", checked: !prefs.get("quiet")?.[k] });
         const said = h("span", { className: "note", role: "status" });
@@ -642,6 +642,7 @@ export async function mount(ctx, el) {
         };
         return theme.setting(h("span", {}, name, said), note, on);
       })));
+    box.append(await mutedPlaces(ctx, theme));
   };
   const titles = { card: "Your card", look: "Appearance", notifications: "Notifications", reputation: "Reputation", permissions: "Permissions", nodes: "Nodes", security: "Security", storage: "Storage", apps: "Apps", content: "Content", recovery: "Recovery", moderation: "Moderation", developers: "For developers" };
   const ICON = { card: "person", look: "palette", notifications: "bell", reputation: "vouched", permissions: "lock", nodes: "nodes", security: "shield", storage: "drive", apps: "apps", content: "hide", recovery: "key", moderation: "flag", developers: "code" };
@@ -660,4 +661,25 @@ export async function mount(ctx, el) {
   const at = focus && box.querySelector(`#settings-${focus}`);
   if (at?.matches("details")) at.open = true;
   if (at) at.scrollIntoView({ block: "start" });
+}
+// EACH PLACE with a choice of its own (`mute`) (but of a space left), changed here too.
+async function mutedPlaces(ctx, theme) {
+  const { h } = theme;
+  const [mute, space, directory] = await Promise.all(["mute", "space", "directory"].map(n => ctx.require(n)));
+  await mute.ready();
+  const places = h("section");
+  const draw = async () => {
+    const mine = new Map((await space.mine()).map(s => [s.id, s]));
+    const nameOf = p => {
+      const s = mine.get(p.scope);
+      if (p.channel) return `${p.name} · ${s ? space.shown(s) : "a space"}`;
+      return s?.with && s.kind === "direct" ? directory.nameEl(s.with) : s ? (s.kind === "server" ? space.shown(s) : s.name) : p.name;
+    };
+    const rows = mute.list().filter(p => mine.has(p.scope)).map(p => theme.setting(h("span", {}, nameOf(p)), p.channel ? "A channel" : mine.get(p.scope).kind === "server" ? "A space: its channels and its board" : "A conversation", mute.select({ key: p.key, name: p.name, label: `Notifications from ${p.name}` })));
+    places.replaceChildren(h("h3", { textContent: "Muted, or changed" }), ...(rows.length ? rows : [h("p", { className: "note", textContent: "Nothing yet. To mute a channel or a conversation, press the bell button at its top. To mute a whole space, open its settings." })]));
+  };
+  let was = false; // (on the page already)
+  const stop = mute.onChange(() => ((was ||= places.isConnected), !was || places.isConnected ? ctx.background("settings: muted places", draw()) : stop()));
+  await draw();
+  return places;
 }

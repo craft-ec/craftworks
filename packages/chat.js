@@ -4,8 +4,8 @@
 // and its Home's. UI only: a space is `space`'s, a channel a sub-space inheriting its access, its keys `keys`' (the
 // space's group), its messages `content`'s; its channel list is a table of the space (`channels`: `<id>` → `{ name, at }`).
 export async function mount(ctx, el) {
-  const [space, keys, directory, roomUI, conversation, theme, roles, moderation, person, activity] = await Promise.all(
-    ["space", "keys", "directory", "room", "conversation", "theme", "roles", "moderation", "person", "activity"].map(n => ctx.require(n)),
+  const [space, keys, directory, roomUI, conversation, theme, roles, moderation, person, activity, mute] = await Promise.all(
+    ["space", "keys", "directory", "room", "conversation", "theme", "roles", "moderation", "person", "activity", "mute"].map(n => ctx.require(n)),
   );
   const account = await space.account();
   // FIND SPACES (Chat's public view): the spaces with Chat to join (chat itself stays its members').
@@ -26,7 +26,7 @@ export async function mount(ctx, el) {
       .dc .chans button:hover { background: var(--cw-hover); color: var(--cw-fg); }
       .dc .chans button[aria-current="true"] { background: color-mix(in srgb, var(--cw-accent) 14%, transparent); color: var(--cw-accent); font-weight: 600; }
       .dc .chans button.unread { color: var(--cw-fg); font-weight: 600; }
-      .dc .chans button .cw-badge { margin-left: auto; }
+      .dc .chans button :is(.cw-badge, .quiet) { margin-left: auto; }
       .dc .room { min-width: 0; min-height: 0; margin: 0; background: var(--cw-bg); overflow: hidden; }
       .dc .people h3 { font-size: var(--cw-text-sm); font-weight: 600; color: var(--cw-muted); margin: 2px var(--cw-space-2) var(--cw-space-2); }
       .dc .people:has(> .list:empty) > h3 { display: none; }
@@ -93,12 +93,13 @@ export async function mount(ctx, el) {
       { label: "Messages", icon: "comment", href: "#/chat", role: "home", on: !ctx.space && !ctx.sub },
       { label: "Search messages", icon: "search", href: "#/chat/search", role: "home", on: !ctx.space && ctx.sub === "search" },
       { label: "Find spaces", href: "#/discover/chat", role: "find" },
-      ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}`, on: !ctx.space && ctx.sub === c.id, count: c.unread })),
+      ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}`, on: !ctx.space && ctx.sub === c.id, count: c.unread, muted: mutedAt(c.id) })),
       { label: "New conversation", run: start, role: "add" },
       ...riverLines(ctx, rivers),
-      ...(server && ctx.space ? list().map(c => ({ label: c.name, icon: c.item?.meta?.group ? "lock" : "hash", href: `#/s/${server.id}/chat/${c.id.split("/").pop()}`, on: channel?.id === c.id, count: activity.unread(c.id), role: "here" })) : []),
+      ...(server && ctx.space ? list().map(c => ({ label: c.name, icon: c.item?.meta?.group ? "lock" : "hash", href: `#/s/${server.id}/chat/${c.id.split("/").pop()}`, on: channel?.id === c.id, count: activity.unread(c.id), muted: mutedAt(tellsKey(server, c)), role: "here" })) : []),
       ...(server && ctx.space && may("channels") ? [{ label: "Add a channel", run: addChannel, role: "here", icon: "plus" }] : []),
     ], "/chat");
+  const mutedAt = key => mute.own(key) === "none"; // (muted by itself: the mark beside it)
   const readTalks = async () => {
     // (Those known now: the others come as each device's list is read — 01-02, live v531: 60 s for one that was slow.)
     const now = await conversation.list({ here: true });
@@ -236,7 +237,7 @@ export async function mount(ctx, el) {
     // A server's channels come from its members' feeds: none yet is not "none" until every one has been tried.
     if (!list().length && !chs.done) return chans.replaceChildren(theme.loading("Loading channels…"));
     chans.replaceChildren(
-      ...list().map(c => channelRow(theme, c, { on: channel?.id === c.id, unread: activity.unread(c.id), open: () => ((opened = true), openChannel(c)) })),
+      ...list().map(c => channelRow(theme, c, { on: channel?.id === c.id, unread: activity.unread(c.id), muted: mutedAt(tellsKey(server, c)), open: () => ((opened = true), openChannel(c)) })),
       ...(may("channels") ? [theme.h("button", { type: "button", className: "new", onclick: addChannel }, theme.icon("plus"), "Add a channel")] : []),
     );
   }
@@ -288,7 +289,7 @@ export async function mount(ctx, el) {
         shown = null;
         return roomEl.replaceChildren(empty(`#${c.name} is read by ${whoName(c.item.meta.read, rs, directory)} only.`));
       }
-      shown = await roomUI.show(roomEl, space.channel(gsp, c.id.split("/").pop(), c.name), `#${c.name}`, { back, acts: headActs(ctx, theme, to) });
+      shown = await roomUI.show(roomEl, space.channel(gsp, c.id.split("/").pop(), c.name), `#${c.name}`, { back, acts: headActs(ctx, theme, to, channelMute(mute, server, c)) });
       return;
     }
     // The address follows the channel open (a reload, a link: the same channel).
@@ -297,7 +298,7 @@ export async function mount(ctx, el) {
     drawChannels();
     shown?.close();
     shown = null;
-    const room = await roomUI.show(roomEl, c, c.title ?? `#${c.name}`, { back, acts: headActs(ctx, theme, to) });
+    const room = await roomUI.show(roomEl, c, c.title ?? `#${c.name}`, { back, acts: headActs(ctx, theme, to, channelMute(mute, server, c)) });
     if (channel === c) shown = room;
     else room.close(); // (another opened meanwhile)
   }
@@ -333,7 +334,7 @@ export async function mount(ctx, el) {
         inboxRead,
       }),
       empty: () => false,
-      draw: talksBox({ theme, directory, start }),
+      draw: talksBox({ theme, directory, start, mutedAt }),
     });
     const draw = () => personalView.refresh();
     // (Drawn again once the list is whole: nothing else says so where no conversation was missing.)
@@ -385,7 +386,7 @@ export async function mount(ctx, el) {
       const title = sp.kind === "group" ? sp.name : document.createElement("span");
       if (typeof title !== "string") title.append(directory.nameEl(sp.with));
       const found = performance.now();
-      const room = await roomUI.show(roomEl, sp, title, { back, acts: headActs(ctx, theme, `#/chat/${sp.id}`) });
+      const room = await roomUI.show(roomEl, sp, title, { back, acts: headActs(ctx, theme, `#/chat/${sp.id}`, mute.button({ key: sp.id, name: () => title.textContent ?? title })) });
       if (shownConv !== sp) return room.close(); // (another opened meanwhile)
       shown = room;
       room.settled?.then(() => ctx.log("chat", { what: `a conversation opened: found after ${sec(began, found)}, its messages ${sec(found)} after` }));
@@ -487,7 +488,7 @@ async function notIn(ctx, host, waiting, open) {
 }
 
 // YOUR CONVERSATIONS, as the list beside the open one.
-const talksBox = ({ theme, directory, start }) => ({ list: l, open, inboxRead: read }) => {
+const talksBox = ({ theme, directory, start, mutedAt }) => ({ list: l, open, inboxRead: read }) => {
   const name = sp => (sp.with && sp.kind !== "group" ? [directory.faceEl(sp.with, 28), directory.nameEl(sp.with)] : [theme.face(sp.name, sp.id, { size: 28, square: true }), sp.name]);
   const box = document.createElement("div");
   box.style.display = "contents";
@@ -496,6 +497,7 @@ const talksBox = ({ theme, directory, start }) => ({ list: l, open, inboxRead: r
       const b = Object.assign(document.createElement("button"), { type: "button", title: sp.with ?? "" });
       b.append(...name(sp));
       if (sp.unread) b.classList.add("unread"), b.append(Object.assign(document.createElement("span"), { className: "cw-badge", textContent: String(sp.unread) }));
+      if (mutedAt(sp.id)) b.append(mutedMark(theme));
       b.setAttribute("aria-current", String(open === sp.id));
       b.onclick = () => (location.hash = `#/chat/${sp.id}`);
       return b;
@@ -526,25 +528,31 @@ const riverLines = (ctx, rivers) => {
     const href = `#/chat/river/${r.owner.slice(0, 16)}`, directs = r.directs ?? [];
     const line = (label, pic, to, count) => ({ label, ...pic, href: to, count, on: !ctx.space && at === to });
     return {
-      label: r.name ?? "A River room", face: r.owner, href, section, count: directs.reduce((n, d) => n + d.unread, r.unread ?? 0), on: !ctx.space && `${at}/`.startsWith(`${href}/`),
+      label: r.name ?? "A River room", face: r.owner, href, section, count: directs.reduce((n, d) => n + d.unread, r.unread ?? 0), on: !ctx.space && `${at}/`.startsWith(`${href}/`), muted: r.notify === "none",
       menu: [line("Chat", { icon: "comment" }, href, r.unread), ...directs.map(d => line(d.name, { face: d.id }, `${href}/${d.id}`, d.unread))],
     };
   };
   return [...rivers.map(room), { label: rivers.length ? "Manage or add rooms" : "Join or make a room", href: "#/chat/river", on: !ctx.space && /^river(\/find)?$/.test(ctx.sub), ...(rivers.length ? { icon: "settings" } : { role: "add" }), section }];
 };
 
-// The buttons of a room's title bar (`to`: its address): search in it.
-const headActs = (ctx, theme, to) => [
+// WHAT ONE WANTS TO HEAR of a channel or a conversation (`mute`): its key, a channel's button in its head, its mark in a list.
+const tellsKey = (s, c) => `${s.id}/${c.id.split("/").pop()}`;
+const channelMute = (mute, s, c) => mute.button({ key: tellsKey(s, c), name: () => c.title?.textContent || `#${c.name}`, space: s });
+const mutedMark = theme => theme.h("span", { className: "quiet", title: "Muted", role: "img", ariaLabel: "Muted" }, theme.icon("mute"));
+// The buttons of a room's title bar (`to`: its address): search in it, and its `mute`.
+const headActs = (ctx, theme, to, muteButton) => [
   theme.h("button", { type: "button", className: "cw-flat", title: "Search in here", ariaLabel: "Search in here", onclick: () => ctx.background("chat: search", ctx.require("chat-search").then(s => s.open({ where: to }))) }, theme.icon("search")),
+  muteButton,
 ];
 // One channel in the list.
-function channelRow(theme, c, { on, unread, open }) {
+function channelRow(theme, c, { on, unread, muted, open }) {
   const row = Object.assign(document.createElement("div"), { className: "ch" });
   const b = Object.assign(document.createElement("button"), { type: "button" });
   b.append(theme.icon(c.item?.meta?.group ? "lock" : "hash"), c.name);
   b.setAttribute("aria-current", String(on));
   b.onclick = open;
   if (unread) b.classList.add("unread"), b.append(Object.assign(document.createElement("span"), { className: "cw-badge", textContent: String(unread) }));
+  if (muted) b.append(mutedMark(theme));
   row.append(b);
   return row;
 }

@@ -110,6 +110,7 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("storage-merged", "service", app.join("packages/storage-merged.js")),
         // EDGE (pins, labels) and its two components.
         ("edge", "service", app.join("packages/edge.js")),
+        ("mute", "service", app.join("packages/mute.js")),
         ("pin-drag", "service", app.join("packages/pin-drag.js")),
         ("label-menu", "service", app.join("packages/label-menu.js")),
         ("history", "service", app.join("packages/history.js")),

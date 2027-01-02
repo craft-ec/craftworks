@@ -31,7 +31,7 @@ const tagOf = key => `n:${key.slice(-60)}`;
 // Kinds a space keeps beside its posts that are no news.
 const QUIET = new Set(["system", "channel", "folder", "delegation"]);
 export async function start(ctx) {
-  const [space, storage, conversation, directory, roles, kinds, markdown] = await Promise.all(["space", "storage", "conversation", "directory", "roles", "kinds", "markdown"].map(n => ctx.require(n)));
+  const [space, storage, conversation, directory, roles, kinds, markdown, mute] = await Promise.all(["space", "storage", "conversation", "directory", "roles", "kinds", "markdown", "mute"].map(n => ctx.require(n)));
   const watched = new Map(); // container id → { container, kind, route, scope, marks, serverId, serverName, room, seen, settled }
   const alias = new Map(); // a restricted channel's id → its readers' group's container (where its messages are)
   const changed = [];
@@ -63,7 +63,10 @@ export async function start(ctx) {
       return {};
     }
   };
-  const news = (w, m) => !m.mine && !w.place?.muted && m.by !== me?.id && !QUIET.has(m.kind) && (w.kind !== "board" || m.kind === "comment" || !!kinds.of(m.kind)) && (!coveredIn(w, m) || (coveredIn(w, m) !== "removed" && toMe(m)));
+  // MUTED by this person (`mute`; a River room says it itself): still read and marked read here, but counted, listed and told nowhere.
+  const muted = w => (w.place ? w.place.muted : mute.of(w) === "none");
+  const news = (w, m) => !muted(w) && counts(w, m);
+  const counts = (w, m) => !m.mine && m.by !== me?.id && !QUIET.has(m.kind) && (w.kind !== "board" || m.kind === "comment" || !!kinds.of(m.kind)) && (!coveredIn(w, m) || (coveredIn(w, m) !== "removed" && toMe(m)));
   // WHAT THIS PERSON's SETTINGS HIDE (`items.rule`) is no news — a post, and what is said under it — but where they are
   // named themselves: that is told, without its words (of one a moderator removed, nothing is). (Until the settings are read: Adult is hidden.)
   let covers = it => (kinds.ratingOf(it) === "adult" ? "adult" : null);
@@ -74,6 +77,7 @@ export async function start(ctx) {
     (await ctx.require("moderators")).onChange(fire);
     await read();
   })());
+  mute.onChange(() => fire());
   const coveredIn = (w, m) => (w.kind !== "board" ? null : covers({ ...(m.kind === "comment" && m.in ? (w.room.list().find(x => x.id === m.in) ?? m) : m), ref: rootOf(w, m) }));
   const now = () => (held ??= work());
   // (A River room's: `river` keeps it, in `reads` too.)
@@ -98,12 +102,16 @@ export async function start(ctx) {
   const told_ = new Set(); // entries the browser was asked to show already
   const newest = new Map(); // a notification's tag → what it was about (its place says so if it is gone since)
   // `kind`: "messages", "mentions" or "posts" — each shown by the browser unless this person turned it off (Settings,
-  // Notifications: `edge.prefs` "quiet", the kinds off). The bell and the badges here keep them all.
+  // Notifications: `edge.prefs` "quiet", the kinds off). The bell and the badges here keep them all. And `mute`: what they chose for that place.
   async function notify(e, titleFor, kind) {
     if (told_.has(`${e.key}|${e.id}`)) return;
     told_.add(`${e.key}|${e.id}`);
     const quiet = await ctx.optional("activity: quiet", async () => (await (await ctx.require("edge")).prefs()).get("quiet"), () => null);
     if (quiet?.[kind]) return;
+    // (The PLACE muted, or told of for mentions only.)
+    await mute.ready();
+    const mode = mute.of(e);
+    if (mode === "none" || (mode === "mentions" && kind !== "mentions")) return;
     const title = titleFor(e.name ?? (await directory.name(e.by)));
     newest.set(tagOf(e.key), e);
     parent.postMessage({ __freenet_shell__: true, type: "notification", title, body: e.text, tag: tagOf(e.key) }, "*");
@@ -124,9 +132,9 @@ export async function start(ctx) {
     for (const m of w.room.list()) {
       if (w.seen.has(m.id)) continue;
       w.seen.add(m.id);
-      if (!news(w, m) || m.at < since) continue;
+      if (!counts(w, m) || m.at < since) continue;
       if (onScreen.has(container.id) && visible()) markRead(container.id);
-      else if (m.at > readAt(container.id) && m.tell !== false) ctx.background("activity: notify", notify(itemOf(w, m), titleIn(w, m), toMe(m) ? "mentions" : w.kind === "board" ? "posts" : "messages"));
+      else if (!w.place?.muted && m.at > readAt(container.id) && m.tell !== false) ctx.background("activity: notify", notify(itemOf(w, m), titleIn(w, m), toMe(m) ? "mentions" : w.kind === "board" ? "posts" : "messages"));
     }
   }
   // RIVER's ROOMS (`river.places`): each, and each member's direct messages there, a place as any conversation is.
@@ -363,7 +371,7 @@ export async function start(ctx) {
         mentions.set(key, { ...itemOf(w, m), key });
       }
     }
-    for (const t of told) if (!mentions.has(t.key)) mentions.set(t.key, t);
+    for (const t of told) if (!mentions.has(t.key) && mute.of(t) !== "none") mentions.set(t.key, t);
     // KEPT: what no place read here gives now — not yet read, or no longer among its newest. One its place says is gone
     // (deleted, hidden) is not shown from what was kept.
     // (Not shown, never forgotten: a place still filling in may hold it yet.)
@@ -380,7 +388,7 @@ export async function start(ctx) {
     };
     for (const [key, e] of rows) {
       const into = key.startsWith("n/") ? recent : key.startsWith("m/") ? mentions : null;
-      if (into && e.at > old && !into.has(key.slice(2)) && !gone(e) && !notRiver(e)) into.set(key.slice(2), { ...e, key: key.slice(2) });
+      if (into && e.at > old && !into.has(key.slice(2)) && !gone(e) && !notRiver(e) && mute.of(e) !== "none") into.set(key.slice(2), { ...e, key: key.slice(2) });
     }
     const list = (of, isRead) =>
       [...of.values()].sort((a, b) => b.at - a.at).slice(0, KEPT.most).map(e => {

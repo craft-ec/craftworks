@@ -146,19 +146,11 @@ export async function start(ctx) {
     });
   }
 
-  // WHAT THE BROWSER TELLS of a room (River's own three): said where it is chosen what each means here.
+  // WHAT THE BROWSER TELLS of a room (River's own three), in the window every place has (`mute`).
   async function notifies(box, owner, name) {
     const r = (await river.rooms()).find(x => x.owner === owner);
     const is = river.modeOf(r ?? {});
-    const all = [["all", "All messages", "Your browser tells you of every message."], ["mentions", "Mentions and answers", "Your browser tells you when someone mentions or answers you. The bell counts every message."], ["none", "Muted", "Nothing from your browser, nothing in the bell, and no count."]]
-      .map(([k, label, note]) => ({ k, input: h("input", { type: "radio", name: "river-notify", checked: k === is }), label, note }));
-    dialog(box, {
-      title: `Notifications from ${name}`,
-      sub: "Private messages from its members always reach you.",
-      parts: all.map(x => theme.setting(x.label, x.note, x.input)),
-      go: "Save",
-      submit: () => river.notify(owner, all.find(x => x.input.checked).k),
-    });
+    (await ctx.require("mute")).choose({ host: box, title: `Notifications from ${name}`, sub: "Private messages from its members always reach you.", is, save: mode => river.notify(owner, mode) });
   }
 
   // ONE's OWN PLACE in a room `r`: its identity copied, the room taken out, one's Craftworks name shown there. On the page of
