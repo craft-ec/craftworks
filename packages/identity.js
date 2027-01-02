@@ -434,7 +434,9 @@ export async function start(ctx) {
     counts.set(k, (counts.get(k) ?? 0) + 1);
   };
   const call = (make, what, ms, { once = false, key = false, later = false, beside = false } = {}) =>
-    (counted(what), (first = null), fault.attempt("identity", what, async () => {
+    (counted(what), (first = null), fault.attempt("identity", what, async n => {
+      // (Asked again once the node is there: three tries while it was away, and a table had "no key" for good, 01-02.)
+      if (n) await node.whenAnswers();
       if (!here) await opened();
       const [id, frames] = typeof make === "function" ? make() : make;
       if (key) return askKey([id, frames], what, key);

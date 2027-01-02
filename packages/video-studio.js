@@ -95,7 +95,9 @@ const SOUNDS = { dts: "DTS", ac3: "Dolby Digital", eac3: "Dolby Digital Plus" };
 const silent = track => Object.assign(new Error(`The sound of this film is in a format browsers can't read${SOUNDS[track.codec] ? ` (${SOUNDS[track.codec]})` : ""}, so it would have none here. Save it with AAC sound, for example with HandBrake, and upload that file.`), { kind: "refused-expected" });
 
 export async function start(ctx) {
-  const [files, storage, space, items, kinds, node, copy, kept] = await Promise.all(["files", "storage", "space", "items", "kinds", "node", "video-copy", "upload-drafts"].map(n => ctx.require(n)));
+  const [stored, storage, space, items, kinds, node, copy, kept] = await Promise.all(["files", "storage", "space", "items", "kinds", "node", "video-copy", "upload-drafts"].map(n => ctx.require(n)));
+  // (What failed in KEEPING it is marked: `made` takes no such failure for a film this browser cannot make.)
+  const files = { ...stored, put: (...a) => stored.put(...a).catch(e => Promise.reject(Object.assign(e, { storing: true }))) };
   const { Fault } = await ctx.require("fault");
   const MANIFEST = "application/vnd.craftworks.video+json";
 
@@ -264,7 +266,8 @@ export async function start(ctx) {
       return await encode(file, opts);
     } catch (err) {
       // (Nor is one sent as it is for want of an answer: a film of 2 GB, its sound silent in every browser.)
-      if (["refused-expected", "transient", "not-yet"].includes(err?.kind)) throw err;
+      // (And what was MADE but could not be kept is no reason for it either.)
+      if (err?.storing || ["refused-expected", "transient", "not-yet"].includes(err?.kind)) throw err;
       ctx.failed("video-studio", err, `${file.name}: not encoded here (${err?.message ?? err}): the file as it is`);
       const isVideo = /^video\//.test(file.type);
       const m = isVideo ? await ctx.optional("video-studio: meta", (await ctx.require("video-player")).meta(file), () => ({})) : {};
