@@ -352,7 +352,7 @@ export async function start(ctx) {
     let before = 0;
     const renditions = [];
     for (const [i, { codec, mime, bitrate, index, bits, rate, of }] of made.entries()) {
-      const onProgress = e => e.phase !== "reading" && say("storing the sound", (before + e.done) / Math.max(1, all), !!e.slow);
+      const onProgress = e => e.phase !== "reading" && say("storing the sound", (before + e.done) / Math.max(1, all), { slow: !!e.slow, done: before + e.done, size: all });
       const ref = await files.put(parts[i], { space, public: pub, app: "audio", made: true, inline: of ? false : 64 * 1024, ...(of ? { of } : {}), draft, onProgress });
       renditions.push({ codec, mime, width: 0, height: 0, bitrate, size: parts[i].size, ...(own && of ? { copied: true, bits, rate } : {}), ref, index });
       before += parts[i].size;
