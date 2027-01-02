@@ -211,7 +211,7 @@ export async function start(ctx) {
     if (!me) return;
     const index = await ctx.require("index");
     const months = new Set(cs.flatMap(c => [monthOf(c.at), monthOf(c.at + (c.days - 1) * 86400000)]));
-    for (const m of months) if (!(await index.pointers(bagOf(m))).some(x => x?.did === me)) await index.point(bagOf(m), { did: me });
+    for (const m of months) if (!(await index.begins.read(bagOf(m))).some(x => x?.did === me)) await index.begins.add(bagOf(m), { did: me });
   }
   async function contributions() {
     const t = await storage.table("contrib");
@@ -393,7 +393,7 @@ export async function start(ctx) {
         await t.put(day, JSON.stringify(body));
         wrote += 1;
       }
-      if (any && !(await index.pointers(bagOf(m))).some(x => x?.did === me.id)) await index.point(bagOf(m), { did: me.id });
+      if (any && !(await index.begins.read(bagOf(m))).some(x => x?.did === me.id)) await index.begins.add(bagOf(m), { did: me.id });
     }
     return wrote;
   }
@@ -407,7 +407,7 @@ export async function start(ctx) {
   // THE LEDGER of a month (or any days of it: `days`, a test): every contributor's daily statements, summed.
   async function ledger(m = monthOf(), { days = () => true } = {}) {
     const [index, directory] = await Promise.all(["index", "directory"].map(n => ctx.require(n)));
-    const dids = [...new Set((await index.pointers(bagOf(m))).map(x => x?.did).filter(d => typeof d === "string" && d.startsWith("did:")))];
+    const dids = [...new Set((await index.begins.read(bagOf(m))).map(x => x?.did).filter(d => typeof d === "string" && d.startsWith("did:")))];
     const by = {};
     // PER DAY too (the cutoff): { day: { final, statements, total, creators, carriers, network, by: { did: {creator, carrier} } } }
     const perDay = {};

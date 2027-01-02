@@ -48,6 +48,11 @@ export async function start(ctx) {
     for (const c of name) n = n * 58n + BigInt("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".indexOf(c));
     return n.toString(16).padStart(64, "0");
   };
+  // ASKED FOR AND NOT THERE (onlyabrak, 2027-01-02: "never query item that is not available on the network"): what each was and its
+  // contract, so a walk through the apps finds every place that asks for what nobody made (`tools/release-probes/k201-only-what-exists`).
+  const missing = new Map(); // `what|id` → how often
+  const missed = (what, id) => (missing.size < 2000 || missing.has(`${what}|${id}`)) && missing.set(`${what}|${id}`, (missing.get(`${what}|${id}`) ?? 0) + 1);
+  const absents = () => [...missing].map(([k, n]) => ({ what: k.slice(0, k.lastIndexOf("|")), id: k.slice(k.lastIndexOf("|") + 1), n }));
   const heard = (side = null) => ev => {
     answering();
     const said = JSON.parse(core.take(new Uint8Array(ev.data)));
@@ -65,6 +70,7 @@ export async function start(ctx) {
     const gone = side ? -1 : late.findIndex(match => said.kind === "put" && match(said));
     if (gone >= 0) late.splice(gone, 1), (said.late = true);
     if (said.kind === "refused") noteRefused(said.said, i >= 0 ? waiters[i].what : "(no question waiting for it)");
+    if (i >= 0 && said.kind === "get-failed") missed(waiters[i].what, said.id);
     if (i >= 0) waiters.splice(i, 1)[0].resolve(said);
     else if (listeners.length) for (const f of listeners) f(said);
     else ctx.log("node said", { what: JSON.stringify(said).slice(0, 160) });
@@ -958,5 +964,5 @@ export async function start(ctx) {
   // `drop()`: close the connection as a sleep or a network change does (to see the recovery work).
   // WHAT IS IN FLIGHT now — each request's label and how long it has waited (ms): to see what a page waits on.
   const inFlight = () => waiters.map(w => ({ what: w.what, ms: Math.round(performance.now() - w.at) })).sort((a, b) => b.ms - a.ms);
-  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, whole, holding, HOLD, letGo, read, versioned, stir, versionedElement, setCopies, contract, onContract, onItsWay: f => onWay.push(f), changed, tellFollowers, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, standing: howNode, whenAnswers, inFlight, waits, waited: note, answers };
+  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, whole, holding, HOLD, letGo, read, versioned, stir, versionedElement, setCopies, contract, onContract, onItsWay: f => onWay.push(f), changed, tellFollowers, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, standing: howNode, whenAnswers, inFlight, waits, waited: note, answers, absents };
 }

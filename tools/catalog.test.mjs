@@ -40,7 +40,8 @@ async function person(net, did, { follows = [], fault = false, gone = false } = 
   const services = {
     kinds,
     "media-catalog": M,
-    index: { bag: { long: net.long }, monthOf: () => "2026-12", monthBefore: () => "2026-12", discoverPointers: async d => [...net.items.values()].filter(it => pub(it) && kinds.policyDomain(it.kind) === d).map(({ ref, kind, at }) => ({ ref, kind, at })) },
+    bags: { begun: async () => "begun", mark: async () => {}, settle: async () => {} },
+    index: { bag: { long: net.long }, monthOf: () => "2026-12", monthBefore: () => "2026-12", monthsKept: () => 4, discoverPointers: async d => [...net.items.values()].filter(it => pub(it) && kinds.policyDomain(it.kind) === d).map(({ ref, kind, at }) => ({ ref, kind, at })) },
     space: { me: async () => did, account: async () => ({}), mine: async () => [] },
     storage: { table: async () => gone ? Promise.reject(new Error("reading catalogued's tree: block x is not on the network, and too little of its group is to rebuild it")) : ({ decided: async () => ({ s: "present" }), rows: () => [...rows].map(([key, value]) => ({ key, value })), putRows: async xs => xs.forEach(([k, v]) => rows.set(k, v)) }) },
     items: { following: async () => follows, yoursWhole: async () => [...net.items.values()].filter(it => it.by === did).map(({ by, ...it }) => it), feed: { strict: async ({ refs }) => fault ? Promise.reject(Object.assign(new Error("still arriving"), { kind: "not-yet" })) : refs.map(r => net.items.get(r)).filter(it => it && pub(it)) } },

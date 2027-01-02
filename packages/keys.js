@@ -135,6 +135,8 @@ export async function start(ctx) {
         { policy: { "not-yet": { tries: 7, report: "never" } } },
       ), () => null);
     life.transition("account", ME, fresh ? "create" : "walk", { fresh: !!fresh, channel: chState });
+    // (A NEW ACCOUNT's inbox and the list of who vouches for it, made before anything asks for them.)
+    if (fresh) ctx.background("keys: a new account's lists", ctx.require("index").then(i => i.makeAccount(glue.did_of(did), did)));
     // THE ACCOUNT TREE's GENERATIONS FROM THE WORDS (K8.5): every escrow in the channel (`g/<n>`, sealed to the
     // account's encryption key) — BEFORE the walk, so every table a device sealed with a generation reads here at once
     // (fx 10-26: a second device joined by MLS held only epoch 0, and the account's directory, resealed with the tree's

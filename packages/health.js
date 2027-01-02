@@ -21,6 +21,8 @@ export async function start(ctx) {
 
   // A day's reports CHAINED: `health <day>`, then `health <day> #1`, … (a bag holds ROOM items: a growing network's
   // heartbeats fill one).
+  const dayOf = at => new Date(at).toISOString().slice(0, 10);
+  const dayAfter = at => dayOf(at + 86400e3); // (its list made by today's: who reports first then finds it there)
   const refOf = (day, k) => (k ? `health ${day} #${k}` : `health ${day}`);
   let supportKey;
   const support = () =>
@@ -54,7 +56,7 @@ export async function start(ctx) {
     // so is the first one's day.)
     const v = String(ctx.siteV ?? ctx.shaOf?.("conversation") ?? "").slice(0, 12);
     const payload = Core.seal_to(to, enc.encode(JSON.stringify({ k: "many", r: await reporter(), v, list })), crypto.getRandomValues(new Uint8Array(32)));
-    await bags.chained((d, k) => bags.refAddress(refOf(d, k)), new Date(list[0].at).toISOString().slice(0, 10), payload, "reporting health", { sure: false });
+    await bags.chained((d, k) => bags.refAddress(refOf(d, k)), dayOf(list[0].at), payload, "reporting health", { sure: false, next: dayAfter(list[0].at) });
   }
   // TRIED AGAIN when the node did not take it (a report about a node in trouble meets the same trouble): after 30 s,
   // then twice as long each time, 5 tries; at most 40 wait at once. Never a fault: reporting it would report again.

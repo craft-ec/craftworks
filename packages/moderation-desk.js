@@ -87,7 +87,7 @@ export async function start(ctx) {
     for (const m of new Set([...(key ? months() : []), ...rows.map(r => report.monthOf(r.at))])) {
       const xs = [...rows.filter(r => report.monthOf(r.at) === m).map(r => r.x), ...(key ? await Promise.all(Array.from({ length: report.SLOTS }, (_, n) => report.secretIn(key, `content ${m}`, n))) : [])];
       const by = new Map((await Promise.all(xs.map(report.letterOf))).map(l => [l.head, l]));
-      for (const p of await bags.chain(address, m, "what you reported")) {
+      for (const p of await bags.chain(address, m, "what you reported", { list: bagOf(m) })) {
         const l = by.get(report.headOf(p));
         const r = l && report.readOwn(l, p);
         if (isContent(r) && !words.has(r.id)) await ctx.optional("moderation desk: a report found", keep({ id: r.id, at: r.at, ref: r.ref, x: l.x }, r), () => false);
@@ -128,7 +128,7 @@ export async function start(ctx) {
       const t = await tableOf(DESK);
       const got = new Map(rowsOf(t, "r/").map(r => [r.h, r]));
       const fresh = [];
-      for (const items of await Promise.all(months().map(m => bags.chain(address, m, "what people reported", { strict: true }))))
+      for (const items of await Promise.all(months().map(m => bags.chain(address, m, "what people reported", { strict: true, list: bagOf(m) }))))
         for (const p of items) if (p.length && !got.has(report.headOf(p))) fresh.push(p);
       // OPENED with this account's own inbox key, by its login program: the locks given, those that are its come back.
       const locks = fresh.flatMap(p => report.locksOf(p).map(lock => ({ p, lock })));
@@ -144,7 +144,7 @@ export async function start(ctx) {
           await t.put(`r/${r.id}`, JSON.stringify(row));
         }
       }
-      if (!watching) (watching = true), ctx.background("moderation desk: watch", (await ctx.require("index")).watch(bagOf(months()[0]), () => ((known = null), fire())));
+      if (!watching) (watching = true), ctx.background("moderation desk: watch", (await ctx.require("index")).watch(bagOf(months()[0]), () => ((known = null), fire()), { list: true }));
       return [...got.values()];
     })().catch(e => ((known = null), Promise.reject(e))));
   }

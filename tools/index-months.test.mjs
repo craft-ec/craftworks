@@ -60,6 +60,8 @@ async function page(module) {
     glue: { CraftworksCore, bag_open_epoch: () => 0 },
     WAIT: { hint: 20, answer: 50 },
     ask: async frames => (slow && (await new Promise(r => setTimeout(r, puts % 5))), add(frames.address, frames.text), (puts += 1), { kind: "put" }),
+    idle: async () => {},
+    tellFollowers: () => {},
     within: (p, ms, dflt) => Promise.race([p, new Promise(r => setTimeout(r, ms, dflt))]),
     listen: () => {},
     onContract: () => {},
@@ -95,6 +97,10 @@ async function page(module) {
   // What was pushed since: its copies are the old ones.
   return { index, fresh: () => held.clear(), reads: () => reads };
 }
+const addressOf = async ref => new Uint8Array(createHash("sha256").update(`craftworks pointers ${ref}`).digest());
+// (Every bag but the one that names the lists begun.)
+const BEGUN = hex(await addressOf("lists begun"));
+const others = () => [...bags.keys()].filter(a => a !== BEGUN);
 const AT = Date.UTC(2026, 11, 25);
 const MONTH = "2026-12";
 const ptr = (who, i) => ({ ref: `did:craftec:${who.padEnd(44, "x")}/t${String(i).padStart(12, "0")}`, kind: "music", at: AT + i, did: `did:craftec:${who.padEnd(44, "x")}` });
@@ -153,7 +159,7 @@ test("several listed at once: none goes past a bag with room", async () => {
   let i = 0;
   await Promise.all(Array.from({ length: 8 }, async () => { while (i < 500) await p.index.discoverPoint("audio", AT, ptr("me", i++)); }));
   slow = 0;
-  assert.equal(bags.size, 1);
+  assert.equal(others().length, 1);
   assert.equal((await refs(await page(mod))).size, 500);
 });
 
@@ -216,17 +222,17 @@ test("a long list: its very last bags filled by somebody else: what is added aft
 // THE PUBLIC SPACES' LIST (`openSpaces`, `spaces`): its items are the owners' NODES' (`acts::listing`), its bags pages make.
 test("the public spaces' list: the next bag made before the one before is full, and read past it", async () => {
   bags.clear();
-  const spaceBag = async k => hex(await (await bagsMod.start({ require: async () => ({ glue: { CraftworksCore: { inbox_address: b => b } } }) })).refAddress(`discover:spaces${k ? ` #${k}` : ""}`));
+  const spaceBag = async k => hex(await addressOf(`discover:spaces${k ? ` #${k}` : ""}`));
   const [first, second, third] = await Promise.all([0, 1, 2].map(spaceBag));
   const put = (address, from, n) => { for (let i = from; i < from + n; i++) add(address, JSON.stringify({ id: `s${i}` })); };
   await (await page(mod)).index.openSpaces();
-  assert.deepEqual([...bags.keys()], [first], "made when nobody has");
+  assert.deepEqual(others(), [first], "made when nobody has");
   put(first, 0, 511);
   await (await page(mod)).index.openSpaces();
-  assert.equal(bags.size, 1, "not yet");
+  assert.equal(others().length, 1, "not yet");
   put(first, 511, 1);
   await (await page(mod)).index.openSpaces();
-  assert.deepEqual([...bags.keys()], [first, second], "from half of one");
+  assert.deepEqual(others(), [first, second], "from half of one");
   put(first, 512, 448);
   put(second, 960, 700);
   const p = await page(mod);
@@ -239,4 +245,57 @@ test("the public spaces' list: the next bag made before the one before is full, 
   silent = true;
   await assert.rejects((await page(mod)).index.spaces.strict(), e => e.kind === "not-yet");
   silent = false;
+});
+
+// LISTS BEGUN (`bags`): a month nobody listed anything in is not looked for.
+const LATER = Date.UTC(2027, 3, 2);
+const said = () => [...(bags.get(BEGUN)?.keys() ?? [])].map(t => JSON.parse(t));
+test("a month after the first ones named: nobody asks for it until something is listed, then everybody does", async () => {
+  bags.clear();
+  add(BEGUN, "");
+  const [a, b] = [await page(mod), await page(mod)];
+  await b.index.discoverPointers("audio", ["2026-12"]);
+  const n = b.reads();
+  assert.deepEqual(await b.index.discoverPointers("audio", ["2027-03", "2027-04"]), []);
+  assert.equal(b.reads(), n, "not asked for");
+  const r = a.reads();
+  await a.index.discoverPoint("audio", LATER, ptr("me", 1));
+  assert.ok(a.reads() - r <= 2, "begun without being looked for"); // (read back; the list that names it)
+  assert.deepEqual(said().filter(m => !m.no), [{ l: "discover:audio:2027-04" }]);
+  assert.equal((await (await page(mod)).index.discoverPointers("audio", ["2027-04"])).length, 1);
+});
+test("a month from before: asked for while nobody has said, named once it is found", async () => {
+  bags.clear();
+  const old = await before();
+  await old.index.discoverPoint("audio", AT, ptr("then", 1));
+  bags.delete(BEGUN);
+  const p = await page(mod);
+  assert.equal((await p.index.discoverPointers("audio", [MONTH])).length, 1);
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(said(), [{ l: `discover:audio:${MONTH}` }]);
+});
+test("three who looked for an old one and did not find it: not asked for, until it is begun", async () => {
+  bags.clear();
+  for (const no of ["a", "b"]) add(BEGUN, JSON.stringify({ l: `discover:audio:${MONTH}`, no }));
+  const two = await page(mod);
+  const n = two.reads();
+  await two.index.discoverPointers("audio", [MONTH]);
+  assert.ok(two.reads() > n, "two are not enough");
+  add(BEGUN, JSON.stringify({ l: `discover:audio:${MONTH}`, no: "c" }));
+  const p = await page(mod);
+  await p.index.discoverPointers("audio", ["2027-03"]);
+  const m = p.reads();
+  await p.index.discoverPointers("audio", [MONTH]);
+  assert.equal(p.reads(), m);
+  await p.index.discoverPoint("audio", AT, ptr("me", 2));
+  assert.equal((await refs(await page(mod))).size, 1, "named: whoever said it was not there");
+});
+test("the list that names them does not answer: every list is asked for as before", async () => {
+  bags.clear();
+  silent = true;
+  const p = await page(mod);
+  const n = p.reads();
+  await p.index.discoverPointers("audio", ["2027-04"]);
+  silent = false;
+  assert.ok(p.reads() > n);
 });

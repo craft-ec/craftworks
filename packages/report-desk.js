@@ -110,7 +110,7 @@ export async function start(ctx) {
     for (const m of new Set([...months(), ...rows.map(r => monthOf(r.at))])) {
       const mine = await Promise.all([...rows.filter(r => monthOf(r.at) === m).map(r => r.x), ...(key ? await Promise.all(Array.from({ length: report.SLOTS }, (_, n) => report.secretIn(key, m, n))) : [])].map(report.letterOf));
       const by = new Map(mine.map(l => [l.head, l]));
-      for (const p of await bags.chain(address(refOfMonth), m, "your reports")) {
+      for (const p of await bags.chain(address(refOfMonth), m, "your reports", { list: refOfMonth(m) })) {
         const l = by.get(hex(p.subarray(0, 32)));
         const r = l && report.readOwn(l, p);
         if (isReport(r)) await ctx.optional("report-desk: a report found", keep({ id: r.id, at: r.at, x: l.x, text: r.text, what: r.what }), () => false);
@@ -205,7 +205,7 @@ export async function start(ctx) {
       if (!seed) return { reports: [], events: [] };
       const t = await settled("support");
       const kept = Object.fromEntries(rowsOf(t));
-      const got = await Promise.all(months().flatMap(m => [bags.chain(address(refOfMonth), m, "the reports", { strict: true }), bags.chain(address(refOfEvents), m, "the reports' progress", { strict: true })]));
+      const got = await Promise.all(months().flatMap(m => [bags.chain(address(refOfMonth), m, "the reports", { strict: true, list: refOfMonth(m) }), bags.chain(address(refOfEvents), m, "the reports' progress", { strict: true, list: refOfEvents(m) })]));
       const reports = new Map();
       const events = new Map();
       for (const [k, v] of Object.entries(kept)) k.startsWith("r/") ? reports.set(v.id, v) : k.startsWith("e/") && events.set(v.id, v);
@@ -221,7 +221,7 @@ export async function start(ctx) {
       // (One at a time: many rows waiting at once are what fills a table — 12-25.)
       if (fresh.length) ctx.background("report-desk: kept", (async () => { for (const [k, x] of fresh) await t.put(k, JSON.stringify(x)); })());
       for (const ref of [refOfMonth(months()[0]), refOfEvents(months()[0])])
-        if (!watched.has(ref)) (watched.add(ref), ctx.background("report-desk: watch", (await index()).watch(ref, () => ((known = null), fire()))));
+        if (!watched.has(ref)) (watched.add(ref), ctx.background("report-desk: watch", (await index()).watch(ref, () => ((known = null), fire()), { list: true })));
       return { reports: [...reports.values()], events: [...events.values()] };
     })().catch(e => ((known = null), Promise.reject(e))));
   }
@@ -261,7 +261,7 @@ export async function start(ctx) {
     const e = { id: hex(random(8)), g, at: Date.now(), by: "support", ...(s ? { s, vs: [...new Set(x.reports.map(r => r.v))] } : {}), ...(note ? { note } : {}), ...(say ? { say } : {}), ...(fix ? { fix } : {}), ...(into !== undefined ? { into } : {}) };
     const m = JSON.stringify(e);
     const sealed = Core.seal_to(Core.box_public(seed), enc.encode(JSON.stringify({ m, sig: hex(Core.sign_with(seed, enc.encode(SIGNED + m))) })), random(32));
-    await bags.chained(address(refOfEvents), new Date(e.at).toISOString().slice(0, 7), sealed, "a report's progress", { sure: false });
+    await bags.chained(address(refOfEvents), new Date(e.at).toISOString().slice(0, 7), sealed, "a report's progress", { sure: false, list: refOfEvents(new Date(e.at).toISOString().slice(0, 7)) });
     (await load()).events.push(e);
     fire();
     // ITS REPORTERS TOLD: where it stands, and what is said to them (never a note).

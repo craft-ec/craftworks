@@ -166,13 +166,15 @@ export const start = async ctx => our => {
     await d.put(key, Core.catalog_value("blinded", Date.now())); // made new: at its blinded name
   }
 
+  const makingHere = new Set();
   // A WRITER's CATALOG feed: the tables it has a feed of. Known to exist once the directory lists its node.
   async function catalogOf(writer) {
     const d = await directory();
     // Not listed — never made — only when the directory was READ (R2); otherwise it is read.
     const notListed = decidedCatalog(d) && !d.rows().some(r => r.key === `node:${writer}`);
-    const t = tail(writer, CATALOG, { known: notListed ? false : null, catalogKey: true, beforeCreate: () => listInDirectory(`node:${writer}`) });
-    return notListed ? whenListedIn(d, () => d.rows().some(r => r.key === `node:${writer}`), t) : t;
+    // (LISTED BY THIS PAGE, which makes it next: nothing to look for yet, and it follows what it makes.)
+    const t = tail(writer, CATALOG, { known: notListed ? false : null, catalogKey: true, beforeCreate: () => (makingHere.add(writer), listInDirectory(`node:${writer}`)) });
+    return notListed ? whenListedIn(d, () => !makingHere.has(writer) && d.rows().some(r => r.key === `node:${writer}`), t) : t;
   }
   // The other writers whose feeds count: the nodes the directory lists, those the account's group holds (where it is
   // kept; elsewhere every listed node, until membership is gossiped in the feeds).
@@ -370,6 +372,8 @@ export const start = async ctx => our => {
       catalogOf: w =>
         tail(w, sp.tables.catalog, {
           space: sp,
+          // (A space this page made: a device's catalog is its own page's to make, so there is none to look for.)
+          ...(w === sp.self && space.madeHere?.has(sp.id) ? { known: false } : {}),
           ...(w === sp.self ? { afterCreate: () => listWriters(sp, [w]).catch(e => ctx.failed("storage", e, `${sp.name ?? sp.id}: listing this device as a writer: ${e?.message ?? e}`)) } : {}),
         }),
       // DEPARTED writers (removed, banned, left): the space's table `departed` — written by the member who took their
@@ -506,6 +510,16 @@ export const start = async ctx => our => {
     await (await ctx.require("index")).spacePoint(sp, "writers", { w, pub: app });
     b.pub?.add(`${w}|${app}`);
   }
+  // WHETHER A WRITER MADE ITS PUBLIC TABLE `app`, as the open list says: no only where it names others of theirs and not this
+  // one (its page names all it made; one not named at all may not have been back since). (`onPublic`: when the list changed.)
+  // (Seen from outside, a space is its listing: no more than its id.)
+  const withId = sp => (sp.idBytes ? sp : { ...sp, idBytes: bytes(sp.id) });
+  const onPublic = (sp, fn) => pollBag(withId(sp), { bag: fresh => writersBag(withId(sp), fresh) }, fn);
+  async function madePublic(sp, app) {
+    const b = await ctx.optional("storage: writersBag", writersBag(withId(sp)), () => null);
+    const named = new Set([...(b?.pub ?? [])].map(x => x.split("|")[0]));
+    return w => !named.has(w) || b.pub.has(`${w}|${app}`);
+  }
   // THIS DEVICE LISTED in the space's writers bag, the space's WORK LIST made FIRST (`item(did)` posted on it, or empty):
   // a node reads the list again only when the writers bag moves (`work::follow`), so the listing comes after what it is
   // to find — and says the list is there (`list`).
@@ -550,6 +564,6 @@ export const start = async ctx => our => {
   Object.assign(our, {
     decoded, own, isPublicTable, mergedRows, listedIn, has, decided, placeOf, notePlace, goneGuard, versionedRows, directory,
     inDirectory, listInDirectory, catalogOf, writers, channel, setRoster, currentWriters, writersOf, scopeOf,
-    absentCatalog, writersBag, listPublic, pollBag, tables,
+    absentCatalog, writersBag, listPublic, madePublic, onPublic, pollBag, tables,
   });
 };

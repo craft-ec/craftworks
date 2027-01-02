@@ -186,7 +186,10 @@ export async function start(ctx) {
   // A space someone else made, JOINED here: listed in the account (its group is `keys`').
   async function record(id, v) {
     const acc = await account();
-    await (await (await ctx.require("storage")).table(SPACES)).put(id, JSON.stringify({ ...v, at: v.at ?? Date.now() }));
+    const t = await (await ctx.require("storage")).table(SPACES);
+    // (Never in it before, as far as their list says: this device wrote nothing there, so its catalog is not looked for.)
+    if ((await t.decided?.())?.s === "present" && !t.rows().some(r => r.key === id) && !(t.removed?.() ?? []).some(x => x.key === id)) madeHere.add(id);
+    await t.put(id, JSON.stringify({ ...v, at: v.at ?? Date.now() }));
     return made(id, v, acc);
   }
 
@@ -227,6 +230,7 @@ export async function start(ctx) {
 
   // A NEW space: its id from its owner (this person) and a nonce, its group made by this node (its first member), then
   // listed in the account.
+  const madeHere = new Set(); // (the spaces this page made or joined first: nothing of this device's was there before)
   async function create(kind, name, extra = {}) {
     const acc = await account();
     if (!acc) throw loginNeeded();
@@ -234,6 +238,10 @@ export async function start(ctx) {
     const v = { kind, name, owner: acc.id, nonce, at: Date.now(), ...extra };
     const sp = made(await idOf(acc.id, nonce), v, acc);
     // (No MLS group — K8.3: its keys are its BeeKEM tree, made just below.)
+    madeHere.add(sp.id);
+    // ITS LISTS MADE FIRST, empty: from its listing on, this page, its node and whoever is let in ask for them.
+    const { within, WAIT } = await ctx.require("node");
+    await within(ctx.optional("space: its lists", (await ctx.require("index")).makeSpace(sp), () => null), WAIT.hint, null);
     await (await (await ctx.require("storage")).table(SPACES)).put(sp.id, JSON.stringify(v));
     // ITS BEEKEM TREE (K7): its NODE asked at once — the owner's node makes it (`decide::create`, G2c 3b: the page makes
     // none), members added as the list names them.
@@ -284,5 +292,5 @@ export async function start(ctx) {
 
   // A GROUP (a person's circle, a channel's readers — `groups`): a space of its own, never listed as one.
   // SHARED: a space others are in (every kind but the account's own).
-  return { shared, isGroup, account: ctx.total("space.account", () => null, account), me: ctx.total("space.me", () => null, me), loginNeeded, tables, mine: ctx.total("space.mine", () => [], mine), find: ctx.total("space.find", () => null, find), awaited: ctx.total("space.awaited", () => false, awaited), lost: ctx.total("space.lost", () => false, lost), create, record, describe, idOf, madeBy, tableOf, channel, board, owner: ctx.total("space.owner", () => null, owner), leave, forget, left, shown };
+  return { madeHere, shared, isGroup, account: ctx.total("space.account", () => null, account), me: ctx.total("space.me", () => null, me), loginNeeded, tables, mine: ctx.total("space.mine", () => [], mine), find: ctx.total("space.find", () => null, find), awaited: ctx.total("space.awaited", () => false, awaited), lost: ctx.total("space.lost", () => false, lost), create, record, describe, idOf, madeBy, tableOf, channel, board, owner: ctx.total("space.owner", () => null, owner), leave, forget, left, shown };
 }

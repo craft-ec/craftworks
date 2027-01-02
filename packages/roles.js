@@ -358,10 +358,11 @@ export async function start(ctx) {
     // This device listed as a writer of the space's public acts (once a page): after it writes one, and on opening a
     // space whose public acts it wrote before the bag.
     let actListed = false;
-    async function listActWriter() {
+    // (`first`: no public act of this device's was here before this one. The bag begins with the first of a space's: put, not looked for.)
+    async function listActWriter(first = false) {
       if (out || actListed || !sp.self) return;
       actListed = true;
-      const ws = await index.pointers(ACTS);
+      const ws = first ? [] : await index.pointers(ACTS);
       if (!ws.some(p => p?.w === sp.self)) await ctx.optional("roles: index.point", index.point(ACTS, { w: sp.self }), () => actListed = false);
     }
     // DISCOVER's LIST THERE for this account's public space: its node puts the space in it, and makes no bag
@@ -557,8 +558,9 @@ export async function start(ctx) {
         const toPublic = !SECRET_ACTS.has(a.act) && (isPublic() || admits || moves || (a.act === "policy" && (a.action === "read" || a.action === "join") && ["anyone", "ask"].includes(a.who)));
         // Its time: after every act seen (`Gov::stamp`: now, or just past the latest) — or when it happened (upkeep let someone
         // in while no page ran: the act says when); and the acts it builds on.
+        const first = toPublic && !pubActs.rows().some(x => x.id?.startsWith(sp.self));
         await (toPublic ? pubActs : sealedActs).put(newId(), JSON.stringify(stamp(a)));
-        if (toPublic) await listActWriter();
+        if (toPublic) await listActWriter(first);
         listable();
         // (MADE PUBLIC: its acts published and the space listed in Discover by its owner's NODE, on its next round — the
         // act is its input: `acts::published`, `acts::listing`.)
