@@ -433,6 +433,7 @@ export async function start(ctx) {
     u.enough = enoughOf(u);
     if (!prev) u.notes.record();
     if (exact) return exactly(u);
+    u.bar.sending();
     const working = sendAll(u);
     const all = await Promise.race([working, u.enough.early]);
     u.enough.stop();

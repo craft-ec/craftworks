@@ -51,7 +51,7 @@ const beside = (own, heights, rateOf) => (own.codec === "avc" ? heights.filter(h
 // address; told as sent, that put the bar at its end before anything had gone.)
 // (Of a large one that reading is a step of its own, told as such.)
 const sent = (say, what) => e =>
-  e.phase !== "reading" ? say(what, e.done / Math.max(1, e.size), { slow: e.slow ?? false, done: e.done, size: e.size }) : e.size > 64e6 && e.done < e.size && say(`checking, ${what}`, 0, { done: e.done, size: e.size });
+  e.phase !== "reading" ? say(what, e.done / Math.max(1, e.size), { slow: e.slow ?? false, done: e.done, size: e.size }) : e.done >= e.size ? say(`checked, ${what}`, 0) : e.size > 64e6 && say(`checking, ${what}`, 0, { done: e.done, size: e.size });
 
 // EACH STAGE AS A PERSON READS IT, exactly what is done and to what (owner 2027-01-02: "State exactly what are the steps it is
 // doing for all progress and process").
@@ -66,6 +66,7 @@ const WORDS = [
   [/^preparing/, () => "Copying the picture and converting the sound"],
   [/^scrub/, () => "Making the small pictures of the timeline"],
   [/^checking, (.*)/, m => `Checking ${IT.exec(m[1])?.[1] ?? "the file"} before it is sent`],
+  [/^checked, (.*)/, m => `Asking your node what it has of ${IT.exec(m[1])?.[1] ?? "the file"} already`],
   [/^(?:encoding|making) the sound/, () => "Converting the sound"],
   [/^storing the sound/, () => "Uploading the sound"],
   [/^(?:encoding|making) /, (m, s) => `Making ${IT.exec(s)?.[1] ?? "it ready to stream"}`],

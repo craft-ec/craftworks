@@ -32,7 +32,7 @@
 // Uploading is most of it; what a stage before it skipped, the bar passes over.
 // (The words are the maker's own where it says them, `step`: a video's every one.)
 const STAGES = [
-  [/^(loading|tags|tracks|length|checking)/, "Reading the file", 0, 0],
+  [/^(loading|tags|tracks|length|check(ing|ed))/, "Reading the file", 0, 0],
   [/^reading/, "Reading the file", 0, 0],
   [/^poster/, "Getting it ready", 0.03, 0.04],
   [/^preparing/, "Getting it ready", 0.04, 0.08],
