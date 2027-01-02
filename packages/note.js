@@ -168,6 +168,7 @@ export async function mount(ctx, el) {
       const was = key && held.find(x => x.ref === key);
       if (was) await items.editItem(key, body, { title, meta: { ...(was.meta ?? {}), color, archived }, ...(files ? { files } : {}) });
       else key = await items.submit({ board: sp?.id ?? null, title, body, kind: "note", meta: { color, archived, ...(n.level ? { level: n.level } : {}) }, files: files ?? [], audience: n.audience, write: n.write });
+      said(""); // (what an earlier one that failed said)
       render();
       return key;
     } catch (e) {
