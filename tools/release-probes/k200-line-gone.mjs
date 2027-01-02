@@ -44,11 +44,12 @@ await (await input(".cw-up input[type=file][name=file]")).setInputFiles(film);
 await (await input(".cw-up input[name=title]")).fill("Harbour");
 await p.waitForTimeout(1500);
 await (await input(".cw-up button.go")).click();
-const words = async () => { for (const f of p.frames()) for (const t of await f.locator(".cw-up .job .line").allInnerTexts().catch(() => [])) return t.replace(/\s+/g, " ").trim(); return ""; };
+// (Its line, and that of the part it is at, once its parts are listed.)
+const words = async () => { for (const f of p.frames()) { const got = await f.evaluate(() => [...document.querySelectorAll('.cw-up .job .line, .cw-up .cw-parts [data-is="busy"]')].map(x => x.innerText).join(" ")).catch(() => ""); if (got.trim()) return got.replace(/\s+/g, " ").trim(); } return ""; };
 const all = [];
 const t0 = Date.now();
 const see = async (re, ms) => { for (const end = Date.now() + ms; Date.now() < end; await p.waitForTimeout(250)) { const t = await words(); if (t && t.replace(/\d+/g, "#") !== all.at(-1)?.[1].replace(/\d+/g, "#")) all.push([Math.round((Date.now() - t0) / 1000), t]); if (re.test(t)) return t; } return null; };
-await see(/Uploading .*[1-9]\d* (KB|MB|B) of/, 90000);
+await see(/uploading .*[1-9]\d* (KB|MB|B) of/i, 90000);
 say("the line is gone:", await words());
 line = "silent";
 await see(/^Published|never said/, 60000);

@@ -43,7 +43,13 @@ const goTo = (u, hash) => u.ev(h => (location.hash = h), hash);
 const home = u => until("the account again", () => u.ev(async () => !!(await (await app.require("space")).account())), 60000);
 const again = async u => (await u.p.reload(), await pageReady(u.p), await home(u));
 const kept = u => u.ev(async () => (await app.require("publishing")).drafts());
-const rows = u => u.ev(async () => (await (await app.require("storage")).table("uploads")).rows().filter(r => r.value).length);
+// (Left out: one posted with a few of its pieces still on their way — `late`, which stays until they are stored — and the small
+// pictures the killed browser was at, no draft's: a hidden note of them stays.)
+const rows = u => u.ev(async () => {
+  const all = (await (await app.require("storage")).table("uploads")).rows().filter(r => r.value);
+  const late = new Set(all.filter(r => !r.key.includes("/")).filter(r => { const v = JSON.parse(r.value); return !v.draft && (v.late || (v.made && !v.of)); }).map(r => r.key));
+  return all.filter(r => !late.has(r.key.split("/")[0])).length;
+});
 const value = async (u, sel) => (await input(u, sel)).inputValue();
 
 const u = await open("A", "#/settings");
@@ -99,9 +105,9 @@ await sent(35);
 await again(u);
 check("the browser asks before the page is left", dialogs.includes("beforeunload"), dialogs);
 await goTo(u, "#/studio");
-await says(u, ".st .drafts", /% sent/).catch(() => {});
+await says(u, ".st .drafts", /sent · \d+%/).catch(() => {});
 d = await kept(u);
-check("stopped, it is in Studio with how much is sent", d.length === 1 && d[0].begun && d[0].sent >= 0.3 && d[0].sent < 1 && /not finished · \d+% sent/.test(await words(u, ".st .drafts")), { sent: d[0]?.sent, said: await words(u, ".st .drafts") });
+check("stopped, it is in Studio with how much is sent", d.length === 1 && d[0].begun && d[0].sent >= 0.3 && d[0].sent < 1 && /not finished · [\d.]+ \wB of [\d.]+ \wB sent · \d+%/.test(await words(u, ".st .drafts")), { sent: d[0]?.sent, said: await words(u, ".st .drafts") });
 await shot(u, "1-studio-drafts");
 await (await within(u, ".st .draft a.primary")).click();
 await within(u, ".cw-up .anew");
@@ -153,7 +159,7 @@ await u.p.setViewportSize({ width: 390, height: 844 });
 await shot(u, "2c-continue-phone");
 await u.p.setViewportSize({ width: 1280, height: 900 });
 await (await input(u, ".cw-up .anew input[type=file]")).setInputFiles(one);
-const on = await says(u, ".cw-up .going", /Uploading (\d+)%/, 40000).then(m => +m[1], () => null); // (the first share of the sending: what was sent before counts; the file is read and made ready before that)
+const on = await says(u, ".cw-up .going", /Uploading[^%]*?(\d+)%/, 40000).then(m => +m[1], () => null); // (the first share of the sending: what was sent before counts; the file is read and made ready before that)
 check("its file chosen, it goes on at once, from where it was", on >= 25, on);
 await status("while it is sent", u, ".st-up .cw-status", /^Uploading$/);
 await shot(u, "3-going-on");
@@ -166,11 +172,11 @@ const v = await open("A2", "#/settings");
 if (!(await v.ev(async () => !!(await (await app.require("auth")).check())))) await loginForm(v, PIN, (preset, l) => l.at(-1), { ms: 120000 });
 await home(v);
 await goTo(v, "#/studio");
-await says(v, ".st .drafts", /% sent/).catch(() => {});
+await says(v, ".st .drafts", /sent · \d+%/).catch(() => {});
 d = await kept(v);
 check("after the browser was killed the draft is there, further on", d.length === 1 && d[0].sent >= 0.5, { drafts: d.map(x => [x.sent, x.sents]), uploads: await v.ev(async () => (await app.require("files")).uploads()) });
 const task = await until("the task", () => v.ev(async () => (await (await app.require("tasks")).list()).find(t => /not finished/.test(t.what))), 40000).catch(() => null);
-check("the header's list says it too, and opens it", /% sent/.test(task?.where) && task.href === `#/studio/up/video/draft/${d[0]?.id}`, task && { what: task.what, where: task.where, href: task.href });
+check("the header's list says it too, and opens it", /sent · \d+%|% sent/.test(task?.where) && task.href === `#/studio/up/video/draft/${d[0]?.id}`, task && { what: task.what, where: task.where, href: task.href });
 // (Picked as if it were new: the draft is found by the file.)
 await goTo(v, "#/studio/up/video");
 await (await input(v, ".cw-up input[type=file][name=file]")).setInputFiles(one);

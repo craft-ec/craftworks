@@ -61,13 +61,14 @@ async function publish(type, path, title, wait = false) {
   await t.fill(title);
   await p.waitForTimeout(1500);
   await (await input(".cw-up button.go")).click();
-  return said(".cw-up .job .line", l => l.some(x => /^Published/.test(x)), `1-${type}`, 240000);
+  // (Its line, and that of the part it is at, where its parts are listed.)
+  return said('.cw-up .job .line, .cw-up .cw-parts [data-is="busy"]', l => l.some(x => /^Published/.test(x)), `1-${type}`, 240000);
 }
 const amounts = l => l.filter(t => AMOUNT.test(t));
 let l;
 if (part("video")) {
 l = await publish("video", film, "Harbour");
-check("a video: how much, and which version", l.some(t => /Making 360p/.test(t)) && amounts(l).some(t => /Uploading 360p · /.test(t)), amounts(l).slice(0, 3));
+check("a video: how much, and which version", l.some(t => /making 360p/i.test(t)) && amounts(l).some(t => /uploading 360p · /i.test(t)), amounts(l).slice(0, 3));
 const tasks = await (async () => { const all = new Set(); for (let i = 0; i < 150; i++) { for (const t of await A.ev(async () => (await (await app.require("tasks")).list()).filter(t => /Adding/.test(t.what)).map(t => t.where)).catch(() => [])) all.add(t); if ([...all].some(t => AMOUNT.test(t))) break; await p.waitForTimeout(300); } return [...all]; })();
 check("the rest of it, in the list of what goes on", tasks.some(t => AMOUNT.test(t)), tasks);
 }

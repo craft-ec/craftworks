@@ -177,12 +177,13 @@ check("one edited: title and cover new, the rest as it was", n.title === `Crossi
 
 // ITS FILE REPLACED.
 await A.p.waitForTimeout(1500);
-f = await until("its form", () => frameWith(A, '.st [name="replace"]'), 60000);
-await f.setInputFiles('.st [name="replace"]', { name: "wrong.png", mimeType: "image/png", buffer: png });
-await until("said", async () => (await words(A, ".st > .said")).includes("is not a video"), 20000).catch(() => null);
-check("a picture does not replace a video", (await words(A, ".st > .said")).includes("is not a video"), await words(A, ".st > .said"));
+f = await until("its parts", () => frameWith(A, '.cw-parts [name="again"]'), 60000);
+await f.setInputFiles('.cw-parts [name="again"]', { name: "wrong.png", mimeType: "image/png", buffer: png });
+await until("said", async () => (await words(A, ".cw-parts .work")).includes("is not a video"), 20000).catch(() => null);
+check("a picture does not replace a video", (await words(A, ".cw-parts .work")).includes("is not a video"), await words(A, ".cw-parts .work"));
 const clip = made("-i", "testsrc2=s=320x180:r=12:d=2", "-c:v", "libvpx", "-b:v", "150k", "-f", "webm");
-await f.setInputFiles('.st [name="replace"]', { name: "second-cut.webm", mimeType: "video/webm", buffer: clip });
+await f.setInputFiles('.cw-parts [name="again"]', { name: "second-cut.webm", mimeType: "video/webm", buffer: clip });
+await f.locator(".cw-parts .chose:not([hidden]) .send").click({ timeout: 60000 });
 await until("replaced", async () => { const x = await A.ev(async () => (await (await app.require("publishing")).list()).filter(j => j.replace)); return ["done", "failed"].includes(x[0]?.state); }, 240000).catch(() => null);
 const cover = n.cover;
 n = await now();

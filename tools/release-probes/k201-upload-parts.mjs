@@ -76,7 +76,7 @@ const frame = async () => { for (const f of A.p.frames()) if (await f.locator(".
 const panel = async () => (await frame())?.evaluate(() => ({ parts: Object.fromEntries([...document.querySelectorAll(".cw-parts [data-part]")].map(r => [r.dataset.part, `${r.querySelector("b").textContent} | ${r.querySelector(".is").textContent}${r.querySelector("input").checked ? " | chosen" : ""}`])), line: document.querySelector(".cw-parts .job")?.textContent ?? "", adding: document.querySelector(".cw-parts .adding")?.textContent ?? "", chose: document.querySelector(".cw-parts .chose:not([hidden])")?.innerText ?? "", top: document.querySelector(".cw-parts .top")?.textContent ?? "" })).catch(() => null);
 const goTo = async ref => (await A.ev(() => (location.hash = "#/studio")), await A.p.waitForTimeout(500), await A.ev(r => (location.hash = `#/studio/e/${encodeURIComponent(r)}`), ref));
 const looked = (what, ok, ms = 120000) => until(what, async () => { const x = await panel(); return x && ok(x) ? x : null; }, ms, { every: 400 }).catch(async () => ({ late: true, ...(await panel()) }));
-const settled = () => looked("looked at", x => /^A few pieces/.test(x.top) && !/Looking/.test(Object.values(x.parts).join()));
+const settled = () => looked("looked at", x => /^A few pieces/.test(x.top) && !/Looking|Not looked/.test(Object.values(x.parts).join()));
 const chosen = re => looked(`chosen: ${re}`, x => re.test(x.chose), 60000);
 const over = re => looked(`over: ${re}`, x => re.test(x.line), 240000);
 const choose = async (...ids) => { const f = await frame(); for (const r of await f.locator(".cw-parts [data-part]").all()) { const id = await r.getAttribute("data-part"); const t = r.locator("input"); if (await t.isEnabled()) await t.setChecked(ids.includes(id)); } };

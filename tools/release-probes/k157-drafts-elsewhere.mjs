@@ -112,15 +112,17 @@ await step("several at once", async () => {
 await step("a file replaced", async () => {
   const edit = await u.ev(async r => (await app.require("items")).get(r).then(x => JSON.stringify(x.files)), film1);
   await goTo(u, `#/studio/e/${encodeURIComponent(film1)}`);
-  await (await input(u, '.st [name="replace"]')).setInputFiles(second);
+  await (await input(u, '.cw-parts [name="again"]')).setInputFiles(second);
+  await (await within(u, ".cw-parts .chose:not([hidden]) .send")).click({ timeout: 60000 });
   await sent(25);
   await again(u);
   const [d] = await kept(u);
   check("a file replaced: cut off, it is a draft", d?.replace === film1 && d.begun, d && { replace: d.replace, sent: d.sent });
   await goTo(u, "#/studio");
-  const said = await says(u, ".st .drafts", /% sent/, 20000).then(() => words(u, ".st .drafts"), e => e.message);
+  const said = await says(u, ".st .drafts", /sent · \d+%/, 20000).then(() => words(u, ".st .drafts"), e => e.message);
   await (await within(u, ".st .draft a.primary")).click();
-  await (await input(u, '.st [name="replace"]')).setInputFiles(second);
+  await (await input(u, '.cw-parts [name="again"]')).setInputFiles(second);
+  await (await within(u, ".cw-parts .chose:not([hidden]) .send")).click({ timeout: 60000 });
   await until("replaced", () => u.ev(async () => (await (await app.require("publishing")).list()).some(j => j.replace && j.state === "done")), 120000);
   const now = await u.ev(async r => { const x = await (await app.require("items")).get(r); return { files: JSON.stringify(x.files), title: x.title }; }, film1);
   await until("nothing kept of it", async () => (await rows(u)) === 0, 60000).catch(() => {});
