@@ -41,7 +41,13 @@ const goTo = (u, hash) => u.ev(h => (location.hash = h), hash);
 const home = u => until("the account again", () => u.ev(async () => !!(await (await app.require("space")).account())), 60000);
 const again = async u => (await u.p.reload(), await pageReady(u.p), await home(u));
 const kept = u => u.ev(async () => (await app.require("publishing")).drafts());
-const rows = u => u.ev(async () => (await (await app.require("storage")).table("uploads")).rows().filter(r => r.value).length);
+// (Not those posted with a few pieces still on their way to a slow node: `late`, no draft's, listed nowhere, gone once the
+// pieces are there.)
+const rows = u => u.ev(async () => {
+  const all = (await (await app.require("storage")).table("uploads")).rows().filter(r => r.value);
+  const late = new Set(all.filter(r => !r.key.includes("/")).filter(r => { const v = JSON.parse(r.value); return v.late && !v.draft; }).map(r => r.key));
+  return all.filter(r => !late.has(r.key.split("/")[0])).length;
+});
 const value = async (u, sel) => (await input(u, sel)).inputValue();
 
 const u = await open("A", "#/settings");
@@ -55,7 +61,7 @@ say("registered");
 const pic = (name, n) => (ff("-f", "lavfi", "-i", `testsrc2=s=1200x800:d=1`, "-vf", `noise=alls=30:all_seed=${seed + n}`, "-frames:v", "1", `${dir}/${name}`), `${dir}/${name}`);
 const [first, second] = [film("Ferry.mp4", 1, 40), film("Ferry, longer.mp4", 2, 67)];
 const pics = [pic("Quay.png", 3), pic("Crane.png", 4)];
-const sent = async pct => until(`${pct}% sent`, () => u.ev(async p => (await (await app.require("files")).uploads()).some(x => x.draft && x.done * 100 >= p), pct), 120000, { every: 200 });
+const sent = async pct => until(`${pct}% sent`, () => u.ev(async p => (await (await app.require("files")).uploads()).some(x => x.draft && x.done < 1 && x.done * 100 >= p), pct), 120000, { every: 200 });
 const ONLY = process.env.ONLY?.split(","); // (its numbers below: ONLY=2,4)
 const step = async (what, f, n) => { if (ONLY && !ONLY.includes(n)) return; try { await f(); } catch (e) { check(what, false, e.message); } };
 
