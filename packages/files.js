@@ -20,6 +20,7 @@
 //   for await (const bytes of files.stream(ref, { from: 0 })) …             // a generation at a time, in order
 //   const bytes = await files.chunk(ref, i)                                 // one chunk alone (a seek)
 //   const bytes = await files.range(ref, start, length)                     // a byte range (its chunks alone)
+//   await files.look(ref) · mend(ref) · begun() · hashOf(file) · isFile(ref, file)   // whether it is still there: `files-mend`
 //   const ref2 = await files.adopt(ref, space)          // a file from another space: listed in this one (then copied)
 //   await files.publicity(refs, space, pub, dom)        // the items holding them are (not) read by anyone now; dom: their domain
 export async function start(ctx) {
@@ -307,7 +308,7 @@ export async function start(ctx) {
   // `bare`: its PIECES only — no row in the files table, no upload progress (a key operation stored as a file, from
   // inside its group's own queue: those tables are sealed by that group, and the write would wait on the queue making
   // the tree clean — 10-29 inventory; a public piece set its row names in full needs neither).
-  async function put(file, { space: sp = null, public: pub = false, app = null, inline = true, made = false, of = null, draft = null, bare = false, passing = false, again = false, exact = false, onProgress = () => {} } = {}) {
+  async function put(file, { space: sp = null, public: pub = false, app = null, inline = true, made = false, of = null, draft = null, bare = false, passing = false, again = false, exact = false, from = null, onProgress = () => {} } = {}) {
     const size = file.size;
     const name = file.name ?? "file";
     const type = file.type || "application/octet-stream";
@@ -332,7 +333,7 @@ export async function start(ctx) {
     // took longer than the files: 12-29, live, 20 minutes for 17. Put again here, it goes on from what is stored.)
     // (`again`: looked for and not there, so what this page noted as stored is no help: all of it is sent.)
     const noRow = { read: () => (again || exact ? null : inPage.get(keyHex)) ?? null, write: v => inPage.set(keyHex, v), done: () => inPage.delete(keyHex) };
-    const root = await store(key, size, name, type, (a, b) => file.slice(a, b).arrayBuffer().then(x => new Uint8Array(x)), onProgress, bare || passing || exact ? noRow : null, burn, kept, { bare, exact });
+    const root = await store(key, size, name, type, (a, b) => file.slice(a, b).arrayBuffer().then(x => new Uint8Array(x)), onProgress, bare || passing || exact ? noRow : from && mending.progressFrom(await uploadsProgress(keyHex), keyHex, from), burn, kept, { bare, exact });
     const id = root;
     // The person's own row keeps the BURN SECRET (`x`): whichever of their nodes re-keys the file burns these pieces with
     // it. A space's row never does: its members all read it.
@@ -347,10 +348,9 @@ export async function start(ctx) {
 
   // The KEY a file would have (public: its content alone; otherwise with its space's salt) — without storing it: what
   // a video's id is made from when its original is not kept.
-  async function keyOf(file, { space: sp = null, public: pub = false } = {}) {
-    const h = new glue.FileHasher();
-    for (let at = 0; at < file.size; at += SLICE) h.update(new Uint8Array(await file.slice(at, at + SLICE).arrayBuffer()));
-    return hex(glue.file_key(h.finish(), pub ? new Uint8Array(0) : (await salt(sp)).s));
+  // (`hash`: its content's, known already: `hashOf`.)
+  async function keyOf(file, { space: sp = null, public: pub = false, hash = null } = {}) {
+    return hex(glue.file_key(bytes(hash ?? (await mending.hashOf(file))), pub ? new Uint8Array(0) : (await salt(sp)).s));
   }
 
   // STORE a file under `key`: each generation (`slice(from, to)` → its plaintext) coded and put, then the index.
@@ -986,7 +986,10 @@ export async function start(ctx) {
   const left = () => (finishing ??= ctx.background("files: what was left on its way", idle().then(finishLate).finally(() => (finishing = null))));
   left();
   addEventListener("craftworks:auth", e => e.detail?.did && left());
+  // (Its part: whether a file is still there, and what is not put back.)
+  const mending = (await ctx.require("files-mend"))({ core, glue, storage, open, places, fetchState, silent, putOne, hex, bytes, GEN, EXTRA, SLICE });
+  const { look, mend, begun, hashOf, isFile } = mending;
   // Told when the uploads change (a page's or another device's): what shows them redraws then, never on a timer.
   const onUploads = async fn => (await storage.table("uploads")).onChange(fn);
-  return { put, refOf, together, uploads, onUploads, sent, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), rowFor: ctx.total("files.rowFor", () => null, rowFor), salt, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
+  return { put, refOf, together, uploads, onUploads, sent, keyOf, look, mend, begun, hashOf, isFile, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), rowFor: ctx.total("files.rowFor", () => null, rowFor), salt, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
 }

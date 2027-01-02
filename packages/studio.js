@@ -317,10 +317,13 @@ export async function mount(ctx, el) {
       looks: { loading: () => theme.loading("Reading your uploads…", 5) },
     });
     const going = await jobs(j => !type || j.domain === type);
+    const behind = !type || type === "video" ? (await ctx.require("parts-panel")).open() : null;
+    const before = quit;
+    quit = () => (before?.(), behind?.stop());
     return [
       head("Your uploads", { sub: "Everything you uploaded, in one place. Open one to change it, or choose several.", acts: [uploadButton(type)] }),
       h("nav", { className: "types", ariaLabel: "Type" }, ...[["", "All"], ...DOMAINS.map(d => [d, nameOf(d)])].map(([d, name]) => h("a", { href: d ? `#/studio/${d}` : "#/studio", textContent: name, ...(d === (type ?? "") ? { ariaCurrent: "page" } : {}) }))),
-      going, waiting, tools, host, bar,
+      behind, going, waiting, tools, host, bar,
     ];
   }
   // AN EMPTY PAGE: a picture, one sentence, one button.
@@ -382,9 +385,10 @@ export async function mount(ctx, el) {
     return box;
   }
 
-  // WHAT IS BEING UPLOADED (`publishing`), until it is done.
+  // WHAT IS BEING UPLOADED (`publishing`), until it is done. (Its other versions, made behind it once it is published: `parts-panel`.)
   async function jobs(mine, done = () => {}) {
     const box = h("div", { className: "jobs" });
+    const look = await ctx.require("parts-look");
     const over = new Set();
     let first = true;
     const paint = list => {
@@ -393,6 +397,7 @@ export async function mount(ctx, el) {
       first = false;
       box.replaceChildren(...its.filter(j => j.state !== "done").map(j => h("div", { className: "job" },
         h("div", {}, h("b", { textContent: j.replace ? `New file for “${j.title}”` : j.title }), h("span", { className: j.state === "failed" ? "said" : "s", textContent: j.state === "failed" ? j.said : `${j.said} · ${j.pct}` })),
+        j.parts && j.state === "running" ? look.plain(j.parts, { at: j.at, step: j.step, sent: j.sent, size: j.size, p: j.part }) : null,
         j.state === "failed" ? h("div", { className: "row" }, button("Try again", () => ctx.background("studio: again", publishing.retry(j.id))), button("Dismiss", () => ctx.background("studio: dismiss", publishing.forget(j.id)))) : h("div", { className: "bar" }, h("i", { style: `width:${Math.round(j.p * 100)}%` })))));
     };
     paint(await publishing.list());
@@ -446,18 +451,26 @@ export async function mount(ctx, el) {
       said.textContent = "";
       try {
         const books = domain === "book" ? await ctx.require("book-studio") : null;
-        // (The same film, not all of its qualities made: the rest is, and nothing is sent again.)
-        if (left?.again && (await studio.goOn(it.ref, x))) return void (await draw());
+        // (The same film: what is there stays, and only what is missing is made, unless they want all of it new.)
+        if (["video", "audio"].includes(domain)) {
+          said.textContent = "Checking whether it is the same file, all of it…";
+          const same = await studio.isOf(it.ref, x);
+          said.textContent = "";
+          if (same) {
+            const all = await theme.ask(file.parentElement, { text: "This is the same file, so nothing has to be replaced. What is there stays, and only what is missing is made from it and sent.", ok: "Add what is missing" });
+            if (all && !(await made.missing(x))) said.textContent = "Every part of it is there already. To send one again, tick it in the list above.";
+            return;
+          }
+        }
         if (books ? !books.formatOf(x) : x.type && kinds.mediaOf(x.type)?.domain !== domain) throw new Error(`${x.name} is not ${domain === "audio" || domain === "image" ? "an" : "a"} ${spec.label.toLowerCase()}${domain === "audio" ? " file" : ""}.`);
         const made = books ? await books.prepare(x) : null;
-        await publishing.begin([{ file: made?.file ?? x, domain, kind: it.kind, title: it.title || x.name, replace: it.ref, keepCover: keep.checked && domain !== "image", book: made?.about ?? null, app: domain, page: editHref(it.ref) }]);
+        await publishing.begin([{ file: made?.file ?? x, domain, kind: it.kind, title: it.title || x.name, replace: it.ref, keepCover: keep.checked && domain !== "image", atOnce: once.checked, book: made?.about ?? null, app: domain, page: editHref(it.ref) }]);
       } catch (e) {
         await fail(e);
       }
     } });
     const studio = await ctx.require("video-studio");
-    const left = domain === "video" && (await ctx.optional("studio: still to make", studio.still(it.ref), () => null));
-    const more = !left ? null : h("p", { className: "s", textContent: `Plays in ${left.ready}. ${left.here ? `Adding ${left.next.join(", ")}: keep this page open.` : left.again ? `To add ${left.next.join(", ")}, choose the same file again below.` : `To add ${left.next.join(", ")}, replace the file with the same one.`}` });
+    const once = h("input", { type: "checkbox", className: "cw-switch" });
     const going = await jobs(j => j.replace === it.ref, () => draw());
     const del = button("Delete", async () => {
       said.textContent = "";
@@ -469,17 +482,22 @@ export async function mount(ctx, el) {
         await fail(e);
       }
     }, " danger");
+    // WHAT IT IS MADE OF, and the parts chosen repaired or uploaded again.
+    const made = await (await ctx.require("parts-panel")).panel(it);
+    const before = quit;
+    quit = () => (before?.(), made.stop());
     const m = mainOf(it);
     const facts = [kinds.of(it.kind)?.label, m?.duration ? cards.clock(m.duration) : null, m?.height ? `${m.width} × ${m.height}` : null, m?.size ? theme.size(m.size) : null].filter(Boolean).join(" · ");
     const old = it.edited ? (await ctx.require("history")).button(it.ref, { current: it, restored: () => draw() }) : null;
     return [
       back,
       head(it.title || "Untitled", { status: theme.status("published", who ? null : seenBy(it)), sub: [placeName(it) ? `In ${placeName(it)}` : null, `uploaded ${when(it.at)}`, it.edited ? `changed ${when(it.edited)}` : null].filter(Boolean).join(" · "), acts: [h("a", { className: "cw-btn", href: items.pageOf(it.ref, it.kind), textContent: "Open its page" })] }),
-      going, said,
+      going, said, made,
       h("div", { className: "one" }, f, h("aside", {},
         h("section", {}, h("h2", { textContent: "How it is doing" }), nums(numbers(it)), it.comments ? h("a", { href: "#/studio/comments", textContent: "Read the comments" }) : null),
         timed ? h("section", {}, h("h2", { textContent: name }), caps, h("a", { className: "cw-btn", href: `#/caption/for/${encodeURIComponent(it.ref)}`, textContent: `Manage ${name.toLowerCase()}` })) : null,
-        h("section", {}, h("h2", { textContent: "File" }), h("p", { className: "s", textContent: facts }), more, h("p", { className: "s", textContent: "A new file takes this one's place. Its address, comments and numbers stay." }), domain === "image" ? null : h("label", { className: "row s" }, keep, "Keep the cover it has"), h("div", { className: "row" }, h("label", { className: "cw-btn file" }, file, icon("upload"), left?.again && !left.here ? "Choose the file" : "Replace the file"), old)),
+        h("section", {}, h("h2", { textContent: "File" }), h("p", { className: "s", textContent: facts }), h("p", { className: "s", textContent: `Replace: another file takes this one's place${domain === "video" ? ", every quality made new from it. This one plays on until the new one is as good" : ""}. Its address, comments and numbers stay.` }),
+          domain === "video" ? h("label", { className: "row s" }, once, "Switch to the new one as soon as its smallest quality is up") : null, domain === "image" ? null : h("label", { className: "row s" }, keep, "Keep the cover it has"), h("div", { className: "row" }, h("label", { className: "cw-btn file" }, file, icon("upload"), "Replace the file"), old)),
         h("section", {}, h("h2", { textContent: "Delete" }), h("p", { className: "s", textContent: "Its page and what was said on it go too." }), del))),
     ];
   }
