@@ -8,7 +8,7 @@ A read is a process like any other: it is asked, it waits, it ends absent, prese
 starts again when its keys arrive. `ReadState` below is that machine's state, and R1–R5 are its guards. It comes first
 among the machines because every other machine's guards ask it ("only when the channel is `absent`").
 
-### What is wrong today
+### What was wrong (October 2026)
 
 `storage` already knows "the node answered" apart from "absent" (`answered()`, `index.read`'s `got/get-failed/silent`),
 but every public surface merges them before a caller sees them:

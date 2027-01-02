@@ -2,6 +2,11 @@
 
 §3 of [FOUNDATION.md](../FOUNDATION.md), continued: one member list, and keys that follow it. It goes on in [keys-rules.md](keys-rules.md).
 
+> Written when each group's keys were an MLS group. BeeKEM has replaced MLS since (K8,
+> [members-and-keys-beekem.md](../proposals/members-and-keys-beekem.md)). The one member list, requests and the rules
+> below stand; where the text says MLS group, external commit or epoch log, it is now the group's BeeKEM tree, in which
+> any member's page or node places whoever the list names.
+
 ### Members and keys: one member list, keys that follow it (owner 10-16: "fix it")
 
 Every encrypted thing — a space, a PRO/VIP group, a direct or group chat, an audience (a role, chosen people), a circle

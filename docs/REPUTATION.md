@@ -4,7 +4,8 @@
 > vouching by itself; its "height" is the voucher's own clock.
 
 Owner 10-10: "while there is no token stake, perhaps we can include reputation stake? reputation is something that we can
-design and implement for our whole ecosystem." This is that design. Status: DESIGN — nothing built.
+design and implement for our whole ecosystem." This is that design. Status: §8, vouching by itself, is BUILT AND LIVE;
+§§1–7 are a design, not built.
 
 ## 1. What it is for
 

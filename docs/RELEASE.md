@@ -1,6 +1,7 @@
 # Releasing to the live network
 
-A release needs the owner's say. Every step below is required; a step that could not run is a failed step.
+A release that passed every check below is published without asking the owner first (owner 12-25: "you don't need to ask
+me to publish a release"); they are told what went live. Every step below is required; a step that could not run is a failed step.
 (10-18: v403 lost the owner's channels because nothing upgraded a lived-in account before release; v404 ran for nobody
 for hours because three of its packages never reached the owner's node — both found only by the owner.)
 

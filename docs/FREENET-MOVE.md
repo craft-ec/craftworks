@@ -1,9 +1,12 @@
 # Getting the two live Freenet nodes back on the network with 0.2.160
 
-STATUS: GO, 24 December 12:12 UTC. All steps can run.
+> SUPERSEDED, kept as a record. These are the steps of December 2026, from 0.2.146 to 0.2.160. Nodes now move to 1.0.0 or
+> later, where anything that must stay has to be followed: don't run these steps.
+
+STATUS THEN: GO, 24 December 12:12 UTC.
 
 This replaces `server-steps.md`, whose target, 0.2.180, is wrong for these nodes: since 0.2.175 a node keeps at most 8,192
-items nobody subscribes to, with no setting for it. 0.2.160 is the newest release that has all of these:
+items nobody subscribes to, with no setting for it. 0.2.160 was then the newest release that had all of these:
 
 - the network accepts it (current nodes refuse anything older than 0.2.157), and it still connects to 0.2.146 too;
 - it has the same storage rules and the same defaults as 0.2.146;

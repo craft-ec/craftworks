@@ -139,12 +139,15 @@ a domain: Board shows posts, Videos the video kinds, Subtitles the subtitles.
 | **Tail** | one writer's signed sequence | a table's head and newest rows |
 | **Log** | an ordered, self-certifying chain of signed events | an account's key log (the DID); an object's or space's log of acts |
 | **Register** | one signed value | whoami (words → DID), site versions |
-| **Set** | small owner-signed items | not used (the account's member list moved to its MLS group's roster) |
+| **Set** | small owner-signed items | not used (the account's devices are in its devices list) |
 | **Bag** | unordered pointers ranked by proof of work, no signer | every index: inbox, directory, comments; work lists (FOUNDATION §3 "Work lists") |
 | **Site** | a web container of erasure-coded pieces | app delivery |
-| **Delegate** | node-local secrets | identity; MLS state |
+| **Delegate** | node-local secrets | identity; the keys of the account's groups |
 
-## 3. Capabilities (18)
+## 3. Capabilities
+
+The ones everything else rests on. The whole list of packages is `publish/src/packages.rs`, and of apps
+`publish/src/apps.json`.
 
 ### Object shapes
 
@@ -162,17 +165,17 @@ a domain: Board shows posts, Videos the video kinds, Subtitles the subtitles.
 | `governance` | who holds authority over an object; inherited from its container (realm → space → object), overridable per object |
 | `roles` | named permission sets through which authority is held: built-in, published templates, or defined in one space |
 | `access` | who may read (holds the key) and write (a role that permits it); a site acts only with the person's grant |
-| `membership` | who belongs: joining, leaving, inviting, removing. Your account's members are its nodes = its MLS group's roster (one list; each credential names its node key) |
+| `membership` | who belongs: joining, leaving, inviting, removing. Your account's members are its devices (one list; each credential names its node key) |
 | `administration` | an object's settings and policies |
 | `moderation` | acts on objects (hide, remove, label) and on actors (mute, ban) |
-| `ordering` | one agreed order of entries on an object: positions 0, 1, 2 …; one entry per position; a lost tie is told, re-reads, retries. A position is an MLS epoch, a snapshot number, a membership version. Several TYPES by who writes and how a tie is decided, composed per object: `tail` (one line, lowest entry wins a tie — your account's nodes, and every group's MLS epochs, which admit no forks; built), `dag` (a space's members, each in their own feed, at once: each entry names the entries its writer had seen and is timed after them, so the time order is causal and a missing entry is known; nobody loses a tie — the space's acts; built), `witnessed` (k of a known witness set co-sign; later) |
+| `ordering` | one agreed order of entries on an object: positions 0, 1, 2 …; one entry per position; a lost tie is told, re-reads, retries. A position is a snapshot number, a membership version. Several TYPES by who writes and how a tie is decided, composed per object: `tail` (one line, lowest entry wins a tie — built), `dag` (a space's members, each in their own feed, at once: each entry names the entries its writer had seen and is timed after them, so the time order is causal and a missing entry is known; nobody loses a tie — the space's acts; built), `witnessed` (k of a known witness set co-sign; later) |
 
 ### Underneath
 
 | Capability | Owns |
 |---|---|
 | `node` | the connection to this machine's freenet node |
-| `identity` | what an account IS: its DID and key log, which account words hold, changing the words; and the identity delegate on this node — members (node keys), PINs, sessions, signing, the kept MLS state and epoch secrets; and UPKEEP with no page open (node ≥ 0.2.139 wakes it every minute, with the person's Background grant): it admits askers into spaces by the MANDATE the page hands it (crate `delegate`, built as identity.wasm) |
+| `identity` | what an account IS: its DID and key log, which account words hold, changing the words; and the identity delegate on this node — members (node keys), PINs, sessions, signing, the kept secrets of each group's generations; and UPKEEP with no page open (node ≥ 0.2.139 wakes it every minute, with the person's Background grant): it admits askers into spaces by the MANDATE the page hands it (crate `delegate`, built as identity.wasm) |
 | `auth` | sessions, PIN login, recovery words, changing words (no UI: the dialog is `login`) |
 | `keys` | the account's devices (its devices list) and table keys per generation of the account's BeeKEM tree, handed to granted sites; escrow of each generation to the recovery words. No MLS code since K8.6 6c: an account's MLS-era history is read from what the identity kept (epoch secrets, the saved state's signer seed and credential) and the words' escrow chain. The identity delegate is the vault — it keeps the member seed and the epoch secrets, and derives table keys for granted sites |
 | `storage` | tables: tail + tree, one sequence per writer merged by readers, sealed nodes, catalog, range and change-only reads |
@@ -204,37 +207,33 @@ uses the tokens, never its own colours or sizes — so a new look, or a second t
   has one member per DID, whose keys are the ACCOUNT's — kept sealed in the account's storage, so any device logged in
   to the account uses them (as it uses the data key). Adding a device is logging in; removing one refreshes the
   account's member in each space (from a device that remains), so the removed one reads nothing newer. Two devices
-  changing a space at once: the epoch log's order decides, the other reloads. WRITING stays per device (every writer
+  changing a space at once: both changes merge. WRITING stays per device (every writer
   its own feed): a DID's devices write their own feeds in a space on its behalf; the DID's card lists its devices'
   credentials (signed by an owner key of its key log), so readers gather every member's devices and attribute what
   they wrote to the DID. (Measured 2026-09-29: one DID-wide feed written by two devices lost writes both ways.)
 - **Ordering.** Shared state changes by acts in an ordered log; an act counts only if its signer's role allowed it at
-  that point. MLS + a DAG, composed (owner 10-07): the space's ACTS are a DAG (`ordering`'s `dag`) — each names what
-  its writer had seen and is timed past it, so a member whose clock is behind never has an act replayed before the
-  grant it rested on, and a reader that lacks an act another names knows it; the replay (`gov`) is unchanged, its
-  time order now causal. The GROUP's commits stay one line per epoch (`tail`): MLS carries out what the acts decide —
-  whoever the acts say is in is TOLD and asks in with their own key (`conversation.askIn` → `admit`, one rule:
-  FOUNDATION §3 "Groups"), whoever they put out is removed (`moderation.enforce`); an act is always written BEFORE
-  its commit, so a page that closes between leaves work any member finishes, and a lost race needs no redo. A commit
-  is WRITE-AHEAD: the state after it, the group before it and the commit itself are kept before it is sent, so a page
-  that closes in between sends it on its next load (or, lost to another's commit, takes the group back) — never a
-  device left behind its own commit (10-07, Ivvor). A key REFRESH (an account's device removed) is a target too: its
-  mark stays until a refresh commit is in the log. A device stuck behind its own commit from before asks in again (the
-  space's member bag, `stuck <space>`) and is let in by the one admission rule — a member's page, or with no page open
-  a member's node: the identity delegate runs the same `rules::admission`.
-  HISTORY has more than one way back: each epoch's log names the epoch before (`prev`) and the eight before that
-  (`back`, from the epoch before's own row: on its branch), so one broken row no longer cuts a space's history. Limits:
-  a writer can still claim an early time or name nothing (honour, as before); a clock more than an hour ahead is not
-  followed. Later, when needed: witnessed snapshots (a known witness set, quorums that intersect).
+  that point. A space's ACTS are a DAG (`ordering`'s `dag`, owner 10-07): each names what its writer had seen and is
+  timed past it, so a member whose clock is behind never has an act replayed before the grant it rested on, and a reader
+  that lacks an act another names knows it; `gov` replays them, the same for everyone. The KEYS follow that list: each
+  group has a BeeKEM tree (`groups`), whose operations every member writes in its own feed. Changes made at once merge,
+  so there is no single line to lose a place in. Whoever the list names is placed in the tree, and whoever it no longer
+  names is taken out, by any member's page or, with every page closed, by a member's node (FOUNDATION §3 "Members and
+  keys"). Limits: a writer can still claim an early time or name nothing (honour, as before); a clock more than an hour
+  ahead is not followed. Later, when needed: witnessed snapshots (a known witness set, quorums that intersect).
 - **Roles are per space** (holding a role never crosses spaces); definitions are built-in, published templates, or local.
-- **Confidentiality.** Every private table is sealed; its key is **MLS export(epoch secret, table)**, the epoch being its
-  generation. MLS is the one key manager: a space's members (one per DID), or your account's nodes. Epoch secrets are also escrowed
-  to the recovery words, so the words alone recover history. Newcomers' access to history is a per-space policy.
+- **Confidentiality.** Every private table is sealed, with a key derived from the group's current key and the table's
+  name. The group is a space's members (one per DID), or your account's devices; its keys are a BeeKEM tree, and each
+  change of them is a GENERATION. BeeKEM replaced MLS, which needs one agreed order of commits that no server here could
+  give ([proposals/members-and-keys-beekem.md](proposals/members-and-keys-beekem.md)). Your account's generations are
+  also escrowed to the recovery words, so the words alone recover history.
+- **Newcomers read what came before them** (owner, 2027-01-02: "By design, newcomers can always read what was written
+  before they join"). Whoever joins a space can read what its members could read before, for as long as the network has
+  it: each generation carries the way back to the earlier ones. It is the same in every space, and there is no setting.
 - **Sealing covers whole tree nodes**, so keys stay ordered inside sealed blocks (range reads work) and counts and shape
   are hidden. Each block (node, value, parity) is sealed whole and lives in a **Sealed** contract at a keyed hash of
   its id, so only the account can name it; the tree library is untouched (it works on the blocks in the clear). The
   tail's rows are sealed one by one; a flush opens them into the tree. Rows and blocks carry which key sealed them
-  (the table's own key for the `mls` channel, else an epoch), and are only ever sealed over to a newer key.
+  (a generation's, or an earlier MLS epoch's for what is from before), and are only ever sealed over to a newer key.
 - **Federated data.** Nobody writes into another's store: a message, comment or reaction is content in the **author's**
   table plus a **pointer** in the target's index (sealed for private use). A group's data is one table per writer,
   merged by readers.
@@ -251,10 +250,7 @@ uses the tokens, never its own colours or sizes — so a new look, or a second t
   removed node's feed stops counting. In a SPACE, a person who departs (removed, banned, or left) keeps what they
   wrote: before the commit that takes their nodes out, the member making it records where each of their feeds stands
   (the space's table `departed`: node → its feeds' last sequence), and every reader counts those feeds up to there —
-  nothing after, since a departed node still holds older epochs' keys. Ordering is the one exception to "every
-  writer its own feed": MLS epochs admit no forks, so each epoch's commits keep one sequence — a tail signed with a key
-  derived from that epoch's secret, so only the nodes in the group at that epoch can write it, and a removed node can
-  write nowhere that counts.
+  nothing after, since a departed node still holds older epochs' keys.
 - **A person is shown as `handle#id`** everywhere (owner): the handle from their card and the start of their DID —
   handles are not unique, the id is. One definition (`directory.shown`); no page formats a person itself.
 - **Indexes are one shape** with a visibility — public (directory, tag index, comments) or sealed (inbox) — as edges
@@ -578,7 +574,8 @@ What comes after today's apps (roadmap row 13), decided in conversation with the
 how "global" works depends on its shape:
 - COLLECTION apps — each item has ONE author (Board, Video, Audio, Image, Book, Paste): global is a GATHERING of
   everyone's own items (Board's feed: your spaces' boards and the profiles you follow; the media apps' channels you
-  follow; Discover). Nobody owns the whole. (Note and Drive are private on purpose: no gathering.)
+  follow; Discover). Nobody owns the whole. (Docs, Sheets, Slides, Mail and Studio have no public view. Note and Drive
+  show publicly only what someone made public.)
 - SHARED-OBJECT apps — one thing edited by many (Wiki, Docs, Sheets, Vote): ownership decides who edits. NOBODY EDITS
   ANOTHER PERSON'S PAGE.
 
@@ -598,7 +595,7 @@ how "global" works depends on its shape:
   change anything for everyone. FORKS stay possible (your own wiki) but optional; there is one page per title.
   (Superseded design, kept for the record: a gathering of everyone's versions ranked by votes, links, reputation and
   freshness, as Federated Wiki plus ranking.)
-- STATUS (10-11, local, not published or run on a node): YOUR wiki and a SPACE's BUILT — app `wiki` over `wiki-pages`
+- STATUS (live): YOUR wiki and a SPACE's BUILT — app `wiki` over `wiki-pages`
   (no store of its own: a page is an item of kind `wiki`, unique per wiki by its normalized title; each section one
   writer's latest version, a `wiki-section` item attached to it; a version names the hash it was written over and the
   conflict heads it settles, so heads, conflicts and suggestions are computed alike by every reader). Who edits a
@@ -638,19 +635,19 @@ snapshot), and the wiki commons' disputes (an edit war, a ban, a rule change go 
 2. BLOG — a LENS over Board's posts (no new store): article layout (cover, reading column, reading time, contents),
    a blog home (an author's or a space's posts as articles, newest and by tag), drafts and scheduled publishing,
    subscribe = follow, a space as a PUBLICATION (several authors, editors approving, by roles).
-   STATUS (10-11, local, not published): built — `blog` (UI) + `blog-press` (its states, kept in the posts' `meta`).
+   STATUS (live): built — `blog` (UI) + `blog-press` (its states, kept in the posts' `meta`).
    A DRAFT is a post "only you" (the `journal`) flagged `meta.blog.draft`; SCHEDULED = its `due`, published by
    whichever page of the author's is open (`upkeep`'s tick) — none open then: the next page that opens publishes it.
    EDITORS = who may `moderate`; with the space's `blog`/`approval` = editors, a member's article goes first as a
    members-only review copy, an editor's "✅ Approved"/"❌ Declined" comment decides, the author's page publishes.
-   STEPPED UP (12-24, private nodes, not published): a blog's FRONT — title, tagline, header picture, theme (classic,
+   STEPPED UP (12-24, live): a blog's FRONT — title, tagline, header picture, theme (classic,
    magazine, minimal), categories, About — is `config` acts of the app `blog` in a space, the person's public table
    `blog` for their own; a CATEGORY is a name for a tag (old posts are in it at once, no post changes). Category, tag,
    About, search and writer pages; the articles before and after one. `blog-manage`: posts, writers, comments, look,
    stats. `blog-write`: the Docs editor, its text kept as Markdown (`doc-editor`'s toDoc / toMarkdown).
 3. FORMS — collecting information: surveys, sign-ups, applications; a form builder (field types, required, choices);
    answers SEALED to the form's owners; a results table and export.
-   STATUS (10-11, local, not published): built — `form` app + `form-fields` (pure: fields, validation, summaries, CSV);
+   STATUS (live): built — `form` app + `form-fields` (pure: fields, validation, summaries, CSV);
    a form is an item (kind `form`, fields/open/once/editable in `meta`), its audience who may answer. A RESPONSE IS A
    MAIL (owner 10-11; `conversation.mail` as it is, no channel of Forms' own): to the space's address `space:<id>` for a
    space's form (space mail: its owner and admins read it — an admin added later reads all of it, one removed nothing
@@ -658,7 +655,7 @@ snapshot), and the wiki commons' disputes (an edit war, a ban, a rule change go 
    by, at, answers }`, checked on reading (names this form, and its respondent = the mail's proven sender). A space
    form needs the space's mail ON: the builder offers its owner the switch, tells anyone else to ask. Results = that
    mailbox's responses to the form (table, per-field counts, CSV with formula cells made inert); the respondent's copy
-   = their Sent mail (the former `forms` table and per-owner `seal_to` fan-out removed). No node run yet.
+   = their Sent mail (the former `forms` table and per-owner `seal_to` fan-out removed).
 4. VOTE — collective decisions: quick POLLS (one question, results) and PROPOSALS with DELEGATION (liquid democracy:
    delegate to another member, transitive; a direct vote overrides it; delegation persistent until revoked or replaced;
    delegation and votes as signed append-only statements, highest sequence wins, a deterministic tie-break; cycles
@@ -667,7 +664,7 @@ snapshot), and the wiki commons' disputes (an edit war, a ban, a rule change go 
    The ELECTORATE is a space's members, one account each (admission is the gate). OUTCOMES ACT: a passed proposal
    writes the space's own acts (grant a role, change a rule, elect a moderator; spend a space treasury once the token is
    live). The visual delegation graph is a requirement. (Polls live here, not in Forms: a poll is a vote.)
-   STATUS (10-11, local, page JS only, not published or run on a node): built — `vote` (UI) + `vote-tally` (records and
+   STATUS (live; page JS only): built — `vote` (UI) + `vote-tally` (records and
    the one tally, pure; `tools/vote-tally.test.mjs`). No store of its own: every record is an ITEM in its writer's own
    feed — a POLL (kind `poll`: options, single/multiple, open/closed, results live or after close in `meta`), a
    PROPOSAL (kind `proposal`: an optional outcome act and a quorum), a BALLOT (attached `ballot`: `seq`, `choice`), a
@@ -687,8 +684,11 @@ snapshot), and the wiki commons' disputes (an edit war, a ban, a rule change go 
 5. SHARED ITEMS (owner, editors, viewers per item: a group per item, `groups`), then the document CRDT in core (one
    Rust library, page and node alike), then DOCS, SHEETS and SLIDES on it with live co-editing (above) — each app built
    once, on the shared pieces (owner 10-20: no single-author Slides first, built again co-edited). Sheets with a formula
-   engine and CSV/XLSX import and export; Slides written as Markdown (one slide per section; presenter view, themes,
-   PDF export).
+   engine and CSV/XLSX import and export; Slides with a presenter view, themes and PDF export.
+   STATUS (live): built — shared items (`share`), the document (`codoc`, on Automerge), Docs, Sheets and Slides, edited
+   together; copies downloaded as Word, Markdown, Excel, CSV and PowerPoint, and printed. A slide is edited as it looks,
+   not as Markdown. NOT built: import; formulas beyond SUM, AVERAGE, MIN, MAX, COUNT and arithmetic; rows and columns
+   inserted (the grid is 26 by 200); the presenter view; cursors and presence.
    The GLOBAL WIKI commons comes after VOTE (its governance).
 
 **Commerce — RESALE of editions (after the token is released and stable):** selling a copy you own, ON THE ITEM'S PAGE
@@ -699,7 +699,8 @@ wallet shows your copies, offers and an item's price history. One-time owners ke
 
 ## Implementation plan
 
-Each phase: build → the private node (all three sites) → published through B → committed. Status as of 2026-10-05.
+Each phase: build → the private node (all three sites) → published through B → committed. Status as of 2027-01-02
+(release 536). Rows 1, 2c, C1 and 8 name MLS, as they were built then: BeeKEM has replaced it since (§5).
 
 | # | Phase | Capabilities | What it delivers | Status |
 |---|---|---|---|---|
@@ -714,7 +715,7 @@ Each phase: build → the private node (all three sites) → published through B
 | M | **Private messaging** (owner: the foundation of messages) | `directory`, `index`, `conversation`, `space`, `content` | a person's public card (handle + id, their nodes' key packages, the inbox key); the inbox (a `bag`: sealed items, admitted by work, no signer); `conversation` kinds direct / group / mail (only where the mechanism differs) — direct: a two-person space, the welcome in the other's inbox, each person's messages in their own feed; mail: the mail in the sender's public tail `mail` (only their account writes it: the proof of who sent it), sealed to each recipient's inbox key, a pointer in each inbox, kept by the recipient in their `mailbox` | done (direct, mail) |
 | C4 | **Roles and moderation** | `roles`, `moderation`, `space`, `content`, `keys` | a space's id proves its owner (sha-256 of owner + nonce); built-in roles owner / admin / member; authority changes by ACTS in the space's `acts` table, replayed in one order by every reader, each counted only if its signer could (the signer = the feed's writer node → its account, from the group's credentials); moderation hides any object (a message, a channel) and removes a person (their nodes out of the group: a new epoch); `content`'s author is its row's writer, hidden items left out | done |
 | C3 | **Invites, governance UI** | `roles`, `conversation`, `index`, `space`, `server-settings`, `join-asks` | invite CODES as acts (expiry, uses; revoke); a joiner drops a request in the bag the code names; any member who may invite admits askers when online (`admitted` act) — and, with no page open, their node's identity delegate does (the mandate: codes in force, bans, members, the group; its admissions written as acts by the next page); ownership TRANSFER act; leave = out of the person's own list; Server settings: overview/ownership/leave, members & roles, channels, invites, moderation log; a request to join rings in the bell of whoever may let them in (`join-asks`: the space's requests followed) until the Invites page has shown it | done |
-| F | **Files and media** (§6) | `files`, `storage`, `content` | a file as encrypted 256 KiB chunks, RLNC-coded in generations of 16 (24 fragments), raced reads, an index checked against its reference; attachments in Messages, Chat, Mail and Board; streaming reads; Drive | done — but the delegate re-keying with no page open (R4e): blocked by the node (freenet #5542) |
+| F | **Files and media** (§6) | `files`, `storage`, `content` | a file as encrypted 256 KiB chunks, RLNC-coded in generations of 16 (24 fragments), raced reads, an index checked against its reference; attachments in Messages, Chat, Mail and Board; streaming reads; Drive | done — a removed person's space has its files re-keyed by a member's node with every page closed too (freenet #5542 held this up until 0.2.146) |
 | 3 | **Reads** | `storage`, `blocks` | range (latest N, older pages) and change-only reads: item ids sort by time; a feed's page walks only its path (`data::Open::page`); a LAZY table reads no tree at open and pages across its feeds; Chat rooms and unread counts read paged; changes fetch only changed blocks (content-addressed, cached); lists are TIME WINDOWS (as Grid's: New by date a month at a time; Hot, Best, Rising, Top over today / the week / the month, counts over the same window) | done |
 | 4 | **Lifecycle** | `keep` | re-publishing, retention, flush when quiet, health; blinded table names — FLUSH WHEN QUIET: a tail's rows go into its tree (erasure-coded) once writing has stopped a minute or two, not only at 32 rows; PUBLIC tails (a card, a board's public copies, a profile) flush too, into a tree IN THE CLEAR (Block contracts named by their ids, no key), so a public table grows past what one tail holds (256 KiB); KEEP (`keep`): a table's ASSET is every block its current tree reaches, in its coded groups; keeping asks each block (HEALTH per group: whole / degraded / damaged), puts each one again (re-published where there, made again where not — a member from what the page holds, parity coded again from its group) and puts the tail's signed state again; due when the account's table `keep` has no record newer than a day, one table at a time while a page is open; Account → Storage shows each table's last keep and health, and keeps all at once on a click; FILES are not kept (owner 12-28: "leave them to freenet"): any 16 of a generation's 24 pieces rebuild it, a reader holds what it read and makes again what was gone, and one nobody opens fades — Drive, the upload page and Storage say so, and a file that is gone says it is; BLINDED TABLE NAMES: an account's or a space's table lives at `t/~<30 hex>` — its name keyed-hashed under its own table key (`blind_name`), so hosting nodes can tell neither which table a tail is nor, by a shared prefix, which feeds are one space's; the identity signs a blinded label only with the name it stands for (and that name's grant); a table from before is MOVED by its writer on its next open — its state re-signed as the first step (the table key addresses its tree, so nothing is copied) — and read where it was by the others until then; only a node's answer makes a table new (silence keeps it where it was). By name still: catalogs, members, channels, epoch logs, public tails | done |
 | 5 | **Rules over objects** | `ordering`, `governance`, `roles`, `access`, `membership`, `administration`, `moderation`, `space` | the Log for objects and spaces; acts and their rules; spaces | done — governance acts (gov), roles composed per space, moderation (hide, ban, remove, leave), audiences (admins, a role, chosen people), policies inherited space → domain → item, each interaction's own rule |
@@ -723,9 +724,9 @@ Each phase: build → the private node (all three sites) → published through B
 | 8 | **Chat** | `chat` page | a space + its MLS group + content (messages) + index (inbox) | done — direct, group and mail conversations; a space's channels, each with its readers and posters |
 | 9 | **Privacy and observability** | all | padding, sealed senders, no time-sortable ids in private spaces; health in `trace`/`account`; ANALYTICS: view counts (one entry per viewer per item, as Grid's tally — deduped, windowed like the feeds, public item counted publicly, private item only among its readers) and the feed bar's Popular | observability done (signals counted, windowed, on the buttons; Popular; hide and flag; NSFW by choice); HEALTH TELEMETRY (10-11): one collector in the loader for every package and app — uncaught errors, rejected promises, packages that fail to load, failure log lines, apps opened in the heartbeat — into the day's health bag sealed to support (live v378), beside the mechanisms' own reports (keys, joins, reads, witness); privacy hardening not started |
 | 10 | **When needed** | `ordering`, `roles`, `keys` | witnessed snapshots; enterprise role templates and escrow | — |
-| 11 | **Global analytics** | `signals`, `index`, `keep` | network-wide counts every reader agrees on, as the basis of usage QUOTAS and REWARDS: each signal also one entry in a public per-item TALLY (one per person; private items under a per-item alias that cannot be linked across items); QUALIFIED counts (standing: account age, proof of work, later stake or payment) beside the raw ones; quotas on resources held and served (bytes per account), not on engagement; each period SETTLED by independent checkers running the same pure function over the public tallies and signing the result | built in shadow mode — usage record, keepers, DAILY statements final by the date for everyone, ledger, levels and gated items (REWARDS.md); contributions still self-stated until the TOKEN (docs/TOKEN.md: own standard, owner chains, no sequencer — designed, related-contract validation measured) |
-| 12 | **Compute (craftvm)** | `identity`, delegates | programs in nodes (delegates): bots, workflows, services — their clock the node's wake-ups | not started — a delegate's new contracts do not reach the network yet (freenet #5542), as the background re-key found |
-| 13 | **App domains** | all | the apps beyond today's: their kinds, looks and rules declared, built on the one frame | built: Wiki, Blog, Forms, Vote (§7 items 1–4), plus Book and Video; NOT built: Slides (5), shared items with Docs, Sheets and Slides co-edited (6), the Wiki's global commons, edition resale after the token |
+| 11 | **Global analytics** | `signals`, `index`, `keep` | network-wide counts every reader agrees on, as the basis of usage QUOTAS and REWARDS: each signal also one entry in a public per-item TALLY (one per person; private items under a per-item alias that cannot be linked across items); QUALIFIED counts (standing: account age, proof of work, later stake or payment) beside the raw ones; quotas on resources held and served (bytes per account), not on engagement; each period SETTLED by independent checkers running the same pure function over the public tallies and signing the result | TAKEN OUT 12-28 with the token and proof of storage (owner), except usage counts, daily statements and vouching; a separate token system comes later. Before that: built in shadow mode — usage record, keepers, DAILY statements final by the date for everyone, ledger, levels and gated items (REWARDS.md); contributions still self-stated until the TOKEN (docs/TOKEN.md: own standard, owner chains, no sequencer — designed, related-contract validation measured) |
+| 12 | **Compute (craftvm)** | `identity`, delegates | programs in nodes (delegates): bots, workflows, services — their clock the node's wake-ups | not started — no longer blocked: a delegate's new contracts reach the network since freenet 0.2.146 (#5542) |
+| 13 | **App domains** | all | the apps beyond today's: their kinds, looks and rules declared, built on the one frame | built: Wiki, Blog, Forms, Vote (§7 items 1–4), shared items, Docs, Sheets and Slides edited together (item 5, and what it still lacks), plus Book, Video, Studio, Bookmarks, Builder and Templates; NOT built: the Wiki's global commons, edition resale after the token |
 | 14 | **Templates** | all | an app made from another's shape | — |
 
 Built already (in the shape since phase 0): identity with rotatable keys (key log contract `idlog`), PIN

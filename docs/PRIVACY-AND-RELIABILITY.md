@@ -1,6 +1,6 @@
 # Privacy and reliability
 
-What you can count on when you use Craftworks, and what you can't. Checked against version 497 (28 December 2026).
+What you can count on when you use Craftworks, and what you can't. Checked against version 497 (28 December 2026); the parts on newcomers, reports to moderators and closed-off apps against version 536 (2 January 2027).
 
 **In short**
 
@@ -36,7 +36,7 @@ Private things are encrypted, and so are private files. The nodes that store the
 
 **Who someone is.** Anyone can choose any name and picture. Don't take a name or a picture as proof of who someone is. When it matters, ask them another way.
 
-**Members of a space** can read what is there, including what was written before they joined, for as long as the network still has it. Anyone who can read something can also copy it.
+**Members of a space** can read what is there, including what was written before they joined, for as long as the network still has it. This is the same in every space, and there is no setting for it. Anyone who can read something can also copy it.
 
 **When someone is removed from a space**, they can't read what is written afterwards. They keep what they had already read or saved, and may still be able to read other things from before, because they already had the keys. The space's files are copied under new keys. The first time this happens to a file, the uploader's own node erases the original, but only while the uploader is still a member, and once that node is running and has read the new copy back whole. Copies made this way can't be erased by anyone, so after a later removal the earlier copy only fades when the network drops it. As long as an old copy is still there, someone who was removed and kept its key could read it. What the removed person wrote stays in the space.
 
@@ -81,7 +81,7 @@ We have seen data lost in our own tests: after nodes filled up while their owner
 
 All the apps come from the same maker, are published together, and share one account and one login. There is one set of spaces, contacts and permissions, so a space's members and rules are the same in every app.
 
-Most apps run closed off from each other: Docs, Sheets, Slides, Notes, Board, Blog, Wiki, Vote, Form, Drive, Bookmarks, Captions, Bundles, Studio, and Audio, Video, Image and Book.
+Most apps run closed off from each other: Docs, Sheets, Slides, Notes, Board, Blog, Wiki, Vote, Form, Drive, Bookmarks, Captions, Bundles, Studio, Builder, Templates, and Audio, Video, Image and Book.
 
 - Such an app never gets your keys, your PIN or your words, and can't connect to the internet by itself. It asks the main page for what it needs.
 - It can only make the requests on its own fixed list, and can only list the kinds of things it is for. Docs can list your documents, but not your notes. Drive, Studio and Bookmarks can list more, because they show things from several apps.
@@ -100,6 +100,8 @@ This limits the damage if one app has a fault. It does not protect you from the 
 ## Problem reports
 
 Craftworks sends short reports by itself when something fails, and about how it is running. They hold technical facts: what failed, how long things took, the version, and shortened ids of your account and of the space concerned. They are made to leave out what you write, names, titles and file names. They are encrypted so that only the maker can read them. There is no switch to turn this off yet.
+
+**Reporting something public.** "Report" on a public item sends your report to Craftworks' moderators, encrypted so that only they and you can read it. They see the first letters of your account id; the uploader isn't told who sent it. A report hides nothing by itself. If a moderator confirms it, Craftworks stops showing the item to everyone but its uploader, and that can be undone. It doesn't delete the item from the network.
 
 ## What we don't promise
 

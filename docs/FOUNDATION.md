@@ -1,8 +1,11 @@
 # Foundation: lifecycles and faults
 
-Status: DESIGN for review (2026-10-12). Nothing here is built yet; the shipped patches it replaces are listed in §6.
+Status: BUILT, phases 1 to 8 of §7 (written as a design for review, 2026-10-12). The parts called "What was wrong"
+describe the code of that time (41c9b43), and the patches it replaced are listed in §6. Still only a
+design: apps published by other people, what an app may do shown before it is installed, and settings each app declares
+itself (they are one list in `app-settings`).
 
-Every capability and app stands on two things that today are decided ad hoc, call site by call site:
+Every capability and app stands on two things that were decided ad hoc, call site by call site:
 **every process has a lifecycle** (§1 the mechanism, §2 the read machine, §3 the others), and **every failure is a
 fault** — the failure edge of any machine (§4). The 10-12 recovery failure on the owner's node was both at once: a
 channel read that had not ended was taken as absent (§2), the account's group was created by an inline `if` with no
@@ -27,12 +30,12 @@ Every process the system runs — the page, a session, the account's key group, 
 a save, a delete, a background job — has a lifecycle: it starts, runs, ends, and can fail on the way. Each one gets a
 state table held as DATA in one module, and one function moves it from state to state. No module keeps its own flags.
 
-### What is wrong today
+### What was wrong (October 2026)
 
-No process has a written lifecycle. Each one is decided inline and learned through ad-hoc events
+No process had a written lifecycle. Each one was decided inline and learned through ad-hoc events
 (`craftworks:auth`, `craftworks:keys`) or a page reload:
 
-| Process | Today (41c9b43) |
+| Process | Then (41c9b43) |
 |---|---|
 | **Page** boot / update / shutdown | Boot is the loader's sequence; an update reloads when "nothing would be lost", judged by a scan for typed text (loader.js:474-478); shutdown has no handler except usage's flush (usage.js:146-147) |
 | **Session** login / unlock / logout | Inline in auth.js (:55, :98-113, :139); a words login whose keys failed still opens a session |
@@ -106,7 +109,7 @@ More of them in [page.md](foundation/page.md), [rounds.md](foundation/rounds.md)
 
 ### Apps are installed, not built in
 
-Today the 20 apps are one list written into the publisher (publish/src/apps.json), served as one site in one page
+The apps are one list written into the publisher (publish/src/apps.json), served as one site in one page
 with one combined `uses` and full trust in each other. The permission boundary already exists one level up: the identity
 delegate grants data per **(site, table)** (identity/src/lib.rs:989-997, `access.js`), and a site outside the home asks.
 
@@ -125,7 +128,7 @@ The app machine makes each app what a separately published site already is, and 
 
 - **The OS and the apps (10-15).** The OS is what every app stands on, and stays in the page: Home, Settings, the
   account, Spaces and a space's home, the App Store, Tag (search across every kind), Contacts, Chat and Mail (the
-  MLS groups and their keys), and the reports desk. Everything else is an APP and runs framed:
+  groups and their keys), and the reports desk. Everything else is an APP and runs framed:
   Paste (framed already), then Wiki, Vote, Forms, Notes, Board, Blog, Videos/Audio/Images/Books,
   Captions, Drive, Bundles. `tools/app-check.mjs` holds the line: an app module not framed fails the build unless it
   is on its NOT-YET list, which only shrinks (an app moved is taken off it in the same change).
@@ -185,7 +188,7 @@ windows after sleep.
 A fault is not a process; it is how any transition fails. Every machine's failure state (`FAILED{fault}`,
 `REFUSED{fault}`, `unreadable{why}`) carries one of these kinds, and one table decides what happens next.
 
-### What is wrong today
+### What was wrong (October 2026)
 
 Errors are plain `Error(text)`; the cause lives in the text. ~558 swallow points (`.catch(() => null|{}|[])` 497, empty
 `catch` 29, constants ~32) turn failures into "absent" — including the health reports themselves (`index.health(...)

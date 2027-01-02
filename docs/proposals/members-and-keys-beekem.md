@@ -1,7 +1,7 @@
-# Members and keys on BeeKEM (proposal, 10-17)
+# Members and keys on BeeKEM (proposed 10-17, built)
 
-Status: PROPOSAL, approved 10-17 — not built. Replaces the MLS group layer of FOUNDATION "Members and keys" once the owner approves it
-and the simulation gate (below) passes for every flow. Nothing in the product changes until then.
+Status: BUILT AND LIVE (approved 10-17). It replaced the MLS group layer of FOUNDATION "Members and keys" (`groups/`,
+`members.js`, the node's rounds), for spaces and the account alike. What follows is the proposal as it was approved.
 
 ## Why
 
