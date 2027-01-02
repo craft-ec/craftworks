@@ -49,6 +49,7 @@ export async function start(ctx) {
     return n.toString(16).padStart(64, "0");
   };
   const heard = (side = null) => ev => {
+    answering();
     const said = JSON.parse(core.take(new Uint8Array(ev.data)));
     if (said.kind === "partial") return;
     const lostId = said.kind === "refused" ? lostRead(ev) : null;
@@ -56,7 +57,7 @@ export async function start(ctx) {
       const w = waiters.find(w => w.side === side && w.frames && w.match({ kind: "get-failed", id: lostId }));
       noteRefused("a read the node lost as it came", w ? w.what : "(no question waiting for it)");
       if (!w || (w.lost = (w.lost ?? 0) + 1) > LOST_TRIES) return;
-      return void setTimeout(() => waiters.includes(w) && sendOn(w), 100 * 2 ** w.lost);
+      return void setTimeout(() => waiters.includes(w) && sendOn(w, true), 100 * 2 ** w.lost);
     }
     if (said.kind === "put" && notThere.size) notThere.delete(glue.hex_of(glue.CraftworksCore.id_bytes(said.key)));
     const i = waiters.findIndex(w => w.side === side && w.match(said));
@@ -100,6 +101,8 @@ export async function start(ctx) {
       if (s !== ws) return;
       ctx.log("node lost", { what: "the connection to the node closed: opening it again" });
       lost = true;
+      const before = stands.s;
+      stand("lost");
       up = (async () => {
         for (;;) {
           await new Promise(r => setTimeout(r, 2000));
@@ -112,9 +115,10 @@ export async function start(ctx) {
             // What was asked on the lost socket, asked AGAIN on this one (its answer would never come on the old one —
             // each question waited out its whole deadline, audit 10-13). A get, a put of a signed state, an update:
             // each the same again.
-            let again = 0;
-            for (const w of waiters) if (!w.side) for (const f of w.frames ?? []) (ws.send(f), (again += 1));
-            if (again) ctx.log("connected", { what: `${again} frame(s) asked on the lost connection sent again` });
+            // (One that was silent before it was lost is heard first: `held`.)
+            stand(before === "silent" ? "silent" : "ok");
+            const again = handOver();
+            if (again) ctx.log("connected", { what: `${again} question(s) asked on the lost connection sent again` });
             dispatchEvent(new CustomEvent("craftworks:node-back"));
             return ws;
           } catch {}
@@ -250,10 +254,72 @@ export async function start(ctx) {
     return ctx.background("node: is it without a bound", ctx.optional("node: is it without a bound", () => onLeastBusy(f, false, main, true), () => null)).then(() => void resent.delete(f));
   };
   // (A question's frames, on its connection as it is when it opens: moved to the main one meanwhile, `leave` sent them there.)
-  const sendOn = w => {
+  const sendOn = (w, again = false) => {
     const side = w.side;
-    const on = (side ? side.up : up).then(s => { if (w.side === side) for (const f of w.frames) s.send(f); });
-    ctx.optional("node: sent", on, () => null);
+    if (again) w.on = null;
+    lookAfter();
+    if (!held())
+      ctx.optional("node: sent", (side ? side.up : up).then(s => {
+        // (Given up meanwhile, or the node gone silent: not sent, or not yet.)
+        if (w.side !== side || w.on === s || held() || !waiters.includes(w)) return;
+        w.on = s;
+        for (const f of w.frames) s.send(f);
+      }), () => null);
+  };
+  // WHETHER THE NODE ANSWERS (onlyabrak, 2027-01-02: a node that had stopped answering, and a page that stood at "Reading the file
+  // 0%" and went on asking it: 455 looks for a write, each thing again after every wait). `standing()`: { s, ms it has been so, tries }
+  //   "ok"      it answers, or nothing is asked of it
+  //   "slow"    something has waited QUIET, and nothing at all was heard from it meanwhile
+  //   "silent"  nor did it answer, in SURELY, what it can answer by itself: a contract this page reads from it (one question
+  //             open may be for the network, and quiet for that long)
+  //   "lost"    its connection closed, and is not open again
+  // SILENT, NOTHING MORE IS HANDED TO IT (`held`): every question waits here with its own clock, and one given up is never sent.
+  // (Sent, they stood in its queue, and it did them all as it came back: 323 questions and 5 MB in 80 s, on a new account.) One
+  // is asked of it every AGAIN_MS; the first word heard, whatever it is, and what still waits goes (`craftworks:node-standing`).
+  const QUIET = 10000;
+  const SURELY = 5000;
+  let heardAt = performance.now();
+  let stands = { s: "ok", at: performance.now() };
+  let asks = { at: 0, n: 0 };
+  const held = () => stands.s === "silent";
+  const howNode = () => ({ s: stands.s, ms: Math.round(performance.now() - (stands.s === "ok" ? stands.at : Math.min(stands.at, heardAt))), tries: asks.n });
+  const stand = s => {
+    if (s === stands.s) return;
+    ctx.log("node", { what: s === "ok" ? `it answers again, after ${Math.round(howNode().ms / 1000)} s` : { slow: "nothing heard from it for a while: asked whether it is there", silent: "it does not answer: nothing more is asked of it until it does", lost: "its connection is closed" }[s] });
+    stands = { s, at: performance.now() };
+    dispatchEvent(new CustomEvent("craftworks:node-standing", { detail: howNode() }));
+  };
+  const handOver = () => {
+    const due = waiters.filter(w => !w.side && w.on !== ws);
+    for (const w of waiters) if (w.side || w.on !== ws) sendOn(w);
+    return due.length;
+  };
+  function answering() {
+    heardAt = performance.now();
+    if (stands.s === "ok" || stands.s === "lost") return;
+    stand("ok");
+    asks = { at: 0, n: 0 };
+    handOver();
+  }
+  const areYouThere = () => {
+    const one = [...reads].find(([, x]) => x.s === "HELD")?.[0];
+    if (one && ws.readyState === 1) ws.send(plainGet(one)[0]);
+    asks = { at: performance.now(), n: asks.n + 1, sure: !!one };
+  };
+  // (Looked at while something waits, or it is not known to answer: no clock on a quiet page.)
+  let looking = null;
+  const lookAfter = () => {
+    if (looking) return;
+    looking = setTimeout(() => ((looking = null), look(), (waiters.length || stands.s !== "ok") && lookAfter()), 1000);
+    looking.unref?.(); // (a test outside a browser ends without it)
+  };
+  const look = () => {
+    const now = performance.now();
+    const waited = waiters.reduce((ms, w) => Math.max(ms, now - w.at), 0);
+    if (stands.s === "ok" && waited > QUIET && now - heardAt > QUIET) (stand("slow"), areYouThere());
+    // (Nothing read from it yet, so nothing to ask: as long as a question for the network may take.)
+    else if (stands.s === "slow" && now - asks.at > (asks.sure ? SURELY : WAIT.ask)) stand("silent");
+    else if (stands.s === "silent" && now - asks.at > AGAIN_MS) areYouThere();
   };
   const listen = f => listeners.push(f);
   ws = await open();
@@ -514,7 +580,8 @@ export async function start(ctx) {
         if (waiters.length) since = 0;
         else if (!since) since = performance.now();
         else if (performance.now() - since >= quiet) return resolve();
-        if (performance.now() - t0 >= cap) {
+        // (Not while it is silent: nothing would reach it.)
+        if (performance.now() - t0 >= cap && !held()) {
           ctx.log("node", { what: `never idle for ${Math.round(cap / 1000)} s (${waiters.length} asked, the oldest ${inFlight()[0]?.what ?? "?"}): background work goes ahead` });
           return resolve();
         }
@@ -878,5 +945,5 @@ export async function start(ctx) {
   // `drop()`: close the connection as a sleep or a network change does (to see the recovery work).
   // WHAT IS IN FLIGHT now — each request's label and how long it has waited (ms): to see what a page waits on.
   const inFlight = () => waiters.map(w => ({ what: w.what, ms: Math.round(performance.now() - w.at) })).sort((a, b) => b.ms - a.ms);
-  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, whole, holding, HOLD, letGo, read, versioned, stir, versionedElement, setCopies, contract, onContract, onItsWay: f => onWay.push(f), changed, tellFollowers, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits, waited: note, answers };
+  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, whole, holding, HOLD, letGo, read, versioned, stir, versionedElement, setCopies, contract, onContract, onItsWay: f => onWay.push(f), changed, tellFollowers, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, standing: howNode, inFlight, waits, waited: note, answers };
 }
