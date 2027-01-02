@@ -49,7 +49,7 @@ export async function start(ctx) {
     .cw-page .editing .row { display: flex; gap: var(--cw-space-2); justify-content: flex-end; align-items: center; }
 }`;
   document.head.append(style);
-  const { h } = await ctx.require("theme");
+  const { h, field } = await ctx.require("theme");
   const directory = await ctx.require("directory");
 
   // WHAT SOMEONE WROTE, whole (`markdown`): its media and embedded items where they were written, its other files below.
@@ -59,7 +59,13 @@ export async function start(ctx) {
   const written = (it, own = null) =>
     h("div", { className: "text" }, it.body ? markdown.render(it.body, it.files ?? [], { item: it.ref, tags: items.tagsOf(it) }) : null, attachments.show(attached(it).filter(f => f !== own && !markdown.inlined(it.body).has(markdown.keyOf(f)))));
 
-  // EDIT one's own in place: its text and its files (kept where it is — its space's, public as it is; or the profile's),
+  // A PASTE's text, as its app's own form has it: plain, in a monospace field.
+  const plainText = it => {
+    const el = h("textarea", { value: it.body ?? "", rows: 14, spellcheck: false, ariaLabel: "Its text", style: "font-family:var(--cw-font-mono);width:100%;box-sizing:border-box" });
+    return { el, value: () => el.value, files: () => it.files ?? [], busy: () => false, focus: () => el.focus() };
+  };
+
+  // EDIT one's own in place: its title, its text and its files (kept where it is — its space's, public as it is; or the profile's),
   // saved as a new version (shown "(edited)").
   async function editIn(host, it, done) {
     // (A link: its address, its name and what is said about it, in the form it was made with.)
@@ -73,7 +79,12 @@ export async function start(ctx) {
     const pub = at.public;
     const pick = attachments.picker({ space: sp, from: { app: items.appOf(it.kind) }, public: () => pub, media: true, publish: true });
     pick.preset(it.files ?? []);
-    const ed = mdEditor.create({ value: it.body ?? "", pick, label: "Edit" });
+    const code = it.kind === "paste"; // (its text exactly as typed: never read as Markdown, nor trimmed)
+    const ed = code ? plainText(it) : mdEditor.create({ value: it.body ?? "", pick, label: "Edit" });
+    // Its TITLE, in a field in place of the one the page shows. (Not a file's: its name, Drive's to change; nor a wiki
+    // page's: its address, `wiki-pages`.) One that has to have a title is never left without.
+    const title = ["file", "wiki"].includes(kinds.domain(it.kind)) ? null : h("input", { name: "title", value: it.title ?? "", maxLength: 300, autocomplete: "off" });
+    const needed = kinds.titled(it.kind) && !!it.title;
     // Its TAGS edited with it (the one pair of fields: `publisher.tagFields`).
     const tg = (await ctx.require("publisher")).tagFields(items.tagsOf(it), { text: () => ed.value(), space: sp?.id ?? null, domain: kinds.policyDomain(it.kind) });
     ed.el.addEventListener("input", tg.look);
@@ -81,14 +92,18 @@ export async function start(ctx) {
     const save = h("button", { type: "button", className: "go", textContent: "Save" });
     save.onclick = async () => {
       if (ed.busy()) return ((said.textContent = "Still sending the files: a moment…"), (said.hidden = false));
+      const named = title?.value.trim();
+      if (needed && named === "") return ((said.textContent = "Give it a title first."), (said.hidden = false), title.focus());
       save.disabled = true;
       const tags = tg.value();
-      await items.editItem(it.ref, ed.value().trim(), { files: ed.files(), meta: { ...(it.meta ?? {}), tags } }).then(done, e => ((said.textContent = ctx.say(e)), (said.hidden = false)));
+      await items.editItem(it.ref, code ? ed.value() : ed.value().trim(), { ...(title ? { title: named } : {}), files: ed.files(), meta: { ...(it.meta ?? {}), tags } }).then(done, e => ((said.textContent = ctx.say(e)), (said.hidden = false)));
       save.disabled = false;
     };
     // ITS HISTORY where it is edited (`history`): an earlier version restored instead of saving this.
     const hist = it.edited ? (await ctx.require("history")).button(it.ref, { current: it, restored: () => done() }) : null;
-    host.replaceChildren(h("div", { className: "editing" }, ed.el, tg.el, h("div", { className: "row" }, said, hist, h("button", { type: "button", textContent: "Cancel", onclick: () => done() }), save)));
+    host.replaceChildren(h("div", { className: "editing" }, title ? field(needed ? "Title" : "Title (optional)", title) : null, ed.el, tg.el, h("div", { className: "row" }, said, hist, h("button", { type: "button", textContent: "Cancel", onclick: () => done() }), save)));
+    const shown = title && host.closest(".cw-page")?.querySelector("h1");
+    if (shown) shown.hidden = true; // (drawn again once saved or cancelled)
     ed.focus();
   }
 
@@ -236,9 +251,13 @@ export async function start(ctx) {
     };
     const removed = () => (location.hash = back ?? items.pageOf(ref, it.kind).replace(/\/(p|w)\/.*$/, ""));
     let host = null; // where its text is, to edit in place
+    // (A note's or a paste's card draws its own text: the form is then in the card's place — pressed, Edit did nothing, 1-2.
+    // A file is changed in Drive.)
+    let card = null;
+    const inPlace = (parts.look === "card" || parts.look === "list") && parts.votes && !["file", "document"].includes(kinds.domain(it.kind));
     // THE SAME ROW as in a list (Grid's): 💬 its count — here it goes down to the comments.
     let threadAt = null;
-    const bar = actions.bar(it, { outside, menu: [...queueing(it, outside), ...renaming(it, outside, () => redraw()), bundleAt], vote: parts.votes, comments: parts.comments, open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }), discover, removed, changed: redraw, edit: (parts.look === "card" || parts.look === "list") && parts.votes ? () => editIn(host, it, redraw) : ["audio", "video", "image", "book"].includes(kinds.domain(it.kind)) ? async () => (await (await ctx.require("media-details")).edit([it])) && redraw() : null });
+    const bar = actions.bar(it, { outside, menu: [...queueing(it, outside), ...renaming(it, outside, () => redraw()), bundleAt], vote: parts.votes, comments: parts.comments, open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }), discover, removed, changed: redraw, edit: inPlace ? () => (host.isConnected || card.replaceWith(host), editIn(host, it, redraw)) : ["audio", "video", "image", "book"].includes(kinds.domain(it.kind)) ? async () => (await (await ctx.require("media-details")).edit([it])) && redraw() : null });
     // ITS LOOK, WHOLE.
     if (parts.look === "player" || parts.look === "picture" || parts.look === "reader") {
       const m = (await ctx.require("media-look")).full(it, { outside, list, turnTo: back ? turnTo : null });
@@ -293,7 +312,7 @@ export async function start(ctx) {
       );
     } else {
       host = h("div", {}, written(it));
-      page.append(cards.card(it, { href: null, body: host, actions: [bar], by: true }));
+      page.append((card = cards.card(it, { href: null, body: host, actions: [bar], by: true })));
     }
     if (parts.comments) page.append((threadAt = threadOf(it, { outside, app, bar })));
     return page;
