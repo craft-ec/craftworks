@@ -48,23 +48,18 @@ export async function run(boot) {
     const see = el.querySelector(".b-say").appendChild(seeWhy());
     const tell = el.querySelector(".b-say").appendChild(tellWhy(() => (el.classList.contains("failed") ? { what: title.textContent, why: text.textContent } : { what: "Craftworks is still opening", why: now })));
     see.style.cssText = tell.style.cssText = "background:none;color:var(--accent);margin-top:4px";
-    let now = "Getting the list of Craftworks' parts from your node";
-    let since = performance.now(); // (of the step it is at: its seconds are said)
-    let step = 0;
+    let now = "Getting the list of Craftworks' parts from your node", since = performance.now(); // (the step it is at, and since when)
+    let step = 0, clock = 0;
     const words = () => {
       if (el.classList.contains("failed")) return;
       const long = el.classList.contains("long");
       title.textContent = long ? "This is taking unusually long" : "";
-      const s = Math.round((performance.now() - since) / 1000);
-      // (Its seconds are not read out: the words are, when they change.)
+      const s = Math.round((performance.now() - since) / 1000); // (not read out: the words are, when they change)
       const clock = Object.assign(document.createElement("span"), { ariaHidden: "true", textContent: ` (${long ? "at this step for " : ""}${s < 120 ? `${s} s` : `${Math.floor(s / 60)} min`})` });
       text.replaceChildren(long ? `The step it is at: ${now}. Craftworks keeps trying, and opens by itself once your node answers. If nothing changes, check that Freenet is running on this computer, or restart it, then load this page again.` : now, s < 3 && !long ? "" : clock);
     };
     const say = t => t !== now && ((now = t), (since = performance.now()), words());
-    let clock = 0;
-    const tick = () => (words(), (clock = setTimeout(tick, 1000)));
-    tick();
-    // (Once it can be read, what the node was asked for: `steps`.)
+    (function tick() { words(), (clock = setTimeout(tick, 1000)); })();
     addEventListener("craftworks:steps", ({ detail: { node, asks } }) => {
       const what = node.s === "ok" && asks.find(x => x.what)?.what;
       if (first && step >= 2 && what) say(`Opening your page: waiting for your node ${what.startsWith("to ") ? what : `to send ${what}`}`);
@@ -552,12 +547,10 @@ export async function run(boot) {
   // then fetched one by one as well, and whichever comes first is run.
   const PACK_WAIT = 10000;
   const packs = new Map(); // pack → { got: Promise<Map name → bytes>, late: Promise }
-  const packing = new Map(); // pack → the part of it here, 0..1 (what the loading screen's bar shows)
-  const pieces = { got: 0, of: 0 }; // (of all of them: said on the loading screen)
+  const packing = new Map(), pieces = { got: 0, of: 0 }; // pack → the part of it here, 0..1 (the loading screen's bar); the pieces of all of them (its words)
   function startPacks() {
     for (const [id, e] of Object.entries(manifest.packs ?? {})) {
-      packing.set(id, 0);
-      pieces.of += e.k;
+      packing.set(id, 0), (pieces.of += e.k);
       let seen = 0;
       const got = fetchPackage(e, id, false, () => (++seen <= e.k && (pieces.got += 1), packing.set(id, Math.min(seen / e.k, 0.95)), first?.bar())).then(({ bytes, ms }) => {
         const holds = new Map();
@@ -603,8 +596,7 @@ export async function run(boot) {
     let lacking = null;
     const held = Promise.race([new Promise(r => (lacking = r)), new Promise(r => setTimeout(r, SPARE_MS))]);
     const coming = { name, got: 0, of: p.k, at: t };
-    arriving.add(coming);
-    const raced = await raceK(spec, {
+    const raced = await raceK((arriving.add(coming), spec), {
       // The browser's copy only when it is the piece: a FAILED answer it kept (a "not found" from before the node
       // served it) is asked for again from the node, which replaces it — never replayed on every load.
       fetch: async (u, init) => {
@@ -662,8 +654,7 @@ export async function run(boot) {
   // A PACKAGE's BYTES for an app's FRAME (FOUNDATION §3, "THE FRAME RUNTIME"): the same verified bytes this page
   // runs — `{ kind, bytes, sha256 }` — and the RUNTIME's own file. (A piece is the browser's once fetched: no second GET.)
   const bytesOf = new Map();
-  // THE PARTS STILL ARRIVING (`steps` says them): each by its name, how many of its pieces came, for how long asked (ms).
-  ctx.arriving = () => [...arriving].map(({ at, ...x }) => ({ ...x, ago: performance.now() - at }));
+  ctx.arriving = () => [...arriving].map(({ at, ...x }) => ({ ...x, ago: performance.now() - at })); // (said by `steps`)
   ctx.packageOf = name =>
     ctx.cache(bytesOf, name, async () => {
       const { kind, sha256 } = manifest.packages[name] ?? (await entry(name)); // (`entry` refuses a name not in the manifest)
