@@ -522,6 +522,8 @@ async fn main() -> Result<()> {
     files.extend(entry_files.iter().map(|(p, b)| (p.as_str(), b.as_slice())));
     let app_web = wire::webapp::app_web(&files).map_err(|e| anyhow::anyhow!(e))?;
     println!("manifest: {} B ({} package entries in their own files)", manifest.len(), entry_files.len());
+    // (Which version this is: the server's settle.sh compares what is served with it, should this program be stopped.)
+    println!("manifest sha256 {}", sha256_hex(manifest.as_bytes()));
     Driver::signer(&ws, as_held(), t0).await?.publish(&site_name, &site_code, app_web).await?;
     println!("OPEN: /v1/contract/web/{app_site}/");
     println!("SITE {app_site}");
