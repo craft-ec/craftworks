@@ -549,6 +549,11 @@ of them (18 once 10 s have passed) in every part, and for the whole index, not f
 background; its row in `uploads` says `late` until all of it is stored, and the uploader's next page finishes it
 (`finishLate`, for a week). A reader who meets one missing puts it back too. The index names the first pieces either way, so
 the root is the same as any other upload's.
+ITS COVER is chosen from its own pictures (onlyabrak, 2027-01-02; `cover-picker`): at upload up to 24 key frames of the
+picked file (`video-studio.frames`), for a film already up those of its strip, the one chosen then read from the film
+itself, as the strip's are 160 px wide. One's own picture can be uploaded instead; none chosen, a frame near its start
+stays. WHAT WAS LEFT PART WAY ("Continue watching", Home's Continue) can be taken off that list (`left-off`): where it
+was left is forgotten (`now-playing.forget`), with an Undo in its place until the list is drawn again.
 THE LOWEST FIRST, ALL FROM THE PICKED FILE (owner, 2027-01-02): the upload makes its smallest H.264 rendition and posts;
 the rest is PENDING in the manifest and made one after another, lowest first, in the page the file was picked in (a lease
 in the account's table `encodes`, with its progress), each done rendition a new manifest and the item's file replaced.

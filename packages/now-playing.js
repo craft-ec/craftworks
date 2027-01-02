@@ -25,6 +25,7 @@
 //   await now.takeBack(key)  // a video opened on its page again: where it was here, { at, paused } (here it ends), or null;
 //                            // with `spec` ({ file, item }), a long one not here: { at, from: true }, where it was left before
 //   await now.recent(kinds)  // the long ones half played: [{ ref, at, of, played, kind }] (seconds in, its length, when), the last first
+//   await now.forget(ref, back)   // one of them taken off that list; `back` (as `recent` gave it): put back
 //   await now.showQueue()    // the queue shown, or put away
 //   now.lend(video, { file, item, outside, list })   // a page's <video>: it goes on here once that page is left
 //   now.track() → { key, title, sub, cover, href, item, file, kind, outside, video, away } | null (away: a video on its page) · now.show() → its page's picture brought into view · now.covered() → true | false  (the page's own)
@@ -294,6 +295,15 @@ export async function start(ctx) {
   async function recent(of = null) {
     const all = (await ctx.optional("now-playing: places", placesIn(), () => null))?.get(PLACES) ?? {};
     return Object.entries(all).filter(([, x]) => !of || of.includes(x[3])).sort((a, b) => b[1][1] - a[1][1]).map(([ref, [at, played, length, kind]]) => ({ ref, at, of: length ?? 0, played, kind }));
+  }
+
+  // TAKEN OFF that list by this person: where it was left is forgotten, so it starts at its beginning. What `recent` gave of
+  // it puts it back.
+  async function forget(ref, back = null) {
+    const p = await placesIn();
+    if (!p) return;
+    const { [ref]: _, ...rest } = p.get(PLACES) ?? {};
+    await p.set(PLACES, back ? { ...rest, [ref]: [back.at, back.played, back.of, back.kind] } : rest);
   }
 
   // THE LIST it plays from: the one given, else the one it is in already, else itself alone. What was put in the queue
@@ -615,7 +625,7 @@ export async function start(ctx) {
   addEventListener("craftworks:route", () => (look(), tell()));
   addEventListener("pagehide", () => leftAt());
 
-  const own = { play, playAll, toggle, step, seek, set, close, hush, onChange, inSight, enqueue, takeBack, recent, showQueue, lent: lentTo };
+  const own = { play, playAll, toggle, step, seek, set, close, hush, onChange, inSight, enqueue, takeBack, recent, forget, showQueue, lent: lentTo };
   return {
     ...own, ...frame(own, ctx), track: () => now, show: () => el?.drive?.({ show: true }), covered, called, jump, move, drop, shuffle, repeat,
     queue: () => ({ list: [...list], pos, shuffle: shuffled, repeat: again }),

@@ -57,10 +57,11 @@ const CSS = `@layer components {
 export async function start(ctx) {
   const [theme, items, kinds, space, directory, edge, markdown] = await Promise.all(["theme", "items", "kinds", "space", "directory", "edge", "markdown"].map(n => ctx.require(n)));
   const { h, icon } = theme;
+  const leftOff = await ctx.require("left-off");
   document.head.append(h("style", { textContent: CSS }));
   // What every widget is made with.
   const k = {
-    ctx, h, icon, theme, items, kinds, space, directory, edge, markdown,
+    ctx, h, icon, theme, items, kinds, space, directory, edge, markdown, leftOff,
     rows: xs => fit(h("div", { className: "cw-rows" }, ...xs)),
     link: (href, textContent) => h("a", { className: "cw-btn", href, textContent }),
     none: (text, act) => () => theme.state(text, { act }),
@@ -176,7 +177,7 @@ const covers = (k, list, { shape, least }) => {
 
 // WHAT WAITS FOR THIS PERSON: what is new, what they left half way, their spaces.
 const toDo = k => {
-  const { ctx, h, icon, theme, items, kinds, space, rows, link, none, hrefOf } = k;
+  const { ctx, h, icon, theme, items, kinds, space, rows, link, none, hrefOf, leftOff } = k;
   return {
     news: {
       size: [4, 4], phone: [4, 3], least: [3, 2], leastPhone: 4,
@@ -194,17 +195,17 @@ const toDo = k => {
       name: "Continue", note: "Videos, podcasts and audiobooks you left part way.", pic: "play",
       read: async () => {
         const half = (await (await ctx.require("now-playing")).recent()).slice(0, 10);
-        const got = await Promise.all(half.map(x => ctx.optional("home: left half way", items.get(x.ref), () => null).then(it => it && { it, at: x.at, of: x.of })));
+        const got = await Promise.all(half.map(x => ctx.optional("home: left half way", items.get(x.ref), () => null).then(it => it && { it, x, at: x.at, of: x.of })));
         const covers = await items.rule();
         return got.filter(x => x && !covers(x.it));
       },
-      draw: list => rows(list.map(({ it, at, of }) => {
+      draw: list => rows(list.map(({ it, x, at, of }) => {
         const pic = pictureOf(it);
         const r = theme.row({ href: hrefOf(it), pic: pic ? h("img", { src: pic, alt: "" }) : icon(kinds.domain(it.kind)), name: it.title || "Untitled", sub: [whose(k, it), of > at ? ` · ${Math.max(1, Math.round((of - at) / 60))} min left` : ""] });
         const run = h("i");
         run.style.width = `${of ? Math.min(100, (at / of) * 100) : 0}%`;
         r.querySelector(".n").append(h("div", { className: "bar" }, run));
-        return r;
+        return leftOff.removable(r, x, it.title || "Untitled");
       })),
       empty: none("What you leave part way is here to go on with.", link("#/discover/video", "Find something to watch")),
     },

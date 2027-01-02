@@ -32,6 +32,7 @@
 //   const ref = await studio.make(file, { space, public, keepOriginal, lossless, onProgress })   // the manifest's reference
 //   // (lossless: a FLAC song's own sound too, for whoever chooses it; nothing for any other file)
 //   (captions are `caption-store`'s: attached to the item once posted)
+//   await studio.frames(file)   // pictures of a file picked, to choose its cover from: { blob, n, cols, w, h, every } | null
 //   studio.progress(ref) -> { stage, p, done, of } | null          // a video still being made (the uploader's devices)
 //   studio.toCome(ref) -> { ready, next: [label] } | null           // just made here: what is still added to it
 //   await studio.still(itemRef) -> { ready, next, here, again } | null   // the same of an item; `again`: its file can be chosen again
@@ -144,10 +145,8 @@ export async function start(ctx) {
     return { ...(await done()), mime: await output.getMimeType() };
   }
 
-  // THE SCRUB STRIP: `n` frames across the video, `w`×`h` each, in one JPEG sprite (`cols` wide).
-  async function strip(M, track, duration) {
-    const n = Math.max(1, Math.min(100, Math.round(duration / 2)));
-    const w = 160;
+  // THE SCRUB STRIP: `n` frames across the video, `w`×`h` each, in one JPEG sprite (`cols` wide). (`at`: these moments.)
+  async function strip(M, track, duration, { n = Math.max(1, Math.min(100, Math.round(duration / 2))), w = 160, at = null, quality = 0.7 } = {}) {
     const h = Math.max(1, Math.round((w * track.displayHeight) / Math.max(1, track.displayWidth)));
     const cols = 10;
     const every = duration / n;
@@ -155,11 +154,30 @@ export async function start(ctx) {
     const g = sheet.getContext("2d");
     const sink = new M.CanvasSink(track, { width: w, height: h, fit: "cover" });
     let i = 0;
-    for await (const c of sink.canvasesAtTimestamps(Array.from({ length: n }, (_, k) => k * every))) {
+    for await (const c of sink.canvasesAtTimestamps(at ?? Array.from({ length: n }, (_, k) => k * every))) {
       if (c) g.drawImage(c.canvas, (i % cols) * w, Math.floor(i / cols) * h);
       i++;
     }
-    return { blob: await sheet.convertToBlob({ type: "image/jpeg", quality: 0.7 }), n, cols, w, h, every };
+    return { blob: await sheet.convertToBlob({ type: "image/jpeg", quality }), n, cols, w, h, every };
+  }
+  // PICTURES OF A FILE JUST PICKED, to choose its cover from (`cover-picker`), large enough to be one: the same sprite, of
+  // fewer. Each the key frame before its moment (one picture decoded, not the seconds up to it); in a short film, where
+  // that is the last one's again, the moment itself. → null: it has no picture.
+  async function frames(file) {
+    const M = await mb();
+    const track = await new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS }).getPrimaryVideoTrack();
+    if (!track) return null;
+    const duration = await track.computeDuration();
+    const n = Math.max(1, Math.min(24, Math.round(duration)));
+    const keys = new M.EncodedPacketSink(track);
+    const at = [];
+    for (let k = 0; k < n; k++) {
+      const t = (k * duration) / n;
+      const key = (await keys.getKeyPacket(t, { metadataOnly: true }))?.timestamp ?? t;
+      at.push(k && key <= at[k - 1] ? t : key);
+    }
+    const [width, height] = [track.displayWidth, track.displayHeight];
+    return strip(M, track, duration, { n, w: Math.max(1, Math.round(320 * Math.min(1, width / height))), at, quality: 0.9 });
   }
   async function poster(M, track, duration) {
     const c = await ctx.optional("video-studio: CanvasSink", new M.CanvasSink(track, { width: 640, fit: "contain" }).getCanvas(Math.min(duration / 3, 3)), () => null);
@@ -583,9 +601,13 @@ export async function start(ctx) {
     if (!file) return null;
     return { item, file, manifest: JSON.parse(await (await files.get(file)).text()) };
   }
-  // The item's manifest replaced by a new one (its poster and size kept on the reference).
-  const replaceManifest = (item, old, ref) =>
-    items.setFiles(item.ref, item.files.map(x => (x === old ? { ...(old.base ? { base: old.base } : {}), ...ref, ...(old.preview ? { preview: old.preview } : {}), duration: old.duration, width: old.width, height: old.height } : x)));
+  // The item's manifest replaced by a new one (its poster and size kept on the reference — as they are now: another cover
+  // may have been chosen while the new one was stored).
+  async function replaceManifest(item, old, ref) {
+    const now = (await items.get(item.ref)) ?? item;
+    const was = now.files?.find(x => x.root === old.root) ?? old;
+    await items.setFiles(item.ref, (now.files ?? item.files).map(x => (x === was || x === old ? { ...(was.base ? { base: was.base } : {}), ...ref, ...(was.preview ? { preview: was.preview } : {}), duration: was.duration, width: was.width, height: was.height } : x)));
+  }
 
   // THE QUEUE (the header's ⏳): this person's videos with renditions still to make — what is being made now, by which
   // device, and whether it went quiet (its page gone: an open page takes it over within a minute).
@@ -619,5 +641,5 @@ export async function start(ctx) {
   }
   // Told when the queue may have changed (a lease moved, a video listed or made): what shows it redraws then.
   const onQueue = async fn => ((await leases()).onChange(fn), items.onChange(fn));
-  return { make, probe, progress, kick, toCome, still, goOn, queue, onQueue, videoId, MANIFEST };
+  return { make, probe, frames, progress, kick, toCome, still, goOn, queue, onQueue, videoId, MANIFEST };
 }

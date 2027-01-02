@@ -465,8 +465,8 @@ export async function start(ctx) {
       "openLater",
       // (12-31: what wiki pages listed from many wikis say, `wiki-pages`.)
       "texts",
-      // (2027-01-02: what is still added to a video, `video-studio`.)
-      "still"]);
+      // (2027-01-02: what is still added to a video, and the pictures of one picked, `video-studio`.)
+      "still", "frames"]);
     // THE WRITES (the person's gesture): every call an app's frame makes that is not a READ is named here — the build's
     // frame rules (`tools/app-check.mjs`) fail a call on neither list, so a read is never refused for want of a name
     // (10-30: \`share.groups\`, \`editions.section\` were). The gate itself: anything not a READ.

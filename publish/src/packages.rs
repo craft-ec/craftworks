@@ -225,17 +225,6 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("player-chrome", "service", app.join("packages/player-chrome.js")),
         ("video-studio", "service", app.join("packages/video-studio.js")),
         ("video-copy", "service", app.join("packages/video-copy.js")),
-        // One page for every media app (Videos, Audio): its route chooses the domain.
-        ("media", "module", app.join("packages/media.js")),
-        // What it is browsed by (artists, albums, shows, genres, years …), those pages, and an item's details corrected.
-        ("media-catalog", "service", app.join("packages/media-catalog.js")),
-        ("media-browse", "service", app.join("packages/media-browse.js")),
-        ("media-details", "service", app.join("packages/media-details.js")),
-        // Studio: one's own uploads managed; many changed at once, in the page.
-        ("studio", "module", app.join("packages/studio.js")),
-        ("bulk", "service", app.join("packages/bulk.js")),
-        ("caption-store", "service", app.join("packages/caption-store.js")),
-        ("caption", "module", app.join("packages/caption.js")),
         ("app-settings", "service", app.join("packages/app-settings.js")),
         ("space-home", "module", app.join("packages/space-home.js")),
         ("chat", "module", app.join("packages/chat.js")),
@@ -257,6 +246,7 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         // report to it — the health bag is public, only support (tools/health-watch, its secret) reads a report.
         ("support-config", "bytes", std::env::var("SUPPORT_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|_| app.join("packages/support-config.json"))),
     ];
+    all.extend(media(app));
     all.extend(builder(app, built, &contracts));
     all.extend(wiki(app).into_iter().chain(moderators(app)).chain(vendored(app)));
     all
@@ -295,6 +285,26 @@ fn moderators(app: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
         ("report-item", "service", app.join("packages/report-item.js")),
         ("moderation-desk", "service", app.join("packages/moderation-desk.js")),
         ("moderation-page", "module", app.join("packages/moderation-page.js")),
+    ]
+}
+
+/// Videos, Audio, Images and Books: their page, what it is browsed by, and one's own uploads managed.
+fn media(app: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
+    vec![
+        // One page for every media app (Videos, Audio): its route chooses the domain.
+        ("media", "module", app.join("packages/media.js")),
+        // What it is browsed by (artists, albums, shows, genres, years …), those pages, and an item's details corrected.
+        ("media-catalog", "service", app.join("packages/media-catalog.js")),
+        // A video's cover chosen from its own pictures; a thing taken off a list of what was left part way.
+        ("cover-picker", "service", app.join("packages/cover-picker.js")),
+        ("left-off", "service", app.join("packages/left-off.js")),
+        ("media-browse", "service", app.join("packages/media-browse.js")),
+        ("media-details", "service", app.join("packages/media-details.js")),
+        // Studio: one's own uploads managed; many changed at once, in the page.
+        ("studio", "module", app.join("packages/studio.js")),
+        ("bulk", "service", app.join("packages/bulk.js")),
+        ("caption-store", "service", app.join("packages/caption-store.js")),
+        ("caption", "module", app.join("packages/caption.js")),
     ]
 }
 

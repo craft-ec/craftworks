@@ -114,9 +114,13 @@ export async function start(ctx) {
       const c = e.target.files[0];
       const t = c && (await (await ctx.require("image-studio")).thumbnail(c));
       if (c && !t) return void ((said.textContent = `${c.name} could not be used as a cover. Try another image.`), (said.hidden = false));
-      if (t) (said.hidden = true), (cover = t), pictured();
-    } }), theme.icon("image"), "Change cover"));
+      if (t) (said.hidden = true), (cover = t), pictured(), from?.add(t, t);
+    } }), theme.icon("image"), domain === "video" ? "Upload your own" : "Change cover"));
     if (coverBox) pictured();
+    // …A VIDEO's, from its own pictures too (`cover-picker`).
+    const covers = coverBox && domain === "video" ? await ctx.require("cover-picker") : null;
+    const from = covers?.field({ read: () => covers.ofVideo(shownFile(one)), pick: c => ((cover = c), pictured()) });
+    if (from && shownFile(one)?.preview) from.add(shownFile(one).preview, null);
     // ITS TAGS (the one pair of fields: `publisher.tagFields`); for many, some added to each one's own.
     const tg = many ? null : (await ctx.require("publisher")).tagFields(items.tagsOf(one), { text: () => body.value, domain, fold: false });
     if (tg) body.addEventListener("input", tg.look);
@@ -127,6 +131,7 @@ export async function start(ctx) {
     const left = new Set(list.map(i => i.ref));
     const each = async (refs, c, told) => { for (const ref of refs) await change(ref, c), told(ref); };
     const run = theme.action(save, async () => {
+      await from?.settled();
       const set = {};
       for (const f of fieldsOf(kindSel.value)) {
         const i = inputOf(f);
@@ -142,6 +147,7 @@ export async function start(ctx) {
       many ? h("p", { textContent: "What you fill in is set on all of them. The rest stays as it is." }) : null,
       title ? h("label", { className: "f" }, "Title", title) : null,
       coverBox,
+      from?.el ?? null,
       body ? h("label", { className: "f" }, "Description", body) : null,
       ks.length > 1 ? h("label", { className: "f" }, "What it is", kindSel) : null,
       two,

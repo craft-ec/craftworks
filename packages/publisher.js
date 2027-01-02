@@ -178,11 +178,30 @@ export async function start(ctx) {
     return f;
   }
 
+  // A FILE CHOSEN, as the upload page shows it: its film to play, its picture, or its cover. `draw`: again, its cover changed.
+  function stageOf(x, domain) {
+    const stage = h("div", { className: `stage ${domain}` });
+    const drawn = src => h("img", { src, alt: "" });
+    const draw = () => {
+      const src = x.cover ?? x.thumb;
+      if (domain === "video") {
+        const on = stage.firstChild;
+        if (on) return void (on.matches("video") ? (on.poster = src ?? "") : src && stage.replaceChildren(drawn(src)));
+        const v = h("video", { src: x.url, controls: true, playsInline: true, preload: "metadata", ...(src ? { poster: src } : {}) });
+        v.onerror = () => stage.replaceChildren(x.cover ?? x.thumb ? drawn(x.cover ?? x.thumb) : theme.blank("video"));
+        return void stage.append(v);
+      }
+      const shown = domain === "image" ? x.url : src;
+      stage.replaceChildren(shown ? drawn(shown) : theme.blank(domain));
+    };
+    return { stage, draw };
+  }
+
   // A MEDIA item's UPLOAD, whole: a place to drop files; then what was chosen, seen, beside its details; then how far
   // each one is, and a way to it. The work itself is the page's (`publishing`): it goes on when this app is left.
   // `many`: several at once, each with its title, the other details shared (its app's page).
   async function upload({ spec, file, space, initial, app, onPublished, onCancel, many, page, asked = null, draft = null }) {
-    const [publishing, audience, catalog, detailsUI] = await Promise.all(["publishing", "audience", "media-catalog", "media-details"].map(n => ctx.require(n)));
+    const [publishing, audience, catalog, detailsUI, covers] = await Promise.all(["publishing", "audience", "media-catalog", "media-details", "cover-picker"].map(n => ctx.require(n)));
     const { icon, blank, setting, size } = theme;
     const av = spec.maker === "video-studio";
     const own = { video: "video", audio: "audio file", image: "image", book: "book" }[spec.domain] ?? "file";
@@ -389,27 +408,24 @@ export async function start(ctx) {
     // WHAT WAS CHOSEN, SEEN: played, shown, or its cover — another cover chosen on it.
     function preview(x) {
       if (!x.file) return missing(x);
-      const stage = h("div", { className: `stage ${spec.domain}` });
-      const draw = () => {
-        const src = x.cover ?? x.thumb;
-        if (spec.domain === "video") {
-          if (stage.firstChild) return void (x.cover && (stage.firstChild.poster = x.cover));
-          const v = h("video", { src: x.url, controls: true, playsInline: true, preload: "metadata", ...(x.cover ? { poster: x.cover } : {}) });
-          v.onerror = () => stage.replaceChildren(src ? h("img", { src, alt: "" }) : blank("video"));
-          return void stage.append(v);
-        }
-        const shown = spec.domain === "image" ? x.url : src;
-        stage.replaceChildren(shown ? h("img", { src: shown, alt: "" }) : blank(spec.domain));
+      const { stage, draw } = stageOf(x, spec.domain);
+      // A VIDEO's COVER, from its own pictures (read once, however often this is drawn): the one it has is the first of them.
+      const from = spec.domain === "video" ? (x.from ??= covers.field({ read: () => covers.ofFile(x.file), pick: c => ((x.cover = c), (x.picked = true), pictured(x), keepSoon()) })) : null;
+      const has = () => {
+        if (from && x.thumb && !x.first) (x.first = true), from.add(x.thumb, null, !x.picked && !x.cover);
+        if (from && x.cover && !x.picked) (x.picked = true), from.add(x.cover, x.cover);
       };
-      x.redraw = draw;
-      draw();
+      x.redraw = () => (draw(), has());
+      x.redraw();
       const cover = spec.domain === "image" ? null : h("label", { className: "cw-btn" }, h("input", { type: "file", name: "cover", accept: "image/*", onchange: async e => {
         const c = e.target.files[0];
         const t = c && (await (await ctx.require("image-studio")).thumbnail(c));
         if (c && !t) return say(`${c.name} could not be used as a cover. Try another image.`);
-        if (t) (say(""), (x.cover = t), pictured(x));
-      } }), icon("image"), "Change cover");
-      return h("aside", {}, stage, spec.domain === "audio" ? h("audio", { src: x.url, controls: true, preload: "metadata" }) : null, h("p", { className: "s" }, h("b", { textContent: x.file.name }), h("br"), x.facts), h("div", { className: "row" }, cover, file ? null : again()));
+        if (t) (say(""), (x.cover = t), (x.picked = true), pictured(x), from?.add(t, t), keepSoon());
+      } }), icon("image"), from ? "Upload your own" : "Change cover");
+      const files_ = h("p", { className: "s" }, h("b", { textContent: x.file.name }), h("br"), x.facts);
+      if (from) return h("aside", {}, stage, files_, file ? null : h("div", { className: "row" }, again()), h("section", { style: "gap:var(--cw-space-2)" }, h("div", { className: "row" }, h("b", { textContent: "Thumbnail" }), cover), from.el));
+      return h("aside", {}, stage, spec.domain === "audio" ? h("audio", { src: x.url, controls: true, preload: "metadata" }) : null, files_, h("div", { className: "row" }, cover, file ? null : again()));
     }
     // …A DRAFT's, whose file has to be chosen again: which one, and how much of it is there already.
     function missing(x) {

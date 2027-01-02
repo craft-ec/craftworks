@@ -24,6 +24,7 @@
 export async function start(ctx) {
   const [M, theme, kinds, cards, directory, catalog, rating] = await Promise.all(["media-catalog", "theme", "kinds", "cards", "directory", "catalog", "rating"].map(n => ctx.require(n)));
   const { h, icon, blank } = theme;
+  const { removable } = await ctx.require("left-off");
   const style = h("style", { textContent: `@layer components {
     .cw-lib { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-5); }
     .cw-lib-nav { display: flex; gap: var(--cw-space-2); overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--cw-gutter)); padding: 2px var(--cw-gutter); }
@@ -255,6 +256,8 @@ export async function start(ctx) {
       const line = it.kind === "movie" ? [d.year, d.genres[0]].filter(Boolean).join(" · ") : it.kind === "episode" && d.show ? [d.show, numbered(d)].filter(Boolean).join(" · ") : null;
       return h("a", { className: "tile", href: pageOf(it) }, art(coverOf(it), { film: video, tall, len: f?.duration, done }), markedName(it), h("span", { className: "s" }, line || by(it)));
     };
+    // (One left part way, as `now.recent` gives it: how far, and a way to take it off that row.)
+    const leftTile = (x, it) => removable(itemTile(it, { done: x.of ? x.at / x.of : 0 }), x, it.title || "Untitled");
     const versions = t => plural(t.versions.length, "version");
     function titleTile(t) {
       const it = t.item;
@@ -478,7 +481,7 @@ export async function start(ctx) {
       }
       const wide = { wide: video };
       const byRef = new Map(all.map(i => [i.ref, i]));
-      const left = going.filter(x => byRef.has(x.ref)).map(x => itemTile(byRef.get(x.ref), { done: x.of ? x.at / x.of : 0 }));
+      const left = going.filter(x => byRef.has(x.ref)).map(x => leftTile(x, byRef.get(x.ref)));
       const carryOn = shelf(audio ? "Continue listening" : "Continue watching", left, wide);
       return audio
         ? [
@@ -638,7 +641,7 @@ export async function start(ctx) {
       const pop = later.get("popular")?.got ?? [];
       const kindRow = (kind, title, sub) => row(kind, title, cardsOf(latest(of(kind))), { href: at.href(sub), ...wide });
       const all = [
-        row("going", audio ? "Continue listening" : "Continue watching", begun_.map(([x, it]) => ({ key: x.ref, as: JSON.stringify([x, it.title]), make: () => itemTile(it, { done: x.of ? x.at / x.of : 0 }) })), wide),
+        row("going", audio ? "Continue listening" : "Continue watching", begun_.map(([x, it]) => ({ key: x.ref, as: JSON.stringify([x, it.title]), make: () => leftTile(x, it) })), wide),
         row("new", "New", mixed(parts.flatMap(p => p.items)), { href: at.href("all"), ...wide }),
         row("followed", "From people you follow", mixed(of_("followed")), { href: `#/${app}/following`, ...wide }),
         ...spaces,
