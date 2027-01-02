@@ -102,10 +102,10 @@
       "publishing.list", "publishing.onChange", "publishing.one", "publishing.remove", "publishing.result",
       "publishing.retry", "publishing.saveDraft", "report-item.may", "report-item.open", "roles.mayWrite", "roles.of",
       "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open",
-      "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me",
-      "space.mine", "space.shown", "upload-parts.list", "upload-parts.onChange", "upload-parts.progress",
-      "usage.onPage", "usage.onScreen", "usage.pageOpened", "usage.played", "usage.trackItem", "video-studio.frames",
-      "video-studio.make", "video-studio.plan", "video-studio.probe"
+      "slides-window.open", "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost",
+      "space.madeBy", "space.me", "space.mine", "space.shown", "upload-parts.list", "upload-parts.onChange",
+      "upload-parts.progress", "usage.onPage", "usage.onScreen", "usage.pageOpened", "usage.played",
+      "usage.trackItem", "video-studio.frames", "video-studio.make", "video-studio.plan", "video-studio.probe"
     ],
     "builder": [
       "app-settings.href", "catalog.names", "catalog.read", "codoc.state", "conversation.asked",
@@ -131,10 +131,10 @@
       "sites.copyFile", "sites.isShown", "sites.keepDraft", "sites.keepPicture", "sites.linkOf", "sites.list",
       "sites.load", "sites.make", "sites.openly", "sites.picture", "sites.pin", "sites.publish", "sites.remove",
       "sites.rename", "sites.saved", "sites.show", "sites.takeDown", "sites.underway", "sites.urlOf", "sites.weigh",
-      "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me",
-      "space.mine", "space.shown", "upload-parts.list", "upload-parts.onChange", "upload-parts.progress",
-      "usage.level", "usage.mayOpen", "usage.onPage", "usage.onScreen", "usage.pageOpened", "usage.played",
-      "usage.reaches", "usage.track", "usage.trackItem", "usage.watch", "video-studio.MANIFEST",
+      "slides-window.open", "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost",
+      "space.madeBy", "space.me", "space.mine", "space.shown", "upload-parts.list", "upload-parts.onChange",
+      "upload-parts.progress", "usage.level", "usage.mayOpen", "usage.onPage", "usage.onScreen", "usage.pageOpened",
+      "usage.played", "usage.reaches", "usage.track", "usage.trackItem", "usage.watch", "video-studio.MANIFEST",
       "video-studio.frames", "video-studio.make", "video-studio.plan", "video-studio.probe", "video-studio.progress",
       "vote-tally.pollView", "wiki-pages.of"
     ],
@@ -157,10 +157,10 @@
       "publishing.list", "publishing.onChange", "publishing.one", "publishing.remove", "publishing.result",
       "publishing.retry", "publishing.saveDraft", "report-item.may", "report-item.open", "roles.mayWrite", "roles.of",
       "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open",
-      "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me",
-      "space.mine", "space.shown", "upload-parts.list", "upload-parts.onChange", "upload-parts.progress",
-      "usage.onPage", "usage.onScreen", "usage.pageOpened", "usage.played", "usage.trackItem", "video-studio.frames",
-      "video-studio.make", "video-studio.plan", "video-studio.probe"
+      "slides-window.open", "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost",
+      "space.madeBy", "space.me", "space.mine", "space.shown", "upload-parts.list", "upload-parts.onChange",
+      "upload-parts.progress", "usage.onPage", "usage.onScreen", "usage.pageOpened", "usage.played",
+      "usage.trackItem", "video-studio.frames", "video-studio.make", "video-studio.plan", "video-studio.probe"
     ],
     "docs": [
       "app-settings.href", "catalog.names", "codoc.create", "codoc.mark", "codoc.set", "codoc.splice", "codoc.state",
@@ -181,10 +181,10 @@
       "publishing.list", "publishing.onChange", "publishing.one", "publishing.remove", "publishing.result",
       "publishing.retry", "publishing.saveDraft", "report-item.may", "report-item.open", "roles.mayWrite", "roles.of",
       "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open",
-      "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me",
-      "space.mine", "space.shown", "upload-parts.list", "upload-parts.onChange", "upload-parts.progress",
-      "usage.onPage", "usage.onScreen", "usage.pageOpened", "usage.played", "usage.trackItem", "video-studio.frames",
-      "video-studio.make", "video-studio.plan", "video-studio.probe"
+      "slides-window.open", "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost",
+      "space.madeBy", "space.me", "space.mine", "space.shown", "upload-parts.list", "upload-parts.onChange",
+      "upload-parts.progress", "usage.onPage", "usage.onScreen", "usage.pageOpened", "usage.played",
+      "usage.trackItem", "video-studio.frames", "video-studio.make", "video-studio.plan", "video-studio.probe"
     ],
     "vote": [
       "app-settings.href", "conversation.asked", "conversation.cancelJoin", "conversation.joinOpen",

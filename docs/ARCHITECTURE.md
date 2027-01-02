@@ -695,8 +695,9 @@ a snapshot).
    engine and CSV/XLSX import and export; Slides with a presenter view, themes and PDF export.
    STATUS (live): built — shared items (`share`), the document (`codoc`, on Automerge), Docs, Sheets and Slides, edited
    together; copies downloaded as Word, Markdown, Excel, CSV and PowerPoint, and printed. A slide is edited as it looks,
-   not as Markdown. NOT built: import; formulas beyond SUM, AVERAGE, MIN, MAX, COUNT and arithmetic; rows and columns
-   inserted (the grid is 26 by 200); the presenter view; cursors and presence.
+   not as Markdown; the presenter view shows the speaker the notes, the next slide and the time, the audience the slides in a
+   window of their own. NOT built: import; formulas beyond SUM, AVERAGE, MIN, MAX, COUNT and arithmetic; rows and columns
+   inserted (the grid is 26 by 200); cursors and presence.
 
 **Commerce — RESALE of editions (after the token is released and stable):** selling a copy you own, ON THE ITEM'S PAGE
 (owner 10-10: no separate shop): "sell for X" escrows the copy into a SWAP and posts the offer to the item's public
