@@ -54,6 +54,8 @@ const at = await done();
 const pages = execFileSync("pgrep", ["-f", "type=renderer"]).toString().split("\n").filter(Boolean).filter(x => { try { return readFileSync(`/proc/${x}/cmdline`, "latin1").includes("--type=renderer") && mine(x); } catch { return false; } });
 pages.forEach(x => process.kill(Number(x), "SIGSTOP"));
 say("stopped", pages.length, "processes at", at);
+// (CUT=1: and its connections to the node are cut meanwhile, as a node or a tunnel does with one that takes nothing for minutes.)
+if (process.env.CUT) say("cut", execFileSync("ss", ["-K", "-t", "dst", "127.0.0.1", "dport", "=", `:${PORT}`]).toString().split("\n").length - 2, "connections");
 await new Promise(r => setTimeout(r, Number(process.env.STILL ?? 175) * 1000));
 pages.forEach(x => process.kill(Number(x), "SIGCONT"));
 await p.bringToFront();

@@ -54,12 +54,13 @@ export async function start(ctx) {
   const tick = () => {
     if (!holds.size) return;
     const now = Date.now();
-    if (now - seen > STOOD) {
-      stood = { ms: now - seen, at: now };
+    const gap = now - seen;
+    seen = now; // (first: who is told below asks again)
+    if (gap > STOOD) {
+      stood = { ms: gap, at: now };
       ctx.log("awake", { what: `this page stood still for ${Math.round(stood.ms / 1000)} s with ${[...holds][0]?.what ?? "work"} under way, ${doc?.visibilityState === "hidden" ? "out of view" : "until it was looked at"}: the browser or the computer had stopped it` });
       dispatchEvent(new CustomEvent("craftworks:progress"));
     }
-    seen = now;
   };
   doc?.addEventListener("visibilitychange", () => (tick(), look()));
   doc?.addEventListener("resume", tick);
@@ -73,7 +74,8 @@ export async function start(ctx) {
       if (holds.delete(it) && !holds.size) look();
     };
   }
-  const paused = () => (stood && Date.now() - stood.at < SAID_MS ? stood : null);
+  // (Looked at now: whoever asks may be the first to run once the page goes on.)
+  const paused = () => (tick(), stood && Date.now() - stood.at < SAID_MS ? stood : null);
   const words = () => (paused() ? `Your browser paused this page for ${Math.round(paused().ms / 60000)} minutes while it was in the background` : "");
   return { hold, paused, words };
 }

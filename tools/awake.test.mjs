@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 
 const on = {};
 globalThis.document = { visibilityState: "visible", addEventListener: (k, f) => (on[k] = f) };
-globalThis.dispatchEvent = () => true;
+globalThis.dispatchEvent = () => (awake.words(), true); // (who is told asks at once)
 globalThis.CustomEvent ??= class {};
 let open = 0;
 globalThis.RTCPeerConnection = class {
