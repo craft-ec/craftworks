@@ -7,7 +7,6 @@
 export async function start(ctx) {
   const theme = await ctx.require("theme");
   const { h } = theme;
-  const uploads = () => ctx.require("upload-parts");
   const CSS = `@layer apps {
     .cw-parts { display: grid; gap: var(--cw-space-2); padding: var(--cw-space-4); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); }
     .cw-parts > h2, .cw-parts > p, .cw-parts .work p { margin: 0; } .cw-parts .work { display: grid; gap: 6px; } .cw-parts .work:empty { display: none; }
@@ -78,13 +77,15 @@ export async function start(ctx) {
   function live(ref) {
     const box = h("div");
     const put = async () => {
-      const [list, { adding }] = await uploads().then(u => Promise.all([u.list(ref), u.progress(ref)]));
+      const uploads = await ctx.require("upload-parts");
+      const [list, { adding }] = await Promise.all([uploads.list(ref), uploads.progress(ref)]);
       const its = list.filter(p => ["made", "pending"].includes(p.state) && p.top !== undefined);
       box.replaceChildren(plain(its, { at: adding?.id, ...adding }), ...(adding ? [h("p", { className: "s", textContent: "Keep this page open until the last one is done." })] : []));
     };
     ctx.background("parts-panel: one's versions", (async () => {
       await put();
-      const stop = await (await uploads()).onChange(() => (box.isConnected ? ctx.background("parts-panel: one's versions", put()) : stop()));
+      const uploads = await ctx.require("upload-parts");
+      const stop = await uploads.onChange(() => (box.isConnected ? ctx.background("parts-panel: one's versions", put()) : stop()));
     })());
     return box;
   }
