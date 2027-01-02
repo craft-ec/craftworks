@@ -13,7 +13,7 @@
 //     // read again, put in the row that stands
 //     // open: its page (Comments); edit: fn (its editor); removed / changed: after a removal, a hide, a flag;
 //     // short: its tools by their icons and counts alone (a tile);
-//     // extra: the app's own buttons, first; menu: its own entries in the ⋯
+//     // extra: the app's own buttons, first; after: some after Save; menu: its own entries in the ⋯
 //   actions.save(item)      // Save alone (☆/★: a card's tool)
 //   actions.saved()         // the refs this person saved, the latest saved first (any kind) — read by every app's Saved (`items.feed` { saved })
 // WRITES ON THEIR WAY: `sent(promise)` gives it back; `sent.any()`: some are not through yet (what is read meanwhile may be
@@ -309,7 +309,7 @@ export async function start(ctx) {
   // `extra`: the app's own, first (a comment's Reply).
   // `vote`: its VOTES first in the row (true, or `votes`' options: a comment's `post` and `may`) — the ONE row, votes
   // included, on every page: a list, an item's page, a comment, a tile.
-  function bar(it, { outside = null, open = null, edit = null, removed = null, changed = null, discover = false, comments = true, extra = [], vote = false, link = null, tight = false, short: iconic = false, menu: own = [] } = {}) {
+  function bar(it, { outside = null, open = null, edit = null, removed = null, changed = null, discover = false, comments = true, extra = [], after = [], vote = false, link = null, tight = false, short: iconic = false, menu: own = [] } = {}) {
     const voteEl = vote ? votes(it, { outside, row: true, ...(vote === true ? {} : vote) }) : null;
     const reactEl = tight ? null : reacts(it, { outside });
     const said = h("span", { className: "said", hidden: true });
@@ -389,6 +389,7 @@ export async function start(ctx) {
           // VIEWS: how many people opened it (counted, never pressed).
           !iconic && countOf(it, "view") ? h("span", { className: "n views", title: "People who opened it", textContent: `${short(countOf(it, "view"))} view${countOf(it, "view") === 1 ? "" : "s"}` }) : null,
           tight ? null : save,
+          ...after,
           menu,
           said,
         ].filter(Boolean),

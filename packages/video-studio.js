@@ -320,7 +320,7 @@ export async function start(ctx) {
       const at = await input.getPrimaryAudioTrack();
       if (!at) return null;
       const parts = (await soundRates(at)).map(bitrate => versionOf({ audio: true, duration }, { codec: "aac", bitrate }, "plan"));
-      return { parts: [...parts, ...(lossless && at.codec === "flac" ? [{ ...original, id: "lossless", name: "Lossless sound", note: "FLAC, the file's own" }] : []), ...(keepOriginal && !lossless ? [original] : [])], left: [], note: "", duration, lines: 0 };
+      return { parts: [...parts, ...(lossless && at.codec === "flac" ? [{ ...original, id: "lossless", name: "FLAC", note: "lossless, the file's own sound" }] : []), ...(keepOriginal && !lossless ? [original] : [])], left: [], note: "", duration, lines: 0 };
     }
     const main = await input.getPrimaryAudioTrack();
     const sound = await soundOf(input); // (refused here, before a word is typed, where nobody would hear it)

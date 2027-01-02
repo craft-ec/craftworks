@@ -309,6 +309,7 @@ fn media(app: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
         ("studio", "module", app.join("packages/studio.js")),
         ("bulk", "service", app.join("packages/bulk.js")),
         ("upload-parts", "service", app.join("packages/upload-parts.js")),
+        ("media-download", "service", app.join("packages/media-download.js")),
         ("parts-look", "service", app.join("packages/parts-look.js")),
         ("parts-panel", "service", app.join("packages/parts-panel.js")),
         ("caption-store", "service", app.join("packages/caption-store.js")),

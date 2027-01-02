@@ -15,12 +15,12 @@ export const start = async ctx => our => {
 
   // ONE VERSION in words. (`about`: a size worked out, of one not made yet.)
   const secs = m => m.duration || 0;
-  const versionOf = (m, r, state) => (r.original ? { id: "original", name: "The original file", note: "only for a download", size: m.size ?? 0, about: false, state, ref: null, sent: null } : version(m, r, state));
+  const versionOf = (m, r, state) => (r.original ? { id: "original", name: "The original file", note: "kept as it is, not what plays", size: m.size ?? 0, about: false, state, ref: null, sent: null } : version(m, r, state));
   const version = (m, r, state) => ({
     id: idOf(r),
-    name: m.audio ? (r.bits ? "Lossless sound" : `Sound, ${Math.round(r.bitrate / 1000)} kbps`) : `${lines(r)}p`,
+    name: m.audio ? kinds.soundName(r).name : `${lines(r)}p`,
     silent: !m.audio && !!r.mime && !/mp4a|opus/i.test(r.mime), // (it has no sound: its film may have none)
-    note: m.audio ? (r.bits ? `FLAC, ${r.bits} bit` : "AAC") : [LABEL[r.codec], r.copied ? "the film's own picture" : null, r.mime && !/mp4a|opus/i.test(r.mime) ? "no sound" : null, r.src ? "from another file" : null].filter(Boolean).join(", "),
+    note: m.audio ? kinds.soundName(r).note : [LABEL[r.codec], r.copied ? "the film's own picture" : null, r.mime && !/mp4a|opus/i.test(r.mime) ? "no sound" : null, r.src ? "from another file" : null].filter(Boolean).join(", "),
     size: r.size ?? Math.round((((r.bitrate ?? 0) + (r.audio?.bitrate ?? 0)) * secs(m)) / 8),
     about: !r.size,
     top: !!r.top, // (never made, and the best it can be)
@@ -43,7 +43,7 @@ export const start = async ctx => our => {
       .sort((a, b) => a.size - b.size); // (as they are made: the smallest first)
     const own = m.source && !m.renditions.some(r => r.ref.root === m.source.root) ? m.source : null;
     const whole = (m.pending ?? []).some(r => r.original);
-    if (!m.source || own) list.push({ id: "original", name: "The original file", note: own || whole ? "kept as it was uploaded" : "not kept: only for a download", size: own?.size ?? m.from?.size ?? 0, about: false, state: own ? "made" : whole ? "pending" : "none", ref: own, sent: null });
+    if (!m.source || own) list.push({ id: "original", name: "The original file", note: own || whole ? "kept as it was uploaded, not what plays" : "not what plays", size: own?.size ?? m.from?.size ?? 0, about: false, state: own ? "made" : whole ? "pending" : "none", ref: own, sent: null });
     if (m.strip) list.push({ id: "strip", name: "Small pictures of the timeline", note: "shown as one moves along the bar", size: m.strip.ref.size, about: false, state: "made", ref: m.strip.ref, sent: null });
     return list;
   }
