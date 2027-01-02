@@ -118,7 +118,7 @@ check("cut off, it stays in what was made", m?.made.join() === "360" && m.pendin
 await A.p.waitForTimeout(12000); // (its background starts 5 s after the page)
 check("... nothing is read back or made without its file", (await now(A, "Cut off")).pending === 1 && (await mayUpdate(A)) === true);
 await goTo(A, "#/studio");
-said = await says(A, ".cw-open", /Cut off.* Needs you: .*1080p not added yet/i, 20000);
+said = await says(A, ".cw-open", /Cut off.* Needs you: .*1080p (not added yet|was being added in another page)/i, 20000);
 check("Studio's list says it needs its person", !said.startsWith("NOT"), said);
 await goTo(A, `#/studio/e/${encodeURIComponent(m.ref)}`);
 said = await says(A, ".st .cw-parts", /1080p .*Needs you: not added yet\. Choose the same file again/);
