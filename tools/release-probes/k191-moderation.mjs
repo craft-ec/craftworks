@@ -95,7 +95,8 @@ try {
     await M.shot(`3-moderation-${button.split(" ")[0].toLowerCase()}`);
     await (await M.at(`.mdp form button:text-is("${button}")`)).click();
   };
-  check("the bell tells the moderator", await M.sees(async () => M.ev(async () => (await app.require("activity")).recent().some(x => x.where === "Moderation")), 90000), await M.ev(async () => (await app.require("activity")).recent().map(x => x.text)));
+  // (THE FIRST REPORT OF A MONTH makes its bag: a page open before is asking for what is not there yet, each time later than the last (5, 15, 45, 135 s … 15 min).)
+  check("the bell tells the moderator", await M.sees(async () => M.ev(async () => (await app.require("activity")).recent().some(x => x.where === "Moderation")), 240000), await M.ev(async () => (await app.require("activity")).recent().map(x => x.text)));
   await M.go("#/moderation");
   await (await M.at(`.mdp .list a:has-text("${harbour}")`, 90000)).click();
   check("closed until it is opened", await M.sees(async () => (await M.texts(".mdp .closed")).join().includes("Kept closed until you open it")) && !(await M.all()).includes("What he says from minute 12"), await M.texts(".mdp .read"));
