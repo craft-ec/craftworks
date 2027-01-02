@@ -434,6 +434,11 @@ decide what loads, and nothing else is asked. The post's own captions come first
   language, the size and Off; the same lines as a transcript under it, where a click plays from a line.
 - AN AUDIO plays as a video does (12-25): the same controls (`player-chrome`), on its cover, in one square size wherever
   it is — its page, a post, the editor — before and while it plays; no cover: its icon there. Its speed is on the bar.
+- ITS QUALITY (1-02): a song is made SMALL (96 kbps) and HIGH (192 kbps; 160 from a source of less, and one version of 128
+  where that is little: a file is never made larger than it is worth), and a FLAC, where its uploader asks, LOSSLESS too:
+  its own packets copied (`video-copy`), so the same FLAC is stored once. Chosen on its cover, under the line; kept for the
+  next song, a phone's apart from a computer's. Automatic follows the link and is never Lossless, which is many times the
+  data. What a slow link can't bring in time comes from the version under it, as a video's does.
 - WHAT PLAYS goes on whatever app is open (`now-playing`, the page's; 12-25). An app's frame ends when it is left, so an
   audio always plays in the PAGE, and a cover in a frame shows and drives it; a video plays on its page, driven from there
   the same way, and goes on in the page once that page is left (`lend`, `takeBack`). One thing plays at a time, in one
@@ -455,7 +460,7 @@ decide what loads, and nothing else is asked. The post's own captions come first
 
 **Media apps: one page, a domain each (built).** VIDEOS (`#/videos`: video, movie, TV episode, music video, short) and
 AUDIO (`#/audio`: music, podcast, audiobook) are ONE page (`media`) whose route names the domain; its sub-types filter
-the list. Audio is made like video (one AAC rendition, fragmented, streamed and seekable; its cover and tags — title,
+the list. Audio is made like video (renditions in AAC, fragmented, streamed and seekable; its cover and tags — title,
 artist, album, year, genre, embedded lyrics — taken from the file). The timed text of an item is ONE capability named
 for what it is on: CAPTIONS on a video, LYRICS on a song or a music video, a TRANSCRIPT on a podcast or an audiobook
 (`kinds.attachLabel`); for audio it is shown in time beside the player (the line playing lit; a click plays from it).

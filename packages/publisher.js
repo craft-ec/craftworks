@@ -249,6 +249,7 @@ export async function start(ctx) {
       tg.rating.set(kinds.ratingOf(d));
       tg.look();
       keep.checked = !!d.keepOriginal;
+      lossless.checked = !!d.lossless;
       subs.splice(0, subs.length, ...d.subtitles);
       drawSubs();
       wordsLabel();
@@ -294,6 +295,7 @@ export async function start(ctx) {
       } else x.thumb = await (await ctx.require("image-studio")).thumbnail(f);
       if (t?.title && !x.typed) x.title.value = t.title;
       x.tags = t;
+      drawLossless();
       // WHAT ITS TAGS SAY IT IS (a song names its artist and album), until this person says.
       const said = chosen.map(c => (c.tags ? catalog.kindOf(c.tags) : null));
       if (spec.domain === "audio" && !kindSaid && said.every(k => k && k === said[0])) (kindBox.querySelector(`[value="${said[0]}"]`).checked = true), drawFields(), wordsLabel();
@@ -354,6 +356,15 @@ export async function start(ctx) {
     }
     await seenAs({ initial });
     const keep = h("input", { type: "checkbox", name: "keep", className: "cw-switch" });
+    // (A FLAC's own sound, offered beside the smaller versions: said only where one is chosen.)
+    const lossless = h("input", { type: "checkbox", name: "lossless", className: "cw-switch" });
+    const losslessBox = h("div", { hidden: true });
+    const drawLossless = () => {
+      const flacs = chosen.filter(x => x.tags?.flac);
+      losslessBox.hidden = !flacs.length && !lossless.checked;
+      const more = flacs.reduce((n, x) => n + x.file.size, 0);
+      losslessBox.replaceChildren(setting("Offer it lossless too", `Listeners can choose the full FLAC sound.${more ? ` Uploads about ${size(more)} more.` : ""}`, lossless));
+    };
     // Its TIMED TEXT: files, listed as they are added.
     const subs = [];
     const subsName = () => (kinds.attachLabel("caption", kindNow()));
@@ -461,6 +472,7 @@ export async function start(ctx) {
       const one = chosen.length === 1 ? chosen[0] : null;
       go.textContent = one ? (one.was?.begun ? "Continue upload" : "Publish") : `Publish ${chosen.length} ${own}s`;
       if (one) one.title.name = "title";
+      drawLossless();
       drawFields();
       el.replaceChildren(
         h("p", { className: "s" }, `${kinds.FADES} `, theme.relyOn()),
@@ -468,7 +480,7 @@ export async function start(ctx) {
           h("div", { className: "main" },
             one ? h("section", {}, field("Title", one.title), field("Description", body)) : several(),
             h("section", {}, one ? null : h("h2", { textContent: "For all of them" }), h("div", { className: "f" }, h("b", { textContent: "What it is" }), kindBox), fieldsBox, h("div", { className: "f" }, h("b", { textContent: "Tags" }), tg.box, h("span", { className: "s", textContent: "Separate them with commas." })), one && av ? h("div", { className: "f" }, subsWord, subsList, h("label", { className: "cw-btn add" }, subsIn, icon("plus"), subsAdd), h("span", { className: "s", textContent: `${spec.domain === "audio" ? ".vtt, .srt or .lrc" : ".vtt or .srt"}, one file for each language. You can add them later too.` })) : null),
-            h("section", {}, h("div", { className: "f" }, h("b", { textContent: "Content rating" }), tg.rating.el), whoBox, h("div", {}, av ? setting("Keep the original file", "Uses more storage. A newer format can be made from it later.", keep) : null)),
+            h("section", {}, h("div", { className: "f" }, h("b", { textContent: "Content rating" }), tg.rating.el), whoBox, h("div", {}, losslessBox, av ? setting("Keep the original file", "Uses more storage. A newer format can be made from it later.", keep) : null)),
           ),
           one ? preview(one) : null,
         ),
@@ -588,6 +600,7 @@ export async function start(ctx) {
         book: x.about,
         subtitles: one ? [...subs] : [],
         keepOriginal: keep.checked,
+        lossless: lossless.checked,
         app,
         page,
       }));

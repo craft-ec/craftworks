@@ -12,7 +12,8 @@
 //   const chrome = await ctx.require("player-chrome");
 //   const c = chrome.attach(stage, video)      // stage: the element around the <video> (it goes full screen)
 //   chrome.attach(stage, audio, { cover })    // an AUDIO: the same controls on its cover (the element a click plays or
-//                                              // pauses), always shown; no full screen, no quality, no captions menu
+//                                              // pauses), always shown; no full screen, no captions menu; its quality under
+//                                              // the line, where it has one (`quality`, `choose`: `now-playing`'s)
 //   c.strip({ url, w, h, n, cols, every })     // the frames sprite, once read
 //   c.levels([{ name, height, note }], pick, chosen)   // the renditions (`video-player`'s onLevels); pick(i | "data" | null)
 //   c.level(i)                                 // the one read now (`video-player`'s onLevel); what is SAID is the picture's own height
@@ -106,6 +107,7 @@ const CSS = `@layer components {
     /* ITS MENUS. */
     .cw-pc .cw-pc-menu { position: absolute; right: 12px; bottom: 58px; z-index: 3; box-sizing: border-box; min-width: 220px; max-height: calc(100% - 70px); overflow: auto; padding: 6px;
       background: rgba(28, 29, 33, .97); color: #fff; border-radius: var(--cw-radius); font: var(--cw-text-sm)/1.3 var(--cw-font); box-shadow: 0 8px 28px rgba(0, 0, 0, .5); }
+    .cw-pc.audio .cw-pc-menu { bottom: 92px; max-height: calc(100% - 100px); }
     .cw-pc.small:not(.audio) .cw-pc-menu { top: 44px; right: 6px; bottom: auto; max-height: calc(100% - 50px); }
     .cw-pc .cw-pc-menu h4 { margin: 6px 10px 4px; font-size: var(--cw-text-sm); font-weight: 600; color: rgba(255, 255, 255, .65); }
     .cw-pc.cw-pc .cw-pc-menu button { display: flex; align-items: center; width: 100%; gap: 8px; min-height: 36px; padding: 6px 10px; border-radius: var(--cw-radius-sm); text-align: left; }
@@ -137,6 +139,9 @@ const CSS = `@layer components {
     /* AN AUDIO's: how far it is under its line, play in the middle of its row. */
     .cw-pc.audio .cw-pc-row .time { display: none; }
     .cw-pc .cw-pc-times { display: flex; justify-content: space-between; margin-bottom: 2px; font-size: var(--cw-text-xs); font-variant-numeric: tabular-nums; }
+    .cw-pc.cw-pc .cw-pc-times { align-items: center; }
+    .cw-pc.cw-pc .cw-pc-times button.quality { height: 24px; margin: -4px 0; border-radius: var(--cw-radius-pill); font-size: var(--cw-text-xs); }
+    .cw-pc.cw-pc .cw-pc-times button.quality:is(:hover, [aria-expanded="true"]) { background: rgba(255, 255, 255, .18); }
     .cw-pc.cw-pc.audio .cw-pc-row button.go { width: 46px; height: 46px; margin: 0 4px; background: #fff; color: #17181b; font-size: 1.3rem; }
     .cw-pc.cw-pc.audio .cw-pc-row button.go:hover { background: #e8eaed; }
     .cw-pc.cw-pc.audio .cw-pc-row { gap: 0; }
@@ -285,7 +290,7 @@ export async function start(ctx) {
     const moving = [row.prev, row.back, row.go, row.on, row.next];
     const last = h("div", { className: "cw-pc-row" }, ...(cover ? [h("span", { className: "side" }, sound), ...moving, h("span", { className: "side end" }, rate, queue)] : [...moving, sound, time, fill(), chosen_, full]));
     const top = h("div", { className: "cw-pc-top" });
-    const bar = h("div", { className: "cw-pc-bar" }, line, cover ? h("div", { className: "cw-pc-times" }, at0, of0) : null, last);
+    const bar = h("div", { className: "cw-pc-bar" }, line, cover ? h("div", { className: "cw-pc-times" }, at0, quality, of0) : null, last);
     const middle = h("div", { className: "cw-pc-mid" }, mid.prev, mid.back, mid.go, mid.on, mid.next);
     const why = h("p", { role: "status" });
     const again = h("button", { type: "button", textContent: "Try again", hidden: true });
@@ -341,22 +346,29 @@ export async function start(ctx) {
     };
     const drawQuality = () => {
       const [is, want] = [shown(), levels[chosen]?.name ?? null];
-      quality.hidden = !!cover || !is;
+      quality.hidden = !is && !want; // (a choice still on its way can be changed)
       const auto = levels.length > 1 && !want && (chosen === "data" ? "Data saver" : "Auto");
       quality.replaceChildren(...(auto ? [h("small", { textContent: chosen === "data" ? "Saver" : auto })] : []), want ?? is);
       quality.classList.toggle("soon", !!want && want !== is);
-      quality.title = quality.ariaLabel = `Quality: ${want && want !== is ? `${want}, ${is} until it is here` : auto ? `${auto}, ${is} now` : is}`;
+      quality.title = quality.ariaLabel = `Quality: ${want && want !== is ? (is ? `${want}, ${is} until it is here` : `${want}, on its way`) : auto ? `${auto}, ${is} now` : is}`;
       if (open === quality) drawLevels();
     };
     const choose = i => ((chosen = i), pick?.(i), drawQuality());
     const drawLevels = () => menu.replaceChildren(
       h("h4", { textContent: "Quality" }),
       ...(levels.length > 1
-        ? [one(chosen == null, "Auto", chosen == null ? `${shown()} now` : "Follows your connection", () => choose(null)), one(chosen === "data", "Data saver", chosen === "data" ? `${shown()} now` : "480p at most", () => choose("data")), ...levels.map((l, i) => one(chosen === i, l.name, l.note, () => choose(i))).reverse()]
+        ? [one(chosen == null, "Auto", chosen == null ? `${shown()} now` : "Follows your connection", () => choose(null)), ...(cover ? [] : [one(chosen === "data", "Data saver", chosen === "data" ? `${shown()} now` : "480p at most", () => choose("data"))]), ...levels.map((l, i) => one(chosen === i, l.name, l.note, () => choose(i))).reverse()]
         : [one(true, shown(), levels[0]?.note || "The only one", () => {})]),
     );
     quality.onclick = () => show_(quality, drawLevels);
     for (const ev of ["resize", "loadedmetadata"]) video.addEventListener(ev, drawQuality);
+    // (An audio plays in the page, wherever its cover is: what it can be heard in is its media's to say.)
+    const heard = () => {
+      const q = video.quality;
+      [levels, reading, chosen, pick] = [q?.levels ?? [], q?.now ?? null, q?.chosen ?? null, i => video.choose(i)];
+      drawQuality();
+    };
+    if (cover) video.addEventListener("quality", heard), heard();
 
     // THE SPEED, said by its button too.
     const drawRate = () => {

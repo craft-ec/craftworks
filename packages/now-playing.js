@@ -9,11 +9,12 @@
 //   const now = await ctx.require("now-playing");
 //   const m = now.media({ file, item, outside, list })   // as an <audio>: paused, currentTime, duration, volume, muted,
 //       // playbackRate, buffered, play(), pause(), its events; and `m.mine` (it is what plays; a "mine" event),
+//       // `m.quality` ({ levels, now, chosen } or null; a "quality" event), `m.choose(i | null)`,
 //       // `m.steps` ({ prev, next }; a "steps" event), `m.step(±1)`, `m.note`, `m.at` (the element it lives as long as)
 //       // list: the items' references it was opened from, in order: what "next" is
 //   await now.play({ file, item, outside }, { at, list })   // on a gesture; without `file`: the item's own
 //   await now.playAll(refs, { shuffle })   // a whole list, from its first that opens (or any one)
-//   await now.toggle() · step(±1) · seek(seconds) · set({ volume, muted, rate }) · close()
+//   await now.toggle() · step(±1) · seek(seconds) · set({ volume, muted, rate, quality }) · close()
 //   await now.enqueue({ item, outside }, { next })   // after all the rest, or as the next one; nothing playing: played
 //   now.queue() → { list: [{ id, item, file, outside }], pos, shuffle, repeat: "off"|"all"|"one" } · now.called(entry) → { title, sub, cover, href }
 //   now.jump(id) · now.move(id, ±1) · now.drop(id) · now.shuffle(on) · now.repeat(how) · now.stage(el)   (the page's own)
@@ -62,9 +63,9 @@ export function frame(cap, ctx) {
         s = Date.now() < held && Math.abs(placeAt(given) - at()) > 1 ? { ...given, at: at(), sent: Date.now() } : given;
         m.note = s.note;
       }
-      const next = { mine, paused: m.paused, waiting: m.waiting, length: m.duration, volume: m.volume, muted: m.muted, rate: m.playbackRate, steps: JSON.stringify(m.steps), note: m.note };
+      const next = { mine, paused: m.paused, waiting: m.waiting, length: m.duration, volume: m.volume, muted: m.muted, rate: m.playbackRate, steps: JSON.stringify(m.steps), quality: JSON.stringify(m.quality), note: m.note };
       const moved = k => next[k] !== last[k];
-      const names = [moved("mine") && "mine", moved("waiting") && (next.waiting ? "waiting" : "playing"), moved("length") && "durationchange", moved("paused") && (next.paused ? "pause" : "play"), (moved("volume") || moved("muted")) && "volumechange", moved("rate") && "ratechange", moved("steps") && "steps", moved("note") && "note"].filter(Boolean);
+      const names = [moved("mine") && "mine", moved("waiting") && (next.waiting ? "waiting" : "playing"), moved("length") && "durationchange", moved("paused") && (next.paused ? "pause" : "play"), (moved("volume") || moved("muted")) && "volumechange", moved("rate") && "ratechange", moved("steps") && "steps", moved("quality") && "quality", moved("note") && "note"].filter(Boolean);
       last = next;
       if (mine) names.push("progress", "timeupdate");
       tell(...names);
@@ -79,6 +80,7 @@ export function frame(cap, ctx) {
     get("paused", () => !s || s.paused);
     get("duration", () => s?.length || file?.duration || NaN);
     get("steps", () => s?.steps ?? { prev: false, next: false });
+    get("quality", () => s?.quality ?? null);
     get("waiting", () => !!s?.waiting);
     get("isConnected", () => !!m.at?.isConnected);
     get("currentTime", at, t => {
@@ -100,6 +102,7 @@ export function frame(cap, ctx) {
     m.again = () => cap.play({ file, item, outside }, { at: at() || null, list }); // (one that stopped by itself: begun anew, from there)
     m.pause = () => run("pause", cap.toggle(false));
     m.step = by => run("step", cap.step(by));
+    m.choose = quality => run("quality", cap.set({ quality }));
     m.queue = () => run("queue", cap.showQueue());
     run("following", (async () => {
       await null; // (who made it listens first)
@@ -198,6 +201,8 @@ export async function start(ctx) {
   let waiting = false;
   let turn = 0;
   let stage = null; // where a video shows
+  let quality = null; // what a song can be heard in: { levels, now, chosen, pick }
+  const songs = player.choice("sound"); // (kept for the next song: `is`, a level's word, or null: automatic)
   const sound = { volume: 1, muted: false };
   let spoken = 1; // the speed chosen for what is spoken: kept from one episode to the next (a song plays at its own)
 
@@ -206,7 +211,7 @@ export async function start(ctx) {
     if (!now) return null;
     const b = el.buffered;
     return {
-      key: now.key, n, paused: el.paused, at: el.currentTime, sent: Date.now(), rate: el.playbackRate, ...sound, waiting: waiting && !el.paused, note, steps: steps(),
+      key: now.key, n, paused: el.paused, at: el.currentTime, sent: Date.now(), rate: el.playbackRate, ...sound, waiting: waiting && !el.paused, note, steps: steps(), quality: quality && { levels: quality.levels, now: quality.now, chosen: quality.chosen },
       length: (Number.isFinite(el.duration) && el.duration) || now.file.duration || 0,
       buffered: Array.from({ length: b.length }, (_, i) => [b.start(i), b.end(i)]),
     };
@@ -346,6 +351,7 @@ export async function start(ctx) {
     now = t;
     Object.assign(a, sound);
     note = "";
+    quality = null;
     waiting = true;
     n += 1;
     a.defaultPlaybackRate = a.playbackRate = SPOKEN.has(t.kind) ? spoken : 1;
@@ -366,7 +372,7 @@ export async function start(ctx) {
     queued();
     ctx.background("now-playing: use", counted(a, t));
     // (Its loading is not waited for: a caller's button is not held by the network.)
-    ctx.background("now-playing: load", (view ? view.play({ autoplay: !still }) : player.play(a, file, { onNote: x => a === el && ((note = x), tell()) })).catch(e => {
+    ctx.background("now-playing: load", (view ? view.play({ autoplay: !still }) : sounded(a, file)).catch(e => {
       if (a !== el) return;
       waiting = false;
       note = ctx.say(e);
@@ -374,6 +380,22 @@ export async function start(ctx) {
       throw e;
     }));
     return true;
+  }
+  // A SONG's file played, in the quality chosen before, where it has several.
+  async function sounded(a, file) {
+    const mine = f => (...x) => a === el && (f(...x), tell());
+    await player.play(a, file, {
+      want: file.type === player.MANIFEST ? await songs.wanted() : null,
+      onNote: mine(x => (note = x)),
+      onLevels: mine((levels, pick, chosen) => (quality = { now: null, ...quality, levels, pick, chosen })),
+      onLevel: mine(i => (quality = { ...quality, now: i })),
+    });
+  }
+  function heardIn(i) {
+    if (!quality?.pick || (i !== null && !quality.levels[i])) return;
+    quality.chosen = i;
+    songs.keep(quality.levels[i]?.is ?? null);
+    ctx.background("now-playing: quality", quality.pick(i));
   }
   // ITS USE counted, as any media's (`usage`): its time, and its files' data.
   async function counted(a, t) {
@@ -419,7 +441,8 @@ export async function start(ctx) {
     if (now) el.currentTime = Math.max(0, Number(t) || 0);
     return true;
   }
-  async function set({ volume, muted, rate } = {}) {
+  async function set({ volume, muted, rate, quality: level } = {}) {
+    if (level !== undefined) heardIn(level);
     if (volume != null) sound.volume = Math.max(0, Math.min(1, Number(volume) || 0));
     if (muted != null) sound.muted = !!muted;
     if (el) Object.assign(el, sound);
@@ -549,6 +572,7 @@ export async function start(ctx) {
       handed = null;
       now = { key: keyOf(file), item, file, outside, video: true, away: id, ...words };
       el = new Away(said, drive);
+      quality = null;
       n += 1;
       note = "";
       waiting = false;

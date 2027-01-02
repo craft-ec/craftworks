@@ -29,7 +29,8 @@
 // `mediabunny-ac3`. A film whose sound can't be read at all (DTS, TrueHD) is REFUSED, and says so: it went up silent before.
 //
 //   const studio = await ctx.require("video-studio");
-//   const ref = await studio.make(file, { space, public, keepOriginal, onProgress })   // the manifest's reference
+//   const ref = await studio.make(file, { space, public, keepOriginal, lossless, onProgress })   // the manifest's reference
+//   // (lossless: a FLAC song's own sound too, for whoever chooses it; nothing for any other file)
 //   (captions are `caption-store`'s: attached to the item once posted)
 //   studio.progress(ref) -> { stage, p, done, of } | null          // a video still being made (the uploader's devices)
 //   studio.toCome(ref) -> { ready, next: [label] } | null           // just made here: what is still added to it
@@ -234,12 +235,12 @@ export async function start(ctx) {
     have.own ??= await ownOf(M, have.file, p => say("preparing the video", p));
     return have.own && storeCopy(have.own, { space, pub, file: have.file, draft, say, as: "storing the video" });
   }
-  async function encode(file, { space = null, public: pub = false, keepOriginal = false, draft = null, onProgress = () => {} } = {}) {
+  async function encode(file, { space = null, public: pub = false, keepOriginal = false, lossless = false, draft = null, onProgress = () => {} } = {}) {
     const M = await mb();
     const say = (stage, p = 0, slow = false) => onProgress({ stage, p, slow });
     const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
     const track = await input.getPrimaryVideoTrack();
-    if (!track) return makeAudio(M, file, input, { space, pub, keepOriginal, draft, say });
+    if (!track) return makeAudio(M, file, input, { space, pub, keepOriginal, lossless, draft, say });
     const [width, height] = [track.displayWidth, track.displayHeight];
     // (Read before anything else: a film that would be silent is refused at once.)
     const sound = await soundOf(input);
@@ -291,19 +292,50 @@ export async function start(ctx) {
   }
 
   const videoId = async key => node.hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array([...new TextEncoder().encode("craftworks video id"), ...node.bytes(key)]))));
-  // AUDIO (a song, a podcast, an audiobook): ONE rendition — AAC, which every browser plays — as a fragmented MP4
-  // (streamed and seekable as a video is), its COVER (embedded, or none) and its TAGS (title, artist, album …) kept.
-  async function makeAudio(M, file, input, { space, pub, keepOriginal, draft = null, say }) {
+  // WHAT A SOUND IS MADE IN, bits/s, the smallest first: a small one for a slow link and a high one; no more than its source
+  // is worth (an MP3 of 128 kbps gains nothing at 192), and one alone where that is little. (AAC at these rates only: Windows
+  // and Macs encode no others.)
+  const LOSSY = new Set(["mp3", "aac", "opus", "vorbis", "ac3", "eac3"]);
+  async function soundRates(at) {
+    const had = LOSSY.has(at.codec) ? (await ctx.optional("video-studio: its rate", at.computePacketStats(200), () => null))?.averageBitrate : null;
+    return !had || had > 170_000 ? [96_000, 192_000] : had > 110_000 ? [96_000, 160_000] : [128_000];
+  }
+  // AUDIO (a song, a podcast, an audiobook): its renditions in AAC, which every browser plays (`soundRates`), and a FLAC's own
+  // sound where asked (`lossless`: copied, `video-copy`) — each a fragmented MP4 (streamed and seekable as a video is), its
+  // COVER (embedded, or none) and its TAGS (title, artist, album …) kept.
+  async function makeAudio(M, file, input, { space, pub, keepOriginal, lossless, draft = null, say }) {
     const at = await input.getPrimaryAudioTrack();
     if (!at) throw new Error("no audio or video in this file");
     const duration = await input.computeDuration();
     const tags = await ctx.optional("video-studio: input.getMetadataTags", input.getMetadataTags(), () => ({}));
     const cover = await coverOf(tags);
-    const source = keepOriginal ? await files.put(file, { space, public: pub, app: "audio", inline: false, draft, onProgress: sent(say, "keeping the original") }) : null;
+    // Each made, then each sent: how far it is, by the bytes of them all.
+    const made = [];
+    if (await ctx.optional("video-studio: M.canEncodeAudio", M.canEncodeAudio("aac"), () => false))
+      for (const bitrate of await soundRates(at)) {
+        const tell = p => say("encoding the sound", p);
+        const out = await ctx.optional("video-studio: its sound", rendition(M, file, { codec: "aac", bitrate, audio: { codec: "aac", bitrate }, onProgress: tell }), () => null);
+        if (out) made.push({ ...out, codec: "aac", bitrate, name: `${bitrate / 1000}k` });
+      }
+    // (Copied, the same bytes from the same FLAC on every device: stored once, whoever uploads it.)
+    const own = lossless ? await copy.lossless(M, file) : null;
+    if (own) made.push({ ...own, name: "lossless", of: file });
+    if (!made.length) throw new Error("this browser cannot encode AAC audio");
+    const parts = made.map(x => new File([x.bytes], `${file.name}.${x.name}.mp4`, { type: "audio/mp4" }));
+    const all = parts.reduce((n, f) => n + f.size, 0);
+    let before = 0;
+    const renditions = [];
+    for (const [i, { codec, mime, bitrate, index, bits, rate, of }] of made.entries()) {
+      const onProgress = e => e.phase !== "reading" && say("storing the sound", (before + e.done) / Math.max(1, all), !!e.slow);
+      const ref = await files.put(parts[i], { space, public: pub, app: "audio", made: true, inline: of ? false : 64 * 1024, ...(of ? { of } : {}), draft, onProgress });
+      renditions.push({ codec, mime, width: 0, height: 0, bitrate, size: parts[i].size, ...(own && of ? { copied: true, bits, rate } : {}), ref, index });
+      before += parts[i].size;
+    }
+    // THE ORIGINAL, where it is to be kept: its own sound, if that is here already.
+    const original = keepOriginal && !own ? await files.put(file, { space, public: pub, app: "audio", inline: false, draft, onProgress: sent(say, "keeping the original") }) : null;
+    const source = original ?? (keepOriginal ? renditions.at(-1).ref : null);
     // Its ID by the files' rule (public: the content alone; private: salted by its space) — kept or not.
-    const vid = await videoId(source?.key ?? (await files.keyOf(file, { space, public: pub })));
-    const made = await makeRendition(M, { file }, { codec: "aac", height: 0, bitrate: 160_000, audio: { codec: "aac", bitrate: 160_000 } }, { space, pub, name: file.name, draft, say, width: 0 });
-    if (!made) throw new Error("this browser cannot encode AAC audio");
+    const vid = await videoId(original?.key ?? (await files.keyOf(file, { space, public: pub })));
     const manifest = {
       v: 1,
       audio: true,
@@ -311,7 +343,7 @@ export async function start(ctx) {
       name: file.name,
       duration,
       vid,
-      renditions: [made],
+      renditions,
       pending: [],
       tags: { title: tags.title ?? null, ...detailsOf(tags), lyrics: tags.lyrics ?? null },
       pub: !!pub,
@@ -347,7 +379,7 @@ export async function start(ctx) {
     const M = await mb();
     const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
     const t = await ctx.optional("video-studio: input.getMetadataTags", input.getMetadataTags(), () => ({}));
-    return { title: t.title ?? null, ...detailsOf(t), lyrics: t.lyrics ?? null, cover: await coverOf(t), duration: await ctx.optional("video-studio: input.computeDuration", input.computeDuration(), () => null), video: !!(await ctx.optional("video-studio: input.getPrimaryVideoTrack", input.getPrimaryVideoTrack(), () => null)) };
+    return { title: t.title ?? null, ...detailsOf(t), lyrics: t.lyrics ?? null, cover: await coverOf(t), flac: (await ctx.optional("video-studio: input.getPrimaryAudioTrack", input.getPrimaryAudioTrack(), () => null))?.codec === "flac", duration: await ctx.optional("video-studio: input.computeDuration", input.computeDuration(), () => null), video: !!(await ctx.optional("video-studio: input.getPrimaryVideoTrack", input.getPrimaryVideoTrack(), () => null)) };
   }
   const widthFor = (w, h, hh) => Math.max(2, Math.round((hh * w) / h / 2) * 2);
   // ONE RENDITION made and stored: its manifest entry (null: this browser's encoder refused it).

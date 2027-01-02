@@ -86,3 +86,23 @@ test("what is not a film is left to the encoder", async () => {
   assert.equal(got, null);
   assert.equal(said.length, 1);
 });
+
+// 9 s of a quiet tone, 24-bit FLAC at 8 kHz (ffmpeg's `sine`).
+test("a FLAC's own sound: the same bytes, its depth said where the browser looks, every packet of it; no other file has one", async () => {
+  const flac = readFileSync(new URL("./fixtures/sound-24bit.flac", import.meta.url));
+  const copy = await start({ log: () => {}, failed: (_who, e) => assert.fail(e.message), optional: (_what, p, otherwise) => p.catch(otherwise) });
+  const got = await copy.lossless(M, new File([flac], "song"));
+  const bytes = Buffer.from(await got.bytes.arrayBuffer());
+  assert.equal(createHash("sha256").update(bytes).digest("hex").slice(0, 16), "5caf38a3a75eb04d");
+  assert.deepEqual([got.codec, got.bits, got.rate, got.mime], ["flac", 24, 8000, 'audio/mp4; codecs="flac"']);
+  assert.equal(bytes.readUInt16BE(bytes.indexOf("fLaC") + 22), 24);
+  assert.equal(got.index.segments.at(-1).end, bytes.length);
+  const packets = async file => {
+    const track = await new M.Input({ source: new M.BufferSource(file), formats: M.ALL_FORMATS }).getPrimaryAudioTrack();
+    const all = [];
+    for await (const p of new M.EncodedPacketSink(track).packets()) all.push(Buffer.from(p.data));
+    return Buffer.concat(all);
+  };
+  assert.ok((await packets(bytes)).equals(await packets(flac)));
+  assert.equal(await copy.lossless(M, new File([film], "film")), null);
+});

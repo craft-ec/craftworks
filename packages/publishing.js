@@ -11,7 +11,7 @@
 //
 //   const publishing = await ctx.require("publishing");
 //   const ids = await publishing.begin([{ file, domain, space, outside, audience, write, kind, title, body, meta,
-//                                         thumb, cover, book, subtitles, keepOriginal, app, page }])   // on a gesture, once for all
+//                                         thumb, cover, book, subtitles, keepOriginal, lossless, app, page }])   // on a gesture, once for all
 //       // replace: an item of this person's whose FILE this one takes the place of: the item stays (its address, its
 //       //   comments, its counts, its captions); keepCover: with the cover it has
 //       // thumb: the small picture its row shows; cover: one chosen over the file's own (both data: URLs)
@@ -20,7 +20,7 @@
 //   const ids = await publishing.saveDraft([the same])   // kept, not begun; `draft`: that one, as it is now
 //   await publishing.drafts()     // [{ id, domain, kind, title, name, size, thumb, replace, space, at, begun, sent: 0 to 1, who }]
 //                                 //    newest first, those under way in this page left out
-//   await publishing.one(id)      // all of it: { …, body, meta, audience, write, cover, keepOriginal, subtitles: [File] }
+//   await publishing.one(id)      // all of it: { …, body, meta, audience, write, cover, keepOriginal, lossless, subtitles: [File] }
 //   await publishing.check(id, file)   // whether it is that draft's file; without an id: the draft whose file it is, or null
 //   await publishing.remove(id)   // thrown away
 //   await publishing.list()       // [{ id, domain, title, thumb, state: "waiting"|"running"|"done"|"failed", said, p, href }]
@@ -36,9 +36,12 @@ const STAGES = [
   [/^preparing/, "Getting it ready", 0.04, 0.08],
   [/^scrub/, "Getting it ready", 0.08, 0.1],
   [/^keeping/, "Uploading the original", 0.1, 0.4],
+  [/^encoding the sound/, "Making it ready to stream", 0.05, 0.3],
   [/^encoding/, "Making it ready to stream", 0.4, 0.65],
   // (A video copied, nothing made before it is posted: its upload is all there is.)
   [/^storing the video/, "Uploading", 0.1, 0.95],
+  // (A song: made in a moment, each of its versions counted by its size.)
+  [/^storing the sound/, "Uploading", 0.3, 0.95],
   [/^storing/, "Uploading", 0.65, 0.95],
   [/^uploading/, "Uploading", 0.05, 0.95],
 ];
@@ -67,7 +70,7 @@ export async function start(ctx) {
   async function make(j, onProgress) {
     if (j.replace) j.place = await items.placeOf(j.replace);
     const up = j.replace ? { space: j.place.place, public: j.place.public } : j.outside ? { space: null, public: true } : await items.uploadPlace({ board: j.space?.id ?? null, audience: j.audience });
-    const opts = { space: up.space, public: up.public, app: j.app ?? j.domain, keepOriginal: j.keepOriginal, draft: j.id, onProgress };
+    const opts = { space: up.space, public: up.public, app: j.app ?? j.domain, keepOriginal: j.keepOriginal, lossless: !!j.lossless, draft: j.id, onProgress };
     // (A book was opened in its app's frame — a stranger's PDF is never read in this page: here its bytes are put.)
     if (j.book) return { ...(await files.put(j.file, { space: up.space, public: up.public, app: opts.app, draft: j.id, onProgress: e => e.phase !== "reading" && onProgress({ stage: "uploading", slow: !!e.slow, p: e.done / Math.max(1, e.size) }) })), name: j.file.name, ...j.book };
     const maker = makerOf(j.domain);

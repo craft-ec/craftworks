@@ -13,7 +13,9 @@
 //   const player = await ctx.require("video-player");
 //   await player.play(videoEl, ref, { onNote, onLevel, onLevels, want })   // "adaptive" | "stream" | "whole"; videoEl in the document
 //     // onLevels([{ name, height, note }], pick, chosen): its renditions, the smallest first; onLevel(i): the one read now
-//     // want: what was chosen before, a height, "data" (at most 480p) or null (automatic)
+//     // want: what was chosen before, a height, "data" (at most 480p) or null (automatic); a SOUND's: "low", "high",
+//     // "lossless" or null (automatic, never lossless: that is many times the data, and asked for)
+//   const q = player.choice("quality")   // what this person chose, for this kind of device: await q.wanted(), q.keep(word)
 //   await player.manifest(ref)                              // a manifest's contents (its strip, subtitles, renditions)
 //   player.meta(file) -> { poster (a data URL), duration (s), width, height }   // at upload, from the file itself
 export async function start(ctx) {
@@ -65,6 +67,28 @@ export async function start(ctx) {
     sb.addEventListener("updateend", pump);
     return { add: buf => (queue.push(buf), pump()), pump, clear: () => (queue.length = 0), waiting: () => queue.length > 0 };
   };
+  // A SOUND's renditions (`video-studio`), the smallest first, each with what this browser calls its format. (FLAC in an MP4:
+  // "flac" to most, "fLaC" to Safari.)
+  const isSound = m => m.renditions.every(r => r.codec === "aac" || r.codec === "flac");
+  const heard = (m, plays) =>
+    m.renditions
+      .map(r => ({ ...r, mime: (r.codec === "flac" ? [r.mime, r.mime.replace(/"flac"/i, '"fLaC"')] : [r.mime]).find(plays) }))
+      .filter(r => r.mime)
+      .sort((a, b) => (a.codec === "flac") - (b.codec === "flac") || a.bitrate - b.bitrate);
+  // …each by its name: `is`, the word kept when it is chosen (a song with the one is not chosen for).
+  const named = rs => {
+    const lossy = rs.filter(r => r.codec !== "flac").length;
+    return rs.map((r, i) => {
+      const rate = `${Math.round(r.bitrate / 1000)} kbps`;
+      if (r.codec === "flac") return { is: "lossless", name: "Lossless", note: r.bits ? `${r.bits}-bit, ${r.rate / 1000} kHz` : rate };
+      return lossy < 2 ? { is: "high", name: rate, note: "" } : i ? { is: "high", name: "High", note: rate } : { is: "low", name: "Small", note: rate };
+    });
+  };
+  // The best one taken without being asked for: never the lossless one, unless it is alone.
+  const unasked = rs => Math.max(0, rs.findLastIndex(r => r.codec !== "flac"));
+  const askedFor = (rs, want) => (want && rs.length > 1 ? [named(rs).findIndex(x => x.is === want)].find(i => i >= 0) ?? null : null);
+  const SOUND_ROOM = 8 * 1024 * 1024; // bytes of a sound read ahead (a browser holds about 12 MB of it: 30 s of the largest FLAC are more)
+
   const anyUpdating = ms => [...ms.sourceBuffers].some(b => b.updating);
 
   // STREAM: true once a playable track started; false (nothing played) to load it whole.
@@ -195,10 +219,10 @@ export async function start(ctx) {
     if (!canStream()) return false;
     const m = await manifest(ref);
     // Audio (AAC): what MediaSource takes; video: what this device decodes smoothly.
+    const sound = isSound(m);
     const smooth = async r =>
       MediaSource.isTypeSupported(r.mime) &&
-      (r.codec === "aac" ||
-      (await ctx.optional("video-player: decodingInfo", navigator.mediaCapabilities
+      ((await ctx.optional("video-player: decodingInfo", navigator.mediaCapabilities
         ?.decodingInfo({ type: "media-source", video: { contentType: r.mime.replace(/, *mp4a[^"]*|, *opus/i, ""), width: r.width, height: r.height, bitrate: r.bitrate, framerate: 30 } }).then(x => x.supported && x.smooth), () => true)) !== false);
     const fam = async codec => {
       const rs = m.renditions.filter(r => r.codec === codec).sort((a, b) => a.height - b.height);
@@ -210,8 +234,8 @@ export async function start(ctx) {
     // this screen shows (a family made only up to 1080p in software does not serve a 4K screen while another reaches it).
     const screenH = Math.min(2160, Math.max(360, (screen?.height || 1080) * (devicePixelRatio || 1)));
     const families = [];
-    for (const c of ["av1", "hevc", "avc", "aac"]) {
-      const f = await fam(c);
+    for (const c of sound ? ["sound"] : ["av1", "hevc", "avc"]) {
+      const f = sound ? heard(m, t => MediaSource.isTypeSupported(t)) : await fam(c);
       if (f.length) families.push(f);
     }
     if (!families.length) return false;
@@ -233,10 +257,12 @@ export async function start(ctx) {
     const upTo = tall => Math.max(0, rs.findLastIndex(r => r.height <= tall));
     // WHAT WAS CHOSEN BEFORE (`want`): a height (the nearest one here, not above it), "data" (automatic, never above SAVER),
     // or null: automatic.
-    let fixed = typeof want === "number" ? upTo(want) : null;
-    let most = want === "data" ? upTo(SAVER) : rs.length - 1;
-    let level = fixed ?? Math.min(most, upTo(start_));
-    let sb = ms.addSourceBuffer(rs[level].mime);
+    const top = sound ? unasked(rs) : rs.length - 1;
+    let fixed = sound ? askedFor(rs, want) : typeof want === "number" ? upTo(want) : null;
+    let most = want === "data" ? upTo(SAVER) : top;
+    let level = fixed ?? (sound ? top : Math.min(most, upTo(start_)));
+    let mime = rs[level].mime; // what its buffer takes now
+    let sb = ms.addSourceBuffer(mime);
     const idle = async () => {
       while (sb.updating) await new Promise(ok => sb.addEventListener("updateend", ok, { once: true }));
     };
@@ -271,7 +297,7 @@ export async function start(ctx) {
       ctx.background("video-player: measured", ctx.optional("video-player: measured", p, () => null).then(over)); // (its failure is its asker's to tell)
       return p;
     };
-    const label = r => ({ name: r.codec === "aac" ? `${Math.round(r.bitrate / 1000)} kbps` : `${r.height}p`, height: r.height, note: r.copied ? "As uploaded" : r.height >= 2160 ? "4K" : "" });
+    const label = r => ({ name: `${r.height}p`, height: r.height, note: r.copied ? "As uploaded" : r.height >= 2160 ? "4K" : "" });
     // A FRAGMENT's bytes (`lv`, `i`), asked once: `urgent` when playback needs it next (first in the node's queue); a
     // fragment first asked ahead (background) and then needed asks again, urgently, and takes whichever comes first.
     const fetchSeg = (lv, i, urgent = false) => {
@@ -334,7 +360,7 @@ export async function start(ctx) {
       if (busy || done || ms.readyState !== "open") return;
       busy = true;
       try {
-        while (!done && ahead() < 30) {
+        while (!done && ahead() < (sound ? Math.min(KEEP_AHEAD, (SOUND_ROOM * 8) / rs[level].bitrate) : KEEP_AHEAD)) {
           // THE LEVEL: the highest rendition whose bitrate fits under 3/4 of the throughput measured.
           if (fixed != null) level = fixed;
           else if (level > most) level = most;
@@ -369,7 +395,8 @@ export async function start(ctx) {
           const fellBack = got.lv < level;
           if (initOf !== got.lv) {
             await idle();
-            if (initOf !== -1 && typeof sb.changeType === "function") sb.changeType(rs[got.lv].mime);
+            // (The very first part may already be a lower version's: a song asked in FLAC and heard in AAC meanwhile.)
+            if (rs[got.lv].mime !== mime && typeof sb.changeType === "function") sb.changeType((mime = rs[got.lv].mime));
             await appended(got.init);
             initOf = got.lv;
             onLevel?.(got.lv);
@@ -408,10 +435,11 @@ export async function start(ctx) {
     // in it, so the choice shows at once.
     const pick = async i => {
       fixed = typeof i === "number" ? i : null;
-      most = i === "data" ? upTo(SAVER) : rs.length - 1;
+      most = i === "data" ? upTo(SAVER) : top;
       epoch++;
       asked = new Map();
-      const from = video.currentTime + 1;
+      // (A song goes on with what is here for a few seconds more: no silence while the other one comes.)
+      const from = video.currentTime + (sound ? Math.min(6, ahead()) : 1);
       try {
         await idle();
         const b = video.buffered;
@@ -424,7 +452,7 @@ export async function start(ctx) {
       done = false;
       pump();
     };
-    onLevels?.(rs.map(label), pick, fixed ?? (want === "data" ? "data" : null));
+    onLevels?.(sound ? named(rs) : rs.map(label), pick, fixed ?? (want === "data" ? "data" : null));
     // STALLED AT A HOLE (a skipped moment, or renditions whose fragments do not meet exactly): playback jumps to what is
     // buffered just ahead, rather than waiting for a moment that will not come.
     const jump = () => {
@@ -443,12 +471,63 @@ export async function start(ctx) {
     return true;
   }
 
+  // A SOUND where pieces cannot be fed to the browser (an iPhone has no MediaSource): the one chosen, whole.
+  async function wholeSound(el, m, { onNote, onLevel, onLevels, want }) {
+    const rs = heard(m, t => el.canPlayType(t));
+    if (!rs.length) throw new Error("this browser plays none of this song's formats");
+    let turn = 0;
+    const load = async i => {
+      const mine = ++turn;
+      const blob = await files.get(rs[i].ref, { onProgress: e => onNote(`Loading ${Math.round((100 * e.done) / Math.max(1, e.size))}%`) });
+      if (mine !== turn) return;
+      const [at, playing] = [el.currentTime, !!el.src && !el.paused];
+      el.src = URL.createObjectURL(new Blob([blob], { type: rs[i].mime.replace(/;.*/, "") }));
+      if (at) el.addEventListener("loadedmetadata", () => (el.currentTime = at), { once: true });
+      onLevel?.(i);
+      onNote("");
+      if (playing) await el.play();
+    };
+    const fixed = askedFor(rs, want);
+    onLevels?.(named(rs), i => load(i ?? unasked(rs)), fixed);
+    await load(fixed ?? unasked(rs));
+    return "whole";
+  }
+
+  // WHAT THIS PERSON CHOSE (`name`: "quality", a video's; "sound", a song's), kept for the next one: the account's
+  // (`edge.prefs`), one for its phones and one for its computers (what a computer shows whole would empty a phone's plan); a
+  // guest's: this page's.
+  const device = Math.min(screen.width, screen.height) < 600 ? "phone" : "computer";
+  const choices = new Map();
+  const choice = name => choices.get(name) ?? (choices.set(name, chosenOf(name)), choices.get(name));
+  function chosenOf(name) {
+    let chosen; // null: automatic; not read yet: undefined
+    const prefs = async () => {
+      const [space, edge] = await Promise.all([ctx.require("space"), ctx.require("edge")]);
+      return (await space.account()) ? await edge.prefs() : null;
+    };
+    return {
+      async wanted() {
+        if (chosen !== undefined) return chosen;
+        const kept = ctx.optional(`video-player: ${name}`, prefs().then(async p => (await p?.get(name))?.[device] ?? null), () => null);
+        // (Nothing waits long for it: automatic then.)
+        const got = await Promise.race([kept, new Promise(r => setTimeout(() => r(undefined), 1500))]);
+        if (chosen === undefined) chosen = got;
+        return chosen ?? null;
+      },
+      keep(word) {
+        chosen = word;
+        ctx.background(`video-player: ${name} kept`, prefs().then(async p => p?.set(name, { ...((await p.get(name)) ?? {}), [device]: word })));
+      },
+    };
+  }
+
   async function play(video, ref, { onNote = () => {}, onLevel = null, onLevels = null, want = null } = {}) {
     onNote("Loading…");
     if (ref.type === MANIFEST) {
       if (await adaptive(video, ref, { onNote, onLevel, onLevels, want }).catch(e => (onNote(ctx.say(e)), false))) return "adaptive";
       // No MediaSource here: the lowest H.264 rendition whole.
       const m = await manifest(ref);
+      if (isSound(m)) return wholeSound(video, m, { onNote, onLevel, onLevels, want });
       const low = m.renditions.filter(r => r.codec === "avc").sort((a, b) => a.height - b.height)[0];
       if (!low) throw new Error("this video has no rendition this browser plays");
       ref = { ...low.ref, type: "video/mp4" };
@@ -507,5 +586,5 @@ export async function start(ctx) {
     }
   }
 
-  return { play, meta, canStream, manifest, MANIFEST };
+  return { play, meta, canStream, manifest, choice, MANIFEST };
 }

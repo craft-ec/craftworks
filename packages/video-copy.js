@@ -10,6 +10,7 @@
 //   const copy = await ctx.require("video-copy");
 //   const got = await copy.make(M, file, { rate, sound, onProgress })   // { bytes: Blob, mime, index, codec, width, height, bitrate,
 //                                                                       //   exact }, or null: it has to be encoded (`why` is logged)
+//   const own = await copy.lossless(M, file)   // a FLAC file's own sound, the same way: { bytes, mime, index, codec, bitrate, bits, rate }; else null
 //   rate(codec, height): what a rendition of that size is encoded at, bits/s
 //   sound(input, codec) → { track, options }: its sound MADE (`Conversion`'s options) where its own can't be copied; its
 //     picture is still copied. `exact`: every byte is the film's own, so the same everywhere (false: its sound was made here)
@@ -109,8 +110,20 @@ function clearTimes(head) {
   return head;
 }
 
+// HOW DEEP a FLAC's samples are, as its own header says (STREAMINFO, in `dfLa`), written where the MP4's entry says it too:
+// Mediabunny writes 16 there for every one, and Chrome refuses a 24-bit song whose two do not agree.
+function depthOf(head) {
+  const at = name => head.findIndex((_, i) => [...name].every((c, j) => head[i + j] === c.charCodeAt(0)));
+  const [entry, own] = [at("fLaC"), at("dfLa")];
+  if (entry < 0 || own < 0) throw new Error("video-copy: no FLAC header");
+  const info = own + 12; // (past the box's name and version, and the block's own header)
+  const bits = (((head[info + 12] & 1) << 4) | (head[info + 13] >> 4)) + 1;
+  head.set([bits >> 8, bits & 255], entry + 22);
+  return bits;
+}
+
 // An output written straight through into a Blob (a film is larger than a page may hold in memory).
-function writer(M, most = Infinity) {
+function writer(M, most = Infinity, flac = false) {
   const index = { init: 0, segments: [] };
   const parts = [];
   let size = 0;
@@ -133,7 +146,8 @@ function writer(M, most = Infinity) {
     const all = new Blob(parts);
     const head = clearTimes(new Uint8Array(await all.slice(0, index.init).arrayBuffer()));
     index.segments.forEach((s, i) => (s.end = index.segments[i + 1]?.start ?? size));
-    return { bytes: new Blob([head, all.slice(index.init)]), index };
+    const bits = flac ? depthOf(head) : null;
+    return { bytes: new Blob([head, all.slice(index.init)]), index, bits };
   };
   return { output, done };
 }
@@ -163,13 +177,41 @@ async function copied(M, file, { rate, sound, onProgress, quit }) {
   return { bytes, index, mime, codec: v.codec, width, height, bitrate: Math.round((bytes.size * 8) / duration), exact: !!tracks };
 }
 
+// A FLAC's own sound: every sample of it, whatever its rate.
+async function flacOf(M, file, { quit }) {
+  const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
+  const a = await input.getPrimaryAudioTrack();
+  unless(a?.codec === "flac", `its sound is ${a?.codec ?? "unknown"}`);
+  const duration = await input.computeDuration();
+  unless(duration > 0, "it has no length");
+  const track = { source: new M.EncodedAudioPacketSource("flac"), packets: new M.EncodedPacketSink(a).packets(), config: await a.getDecoderConfig() };
+  const { output, done } = writer(M, Infinity, true);
+  output.addAudioTrack(track.source);
+  try {
+    await output.start();
+    await copyPackets([track], { duration });
+    await output.finalize();
+  } catch (e) {
+    await quit(output);
+    throw e;
+  }
+  const { bytes, index, bits } = await done();
+  return { bytes, index, bits, rate: a.sampleRate, mime: await output.getMimeType(), codec: "flac", bitrate: Math.round((bytes.size * 8) / duration) };
+}
+
 export async function start(ctx) {
+  const quit = o => ctx.optional("video-copy: output.cancel", o.cancel(), () => null);
   // (Whatever goes wrong here, the video can still be encoded.)
   const make = (M, file, { rate, sound, onProgress = () => {} }) =>
-    copied(M, file, { rate, sound, onProgress, quit: o => ctx.optional("video-copy: output.cancel", o.cancel(), () => null) }).catch(e => {
+    copied(M, file, { rate, sound, onProgress, quit }).catch(e => {
       if (e instanceof Unsuited) ctx.log("video", { what: `${file.name}: encoded, not copied: ${e.message}` });
       else ctx.failed("video-copy", e, `${file.name}: not copied (${e?.message ?? e}): encoded`);
       return null;
     });
-  return { make, writer };
+  const lossless = (M, file) =>
+    flacOf(M, file, { quit }).catch(e => {
+      if (!(e instanceof Unsuited)) ctx.failed("video-copy", e, `${file.name}: no lossless version (${e?.message ?? e})`);
+      return null;
+    });
+  return { make, lossless, writer };
 }
