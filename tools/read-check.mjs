@@ -64,6 +64,7 @@ const CLOCK_HOMES = {
   "river.js": 1, // a message dated ahead of now is not counted as new until its time: its writer sets the date
   "apphost.js": 1, // a gesture's credit: one action's writes, 2 minutes at most (CREDIT_WRITES)
   "files.js": 1, // how often what is stored of an upload is written down (RECORD_MS: a write's pace)
+  "upload-parts.js": 1, // a look at an upload's parts, asked for by its person: seen less than ten minutes ago, its pieces are not read again
   "video-studio.js": 4, // an encode lease: quiet for LEASE_QUIET, another device takes it; progress said every 5 s
 };
 const CLOCK_NOT_YET = {

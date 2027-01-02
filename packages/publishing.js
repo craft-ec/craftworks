@@ -61,7 +61,7 @@ export async function start(ctx) {
   const [kinds, items, files, tasks, catalog, kept, theme, node, fault] = await Promise.all(["kinds", "items", "files", "tasks", "media-catalog", "upload-drafts", "theme", "node", "fault"].map(n => ctx.require(n)));
   const jobs = new Map(); // id → the job
   const fns = new Set();
-  const view = j => ({ id: j.id, replace: j.replace ?? null, who: j.who ?? null, domain: j.domain, title: j.title, state: j.state, said: j.said, p: j.p, pct: `${Math.round(j.p * 100)}%${j.inAll ? " in all" : ""}`, href: j.href });
+  const view = j => ({ id: j.id, replace: j.replace ?? null, who: j.who ?? null, domain: j.domain, title: j.title, state: j.state, said: j.said, p: j.p, pct: `${Math.round(j.p * 100)}%${j.inAll ? " in all" : ""}`, href: j.href, parts: j.parts ?? null, at: j.at ?? null, step: j.what ?? null, sent: j.done ?? 0, size: j.size ?? 0, part: j.part ?? 0, item: j.item });
   const all = () => [...jobs.values()].map(view);
   let owed = null;
   const told = (now = true) => {
@@ -79,6 +79,9 @@ export async function start(ctx) {
     if (j.replace) j.place = await items.placeOf(j.replace);
     const up = j.replace ? { space: j.place.place, public: j.place.public } : j.outside ? { space: null, public: true } : await items.uploadPlace({ board: j.space?.id ?? null, audience: j.audience });
     const opts = { space: up.space, public: up.public, app: j.app ?? j.domain, keepOriginal: j.keepOriginal, lossless: !!j.lossless, draft: j.id, onProgress };
+    // (THE OLD FILM PLAYS ON until the new one is as good, unless they want the new one at once: owner 2027-01-02, "why the previous
+    // uploaded version 720p missing from the player?")
+    if (j.replace && !j.atOnce && makerOf(j.domain) === AV) opts.atLeast = await (await ctx.require("video-studio")).bestOf(await items.get.strict(j.replace));
     // (A book was opened in its app's frame — a stranger's PDF is never read in this page: here its bytes are put.)
     if (j.book) return { ...(await files.put(j.file, { space: up.space, public: up.public, app: opts.app, draft: j.id, onProgress: e => e.phase !== "reading" && onProgress({ stage: "uploading", slow: !!e.slow, done: e.done, size: e.size, p: e.done / Math.max(1, e.size) }) })), name: j.file.name, ...j.book };
     const maker = makerOf(j.domain);
@@ -140,7 +143,9 @@ export async function start(ctx) {
       // (Tried again after its file was up: the file is not sent twice.)
       j.ref ??= await through("an upload", () => make(j, e => {
         const at = progressOf(e);
-        j.p = Math.max(j.p, at.p);
+        // (Each part's own, for the list of them; the bar is over all that is made before it is published.)
+        Object.assign(j, { parts: e.parts ?? j.parts, at: e.parts ? e.at : j.at, done: e.done ?? 0, size: e.size ?? 0, part: e.p ?? 0 });
+        j.p = Math.max(j.p, e.turn ? (e.turn.n + at.p) / Math.max(1, e.turn.of) : at.p);
         const sent = theme.sentOf(e.done, e.size);
         j.inAll = !!sent && e.stage !== "uploading"; // (a video's bar is over its making too, the amount over one version)
         doing(j, at.said, sent, at.what);

@@ -55,7 +55,7 @@
       "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine", "space.shown",
       "usage.level", "usage.mayOpen", "usage.opened", "usage.played", "usage.reaches", "usage.reading", "usage.track",
       "usage.trackItem", "usage.watch", "video-studio.MANIFEST", "video-studio.frames", "video-studio.make",
-      "video-studio.probe", "video-studio.progress"
+      "video-studio.plan", "video-studio.probe", "video-studio.progress"
     ],
     "studio": [
       "app-settings.href", "bulk.edit", "bulk.remove", "bulk.seen", "catalog.names", "conversation.asked",
@@ -78,8 +78,9 @@
       "requests.one", "roles.mayWrite", "roles.of", "roles.ofPublic", "roles.personalPolicy", "send-panel.open",
       "share.button", "share.isShared", "share.open", "share.people", "share.setAudience", "space.account",
       "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine",
-      "space.shown", "usage.trackItem", "video-studio.frames", "video-studio.goOn", "video-studio.make",
-      "video-studio.probe", "video-studio.still"
+      "space.shown", "upload-parts.begin", "upload-parts.check", "upload-parts.list", "upload-parts.onChange",
+      "upload-parts.progress", "upload-parts.stillToAdd", "usage.trackItem", "video-studio.frames",
+      "video-studio.isOf", "video-studio.make", "video-studio.plan", "video-studio.probe"
     ],
     "sheets": [
       "app-settings.href", "catalog.names", "codoc.create", "codoc.mark", "codoc.set", "codoc.splice", "codoc.state",
@@ -101,7 +102,8 @@
       "publishing.retry", "publishing.saveDraft", "report-item.may", "report-item.open", "roles.mayWrite", "roles.of",
       "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open",
       "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me",
-      "space.mine", "space.shown", "usage.trackItem", "video-studio.frames", "video-studio.make", "video-studio.probe"
+      "space.mine", "space.shown", "usage.trackItem", "video-studio.frames", "video-studio.make", "video-studio.plan",
+      "video-studio.probe"
     ],
     "builder": [
       "app-settings.href", "catalog.names", "catalog.read", "codoc.state", "conversation.asked",
@@ -130,7 +132,7 @@
       "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me",
       "space.mine", "space.shown", "usage.level", "usage.mayOpen", "usage.opened", "usage.played", "usage.reaches",
       "usage.reading", "usage.track", "usage.trackItem", "usage.watch", "video-studio.MANIFEST",
-      "video-studio.frames", "video-studio.make", "video-studio.probe", "video-studio.progress",
+      "video-studio.frames", "video-studio.make", "video-studio.plan", "video-studio.probe", "video-studio.progress",
       "vote-tally.pollView", "wiki-pages.of"
     ],
     "slides": [
@@ -153,7 +155,8 @@
       "publishing.retry", "publishing.saveDraft", "report-item.may", "report-item.open", "roles.mayWrite", "roles.of",
       "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open",
       "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me",
-      "space.mine", "space.shown", "usage.trackItem", "video-studio.frames", "video-studio.make", "video-studio.probe"
+      "space.mine", "space.shown", "usage.trackItem", "video-studio.frames", "video-studio.make", "video-studio.plan",
+      "video-studio.probe"
     ],
     "docs": [
       "app-settings.href", "catalog.names", "codoc.create", "codoc.mark", "codoc.set", "codoc.splice", "codoc.state",
@@ -175,7 +178,8 @@
       "publishing.retry", "publishing.saveDraft", "report-item.may", "report-item.open", "roles.mayWrite", "roles.of",
       "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open",
       "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me",
-      "space.mine", "space.shown", "usage.trackItem", "video-studio.frames", "video-studio.make", "video-studio.probe"
+      "space.mine", "space.shown", "usage.trackItem", "video-studio.frames", "video-studio.make", "video-studio.plan",
+      "video-studio.probe"
     ],
     "vote": [
       "app-settings.href", "conversation.asked", "conversation.cancelJoin", "conversation.joinOpen",
@@ -208,7 +212,8 @@
       "report-item.may", "report-item.open", "roles.allows", "roles.credToCite", "roles.mayWrite", "roles.of",
       "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open",
       "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me",
-      "space.mine", "space.shown", "usage.trackItem", "video-studio.frames", "video-studio.make", "video-studio.probe"
+      "space.mine", "space.shown", "usage.trackItem", "video-studio.frames", "video-studio.make", "video-studio.plan",
+      "video-studio.probe"
     ],
     "wiki": [
       "app-settings.href", "catalog.names", "conversation.asked", "conversation.cancelJoin", "conversation.joinOpen",
@@ -229,7 +234,7 @@
       "publishing.retry", "publishing.saveDraft", "report-item.may", "report-item.open", "roles.mayWrite", "roles.of",
       "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open",
       "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me",
-      "space.mine", "space.shown", "usage.trackItem", "video-studio.frames", "video-studio.make",
+      "space.mine", "space.shown", "usage.trackItem", "video-studio.frames", "video-studio.make", "video-studio.plan",
       "video-studio.probe", "wiki-pages.backlinks", "wiki-pages.cleanTitle", "wiki-pages.contentsOf",
       "wiki-pages.copyToMine", "wiki-pages.frontOf", "wiki-pages.joinSections", "wiki-pages.leadOf",
       "wiki-pages.linkify", "wiki-pages.normTitle", "wiki-pages.of", "wiki-pages.planSection", "wiki-pages.planWhole",
@@ -259,7 +264,7 @@
       "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine",
       "space.shown", "usage.level", "usage.mayOpen", "usage.opened", "usage.played", "usage.reaches", "usage.reading",
       "usage.track", "usage.trackItem", "usage.watch", "video-studio.MANIFEST", "video-studio.frames",
-      "video-studio.make", "video-studio.probe", "video-studio.progress"
+      "video-studio.make", "video-studio.plan", "video-studio.probe", "video-studio.progress"
     ],
     "board": [
       "activity.showing", "app-settings.href", "catalog.names", "catalog.read", "conversation.asked",
@@ -284,7 +289,7 @@
       "space.account", "space.awaited", "space.board", "space.find", "space.loginNeeded", "space.lost",
       "space.madeBy", "space.me", "space.mine", "space.shown", "usage.level", "usage.mayOpen", "usage.opened",
       "usage.played", "usage.reaches", "usage.reading", "usage.track", "usage.trackItem", "usage.watch",
-      "video-studio.MANIFEST", "video-studio.frames", "video-studio.make", "video-studio.probe",
+      "video-studio.MANIFEST", "video-studio.frames", "video-studio.make", "video-studio.plan", "video-studio.probe",
       "video-studio.progress"
     ],
     "blog": [
@@ -314,7 +319,7 @@
       "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine", "space.shown",
       "usage.level", "usage.mayOpen", "usage.opened", "usage.played", "usage.reaches", "usage.reading", "usage.track",
       "usage.trackItem", "usage.watch", "video-studio.MANIFEST", "video-studio.frames", "video-studio.make",
-      "video-studio.probe", "video-studio.progress"
+      "video-studio.plan", "video-studio.probe", "video-studio.progress"
     ],
     "media": [
       "app-settings.href", "bulk.edit", "catalog.check", "catalog.known", "catalog.names", "catalog.read",
@@ -341,7 +346,7 @@
       "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine", "space.shown",
       "usage.level", "usage.mayOpen", "usage.opened", "usage.played", "usage.reaches", "usage.reading", "usage.track",
       "usage.trackItem", "usage.watch", "video-studio.MANIFEST", "video-studio.frames", "video-studio.make",
-      "video-studio.probe", "video-studio.progress"
+      "video-studio.plan", "video-studio.probe", "video-studio.progress"
     ],
     "drive": [
       "app-settings.href", "catalog.names", "catalog.read", "conversation.asked", "conversation.cancelJoin",
@@ -367,7 +372,7 @@
       "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine", "space.shown",
       "usage.level", "usage.mayOpen", "usage.opened", "usage.played", "usage.reaches", "usage.reading", "usage.track",
       "usage.trackItem", "usage.watch", "video-studio.MANIFEST", "video-studio.frames", "video-studio.make",
-      "video-studio.probe", "video-studio.progress"
+      "video-studio.plan", "video-studio.probe", "video-studio.progress"
     ],
     "caption": [
       "app-settings.href", "catalog.names", "conversation.asked", "conversation.cancelJoin", "conversation.joinOpen",
@@ -388,7 +393,8 @@
       "publishing.retry", "publishing.saveDraft", "report-item.may", "report-item.open", "roles.mayWrite", "roles.of",
       "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open",
       "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me",
-      "space.mine", "space.shown", "usage.trackItem", "video-studio.frames", "video-studio.make", "video-studio.probe"
+      "space.mine", "space.shown", "usage.trackItem", "video-studio.frames", "video-studio.make", "video-studio.plan",
+      "video-studio.probe"
     ],
     "bookmarks": [
       "app-settings.href", "catalog.names", "catalog.read", "conversation.asked", "conversation.cancelJoin",
@@ -413,7 +419,7 @@
       "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine", "space.shown",
       "usage.level", "usage.mayOpen", "usage.opened", "usage.played", "usage.reaches", "usage.reading", "usage.track",
       "usage.trackItem", "usage.watch", "video-studio.MANIFEST", "video-studio.frames", "video-studio.make",
-      "video-studio.probe", "video-studio.progress"
+      "video-studio.plan", "video-studio.probe", "video-studio.progress"
     ],
     "bundle-app": [
       "app-settings.href", "catalog.names", "catalog.read", "conversation.asked", "conversation.cancelJoin",
@@ -438,7 +444,7 @@
       "space.find", "space.loginNeeded", "space.lost", "space.madeBy", "space.me", "space.mine", "space.shown",
       "usage.level", "usage.mayOpen", "usage.opened", "usage.played", "usage.reaches", "usage.reading", "usage.track",
       "usage.trackItem", "usage.watch", "video-studio.MANIFEST", "video-studio.frames", "video-studio.make",
-      "video-studio.probe", "video-studio.progress"
+      "video-studio.plan", "video-studio.probe", "video-studio.progress"
     ]
   },
   "uses": [

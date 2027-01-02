@@ -27,6 +27,7 @@ const SLEEP_HOMES = {
   "identity-keys.js": 2, // keys asked for in the same moment gathered into one message (15 ms), and leave asked for just after them; never a retry
   "node.js": 2, // the door's reconnect; its deadline race (`within`)
   "files.js": 1, // piece rounds (`files::ASK_ROUNDS`, the node's too): pieces are content-addressed, never pushed
+  "files-mend.js": 1, // the same, where a person asks whether a file is still there: gone only when asked for three times
   "site-jobs.js": 1, // a publish an earlier page began: left to that page for 3 minutes, which may still be open (its lease; nothing tells when it closed)
   "sites.js": 1, // pictures being saved are in the header's list once it takes 3 s (what is shown, never a retry)
   "loader.js": 4, // the busy mark's cap (the machinery); how long a pack is waited for alone (a deadline, never a retry); how long a report waits on what may hang (the same); how long the spare pieces of a pack are held back (a head start)
