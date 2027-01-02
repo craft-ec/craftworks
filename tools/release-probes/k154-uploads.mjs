@@ -31,7 +31,7 @@ async function open(port, at, vp = { width: 1280, height: 860 }, more = {}) {
   await u.load(at);
   return u;
 }
-const A = await open(17691, "#/chat");
+const A = await open(process.env.PORT_A ?? 17691, "#/chat");
 if (!(await A.ev(async () => !!(await (await app.require("space")).account())))) await register(A, `p${fresh}`, { called: "alice", say });
 // SIX PICTURES, no two runs' alike (each upload is known by what is in it).
 const NAMES = ["harbour-at-dusk", "pine-ridge", "desert-road", "snow-field", "red-boathouse", "tea-garden"];
@@ -107,7 +107,7 @@ const after = listed.map(r => r.n);
 check("Drive has each once still", after.length === 5 && new Set(after).size === 5, listed);
 
 // THREE: a visitor on another node sees both.
-const V = await open(17692, post.link.slice(post.link.indexOf("#")));
+const V = await open(process.env.PORT_G ?? 17692, post.link.slice(post.link.indexOf("#")));
 const seen = await until("the visitor's pictures", async () => { for (const f of V.p.frames().slice(1)) { const n = await f.evaluate(() => [...document.querySelectorAll("img")].filter(i => i.naturalWidth > 100).length).catch(() => 0); if (n >= 2) return n; } return 0; }, 45000).catch(() => 0);
 check("a visitor sees both pictures", seen >= 2, seen);
 await V.shot("visitor");
@@ -199,7 +199,7 @@ await A.press("form.cw-pub button.go");
 const two = await pageOf("Both ways");
 check("one file on it", two.files.length === 1, two);
 const reads = u => until("read", async () => { for (const f of u.p.frames().slice(1)) { const r = await f.evaluate(() => { const e = [...document.querySelectorAll(".cw-md")].find(x => x.offsetParent && x.querySelector(".cw-tcard, img")); return e && { cards: [...e.querySelectorAll(".cw-tcard b")].map(b => b.textContent), pictures: [...e.querySelectorAll("img")].filter(i => i.naturalWidth > 100).length }; }).catch(() => null); if (r?.pictures) return r; } return null; }, 45000);
-const W = await open(17692, two.page);
+const W = await open(process.env.PORT_G ?? 17692, two.page);
 const read = await reads(W).catch(() => null);
 check("a visitor sees the picture and two cards", read?.pictures === 1 && read.cards.join() === `${name("snow-field")},Two good days out`, read);
 const widths = async u => { for (const f of u.p.frames().slice(1)) { const r = await f.evaluate(() => { const i = [...document.querySelectorAll(".cw-md img.cw-md-media")].find(x => x.offsetParent && x.naturalWidth > 100); return i && [Math.round(i.getBoundingClientRect().width), i.closest(".cw-md").clientWidth, Math.round(i.getBoundingClientRect().height)]; }).catch(() => null); if (r) return r; } return null; };
@@ -291,7 +291,7 @@ await A.p.waitForTimeout(6000);
 check("…and still off it after a reload", await gone(), await mine());
 await A.p.context().close();
 if (SHOTS) {
-  const M = await open(17691, "#/board/submit", { width: 390, height: 844 }, { isMobile: true, hasTouch: true });
+  const M = await open(process.env.PORT_A ?? 17691, "#/board/submit", { width: 390, height: 844 }, { isMobile: true, hasTouch: true });
   await M.press("form.cw-pub button.insert, form.cw-pub .insert button");
   await M.see("dialog.cw-insert .up img");
   await M.shot("insert-phone");

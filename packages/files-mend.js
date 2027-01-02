@@ -1,6 +1,6 @@
 // FILES MEND, a part of `files`: WHETHER A FILE IS STILL THERE, and putting back what is not. Asked for by its person alone
 // (`upload-parts`), never on a clock: a file is the network's to hold (owner 12-28), and each piece looked for is a read.
-//   look(ref)    a few places across it, one piece of each: quick, and enough to tell a file that is there from one that is not
+//   look(ref)    a few places across it, eight pieces or so in all: quick, and enough to tell a file that is there from one that is not
 //   mend(ref)    every piece it lists: what is gone is made again from the rest and put. Where too few are left to make it from,
 //                only the file itself has it: `there` says what need not be sent again (`put`'s `from`)
 //   begun()      uploads stopped part way, by their file's name: how much of each is stored
@@ -53,15 +53,16 @@ export const start = async ctx => our => {
   const kOf = (f, g) => Math.min(GEN, f.plan.chunks - g * GEN);
 
   // ONE PLACE looked at: "whole"; "thin": some of it gone, enough left to read it; "gone"; "unknown".
-  async function placeOf(f, g, what) {
+  async function placeOf(f, g, what, n) {
     const all = await listed(f, g);
     if (all.s) return all.s;
-    const any = all[Math.floor(Math.random() * all.length)][0];
-    if (await piece(f, g, any, what)) return "whole";
-    let [here, gone] = [0, 1];
+    const any = [...all].sort(() => Math.random() - 0.5).slice(0, n).map(([j]) => j);
+    const got = await Promise.all(any.map(j => piece(f, g, j, what)));
+    if (got.every(Boolean)) return "whole";
+    let [here, gone] = [got.filter(Boolean).length, got.filter(x => x === null).length];
     const k = kOf(f, g);
     // (Once round for these: what is asked is whether enough of them are here.)
-    await each(all.filter(x => x[0] !== any), 6, async ([j]) => {
+    await each(all.filter(x => !any.includes(x[0])), 6, async ([j]) => {
       const st = await piece(f, g, j, what, 2);
       if (st) here++;
       else if (st === null) gone++;
@@ -75,8 +76,10 @@ export const start = async ctx => our => {
     const { f, s } = await reached(ref);
     if (!f) return { s, looked: 0, lost: 0 };
     const at = spread(f.plan.gens, PLACES);
+    // (A short file has few places: more than one piece of each, or a place half gone is missed as often as not.)
+    const a = Math.min(4, Math.ceil(PLACES / at.length));
     const said = [];
-    await each(at, AT_ONCE, async g => said.push(await placeOf(f, g, `${ref.name}: whether it is there`)));
+    await each(at, AT_ONCE, async g => said.push(await placeOf(f, g, `${ref.name}: whether it is there`, a)));
     const n = s => said.filter(x => x === s).length;
     return { s: n("gone") === at.length ? "gone" : n("gone") ? "part" : n("unknown") ? "unknown" : n("thin") ? "thin" : "whole", looked: at.length, lost: n("gone") };
   }
