@@ -8,26 +8,30 @@ import { start } from "../packages/codoc.js";
 const wasm = fs.readFileSync(new URL("../packages/build/craftworks_doc_bg.wasm", import.meta.url));
 globalThis.addEventListener ??= () => {};
 
-// One page on the shared rows `rows`.
+// A table over the shared rows `rows`, as `how` lets it save.
+const table = (rows, how) => ({
+  settled: Promise.resolve(),
+  rows: () => [...rows].map(([key, value]) => ({ key, value })),
+  onChange: () => {},
+  put: async (key, value) => {
+    how.tries = (how.tries ?? 0) + 1;
+    if (value.length > 65536) throw new Error("over the limit for one row");
+    if (how.hold) await how.hold;
+    if (how.refuse) throw new Error("refused");
+    rows.set(key, value);
+  },
+  putRows: async list => list.forEach(([key, value]) => (value ? rows.set(key, value) : rows.delete(key))),
+});
+
+// One page on the shared rows `rows` (moved, `how.place` other than "one": on `how.other`).
 async function page(rows, how) {
+  const at = { one: table(rows, how) };
   const it = { id: "one", kind: "doc", by: "me", title: "T", meta: {} };
-  const t = {
-    settled: Promise.resolve(),
-    rows: () => [...rows].map(([key, value]) => ({ key, value })),
-    onChange: () => {},
-    put: async (key, value) => {
-      how.tries = (how.tries ?? 0) + 1;
-      if (value.length > 65536) throw new Error("over the limit for one row");
-      if (how.hold) await how.hold;
-      if (how.refuse) throw new Error("refused");
-      rows.set(key, value);
-    },
-  };
   const caps = {
-    items: { get: async () => it, outsideOf: async () => null, placeOf: async () => ({ place: null, table: n => n }), submit: async () => "me/one", boardOf: { strict: async () => null } },
+    items: { get: async () => it, outsideOf: async () => null, placeOf: async () => ({ place: null, table: () => how.place ?? "one" }), submit: async () => "me/one", boardOf: { strict: async () => null } },
     storage: {}, roles: {}, space: { me: { strict: async () => how.who ?? "me" } }, node: { hex: b => Buffer.from(b).toString("hex") },
     "doc-glue": { ...glue, default: () => glue.default({ module_or_path: wasm }) }, "doc-wasm": wasm,
-    kinds: { coedited: () => true }, content: { table: async () => t }, drafts: { holds: f => (how.holding = f) }, audience: { initialFor: async () => "private" },
+    kinds: { coedited: () => true }, content: { table: async n => (at[n] ??= table(how.other, how)) }, drafts: { holds: f => (how.holding = f) }, audience: { initialFor: async () => "private" },
   };
   return start({ require: async n => caps[n], say: e => String(e.message), background: (_, p) => void Promise.resolve(p).catch(() => {}) });
 }
@@ -96,4 +100,26 @@ test("another account logged in: nothing is written as theirs", async () => {
   await wait(600);
   assert.equal(rows.size, n);
   assert.equal((await c.state("me/one")).saving.left, 1);
+});
+
+test("a long document moves whole, and where it was goes only once it is there", async () => {
+  const rows = new Map(), how = { other: new Map() }, c = await page(rows, how);
+  await c.create({ title: "T" });
+  const long = Array.from({ length: 30000 }, (_, i) => String.fromCharCode(0x4e00 + ((i * 7919) % 20000))).join("");
+  await c.splice("me/one", 0, 0, long);
+  const m = await c.lift("me/one");
+  assert.equal(await read(rows), long, "saved before it is lifted");
+  how.place = "two";
+  how.refuse = true;
+  const going = m.into("me/one");
+  const typed = c.splice("me/one", 0, 0, "after ");
+  await wait(300);
+  assert.equal(await read(rows), long, "refused in its new place: still where it was");
+  how.refuse = false;
+  await going;
+  m.done();
+  await typed;
+  await wait(600);
+  assert.equal(rows.size, 0);
+  assert.equal(await read(how.other), `after ${long}`, "what was typed meanwhile goes where it is now");
 });

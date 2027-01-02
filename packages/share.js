@@ -124,18 +124,23 @@ export async function start(ctx) {
   // another AUDIENCE where it is (`setAudience`): where it goes decided by the one routing (`items.route`), the same
   // kind, body, files, meta and time written there (`submit` puts its files where it went) and the original removed.
   // The one way an item changes place. (Its comments and votes stay with the old ref.)
-  async function relocate(it, { board = null, audience, meta = it.meta }) {
+  // (A DOCUMENT's text is its own table's, `codoc`: lifted before, and put down where it goes.)
+  const lifted = async it => ((await ctx.require("kinds")).coedited(it.kind) ? (await ctx.require("codoc")).lift(it.ref) : null);
+  async function relocate(it, to) {
+    const doc = await lifted(it);
+    try {
+      return await relocated(it, to, doc);
+    } finally {
+      doc?.done();
+    }
+  }
+  async function relocated(it, { board = null, audience, meta = it.meta }, doc) {
     // (Its files: put where it goes by `submit` — `items.placeFiles`, the one rule.)
     const at = await items.route({ board, audience, kind: it.kind, title: it.title, meta });
     const fs = it.files ?? [];
-    // A DOCUMENT's text is its own table's (`codoc`): taken whole before it moves, its new table's first row after.
-    const codoc = (await ctx.require("kinds")).coedited(it.kind) ? await ctx.require("codoc") : null;
-    const snap = codoc ? await codoc.snapshot(it.ref) : null;
     // (It remembers where it was — `was`: its thread shows what was said there.)
     const moved = await items.submit({ board: at.board, title: it.title, body: it.body, kind: it.kind, files: fs, meta: { ...(at.meta ?? {}), was: [...(it.meta?.was ?? []), it.ref].slice(-4) }, at: it.at, audience: at.audience });
-    if (codoc) await codoc.seed(moved, snap);
-    // (Its changes taken back where it was: what was public there is not left public.)
-    if (codoc) await codoc.clear(it.ref);
+    await doc?.into(moved);
     // WHERE IT WAS, A POINTER (its author's row): no content kept there, only where it went (`items.get` follows it —
     // saves, bundles and links still open it). Another's row (an admin's move): removed, as before.
     // (Moved where fewer read: the pointer is its space's members', so what others said there stops being public too; and
@@ -175,9 +180,8 @@ export async function start(ctx) {
     if (at.group && ((await people(ref)) ?? []).length > 1) throw new Error("it is shared with chosen people: take them off in Share first");
     // THE SAME PLACE (a space's anyone ↔ members, yours public ↔ private): the SAME item, changed where it is — its
     // id kept, so its comments, votes, saves and links stay with it (10-21); a document's changes carried across.
-    const codoc = (await ctx.require("kinds")).coedited(it.kind) ? await ctx.require("codoc") : null;
-    const carry = codoc ? { before: async () => { const snap = await codoc.snapshot(ref); await codoc.clear(ref); return snap; }, after: snap => codoc.seed(ref, snap) } : {};
-    const here = await items.setAudienceHere(ref, audience, carry);
+    const doc = await lifted(it);
+    const here = await items.setAudienceHere(ref, audience, doc ? { after: () => doc.into(ref) } : {}).finally(() => doc?.done());
     if (here) return carried(it, here);
     // ANOTHER PLACE (a group, a circle, a role's): moved — the old one left pointing at the new (`relocate`).
     return relocate(it, { board: at.home?.id ?? null, audience });

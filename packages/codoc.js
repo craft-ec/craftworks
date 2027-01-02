@@ -14,7 +14,7 @@
 //   await codoc.splice(ref, pos, del, insert)  // an edit (positions: UTF-16 units, a text field's) → { text, v }
 //   await codoc.mark(ref, start, end, name, value, on)
 //   await codoc.set(ref, key, value)   // a cell (a sheet's `c:A1`, a slide's `s:<id>:title`; null: cleared); state's `cells`
-//   await codoc.snapshot(ref)   await codoc.seed(ref, snapshot)   await codoc.clear(ref)   // moved with its item (`share.relocate`)
+//   const m = await codoc.lift(ref)   await m.into(ref2)   m.done()   // moved with its item (`share`); `done` always, moved or not
 // Every call takes and gives plain values: an app in its own frame reaches it through the host.
 export async function start(ctx) {
   const [items, storage, space, roles, node] = await Promise.all(["items", "storage", "space", "roles", "node"].map(n => ctx.require(n)));
@@ -70,7 +70,7 @@ export async function start(ctx) {
           }
           const rowsNow = () => t.rows().map(x => ({ key: x.key, c: parse(x.value)?.c })).filter(x => typeof x.c === "string");
           const had = rowsNow();
-          const o = { doc: glue.Doc.load(actor, had.map(x => unb64(x.c))), t, seen: new Set(had.map(x => x.key)), v: 1, it, r, sp, me: await space.me.strict(), pending: [], slow: false, late: null, why: null, failed: 0, sending: null, timer: null };
+          const o = { doc: glue.Doc.load(actor, had.map(x => unb64(x.c))), t, seen: new Set(had.map(x => x.key)), v: 1, it, r, sp, me: await space.me.strict(), pending: [], slow: false, late: null, why: null, failed: 0, sending: null, timer: null, told: [] };
           all.add(o);
           t.onChange(() => {
             const fresh = rowsNow().filter(x => !o.seen.has(x.key));
@@ -83,6 +83,9 @@ export async function start(ctx) {
       );
     return open_.get(ref);
   }
+
+  const moving = new Map(); // ref → until it has moved (`lift`)
+  const opened = async ref => (await moving.get(ref), open(ref));
 
   // A BURST of changes written as ONE row (its bytes concatenated: `doc` loads them as each alone): 400 ms after the
   // last, or at once when the page goes. A CHANGE IS KEPT HERE UNTIL ITS SAVE IS ANSWERED: refused, or no answer, it is sent again by itself (5 s, then
@@ -118,6 +121,7 @@ export async function start(ctx) {
       Object.assign(o, { why: null, failed: 0 });
       lateFrom(o);
     }
+    o.told.splice(0).forEach(f => f());
   }
   // SLOW: nothing of what waits was answered for SLOW_MS.
   const lateFrom = o => {
@@ -167,7 +171,7 @@ export async function start(ctx) {
   }
 
   async function state(ref) {
-    const o = await open(ref);
+    const o = await opened(ref);
     let text = "";
     let marks = [];
     let cells = {};
@@ -182,7 +186,7 @@ export async function start(ctx) {
   }
 
   async function splice(ref, pos, del, insert = "") {
-    const o = await open(ref);
+    const o = await opened(ref);
     if (!(await mayEdit(o))) throw new Error("you may read this document, not edit it");
     // (A long paste goes as several changes: one has to fit in a row, 64 KB.)
     let text = String(insert);
@@ -197,7 +201,7 @@ export async function start(ctx) {
   }
 
   async function mark(ref, start, end, name, value = null, on = true) {
-    const o = await open(ref);
+    const o = await opened(ref);
     if (!(await mayEdit(o))) throw new Error("you may read this document, not edit it");
     write(o, o.doc.mark(start, end, name, value ?? undefined, on));
     return { marks: JSON.parse(o.doc.marks()), v: o.v };
@@ -205,39 +209,40 @@ export async function start(ctx) {
 
   // A CELL set (a sheet's cell, a slide's field; `value` null: cleared) → its cells now.
   async function set(ref, key, value = null) {
-    const o = await open(ref);
+    const o = await opened(ref);
     if (!(await mayEdit(o))) throw new Error("you may read this, not edit it");
     write(o, o.doc.set(String(key), value == null ? undefined : String(value)));
     return { v: o.v };
   }
 
-  // ITS WHOLE DOCUMENT, to move with it (`share.moveTo`): a snapshot (every change, compacted) — and, in its new place,
-  // that snapshot as the first row of its table (its mover's).
-  async function snapshot(ref) {
-    const o = await open(ref);
-    await flush(o);
-    return b64(o.doc.save());
-  }
-  // ITS CHANGES TAKEN BACK where it was (an item moved: `share.relocate`) — this writer's rows removed, so what was
-  // public there is not left public (10-21: a doc made private kept its text in its maker's public tail).
-  async function clear(ref) {
-    const o = await open(ref);
-    await flush(o);
-    // (Only its OWN rows, as `content` counts them — the writer by its roles; a person's own table is all theirs.)
-    const me = await space.me.strict();
-    for (const x of o.t.rows().filter(row => !o.r || o.r.author(row) === me)) await o.t.remove(x.key);
-    open_.delete(ref);
-  }
-  async function seed(ref, snap) {
-    const o = await open(ref);
-    const bytes = unb64(snap);
-    const key = await keyOf(bytes);
-    if (o.seen.has(key)) return;
-    o.seen.add(key);
-    o.doc.apply([bytes]);
-    o.v += 1;
-    await o.t.put(key, JSON.stringify({ at: Date.now(), c: snap }));
+  // MOVED WITH ITS ITEM (`share`): `lift(ref)` → `{ into(ref2), done() }`. All that is written is saved first; then whoever wants this document waits
+  // (an editor open on it) until `done()`, so nothing is written where it was. `into` writes it in its new place, and only once all of it is saved there
+  // takes this writer's rows back where it was, so what was public there is not left public (10-21).
+  // (1-2: where it was went first, and it was written anew as ONE row: a document over some 45 KB is refused as one, and was gone.)
+  async function lift(ref) {
+    const o = await opened(ref);
+    while (o.pending.length) await flush(o);
+    let free;
+    moving.set(ref, new Promise(r => (free = r)));
+    // (Compacted where that fits in a row; else the changes as they are, each writer's, which did.)
+    const whole = o.doc.save();
+    const parts = whole.length <= ROW_BYTES ? [whole] : o.t.rows().map(x => parse(x.value)?.c).filter(c => typeof c === "string").map(unb64);
+    async function into(to) {
+      open_.delete(ref);
+      const n = await open(to);
+      n.doc.apply(parts);
+      n.v += 1;
+      n.pending.push(...parts);
+      lateFrom(n);
+      // (Refused: sent again by itself, and waited for; the browser asks before the page closes.)
+      const there = new Promise(r => n.told.push(r));
+      ctx.background("codoc: its first save in its new place", flush(n));
+      await there;
+      // (Only its OWN rows, as `content` counts them: the writer by its roles; a person's own table is all theirs.)
+      await o.t.putRows(o.t.rows().filter(row => !o.r || o.r.author(row) === o.me).map(x => [x.key, ""]));
+    }
+    return { into, done: () => (moving.delete(ref), free()) };
   }
 
-  return { create, state, splice, mark, set, snapshot, seed, clear };
+  return { create, state, splice, mark, set, lift };
 }
