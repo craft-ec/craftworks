@@ -62,8 +62,11 @@ export async function start(ctx) {
     return out.map(p => ({ about: false, sent: null, ref: null, ...p }));
   }
   const keyOf = (ref, id) => `${ref}|${id}`;
-  const shown = (ref, { ref: _, ...p }) => {
-    const { from, ...is } = seen.get(keyOf(ref, p.id)) ?? {};
+  // (What was seen is of the one stored then: another in its place was not looked at.)
+  const shown = (ref, { ref: at, ...p }) => {
+    const had = seen.get(keyOf(ref, p.id));
+    if (had && at?.root) had.root ??= at.root;
+    const { from, root, ...is } = had?.root && at?.root && had.root !== at.root ? (seen.delete(keyOf(ref, p.id)), {}) : had ?? {};
     return { ...p, is: is.s ? is : null };
   };
   async function list(ref) {

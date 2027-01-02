@@ -38,10 +38,11 @@ export async function start(ctx) {
   function row(p, now, { chosen, ticked, by }) {
     const may = now.job?.state !== "running" && !now.checking && !p.here && (by ? p.file : !["kept", "gone", "other"].includes(p.state) && (p.file || p.state === "made"));
     const [look, words] = said(p, now);
+    const { size, about } = (chosen.has(p.id) && p.will) || p;
     const tick = h("input", { type: "checkbox", checked: chosen.has(p.id), disabled: !may, ariaLabel: `Choose ${p.name}`, onchange: () => ticked(p.id, tick.checked) });
     const is = h("span", { className: "is" }, h("span", {}, NEEDS.has(look) ? h("b", { textContent: "Needs you: " }) : null, words, look === "busy" ? bar(now.job?.at === p.id ? now.job : now.adding) : null));
     is.dataset.is = look;
-    const r = h("label", { className: "part" }, tick, h("span", { className: "what" }, h("b", { textContent: p.name }), p.note ? h("span", { className: "s", textContent: p.note }) : null), h("span", { className: "size", textContent: p.size ? `${p.about ? "about " : ""}${theme.size(p.size)}` : "" }), is);
+    const r = h("label", { className: "part" }, tick, h("span", { className: "what" }, h("b", { textContent: p.name }), p.note ? h("span", { className: "s", textContent: p.note }) : null), h("span", { className: "size", textContent: size ? `${about ? "about " : ""}${theme.size(size)}` : "" }), is);
     r.dataset.part = p.id;
     return r;
   }
@@ -71,8 +72,8 @@ export async function start(ctx) {
   const fits = (p, by) => (p.id === "lossless" ? by.lossless : !by.lines || !p.lines || p.lines <= by.lines + 8);
   function withFile(list, by) {
     const more = by.same ? [] : by.parts.filter(p => p.id !== "original" && !list.some(x => near(x, p))).map(p => ({ ...p, state: "new", file: true }));
-    // (Of another file, each is as large as that one makes it.)
-    if (!by.same) list = list.map(p => { const q = isVersion(p) && by.parts.find(q => near(p, q)); return q ? { ...p, size: q.size, about: true } : p; });
+    // (Of another file, one ticked is as large as that one makes it.)
+    if (!by.same) list = list.map(p => { const q = isVersion(p) && by.parts.find(q => near(p, q)); return q ? { ...p, will: q } : p; });
     const last = list.findIndex(p => !isVersion(p));
     const at = last < 0 ? list.length : last;
     return [...[...list.slice(0, at), ...more].sort((a, b) => a.size - b.size), ...list.slice(at)].map(p => (by.one ? { ...p, file: p.id === "file" && !more.length ? true : p.state === "new" } : { ...p, file: p.file && fits(p, by), low: p.file && !fits(p, by) ? by : null }));
@@ -117,7 +118,7 @@ export async function start(ctx) {
       awayRow.hidden = by.same === true || by.one || !left.length || !some.some(isVersion);
       awayRow.lastChild.textContent = `Take away what isn't ticked (${left.map(p => p.name).join(", ")}) once the new parts are up`;
       coverRow.hidden = !mayKeep || !atOnce(by, list, chosen);
-      const all = some.reduce((n, p) => n + (p.size || 0), 0);
+      const all = some.reduce((n, p) => n + ((p.will ?? p).size || 0), 0);
       size.textContent = all && !by.one ? `${some.length === 1 ? "1 part" : `${some.length} parts`}, about ${theme.size(all)}${some.length > 1 ? ", one after another, the smallest first" : ""}.` : "";
       send.disabled = !some.length;
       send.textContent = by.one ? "Upload it" : "Upload the ticked parts";
@@ -194,8 +195,7 @@ export async function start(ctx) {
       await draw();
     }
     const chose = choiceOf(it, { go: () => ctx.background("parts-panel: upload", go()), paint: () => paint(), drop: () => ((given = null), (touched = false), chosen.clear(), met.clear(), ctx.background("parts-panel: left", draw())) });
-    const top = h("p", { className: "s top" });
-    const [rows, work] = [h("div"), h("div", { className: "work" })];
+    const [top, rows, work] = [h("p", { className: "s top" }), h("div"), h("div", { className: "work" })];
     const acts = actsOf(file, () => ctx.background("parts-panel: repair", go()));
     function paint() {
       const busy = job?.state === "running";
@@ -213,11 +213,12 @@ export async function start(ctx) {
     // (The list only when a part of it may be another: what is under way is told a few times a second.)
     let at = null;
     async function draw(whole = true) {
-      const was = job?.state;
+      const [was, behind] = [job?.state, adding];
       ({ job, adding, checking } = await parts.progress(it.ref));
       const now = [job?.state, job?.at, job?.faults.length, job?.left.length, adding?.id, adding?.left].join();
       if (whole || !list || now !== at) list = await parts.list(it.ref);
       at = now;
+      if (behind && !adding && !looking) ctx.background("parts-panel: look at the new ones", look());
       if (was === "running" && job?.state !== "running") chosen.clear(), met.clear(), (touched = false); // (what still needs them is chosen again)
       if (!given) for (const p of list) if ((hurt(p) || (p.state === "pending" && !p.here)) && !met.has(p.id)) met.add(p.id), job?.state === "running" || chosen.add(p.id);
       for (const id of [...chosen]) if (!lines().some(p => p.id === id)) chosen.delete(id);

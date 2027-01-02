@@ -17,6 +17,7 @@ export async function start(ctx) {
     .cw-down[hidden] { display: none; }
     .cw-down p { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); overflow-wrap: anywhere; }
     .cw-down p[role="alert"] { color: var(--cw-danger); } .cw-down p:empty { display: none; }
+    .cw-down .cw-btn { display: inline-flex; gap: 6px; align-items: center; }
     .cw-down .one { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px var(--cw-space-3); align-items: center; padding: 6px 0; border-top: 1px solid var(--cw-line); }
     .cw-down .one:first-of-type { border-top: 0; } .cw-down .one .size { font-variant-numeric: tabular-nums; font-size: var(--cw-text-sm); }
     .cw-down .one .what { display: grid; } .cw-down .one .on { grid-column: 1 / -1; display: grid; gap: 4px; }

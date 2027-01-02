@@ -101,6 +101,8 @@ export const start = async ctx => our => {
     const ref = await files.put(part, { space: sp, public: pub, app: "audio", made: true, inline: r.bits ? false : 64 * 1024, from, onProgress: sent(say, "storing the sound") });
     return { ...r, ...(codec ? { codec } : {}), mime, size: part.size, ref, index };
   }
+  // (The order `make` leaves them in: the smallest first, a lossless sound last.)
+  const inOrder = rs => [...rs].sort((a, b) => !!a.bits - !!b.bits || (a.height || 0) - (b.height || 0) || (b.codec === "avc") - (a.codec === "avc") || (a.bitrate ?? 0) - (b.bitrate ?? 0));
   // ONE PART made and sent → what it changes in the list of versions.
   async function partMade(M, have, m, id, how) {
     const { sp, pub, from, say, src } = how;
@@ -132,7 +134,7 @@ export const start = async ctx => our => {
     if (!made) throw refused(`${m.audio ? "This sound" : `${lines(r)}p`} could not be made on this device.`);
     const other = x => idOf(x) !== id && (m.audio || x.original || !near(x, made));
     if (src) made.src = src; else delete made.src;
-    return now => ({ ...now, renditions: [...now.renditions.filter(other), made], pending: (now.pending ?? []).filter(other) });
+    return now => ({ ...now, renditions: inOrder([...now.renditions.filter(other), made]), pending: (now.pending ?? []).filter(other) });
   }
   // EVERY VERSION from the other file now: the list is that file's, its length and its name.
   async function settled(m, file, have, { sp, src }) {
