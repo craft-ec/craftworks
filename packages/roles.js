@@ -132,6 +132,43 @@ export async function start(ctx) {
     };
   }
 
+  // WHO WROTE THE PUBLIC ACTS of a space seen FROM OUTSIDE: its members are the roster; each one's devices are writers,
+  // whose public acts are read — until no new member turns up (`widen`).
+  function fromOutside({ sp, out, pubName, pubActs, pubDeparted, actWriters, roster, learnt, replay }) {
+    const known = new Set();
+    let mapped = new Map(); // (who wrote, as `authors` last read it)
+    let departedAsked = false;
+    async function widen() {
+      if (!out) return;
+      for (;;) {
+        const fresh = [...roster()].filter(d => !known.has(d));
+        // (ITS DEPARTED RECORD is made only once somebody left or a device was dropped, and says something only of a writer
+        // who is nobody's device now (`account::writers`: a current one is never capped). So it is asked for when one of
+        // the acts' writers is such, never to find out. 01-02, live v531: 26 of 26 asked for in one page were not
+        // answered in 30 s, and each space's rules waited a moment for its own.)
+        const unknown = !fresh.length && !departedAsked && actWriters.some(w => !mapped.has(w));
+        if (!fresh.length && !unknown) return;
+        fresh.forEach(d => known.add(d));
+        // (LISTED writers only — the space's public acts bag: who wrote a public act. A member's device that never
+        // wrote one has no such feed, and is never looked up: 10-25, owner — "it either is there or not".)
+        if (unknown) (departedAsked = true), await pubDeparted.add(actWriters);
+        await authors();
+      }
+    }
+    // WHO WROTE: the one map (`storage.writersOf`) — the roster's devices, and its departed writers capped where they
+    // stood; the public acts read from exactly those (a writer the map does not know authors nothing). Again whenever
+    // the departed record changes (it may arrive after the acts).
+    async function authors() {
+      const w = await storage.writersOf(sp, { roster: [...known], departedRows: [...pubDeparted.rows(), ...pubDeparted.each()] });
+      mapped = w.byNode;
+      learnt(w);
+      const caps = new Map([...w.byNode].filter(([, x]) => x.caps).map(([n, x]) => [n, x.caps[pubName]]).filter(([, c]) => typeof c === "number"));
+      await pubActs.add([...w.byNode.keys()].filter(n => actWriters.includes(n)), caps);
+      replay();
+    }
+    return { widen, authors };
+  }
+
   async function open(sp, { outside: out = false } = {}) {
     // THE ACTS: the sealed ones, then the PUBLIC ones, EACH WRITER's OWN rows (`each`): an act is its writer's word, and
     // another's row under its key is another act (the same act in both — a copy — counts once: the replay's rule, the
@@ -241,9 +278,6 @@ export async function start(ctx) {
     }
     let missSaid = null;
     replay();
-    // FROM OUTSIDE: the members are the roster; each one's devices are writers, whose public acts are read too — until
-    // no new member turns up.
-    const known = new Set();
     // ITS PUBLIC ACTS' WRITERS (`index`: the space's public acts bag — whoever wrote a public act, the owner and admins,
     // listed once): read from outside instead of every member's public acts.
     const ACTS = `acts ${sp.id}`;
@@ -255,28 +289,7 @@ export async function start(ctx) {
     const actWriters = writersOf(actsRead);
     // Its DEPARTED writers, as outsiders read them (`pub-departed`, the public copy of `departed`).
     const pubDeparted = out ? storage.readOnly(space.tableOf(sp, "pub-departed"), []) : null;
-    async function widen() {
-      if (!out) return;
-      for (;;) {
-        const fresh = [...roster].filter(d => !known.has(d));
-        if (!fresh.length) return;
-        fresh.forEach(d => known.add(d));
-        // (LISTED writers only — the space's public acts bag: who wrote a public act. A member's device that never
-        // wrote one has no such feed, and is never looked up: 10-25, owner — "it either is there or not".)
-        await pubDeparted.add(actWriters);
-        await authors();
-      }
-    }
-    // WHO WROTE: the one map (`storage.writersOf`) — the roster's devices, and its departed writers capped where they
-    // stood; the public acts read from exactly those (a writer the map does not know authors nothing). Again whenever
-    // the departed record changes (it may arrive after the acts).
-    async function authors() {
-      const w = await storage.writersOf(sp, { roster: [...known], departedRows: [...pubDeparted.rows(), ...pubDeparted.each()] });
-      told([...w.byNode].map(([n, x]) => learnWriter(n, x.did, true)).some(Boolean));
-      const caps = new Map([...w.byNode].filter(([, x]) => x.caps).map(([n, x]) => [n, x.caps[pubName]]).filter(([, c]) => typeof c === "number"));
-      await pubActs.add([...w.byNode.keys()].filter(n => actWriters.includes(n)), caps);
-      replay();
-    }
+    const { widen, authors } = fromOutside({ sp, out, pubName, pubActs, pubDeparted, actWriters, roster: () => roster, learnt: w => told([...w.byNode].map(([n, x]) => learnWriter(n, x.did, true)).some(Boolean)), replay });
     if (out) pubDeparted.onChange(() => ctx.background("roles: authors", authors()));
     if (out) {
       await widen();
