@@ -16,7 +16,12 @@ export const start = async ctx => our => {
   const keysLater = [];
   // (…and the page's own journal's, `moves-<day>`: nobody waits for it.)
   const journal = table => /^moves-\d/.test(table);
-  const elsewhere = table => journal(table ?? "") || /^[0-9a-f]{64}$/.test(ctx.space ?? "") && /^x[0-9a-f]{12}-/.test(table ?? "") && !table.startsWith(`x${ctx.space.slice(0, 12)}-`);
+  // (THE ONE ON SCREEN: the space open, or in Chat the conversation or River room its address names. 12-31, live v530: a
+  // River room waited for the keys of every space of the account, none of them open.)
+  const onScreen = () => (/^[0-9a-f]{64}$/.test(ctx.space ?? "") ? ctx.space : !ctx.space && ctx.route === "/chat" && /^([0-9a-f]{64}$|river\/)/.test(ctx.sub ?? "") ? ctx.sub : null);
+  // (River's own lists the same, while none of its rooms is: the panel beside a space's channel names them a moment later.)
+  const river = table => /^river(-sent)?$/.test(table ?? "") && !(!ctx.space && ctx.route === "/chat" && /^river/.test(ctx.sub ?? ""));
+  const elsewhere = table => journal(table ?? "") || river(table) || (!!onScreen() && /^x[0-9a-f]{12}-/.test(table ?? "") && !table.startsWith(`x${onScreen().slice(0, 12)}-`));
   const isAnswered = id => s => s.kind === "identity" && s.answers.some(a => a.id === id);
   const askKeys = async (later = false) => {
     if (!later && !keyAsks.length) return;

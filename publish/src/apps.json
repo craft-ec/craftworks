@@ -435,6 +435,7 @@
     "pins", "tags", "spaces", "mailbox", "spacekeys", "spacekeys-2", "spacekeys-3", "spacekeys-4", "spacekeys-5",
     "spacekeys-6", "spacekeys-7", "spacekeys-8", "spacekeys-9", "reads", "people", "posts", "journal", "asks",
     "files", "uploads", "keypacks", "encodes", "keep", "usage", "kept", "contrib", "keyevents", "vouches", "tokens",
-    "wallet", "forms", "drafts", "installed", "yours", "appdata"
+    "wallet", "forms", "drafts", "installed", "yours", "appdata",
+    "river", "river-sent", "unsent"
   ]
 }

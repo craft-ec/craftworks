@@ -82,6 +82,7 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("river-glue", "module", built.join("craftworks_river.js")),
         ("river-wasm", "bytes", built.join("craftworks_river_bg.wasm")),
         ("river", "service", app.join("packages/river.js")),
+        ("river-program", "service", app.join("packages/river-program.js")),
         ("river-page", "service", app.join("packages/river-page.js")),
         // The groups' trees and their operations (BeeKEM, through our check): the one door on a page.
         ("members", "service", app.join("packages/members.js")),

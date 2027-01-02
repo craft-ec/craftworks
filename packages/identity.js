@@ -668,7 +668,7 @@ export async function start(ctx) {
     // Leave to write one of the account's tables. The node may ask the person (its own prompt, which waits up to a
     // minute), so this waits longer than any other call.
     // (`afterKeys`: behind the keys asked for in the same moment.)
-    grant: tables => granting(afterKeys().then(() => call(() => core.frames_grant(tables), `asking for ${tables.map(t => `“${t}”`).join(", ")}`, 90000, { once: true, later: tables.every(journal) || (tables.length === 1 && tables[0] === "river" && SOON) }))),
+    grant: tables => granting(afterKeys().then(() => call(() => core.frames_grant(tables), `asking for ${tables.map(t => `“${t}”`).join(", ")}`, 90000, { once: true, later: tables.every(journal) }))),
     grants: () => call(() => core.frames_grants(), "listing the apps with access"),
     // The key that seals a table (generation 0): only for a site the person allowed that table.
     // (HELD here once asked: `heldKey`.)

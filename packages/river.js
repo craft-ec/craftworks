@@ -118,63 +118,8 @@ export async function start(ctx) {
     return said.held || said.kind === "got" ? core.held_state(id) : null;
   }
 
-  // RIVER's ROOM PROGRAM, run as the node runs it, on bytes of this page alone: one import (its input buffer), nothing it
-  // can reach. Read from a room that is at this version already: one of these, else River's official room (read, never joined).
-  const programs = new Map(); // code hash → { code, call }
-  async function program(code, owners) {
-    if (programs.has(code)) return programs.get(code);
-    const g = await river();
-    for (const owner of new Set([...owners, g.official()])) {
-      const id = g.room(owner, code);
-      if (!(await node.whole(id, "River's room program"))) continue;
-      const wasm = core.made_code(bytes(id));
-      if (!wasm || g.code_hash(wasm) !== code) continue;
-      const mod = await WebAssembly.compile(wasm);
-      const odd = WebAssembly.Module.imports(mod).find(i => i.module !== "freenet_contract_io" || i.name !== "__frnt__fill_buffer");
-      if (odd) throw new Fault("refused", "river: its room program", { message: `River's new room program needs ${odd.module}.${odd.name}: Craftworks needs an update to follow it` });
-      const p = { code: wasm, call: runner(mod) };
-      programs.set(code, p);
-      return p;
-    }
-    return null;
-  }
-  // (freenet-stdlib's buffers: a call's inputs written whole, its answer a bincode result.)
-  const runner = mod => async (fn, ...inputs) => {
-    const { exports: x } = await WebAssembly.instantiate(mod, { freenet_contract_io: { __frnt__fill_buffer: () => 0 } });
-    const ptrs = inputs.map(b => {
-      const p = x.__frnt__initiate_buffer(b.length + 4);
-      const v = new DataView(x.memory.buffer);
-      const [start, end] = [Number(v.getBigInt64(Number(p), true)), Number(v.getBigInt64(Number(p) + 24, true))];
-      v.setUint32(start, b.length, true);
-      new Uint8Array(x.memory.buffer).set(b, start + 4);
-      v.setUint32(end, b.length + 4, true);
-      return BigInt(p);
-    });
-    const r = Number(x[fn](...ptrs));
-    const v = new DataView(x.memory.buffer);
-    const at = Number(v.getBigInt64(r, true));
-    return new Uint8Array(x.memory.buffer.slice(at, at + v.getUint32(r + 12, true)));
-  };
-  const num = (n, big) => {
-    const b = new Uint8Array(big ? 8 : 4);
-    const v = new DataView(b.buffer);
-    if (big) v.setBigUint64(0, BigInt(n), true);
-    else v.setUint32(0, n, true);
-    return b;
-  };
-  const joined = (...parts) => new Uint8Array(parts.flatMap(p => [...p]));
-  const words = b => Array.from(b.slice(0, 300), c => (c > 31 && c < 127 ? String.fromCharCode(c) : " ")).join("").replace(/\s+/g, " ").trim();
-  // WHAT THE PROGRAM MAKES of a state and what is given to it (`kind`: 0 a whole state, 1 a delta), its answer checked by it.
-  async function made(p, params, state, kind, given, what) {
-    const u = await p.call("update_state", params, state, joined(num(1, true), num(kind), num(given.length, true), given));
-    if (u[0] !== 0 || u[4] !== 1) throw new Fault("refused", `river: ${what}`, { message: `River's room did not take ${what}: ${words(u)}` });
-    const out = u.slice(13, 13 + Number(new DataView(u.buffer, u.byteOffset).getBigUint64(5, true)));
-    const ok = await p.call("validate_state", params, out, num(0, true));
-    if (ok[0] !== 0 || ok[4] !== 0) throw new Fault("refused", `river: ${what}`, { message: `River's room did not accept ${what}: ${words(ok)}` });
-    return out;
-  }
-  // THE PROGRAM's OWN MOVE: an older state given to it, of the state itself: it leaves what the new version accepts.
-  const moved = (p, params, state) => made(p, params, state, 0, state, "a room moved");
+  // (RIVER's ROOM PROGRAM: a part of its own, packages/river-program.js.)
+  const { program, made, moved } = (await ctx.require("river-program"))({ fault: { Fault }, river, core, node, bytes });
   async function put(p, params, state, id) {
     const [key, frames] = core.frames_put_as(p.code, params, state);
     const said = await ask(frames, x => (x.kind === "put" && x.key === key) || x.kind === "refused", "a River room put", 120000);
@@ -458,6 +403,36 @@ export async function start(ctx) {
     }
   }
 
+  // THE ROOM ON SCREEN goes first, and is READ WHERE IT WAS LAST at once: River's version, its other rooms and who is linked
+  // are found behind it. (12-31, live v530: Chat stayed on the first screen for 31 s, until every room was gone through.)
+  // Nothing is WRITTEN in a room before it was gone through once (`checked`): it may have moved meanwhile.
+  const checked = new Set();
+  let first = null;
+  function ahead(owner) {
+    first = owner;
+    const began = performance.now();
+    ctx.background("river: the room asked for", (async () => {
+      const [g, r] = [await river(), (await all()).find(x => x.owner === owner)];
+      const id = r?.code && g.room(owner, r.code);
+      if (!id || checked.has(owner) || !(await stateOf(id, true))) return;
+      if (!followed.has(id)) followed.add(id), node.onContract(id, () => ctx.background("river: a room changed", heard(owner)));
+      await heard(owner);
+      ctx.log("river", { what: `${owner.slice(0, 8)}: read where it was last, ${((performance.now() - began) / 1000).toFixed(1)} s after it was asked for` });
+    })());
+  }
+  // (Settled: it is there to be shown, or it was looked for and is not.)
+  const shownOrLooked = (owner, there, load) => {
+    let off;
+    const its = new Promise(y => (off = onChange(() => ctx.background("river: a room looked for", load().then(() => there() && y())))));
+    ahead(owner);
+    return Promise.race([its, (goneThrough(owner) ?? again()).then(load)]).then(() => off());
+  };
+  const goneThrough = owner => {
+    if (checked.has(owner)) return null;
+    let off;
+    const its = new Promise(y => (off = onChange(() => checked.has(owner) && y())));
+    return Promise.race([its, again()]).finally(off);
+  };
   let turn = null;
   const tick = () => (turn ??= round().finally(() => (turn = null)));
   async function round() {
@@ -469,12 +444,13 @@ export async function start(ctx) {
       }));
       const now = await version(list);
       const owners = list.map(r => r.owner);
-      for (const r of list) {
+      for (const r of list.sort((a, b) => (b.owner === first) - (a.owner === first))) {
         await follow(r, now, owners).catch(e => {
           // (No answer, or refused: what was seen of it stands, tried again at the next round.)
           if (!seen.get(r.owner)) see(r, { state: "looking" });
           ctx.failed("river", e, `${r.owner.slice(0, 8)}: ${e?.message ?? e}`);
         });
+        checked.add(r.owner);
         changed();
       }
     }
@@ -536,8 +512,10 @@ export async function start(ctx) {
   };
 
   async function rooms() {
+    return listed((await all()).length ? await mine() : {});
+  }
+  async function listed(links) {
     const list = await all();
-    const links = list.length ? await mine() : {};
     const news = new Map(list.map(r => [r.owner, fresh(r)]));
     return list.map(({ token, code, v, was, read: _, reads, ...r }) => ({ linked: !!links[r.owner], ...r, state: "looking", ...seen.get(r.owner), ...news.get(r.owner), copied: !!code && seen.get(r.owner)?.copied === code, name: seen.get(r.owner)?.name ?? r.name, nick: seen.get(r.owner)?.nick ?? r.nick }));
   }
@@ -545,7 +523,9 @@ export async function start(ctx) {
   // after a page opens, another device's part of it may still be on its way (a wait for its change, never a read on a clock);
   // `wait` ms at most, then it is said to be arriving.
   async function known(start, { wait = 60000 } = {}) {
-    const find = async () => (await rooms()).find(r => r.owner.startsWith(start));
+    ctx.background("river: its code", river()); // (with the list, never after it: a room is about to be shown)
+    // (Who is linked is not waited for: their own card is another read.)
+    const find = async () => (await listed({})).find(r => r.owner.startsWith(start));
     let timer, off;
     const late = new Promise(y => (timer = setTimeout(y, wait, "late")));
     try {
@@ -761,6 +741,7 @@ export async function start(ctx) {
   const refused = (what, e) => new Fault("refused-expected", `river: ${what}`, { cause: e, message: e?.message ?? String(e) });
   async function written(owner, what) {
     const g = await river();
+    await goneThrough(owner);
     const list = await all();
     const r = list.find(x => x.owner === owner);
     if (!r?.code) throw refused("not here", new Error("The room is not here yet. Try again in a moment."));
@@ -843,7 +824,7 @@ export async function start(ctx) {
     }
     const off = onChange(() => ctx.background("river: a room shown", load()));
     await load();
-    const settled = (said ? Promise.resolve() : again().then(load)).then(() => void 0);
+    const settled = said ? Promise.resolve() : shownOrLooked(owner, () => said, load);
     // (Its program now, so the first message does not wait for it.)
     ctx.background("river: a room's program", rowOf().then(r => r?.code && program(r.code, [owner])));
     // (And a newcomer's work: why they cannot come in is said when they write.)
@@ -927,7 +908,7 @@ export async function start(ctx) {
     }
     const off = onChange(() => ctx.background("river: direct messages shown", load()));
     await load();
-    const settled = (said ? Promise.resolve() : again().then(load)).then(() => void 0);
+    const settled = said ? Promise.resolve() : shownOrLooked(owner, () => said, load);
     ctx.background("river: a room's program", rowOf().then(r => r?.code && program(r.code, [owner])));
     ctx.background("river: who is who", relink(owner));
     const them = () => said?.people.find(p => p.id === member);
