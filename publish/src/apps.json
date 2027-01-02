@@ -76,8 +76,8 @@
       "publishing.result", "publishing.retry", "publishing.saveDraft", "requests.one", "roles.mayWrite", "roles.of",
       "roles.ofPublic", "roles.personalPolicy", "send-panel.open", "share.button", "share.isShared", "share.open",
       "share.people", "share.setAudience", "space.account", "space.awaited", "space.find", "space.loginNeeded", "space.lost",
-      "space.madeBy", "space.me", "space.mine", "space.shown", "usage.trackItem", "video-studio.make",
-      "video-studio.probe"
+      "space.madeBy", "space.me", "space.mine", "space.shown", "usage.trackItem", "video-studio.goOn",
+      "video-studio.make", "video-studio.probe", "video-studio.still"
     ],
     "sheets": [
       "app-settings.href", "catalog.names", "codoc.create", "codoc.mark", "codoc.set", "codoc.splice", "codoc.state",

@@ -523,11 +523,15 @@ of them (18 once 10 s have passed) in every part, and for the whole index, not f
 background; its row in `uploads` says `late` until all of it is stored, and the uploader's next page finishes it
 (`finishLate`, for a week). A reader who meets one missing puts it back too. The index names the first pieces either way, so
 the root is the same as any other upload's.
-FAST, THEN IN THE BACKGROUND: the upload keeps the original, makes one H.264 rendition and posts (seconds); the rest
-is PENDING in the manifest — due work, no job list — made by any open page of the uploader's devices, one at a time
-(a lease in the account's table `encodes`, with its progress shown on the video; a rendition a device cannot encode
-waits for one that can), each done rendition a new manifest and the item's file replaced. The original is released
-once the ladder is made, unless the uploader keeps it (a newer codec later). PLAYING: MediaSource; the family the
+THE LOWEST FIRST, ALL FROM THE PICKED FILE (owner, 2027-01-02): the upload makes its smallest H.264 rendition and posts;
+the rest is PENDING in the manifest and made one after another, lowest first, in the page the file was picked in (a lease
+in the account's table `encodes`, with its progress), each done rendition a new manifest and the item's file replaced.
+Nothing is read back from the network, and the original is not stored (only where asked, the last of all). Meanwhile an
+update waits and the browser asks before the tab is closed. Closed all the same, the film stays in what was made, and its
+page in Studio takes the same file again (`goOn`; the manifest's `from` knows it by its size and samples). Renditions are
+written into Blobs, never whole in memory (past 2 GB that failed). ITS SOUND: the first track the browser can decode, the
+main one first; AC-3 and E-AC-3 by `mediabunny-ac3`, the picture still copied where it can be (its bytes then not the same
+everywhere, so not `copied`, and no `base`). A film whose sound can't be read at all (DTS, TrueHD) is refused. PLAYING: MediaSource; the family the
 browser plays SMOOTHLY (MediaCapabilities: AV1, HEVC, else H.264) whose ladder reaches the screen; the rendition
 switched at fragment boundaries by measured throughput; a seek reads the fragment holding that time.
 

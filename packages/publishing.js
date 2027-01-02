@@ -103,7 +103,10 @@ export async function start(ctx) {
       tidying++;
       ctx.background("publishing: draft over", draft.then(() => kept.drop(j.id, { posted: true })).finally(() => tidying--));
       j.href = j.replace ? j.page : j.page ? `${j.page}${encodeURIComponent(j.item)}` : await items.pageOf(j.item, j.kind);
-      Object.assign(j, { state: "done", p: 1, said: j.missed.length ? `Published, but not added: ${j.missed.join(", ")}` : j.replace ? "Replaced" : "Published" });
+      // (A video goes up in its lowest quality first: the rest is made here behind it, from the same file.)
+      const more = makerOf(j.domain) === AV ? (await ctx.require("video-studio")).toCome(j.ref) : null;
+      const adding = more ? ` in ${more.ready}. Adding ${more.next.join(", ")}: keep this page open` : "";
+      Object.assign(j, { state: "done", p: 1, said: j.missed.length ? `Published${adding}, but not added: ${j.missed.join(", ")}` : `${j.replace ? "Replaced" : "Published"}${adding}` });
       j.task.done({ what: `${j.replace ? "Replaced the file of" : "Published"} “${j.title}”${j.missed.length ? `, but not added: ${j.missed.join(", ")}` : ""}`, href: j.href });
     } catch (e) {
       ctx.failed("publishing", e, `${j.file.name}: ${e.message ?? e}`);

@@ -8,9 +8,12 @@
 // may write other bytes: tools/video-copy.test.mjs holds what this one writes.
 //
 //   const copy = await ctx.require("video-copy");
-//   const got = await copy.make(M, file, { rate, onProgress })   // { bytes: Blob, mime, index, codec, width, height, bitrate },
-//                                                                // or null: it has to be encoded (`why` is logged)
+//   const got = await copy.make(M, file, { rate, sound, onProgress })   // { bytes: Blob, mime, index, codec, width, height, bitrate,
+//                                                                       //   exact }, or null: it has to be encoded (`why` is logged)
 //   rate(codec, height): what a rendition of that size is encoded at, bits/s
+//   sound(input, codec) → { track, options }: its sound MADE (`Conversion`'s options) where its own can't be copied; its
+//     picture is still copied. `exact`: every byte is the film's own, so the same everywhere (false: its sound was made here)
+//   copy.writer(M)   // { output, done() → { bytes: Blob, index } }: a rendition written straight into a Blob
 // WHAT PLAYS AS IT IS: 8-bit H.264 (what every browser decodes), HEVC Main and Main 10, AV1 Main, each with the sound
 // our own renditions of that family have.
 const VIDEO = { avc: /^avc1\.(42|4d|58|64)/i, hevc: /^(hvc1|hev1)\.[12]\./i, av1: /^av01\.0\./i };
@@ -36,7 +39,7 @@ async function tracksOf(M, input) {
   unless(VIDEO[v.codec].test(config?.codec ?? ""), `its video is ${config?.codec}`);
   unless(v.codec === "av1" || config.description, "its video names no codec setup of its own");
   unless(!v.rotation && v.displayWidth === v.codedWidth && v.displayHeight === v.codedHeight, "its picture is turned or stretched");
-  unless(!a || AUDIO[v.codec].includes(a.codec), `its sound is ${a?.codec ?? "unknown"}`);
+  if (a && !AUDIO[v.codec].includes(a.codec)) return { v, tracks: null };
   const video = { source: new M.EncodedVideoPacketSource(v.codec), packets: new M.EncodedPacketSink(v).packets(), config, video: true };
   const audio = a && { source: new M.EncodedAudioPacketSource(a.codec), packets: new M.EncodedPacketSink(a).packets(), config: await a.getDecoderConfig() };
   return { v, tracks: audio ? [video, audio] : [video] };
@@ -62,6 +65,32 @@ async function copyPackets(tracks, { duration, onProgress }) {
   }
 }
 
+// ITS SOUND MADE, its picture copied: a film whose sound no browser plays (AC-3) keeps its full quality without its video
+// being encoded again.
+async function copyPicture(M, input, v, output, { duration, sound, onProgress }) {
+  const sink = new M.EncodedPacketSink(v);
+  const metadataOnly = true;
+  let key = await sink.getFirstPacket({ metadataOnly });
+  unless(key?.type === "key" && key.timestamp >= 0, "its video does not start at a key frame");
+  for (let next; key; key = next) {
+    next = await sink.getNextKeyPacket(key, { metadataOnly });
+    const gap = (next?.timestamp ?? duration) - key.timestamp;
+    unless(gap <= KEY_GAP, `${Math.round(gap)} s without a key frame`);
+  }
+  const { track, options } = await sound(input, v.codec);
+  const conv = await M.Conversion.init({
+    input,
+    output,
+    video: t => (t.id === v.id ? {} : { discard: true }),
+    audio: t => (t.id === track?.id ? options : { discard: true }),
+    tags: {},
+    showWarnings: false,
+  });
+  unless(conv.isValid && conv.utilizedTracks.length === (track ? 2 : 1), "its sound can't be made beside its own picture");
+  conv.onProgress = onProgress;
+  await conv.execute();
+}
+
 // The times in a movie header (`mvhd`, `tkhd`, `mdhd`: made, changed) cleared, in place.
 function clearTimes(head) {
   const d = new DataView(head.buffer, head.byteOffset, head.byteLength);
@@ -81,7 +110,7 @@ function clearTimes(head) {
 }
 
 // An output written straight through into a Blob (a film is larger than a page may hold in memory).
-function writer(M, most) {
+function writer(M, most = Infinity) {
   const index = { init: 0, segments: [] };
   const parts = [];
   let size = 0;
@@ -110,18 +139,20 @@ function writer(M, most) {
 }
 
 // `quit(output)`: an output given up part way.
-async function copied(M, file, { rate, onProgress, quit }) {
+async function copied(M, file, { rate, sound, onProgress, quit }) {
   const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
   const { v, tracks } = await tracksOf(M, input);
   const duration = await input.computeDuration();
   unless(duration > 0, "it has no length");
   const [width, height] = [v.displayWidth, v.displayHeight];
   const { output, done } = writer(M, (RATE_MAX * rate(v.codec, sizeOf(width, height)) * duration) / 8);
-  for (const t of tracks) t.video ? output.addVideoTrack(t.source) : output.addAudioTrack(t.source);
   try {
-    await output.start();
-    await copyPackets(tracks, { duration, onProgress });
-    await output.finalize();
+    if (tracks) {
+      for (const t of tracks) t.video ? output.addVideoTrack(t.source) : output.addAudioTrack(t.source);
+      await output.start();
+      await copyPackets(tracks, { duration, onProgress });
+      await output.finalize();
+    } else await copyPicture(M, input, v, output, { duration, sound, onProgress });
   } catch (e) {
     await quit(output);
     throw e;
@@ -129,16 +160,16 @@ async function copied(M, file, { rate, onProgress, quit }) {
   const { bytes, index } = await done();
   // (HEVC is written as `hvc1` whatever the source called it, and Safari takes no other name.)
   const mime = (await output.getMimeType()).replace("hev1.", "hvc1.");
-  return { bytes, index, mime, codec: v.codec, width, height, bitrate: Math.round((bytes.size * 8) / duration) };
+  return { bytes, index, mime, codec: v.codec, width, height, bitrate: Math.round((bytes.size * 8) / duration), exact: !!tracks };
 }
 
 export async function start(ctx) {
   // (Whatever goes wrong here, the video can still be encoded.)
-  const make = (M, file, { rate, onProgress = () => {} }) =>
-    copied(M, file, { rate, onProgress, quit: o => ctx.optional("video-copy: output.cancel", o.cancel(), () => null) }).catch(e => {
+  const make = (M, file, { rate, sound, onProgress = () => {} }) =>
+    copied(M, file, { rate, sound, onProgress, quit: o => ctx.optional("video-copy: output.cancel", o.cancel(), () => null) }).catch(e => {
       if (e instanceof Unsuited) ctx.log("video", { what: `${file.name}: encoded, not copied: ${e.message}` });
       else ctx.failed("video-copy", e, `${file.name}: not copied (${e?.message ?? e}): encoded`);
       return null;
     });
-  return { make };
+  return { make, writer };
 }

@@ -9,15 +9,15 @@ const TRACE = traceDir(import.meta.url);
 const [fresh] = process.argv.slice(2);
 const CUT = Number(process.env.CUT ?? 45);
 const PORT = process.env.PORT_A ?? 17691;
-const SECS = process.env.SECS ?? 60;
+const SECS = process.env.SECS ?? 200;
 const PIN = `${fresh}00001`;
 const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const fails = [];
 const check = (what, ok, got) => (say(ok ? "PASS" : "FAIL", what, got === undefined ? "" : JSON.stringify(got)?.slice(0, 700)), ok || fails.push(what));
 const dir = mkdtempSync("/tmp/k155-");
 const seed = [...fresh].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 1e6, 7);
-// Films of their own each run, SECS long at about 5 Mbps.
-const film = (name, n) => (execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `testsrc2=s=1280x720:r=24:d=${SECS}`, "-f", "lavfi", "-i", `sine=440:d=${SECS}`, "-vf", `noise=alls=20:allf=t:all_seed=${seed + n}`, "-c:v", "libx264", "-preset", "veryfast", "-b:v", "5M", "-maxrate", "5M", "-bufsize", "5M", "-pix_fmt", "yuv420p", "-c:a", "aac", `${dir}/${name}`]), `${dir}/${name}`);
+// Films of their own each run, SECS long at about 1.5 Mbps: small enough to go up as they are, in one version.
+const film = (name, n) => (execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `testsrc2=s=640x360:r=24:d=${SECS}`, "-f", "lavfi", "-i", `sine=440:d=${SECS}`, "-vf", `noise=alls=20:allf=t:all_seed=${seed + n}`, "-c:v", "libx264", "-preset", "veryfast", "-b:v", "1500k", "-maxrate", "1500k", "-bufsize", "1500k", "-pix_fmt", "yuv420p", "-c:a", "aac", `${dir}/${name}`]), `${dir}/${name}`);
 
 let b = null;
 async function open(label, hash) {

@@ -70,6 +70,7 @@ Craftworks stands on the work of other open source projects. Thank you to the pe
 | [PDF.js](https://github.com/mozilla/pdf.js) | Reading PDF books | Apache-2.0 |
 | [mp4box.js](https://github.com/gpac/mp4box.js) | Playing a video while it arrives | BSD-3-Clause |
 | [Mediabunny](https://github.com/Vanilagy/mediabunny) | Preparing a video for upload | MPL-2.0 |
+| [FFmpeg](https://github.com/FFmpeg/FFmpeg), in `@mediabunny/ac3` | Reading Dolby Digital sound in a video | LGPL-2.1 |
 
 Every library, with its licence in full: [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
 
