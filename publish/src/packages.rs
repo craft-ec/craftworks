@@ -238,6 +238,9 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("chat", "module", app.join("packages/chat.js")),
         ("mail", "module", app.join("packages/mail.js")),
         ("room", "service", app.join("packages/room.js")),
+        // SEARCH through what was written in Chat: looked for on the page, and its page there.
+        ("message-search", "service", app.join("packages/message-search.js")),
+        ("chat-search", "service", app.join("packages/chat-search.js")),
         ("tail-wasm", "bytes", contracts.join("tail.wasm")),
         // The Block contract: a table's tree blocks, after a flush.
         ("block-wasm", "bytes", contracts.join("block.wasm")),

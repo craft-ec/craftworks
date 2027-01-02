@@ -29,6 +29,7 @@ export async function mount(ctx, el) {
       .dc .chans button .cw-badge { margin-left: auto; }
       .dc .room { min-width: 0; min-height: 0; margin: 0; background: var(--cw-bg); overflow: hidden; }
       .dc .people h3 { font-size: var(--cw-text-sm); font-weight: 600; color: var(--cw-muted); margin: 2px var(--cw-space-2) var(--cw-space-2); }
+      .dc .people:has(> .list:empty) > h3 { display: none; }
       .dc .chans .ch { display: flex; align-items: center; }
       .dc .chans .ch > button:first-child { flex: 1; min-width: 0; }
       .dc .empty { color: var(--cw-muted); text-align: center; margin: 0; padding: var(--cw-space-5); }
@@ -90,6 +91,7 @@ export async function mount(ctx, el) {
   const menu = () =>
     where.menu([
       { label: "Messages", icon: "comment", href: "#/chat", role: "home", on: !ctx.space && !ctx.sub },
+      { label: "Search messages", icon: "search", href: "#/chat/search", role: "home", on: !ctx.space && ctx.sub === "search" },
       { label: "Find spaces", href: "#/discover/chat", role: "find" },
       ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}`, on: !ctx.space && ctx.sub === c.id, count: c.unread })),
       { label: "New conversation", run: start, role: "add" },
@@ -286,7 +288,7 @@ export async function mount(ctx, el) {
         shown = null;
         return roomEl.replaceChildren(empty(`#${c.name} is read by ${whoName(c.item.meta.read, rs, directory)} only.`));
       }
-      shown = await roomUI.show(roomEl, space.channel(gsp, c.id.split("/").pop(), c.name), `#${c.name}`, { back });
+      shown = await roomUI.show(roomEl, space.channel(gsp, c.id.split("/").pop(), c.name), `#${c.name}`, { back, acts: headActs(ctx, theme, to) });
       return;
     }
     // The address follows the channel open (a reload, a link: the same channel).
@@ -295,7 +297,7 @@ export async function mount(ctx, el) {
     drawChannels();
     shown?.close();
     shown = null;
-    const room = await roomUI.show(roomEl, c, c.title ?? `#${c.name}`, { back });
+    const room = await roomUI.show(roomEl, c, c.title ?? `#${c.name}`, { back, acts: headActs(ctx, theme, to) });
     if (channel === c) shown = room;
     else room.close(); // (another opened meanwhile)
   }
@@ -339,8 +341,8 @@ export async function mount(ctx, el) {
     accepted ??= conversation.accept().catch(e => ctx.log("conversation", { what: ctx.say(e) })).then(() => ((inboxRead = true), el.isConnected && !ctx.space && draw().then(() => openAt())));
     const openAt = async () => {
       if (ctx.space || !el.isConnected) return; // (a space opened while this list was read: its page stays)
-      // RIVER's ROOMS (Freenet's other group chat), kept with the account: a page of their own.
-      if (/^river(\/|$)/.test(ctx.sub ?? "")) {
+      // RIVER's ROOMS (Freenet's other group chat), kept with the account: a page of their own. SEARCH (`chat-search`): too.
+      if (/^(river(\/|$)|search$)/.test(ctx.sub ?? "")) {
         showOpen(true);
         if (riverOpen === ctx.sub) return;
         const sub = (riverOpen = ctx.sub), turn = ++riverTurn, open = () => el.isConnected && riverOpen === sub && turn === riverTurn;
@@ -383,7 +385,7 @@ export async function mount(ctx, el) {
       const title = sp.kind === "group" ? sp.name : document.createElement("span");
       if (typeof title !== "string") title.append(directory.nameEl(sp.with));
       const found = performance.now();
-      const room = await roomUI.show(roomEl, sp, title, { back });
+      const room = await roomUI.show(roomEl, sp, title, { back, acts: headActs(ctx, theme, `#/chat/${sp.id}`) });
       if (shownConv !== sp) return room.close(); // (another opened meanwhile)
       shown = room;
       room.settled?.then(() => ctx.log("chat", { what: `a conversation opened: found after ${sec(began, found)}, its messages ${sec(found)} after` }));
@@ -504,9 +506,10 @@ const talksBox = ({ theme, directory, start }) => ({ list: l, open, inboxRead: r
   return box;
 };
 const sec = (from, to = performance.now()) => `${((to - from) / 1000).toFixed(1)} s`;
-// ONE OF RIVER's PAGES by its address: the rooms, the public ones, or a room (and how long it took, in the record).
+// SEARCH, or ONE OF RIVER's PAGES by its address: the rooms, the public ones, or a room (and how long it took, in the record).
 async function riverAt(ctx, sub, { roomEl, people, open, back }) {
   const began = performance.now();
+  if (sub === "search") return (await ctx.require("chat-search")).show(roomEl, { back });
   const page = await ctx.require("river-page");
   if (sub === "river/find") return page.find(roomEl);
   if (sub === "river" || sub.startsWith("river/join/")) return page.show(roomEl, { back, invite: sub.slice(11) });
@@ -530,6 +533,10 @@ const riverLines = (ctx, rivers) => {
   return [...rivers.map(room), { label: rivers.length ? "Manage or add rooms" : "Join or make a room", href: "#/chat/river", on: !ctx.space && /^river(\/find)?$/.test(ctx.sub), ...(rivers.length ? { icon: "settings" } : { role: "add" }), section }];
 };
 
+// The buttons of a room's title bar (`to`: its address): search in it.
+const headActs = (ctx, theme, to) => [
+  theme.h("button", { type: "button", className: "cw-flat", title: "Search in here", ariaLabel: "Search in here", onclick: () => ctx.background("chat: search", ctx.require("chat-search").then(s => s.open({ where: to }))) }, theme.icon("search")),
+];
 // One channel in the list.
 function channelRow(theme, c, { on, unread, open }) {
   const row = Object.assign(document.createElement("div"), { className: "ch" });
@@ -560,7 +567,7 @@ function earlyChannel(space, s, cid) {
 // CHAT's FIND SPACES: the page every app has (`find-spaces`), with Chat's own menu.
 async function openSpaces(ctx, el, { conversation }) {
   const [where, talks] = [await ctx.require("where"), await conversation.list()];
-  const menu = rivers => where.menu([{ label: "Messages", icon: "comment", href: "#/chat", role: "home" }, { label: "Find spaces", href: "#/discover/chat", role: "find", on: true }, ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}` })), ...(rivers ? riverLines(ctx, rivers) : [])], "/chat");
+  const menu = rivers => where.menu([{ label: "Messages", icon: "comment", href: "#/chat", role: "home" }, { label: "Search messages", icon: "search", href: "#/chat/search", role: "home" }, { label: "Find spaces", href: "#/discover/chat", role: "find", on: true }, ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}` })), ...(rivers ? riverLines(ctx, rivers) : [])], "/chat");
   menu(null);
   if (await (await ctx.require("space")).me()) ctx.background("chat: River rooms", ctx.require("river").then(async river => {
     const read = async () => river.rooms().then(rooms => el.isConnected && menu(rooms));
