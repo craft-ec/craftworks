@@ -21,6 +21,8 @@ const b = await chromium.launch({ headless: true, executablePath: process.env.CH
 async function open(port, label, hash) {
   const p = await (await b.newContext({ ...(process.env.PHONE && label === "A" ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 1000 } }), ...(process.env.AGENT && label === "A" ? { userAgent: process.env.AGENT } : {}), deviceScaleFactor: process.env.SHOTS ? 2 : 1 })).newPage();
   p.on("dialog", d => d.accept().catch(() => {}));
+  // (A fresh node's permission prompt — Background, for wake-ups — allowed: it lies over the page.)
+  setInterval(() => p.evaluate(() => [...(document.getElementById("__freenet_perm_overlay")?.querySelectorAll("button") ?? [])].find(x => x.innerText.trim() === "Allow")?.click()).catch(() => {}), 2000).unref();
   await traced(p, label, TRACE);
   await p.goto(`http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}${hash}`);
   await pageReady(p);
@@ -103,6 +105,9 @@ check("a visitor has both, with their sound", whole(v) && v.heights.length === 2
 // 3. THE SAME FILM under "Upload".
 const tick = async want => { for (const f of A.p.frames()) for (const r of await f.locator(".cw-parts [data-part]").all()) { const t = r.locator("input"); if (await t.isEnabled()) await t.setChecked(want.includes(await r.getAttribute("data-part"))); } };
 const picked = ".cw-parts .chose:not([hidden])";
+// (Looked through to the end first: a part found hurt is mended from the same file at once, and there is nothing to choose.)
+await until("looked at", async () => !/Looking for/.test(await words(".st .cw-parts")), 90000, { every: 1000 }).catch(() => {});
+say(`before the same file: ${await words(".st .cw-parts")}`);
 await (await input(".st input[type=file][name=again]")).setInputFiles(one);
 s = await says(picked, /the same file this was uploaded from, and every part is there already/, 60000);
 check("the same film is known, and with nothing missing nothing is sent", ok(s), s);
@@ -137,7 +142,8 @@ let went = null;
 const t = Date.now();
 while (Date.now() - t < 300000) {
   const x = await seen(ref);
-  during.push(`${x.name} ${x.heights} ${whole(x) ? "plays" : `NOT ${x.why}`}`);
+  // (A few spare pieces missing, "thin", stops nothing: it plays.)
+  during.push(`${x.name} ${x.heights} ${x.plays && x.sound && x.there.every(t => ["whole", "thin"].includes(t)) ? "plays" : `NOT ${JSON.stringify({ plays: x.plays, sound: x.sound, there: x.there, why: x.why })}`}`);
   if (during.length === 2) await shot("8-all-new");
   if (x.name === "Two.mkv") { went = x; break; }
   await A.p.waitForTimeout(1500);

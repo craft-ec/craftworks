@@ -127,7 +127,7 @@ await A.p.waitForTimeout(Number(process.env.CUT ?? 600) * 1000);
 say("after", process.env.CUT ?? 600, "s the page says:", (await words(".st .cw-parts")).slice(0, 400));
 await shot("04-node-silent");
 process.kill(Number(process.env.PID_A), "SIGCONT");
-const amount = async () => { const m = /Being added now: [^·]* · ([\d.]+) (MB|GB) of/.exec(await words(".st .cw-parts")); return m ? m[1] * (m[2] === "GB" ? 1000 : 1) : null; };
+const amount = async () => { const m = /Being added now: uploading[^·]* · ([\d.]+) (MB|GB) of/.exec(await words(".st .cw-parts")); return m ? m[1] * (m[2] === "GB" ? 1000 : 1) : null; };
 const at = await amount();
 const later = await until("it goes on", async () => { const n = await amount(); return n > (at ?? 0) + 20 ? n : null; }, 300000, { every: 2000 }).catch(() => null);
 check("its node back, it goes on by itself", later !== null, { at, later });
@@ -146,7 +146,7 @@ s = await says(".st .cw-parts", /1080p .*Needs you: .*Choose the same file again
 check("… and its page", ok(s), s);
 await shot("06-choose-again");
 await (await input(".st input[type=file][name=again]")).setInputFiles(path);
-s = await says(".st .cw-parts", /Checking whether it is the same file, all of it/, 20000, 100);
+s = await says(".st .cw-parts", /Checking (whether|that) it is the same file, all of it/, 20000, 100);
 check("the file is compared, and says so", ok(s), s.slice(0, 200));
 s = await says(".st .cw-parts", /1080p .*Being uploaded now: uploading[^·]* · [1-9][\d.]* (MB|GB) of/i, 30 * 60000, 500);
 const first = /uploading[^·]* · ([\d.]+) (MB|GB) of/i.exec(s);
