@@ -8,7 +8,7 @@
 //   await copies.paper(kind, value)            // → { html, css }, for `ctx.print(title, html, css)`: all of it, on pages
 //
 // THE PURE PARTS (tested: tools/office-copy.test.mjs) take plain models: a document's lines `[{ block, runs: [{ text,
-// marks }] }]`, a sheet's cells `[{ r, c, input, value, look }]`, a deck's `{ slides, look }`; each gives a ZIP's parts,
+// marks }] }]`, a spreadsheet's sheets `[{ name, cells: [{ r, c, input, value, look }] }]`, a deck's `{ slides, look }`; each gives a ZIP's parts,
 // `[{ name, text }]`.
 const FORMATS = {
   doc: [["docx", "Word (.docx)"], ["md", "Markdown (.md)"]],
@@ -68,56 +68,71 @@ export function docx(lines) {
   ];
 }
 
-// ── EXCEL ──
-const column = c => String.fromCharCode(65 + c); // (A to Z: `sheet-grid`'s width)
-export function xlsx(cells) {
-  const S = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`;
-  // THE LOOKS a cell can have, each once: 0 the plain one.
-  const looks = [""];
-  const FORMAT = { num: 4, pct: 10, cur: 164 };
-  const lookOf = ({ b, i, al, n } = {}) => {
-    const align = ["left", "center", "right"].includes(al) ? al : "";
-    const xf = `<xf numFmtId="${FORMAT[n] ?? 0}" fontId="${(b ? 1 : 0) + (i ? 2 : 0)}" fillId="0" borderId="0" xfId="0"${FORMAT[n] ? ` applyNumberFormat="1"` : ""}${b || i ? ` applyFont="1"` : ""}${align ? ` applyAlignment="1"><alignment horizontal="${align}"/></xf>` : "/>"}`;
-    if (!align && !b && !i && !FORMAT[n]) return 0;
-    if (!looks.includes(xf)) looks.push(xf);
-    return looks.indexOf(xf);
-  };
+// ── EXCEL ── (`sheets`: [{ name, widths: [[c, px]], cells: [{ r, c, input, value, look }] }]; a number format as Excel writes it: `look.n`)
+const column = c => (c < 26 ? "" : column(Math.floor(c / 26) - 1)) + String.fromCharCode(65 + (c % 26));
+// (What Excel has had only since 2010 goes by a longer name in its files.)
+const NEWER = /\b(IFS|SWITCH|TEXTJOIN|CONCAT|XLOOKUP|MAXIFS|MINIFS|IFNA|XOR|ISOWEEKNUM|DAYS|UNICHAR|MODE\.SNGL|RANK\.EQ|STDEV\.[SP]|VAR\.[SP]|PERCENTILE\.INC|QUARTILE\.INC)(?=\()/gi;
+const formulaFor = src => src.replace(/"(?:[^"]|"")*"|[^"]+/g, t => (t[0] === '"' ? t : t.replace(NEWER, "_xlfn.$1")));
+function sheetPart(S, { cells, widths = [] }, lookOf) {
   const rows = new Map(); // r → its cells, in order
   for (const { r, c, input = "", value = "", look } of [...cells].sort((a, b) => a.r - b.r || a.c - b.c)) {
     const s = lookOf(look);
     const at = `r="${column(c)}${r + 1}"${s ? ` s="${s}"` : ""}`;
-    const formula = input.startsWith("=");
     const words = t => `<c ${at} t="inlineStr"><is><t xml:space="preserve">${x(t)}</t></is></c>`;
-    // (`2^3^2` is read from the right here and from the left there: its value alone. A formula this app cannot work
-    // out goes as it was typed, as text.)
-    const same = formula && (input.match(/\^/g)?.length ?? 0) < 2;
-    const f = same ? `<f>${x(input.slice(1).trim())}</f>` : "";
+    const f = input.startsWith("=") ? `<f>${x(formulaFor(input.slice(1).trim()))}</f>` : "";
+    const error = String(value?.e ?? "");
     let out;
     if (typeof value === "number" && Number.isFinite(value)) out = `<c ${at}>${f}<v>${value}</v></c>`;
-    else if (value === "#DIV/0" && same) out = `<c ${at} t="e">${f}<v>#DIV/0!</v></c>`;
-    else if (formula && (value === "" || String(value).startsWith("#") || typeof value === "number")) out = words(input);
-    else if (formula) out = `<c ${at} t="str">${f}<v>${x(value)}</v></c>`;
-    else if (input !== "") out = words(input);
+    else if (typeof value === "boolean") out = `<c ${at} t="b">${f}<v>${value ? 1 : 0}</v></c>`;
+    // (A formula this app cannot work out goes as it was typed, as text.)
+    else if (error) out = /^#(ERROR!|NAME\?|CYCLE!)$/.test(error) ? words(input) : `<c ${at} t="e">${f}<v>${x(error)}</v></c>`;
+    else if (f) out = `<c ${at} t="str">${f}<v>${x(value)}</v></c>`;
+    else if (input !== "") out = words(value);
     else if (s) out = `<c ${at}/>`;
     else continue;
     rows.set(r, (rows.get(r) ?? "") + out);
   }
-  const font = (b, i) => `<font>${b ? "<b/>" : ""}${i ? "<i/>" : ""}<sz val="11"/><name val="Calibri"/></font>`;
+  const cols = widths.length ? `<cols>${[...widths].sort((a, b) => a[0] - b[0]).map(([c, px]) => `<col min="${c + 1}" max="${c + 1}" width="${((px - 5) / 7).toFixed(2)}" customWidth="1"/>`).join("")}</cols>` : "";
+  return `${HEAD}<worksheet ${S}><sheetFormatPr defaultColWidth="13.57" defaultRowHeight="15"/>${cols}<sheetData>${[...rows].map(([r, out]) => `<row r="${r + 1}">${out}</row>`).join("")}</sheetData></worksheet>`;
+}
+export function xlsx(sheets) {
+  const S = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`;
+  // THE LOOKS a cell can have, each once: 0 the plain one; and the fonts, fills and number formats they name.
+  const [looks, fonts, fills, formats] = [[""], [""], ["", "gray125"], []];
+  const nth = (list, v) => (list.includes(v) || list.push(v), list.indexOf(v));
+  const argb = c => (/^#[0-9a-f]{6}$/i.test(c ?? "") ? `FF${c.slice(1).toUpperCase()}` : "");
+  const lookOf = ({ b, i, u, s, co, bg, al, n } = {}) => {
+    const align = ["left", "center", "right"].includes(al) ? al : "";
+    const font = `${b ? "<b/>" : ""}${i ? "<i/>" : ""}${s ? "<strike/>" : ""}${u ? "<u/>" : ""}${argb(co) ? `<color rgb="${argb(co)}"/>` : ""}`;
+    if (!align && !font && !argb(bg) && !n) return 0;
+    return nth(looks, `<xf numFmtId="${n ? 164 + nth(formats, n) : 0}" fontId="${nth(fonts, font)}" fillId="${argb(bg) ? nth(fills, argb(bg)) : 0}" borderId="0" xfId="0"${n ? ` applyNumberFormat="1"` : ""}${font ? ` applyFont="1"` : ""}${argb(bg) ? ` applyFill="1"` : ""}${align ? ` applyAlignment="1"><alignment horizontal="${align}"/></xf>` : "/>"}`);
+  };
+  const pages = sheets.map(s => sheetPart(S, s, lookOf));
+  // (A sheet's name as Excel takes it: 31 letters, none of []:*?/\, each its own.)
+  const taken = new Set();
+  const names = sheets.map(({ name }, i) => {
+    let n = String(name || `Sheet${i + 1}`).replace(/[[\]:*?/\\]/g, " ").slice(0, 31).trim() || `Sheet${i + 1}`;
+    for (let k = 2; taken.has(n.toLowerCase()); k++) n = `${n.slice(0, 27)} ${k}`;
+    return taken.add(n.toLowerCase()), n;
+  });
+  const list = (tag, all, one) => `<${tag} count="${all.length}">${all.map(one).join("")}</${tag}>`;
   return [
-    { name: "[Content_Types].xml", text: types([["xl/workbook.xml", "spreadsheetml.sheet.main"], ["xl/worksheets/sheet1.xml", "spreadsheetml.worksheet"], ["xl/styles.xml", "spreadsheetml.styles"]]) },
+    { name: "[Content_Types].xml", text: types([["xl/workbook.xml", "spreadsheetml.sheet.main"], ...pages.map((_, i) => [`xl/worksheets/sheet${i + 1}.xml`, "spreadsheetml.worksheet"]), ["xl/styles.xml", "spreadsheetml.styles"]]) },
     { name: "_rels/.rels", text: rels([["r1", "officeDocument", "xl/workbook.xml"]]) },
-    { name: "xl/workbook.xml", text: `${HEAD}<workbook ${S} xmlns:r="${REL}"><sheets><sheet name="Sheet1" sheetId="1" r:id="sheet"/></sheets><calcPr calcId="0" fullCalcOnLoad="1"/></workbook>` },
-    { name: "xl/_rels/workbook.xml.rels", text: rels([["sheet", "worksheet", "worksheets/sheet1.xml"], ["styles", "styles", "styles.xml"]]) },
-    { name: "xl/worksheets/sheet1.xml", text: `${HEAD}<worksheet ${S}><sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="26" width="14" customWidth="1"/></cols><sheetData>${[...rows].map(([r, out]) => `<row r="${r + 1}">${out}</row>`).join("")}</sheetData></worksheet>` },
-    { name: "xl/styles.xml", text: `${HEAD}<styleSheet ${S}><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/></numFmts><fonts count="4">${font(0, 0)}${font(1, 0)}${font(0, 1)}${font(1, 1)}</fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${looks.length}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${looks.slice(1).join("")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>` },
+    { name: "xl/workbook.xml", text: `${HEAD}<workbook ${S} xmlns:r="${REL}"><sheets>${names.map((n, i) => `<sheet name="${x(n)}" sheetId="${i + 1}" r:id="sheet${i + 1}"/>`).join("")}</sheets><calcPr calcId="0" fullCalcOnLoad="1"/></workbook>` },
+    { name: "xl/_rels/workbook.xml.rels", text: rels([...pages.map((_, i) => [`sheet${i + 1}`, "worksheet", `worksheets/sheet${i + 1}.xml`]), ["styles", "styles", "styles.xml"]]) },
+    ...pages.map((text, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, text })),
+    { name: "xl/styles.xml", text: `${HEAD}<styleSheet ${S}>${formats.length ? list("numFmts", formats, (n, i) => `<numFmt numFmtId="${164 + i}" formatCode="${x(n)}"/>`) : ""}${list("fonts", fonts, f => `<font>${f.replace(/<color.*$/, "")}<sz val="11"/>${/<color.*$/.exec(f)?.[0] ?? ""}<name val="Calibri"/></font>`)}${list("fills", fills, (f, i) => `<fill>${i > 1 ? `<patternFill patternType="solid"><fgColor rgb="${f}"/></patternFill>` : `<patternFill patternType="${f || "none"}"/>`}</fill>`)}<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${looks.length}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${looks.slice(1).join("")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>` },
   ];
 }
 // The rows up to the last cell that holds something, each as wide as the widest.
 export function csv(cells, cell) {
   const full = cells.filter(c => c.input !== "");
   const [h, w] = [Math.max(0, ...full.map(c => c.r + 1)), Math.max(0, ...full.map(c => c.c + 1))];
-  const at = new Map(full.map(c => [`${c.r}:${c.c}`, c.value]));
-  return Array.from({ length: h }, (_, r) => `${Array.from({ length: w }, (_, c) => cell(at.get(`${r}:${c}`) ?? "")).join(",")}\r\n`).join("");
+  // (A number is written as it is: `cell` marks what begins as a formula does, and `-3` marked so is no number any more.)
+  const said = c => (typeof c.value === "number" ? String(c.said ?? c.value) : cell(c.value?.e ?? (typeof c.value === "boolean" ? String(c.value).toUpperCase() : c.said ?? c.value)));
+  const at = new Map(full.map(c => [`${c.r}:${c.c}`, said(c)]));
+  return Array.from({ length: h }, (_, r) => `${Array.from({ length: w }, (_, c) => at.get(`${r}:${c}`) ?? "").join(",")}\r\n`).join("");
 }
 
 // ── POWERPOINT ── (a slide of 960 × 540, as `slide-deck` draws it; a point each)
@@ -196,15 +211,16 @@ export function docPaper(lines) {
   }
   return out + (list && `</${list}>`);
 }
-export function sheetPaper(cells, shown) {
+export function sheetPaper(cells) {
   const full = cells.filter(c => c.input !== "");
   const [h, w] = [Math.max(0, ...full.map(c => c.r + 1)), Math.max(0, ...full.map(c => c.c + 1))];
   const at = new Map(full.map(c => [`${c.r}:${c.c}`, c]));
   const td = c => {
     if (!c) return "<td></td>";
-    const { b, i, al, n } = c.look ?? {};
-    const style = [b && "font-weight:700", i && "font-style:italic", ["left", "center", "right"].includes(al) && `text-align:${al}`].filter(Boolean).join(";");
-    return `<td${typeof c.value === "number" ? ` class="n"` : ""}${style && ` style="${style}"`}>${x(shown(c.value, n))}</td>`;
+    const { b, i, u, s, al, bg, co } = c.look ?? {};
+    const colour = x => /^#[0-9a-f]{6}$/i.test(x ?? "");
+    const style = [b && "font-weight:700", i && "font-style:italic", (u || s) && `text-decoration:${u ? "underline " : ""}${s ? "line-through" : ""}`.trim(), ["left", "center", "right"].includes(al) && `text-align:${al}`, colour(bg) && `background:${bg}`, colour(co) && `color:${co}`].filter(Boolean).join(";");
+    return `<td${typeof c.value === "number" ? ` class="n"` : ""}${style && ` style="${style}"`}>${x(c.shown)}</td>`;
   };
   return `<table>${Array.from({ length: h }, (_, r) => `<tr>${Array.from({ length: w }, (_, c) => td(at.get(`${r}:${c}`))).join("")}</tr>`).join("")}</table>`;
 }
@@ -220,20 +236,26 @@ export function deckPaper({ slides, look }) {
 
 export async function start(ctx) {
   // (Each editor's own reading of what it holds: one implementation, here as on the screen.)
-  const cellsOf = async ({ cells }) => {
-    const { evaluate, parseRef } = await ctx.require("sheet-grid");
-    const parse = s => {
-      try {
-        return JSON.parse(s ?? "{}") ?? {};
-      } catch {
-        return {};
-      }
-    };
-    return [...new Set(Object.keys(cells).filter(k => /^[cf]:/.test(k)).map(k => k.slice(2)))].flatMap(key => {
-      const at = parseRef(key);
-      return at ? [{ ...at, input: String(cells[`c:${key}`] ?? ""), value: evaluate(cells, key), look: parse(cells[`f:${key}`]) }] : [];
+  // A spreadsheet's sheets, each cell by what it is to hold, what it comes to and how it is shown.
+  const sheetsOf = async ({ cells }) => {
+    const [B, F, C] = await Promise.all([ctx.require("sheet-book"), ctx.require("sheet-format"), ctx.require("sheet-calc")]);
+    const book = B.bookOf(cells);
+    const calc = C.of(book);
+    return book.tabs.map(({ id, name }) => {
+      const t = book.tab(id);
+      const at = ({ r, c }) => {
+        const raw = t.raw(r, c);
+        const n = calc.format(t, r, c);
+        const value = calc.value(t, r, c);
+        // (A day goes into a CSV as the day it is; any other number as it is, to be counted with.)
+        return { r, c, input: raw[0] === "=" ? t.seen(raw) : raw, value: value ?? "", shown: calc.shown(t, r, c), said: typeof value !== "number" ? undefined : F.isDate(n) ? F.shown(value, /y/.test(F.codeOf(n)) ? (Number.isInteger(value) ? "date" : "datetime") : n) : F.plain(value), look: { ...t.look(r, c), n: F.codeOf(n) } };
+      };
+      const widths = Array.from({ length: t.used.c }, (_, c) => [c, t.width(c)]).filter(([, px]) => px !== 100);
+      return { id, name, widths, cells: t.dressed().map(at) };
     });
   };
+  // (CSV and paper: the one sheet shown.)
+  const cellsOf = async value => ((all, one) => (one ?? all[0]).cells)(...(all => [all, all.find(s => s.id === value.sheet)])(await sheetsOf(value)));
   const docOf = async ({ text, marks }) => {
     const { linesOf, blockOf, runsOf } = await ctx.require("doc-editor");
     return linesOf(text).map(l => ({ block: blockOf(marks, l, text), runs: runsOf(text, marks, l) }));
@@ -245,7 +267,7 @@ export async function start(ctx) {
   const MAKE = {
     docx: async value => docx(await docOf(value)),
     md: async value => `${(await ctx.require("doc-editor")).toMarkdown(value)}\n`,
-    xlsx: async value => xlsx(await cellsOf(value)),
+    xlsx: async value => xlsx(await sheetsOf(value)),
     // (Its first bytes say it is UTF-8: Excel reads it as the computer's old alphabet otherwise.)
     csv: async value => {
       const { csvCell } = await ctx.require("form-fields");
@@ -261,7 +283,7 @@ export async function start(ctx) {
   }
   const DRAW = {
     doc: async value => docPaper(await docOf(value)),
-    sheet: async value => sheetPaper(await cellsOf(value), (await ctx.require("sheet-grid")).shown),
+    sheet: async value => sheetPaper(await cellsOf(value)),
     deck: async value => deckPaper(await deckOf(value)),
   };
   const paper = async (kind, value) => ({ html: await DRAW[kind](value), css: PAPER[kind] });

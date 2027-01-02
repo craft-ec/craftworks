@@ -6,6 +6,7 @@
 //   const zip = await ctx.require("zip");
 //   const z = await zip.open(blob)        // throws: "not a ZIP file", "a ZIP64 file is not read here"
 //   z.names()                             // every entry's name, in the file's order (folders left out)
+//   z.size(name)                          // how long it is unpacked, as the file says
 //   await z.blob(name, type)              // its bytes as a Blob (or null: no such entry)
 //   await z.text(name)                    // its text (UTF-8), or null
 //   zip.pack([{ name, text }])            // → its bytes: each entry stored as it is, in that order
@@ -99,6 +100,7 @@ export async function start(ctx) {
 
     return {
       names: () => [...entries.keys()],
+      size: name => entries.get(name)?.size ?? 0,
       blob: blobOf,
       text: async name => {
         const b = await blobOf(name);
