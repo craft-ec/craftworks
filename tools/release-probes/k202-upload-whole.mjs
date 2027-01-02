@@ -26,7 +26,7 @@ async function open(port, label, hash) {
   await pageReady(p);
   return { p, f: p.frameLocator("#app"), ev: (fn, arg) => p.frames().find(x => x !== p.mainFrame() && x.url() !== "about:srcdoc").evaluate(fn, arg) };
 }
-const [A, G] = await Promise.all([open(17692, "A", "#/settings"), open(17693, "G", "#/")]);
+const [A, G] = await Promise.all([open(process.env.PORT_A ?? 17692, "A", "#/settings"), open(process.env.PORT_G ?? 17693, "G", "#/")]);
 if (await A.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) {
   await A.ev(async () => (await app.require("auth")).logout()).catch(() => {});
   await A.p.reload();

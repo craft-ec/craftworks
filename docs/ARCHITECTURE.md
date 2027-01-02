@@ -444,11 +444,11 @@ decide what loads, and nothing else is asked. The post's own captions come first
   language, the size and Off; the same lines as a transcript under it, where a click plays from a line.
 - AN AUDIO plays as a video does (12-25): the same controls (`player-chrome`), on its cover, in one square size wherever
   it is — its page, a post, the editor — before and while it plays; no cover: its icon there. Its speed is on the bar.
-- ITS QUALITY (1-02): a song is made SMALL (96 kbps) and HIGH (192 kbps; 160 from a source of less, and one version of 128
-  where that is little: a file is never made larger than it is worth), and a FLAC, where its uploader asks, LOSSLESS too:
+- ITS QUALITY (1-02): a song is made in AAC 96 kbps and 192 kbps (160 from a source of less, and one version of 128
+  where that is little: a file is never made larger than it is worth), and a FLAC, where its uploader asks, as it is too:
   its own packets copied (`video-copy`), so the same FLAC is stored once. Chosen on its cover, under the line; kept for the
-  next song, a phone's apart from a computer's. Automatic follows the link and is never the lossless one, which is many times the
-  data. What a slow link can't bring in time comes from the version under it, as a video's does.
+  next song, a phone's apart from a computer's. Automatic follows the link and is never the FLAC, which is many times the
+  data. Each is named by what it measures (`kinds.soundName`: “AAC 192 kbps”, “FLAC 16-bit, 44.1 kHz”), never small or high. What a slow link can't bring in time comes from the version under it, as a video's does.
 - WHAT PLAYS goes on whatever app is open (`now-playing`, the page's; 12-25). An app's frame ends when it is left, so an
   audio always plays in the PAGE, and a cover in a frame shows and drives it; a video plays on its page, driven from there
   the same way, and goes on in the page once that page is left (`lend`, `takeBack`). One thing plays at a time, in one
