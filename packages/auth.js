@@ -105,8 +105,9 @@ export async function start(ctx) {
       // (Read already, as a rule: the dialog lists the accounts of every build. One slow to say is not waited for: the
       // housekeeping reads it, and says so if it holds this account.)
       const missing = ctx.optional("auth: keys missing", missingKeys(), () => null);
-      tell("Your PIN is right. Looking whether an earlier version on your node still holds your keys");
-      await bounded(readAll("the earlier builds still holding this account"), READ_WAIT_MS, "reading the earlier builds");
+      // (Read already, as a rule: said only when it is waited for.)
+      const looking = setTimeout(() => tell("Your PIN is right. Looking whether an earlier version on your node still holds your keys"), 800);
+      await bounded(readAll("the earlier builds still holding this account"), READ_WAIT_MS, "reading the earlier builds").finally(() => clearTimeout(looking));
       if (r.movedFrom || ctx.identityPrior.some(p => holdsStill(p, who))) {
         tell("Your PIN is right. Bringing your keys over from the version before");
         await bounded(retireEarlier(pin, r.movedFrom ?? null, r.movedWhole ?? false, who), 120_000, "the retirement walk");
