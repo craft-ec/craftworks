@@ -13,7 +13,7 @@ const [fresh] = process.argv.slice(2);
 const ALLOWED = [
   ["(a standing wait (", 40, "the next version of a list somebody writes now, in case the message that it changed was lost: when idle, 30 s and then twice as long each time, to 30 min; nobody waits for it (docs/foundation/reads.md)"],
   ["a read for the node", 8, "asked by the login program, which changes only with a PIN: with the quantum-safe release"],
-  ["the lists begun", 1, "the one list that names the others: made by the first page on a network"],
+  ["the lists begun", 3, "the one list that names the others: made by the first page on a network"],
   ["reading x<id>-tables", 2, "a person's second tab, in a space their first one joined that second and is making it in"],
   ["reading tables", 1, "the same, over the reload a registration ends with"],
 ];

@@ -77,7 +77,9 @@ export async function start(ctx) {
           if (r?.left) return "left";
           const said = nodeSaid.get(sp.id);
           if (said === "not-listed" && r && !r.namesMe) return "not listed (its node read the list whole)";
-          return said === "not-migrated" ? "no tree (its node read no key operation: not migrated)" : null;
+          // (NOT one made or joined within a day: its node may have read it a moment before its owner's key operations were
+          // named there — 01-02, k100: put out 26 s after joining — and reads it again as they are. An MLS space is months old.)
+          return said === "not-migrated" && Date.now() - (sp.since ?? 0) > 864e5 ? "no tree (its node read no key operation: not migrated)" : null;
         };
         const why = await ctx.optional("upkeep: removed", gone(), () => null);
         if (why) {
