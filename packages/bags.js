@@ -12,7 +12,7 @@
 //   bags.wrote()                                     // the ids (hex) of the bags this page wrote into
 //   bags.found(id)                                   // whether this page read that bag and it was there
 export async function start(ctx) {
-  const { core, glue, ask, WAIT, within, contract, changed: wrote, bytes, setCopies } = await ctx.require("node");
+  const { core, glue, ask, WAIT, within, contract, changed: wrote, bytes, setCopies, idle, tellFollowers } = await ctx.require("node");
   const bagCode = await ctx.require("bag-wasm");
   const Core = glue.CraftworksCore;
   const enc = new TextEncoder();
@@ -84,15 +84,17 @@ export async function start(ctx) {
   // what members announced since).
   // `strict`: NO ANSWER throws ("no answer: …") instead of reading as empty — for what must not be decided over a bag
   // that did not answer (a statement, an assignment, a scan cursor): silence is not "nothing there".
+  // `newest`: a list somebody else's message, invitation or device waits on: looked over once against the other nodes (below).
   // `seldom`: most likely never made (a month gone by with nothing listed): "not there" is believed for 10 min and longer.
   // Through the DOOR (`node.contract`, FOUNDATION §2 R6): read once and followed — every bag, so its copy is never
   // stale; a held bag answers from the copy with no GET (`follow` kept for its callers: every read follows now).
-  async function read(address, what, { show = false, follow = false, strict = false, absent = false, seldom = false } = {}) {
+  async function read(address, what, { show = false, follow = false, strict = false, absent = false, seldom = false, newest: asNewest = false } = {}) {
     const id = Core.bag_id(bagCode, address);
     const full = (async () => {
       const said = await ctx.optional("index: ask", contract(id, what, { frames: () => core.frames_follow(bytes(id))[1], match: x => (x.kind === "got" || x.kind === "get-failed") && x.id === id, ms: WAIT.answer, seldom }), () => ({ kind: "silent" }));
       if (said.held || said.kind === "got") {
         there.add(id);
+        if (asNewest && !lists.has(id)) lookOver(id, () => newest(id, address, what));
         return held(address, id);
       }
       if (said.kind === "get-failed" && absent) return null;
@@ -105,6 +107,63 @@ export async function start(ctx) {
     if (early) return early.x;
     ctx.background("index: full.then", full.then(x => x.length && changed.forEach(f => f())));
     return held(address, id);
+  }
+
+  // A LIST AS THE OTHER NODES HAVE IT, ONCE (1-2, Freenet 0.2.160 to 1.0.3, private nodes): a node that was off learns what changed in the lists
+  // it follows only as its neighbours compare 64 of all they share with it every 5 minutes, in turn: with 600 held, 9 of 10 followed
+  // lists were old after minutes, and every read, every follow, is answered from the node's own old copy. A friend's new
+  // device was not in the space's writers list, and its messages did not show. A PUT does compare: the node reconciles it
+  // with another holder and takes what it lacks (all 32 old ones within 10 s) — so the list is PUT once, EMPTY, which adds nothing.
+  // Only a list FOUND here (one not there is its owner's to make), once a page, and once more after the node or the computer was away;
+  // when nothing else is asked, and not before the node has neighbours (a PUT 10 s after its start reached nobody).
+  const NEIGHBOURS = 30e3, AWAY = 5 * 60e3;
+  const lists = new Map(); // id → { run, done }
+  let up = Date.now(), looking = null, ticking = false, quiet = false; // (`up`: since when the node is known to answer)
+  const lookSoon = () =>
+    (looking ??= setTimeout(() => {
+      looking = null;
+      ctx.background("bags: as the other nodes have them", (async () => {
+        // (Once: after that a put of its own on its way would be what it waits for.)
+        if (!quiet) await idle(WAIT.hint, 10e3);
+        quiet = true;
+        // (Together, as many as `last` lets through: one put behind a neighbour that went away is answered after 30 s and more.)
+        await Promise.all([...lists.values()].filter(l => !l.done).map(l => ((l.done = true), ctx.optional("bags: a list as the other nodes have it", l.run(), () => null))));
+      })());
+    }, Math.max(1000, up + NEIGHBOURS - Date.now())));
+  const away = () => {
+    up = Date.now();
+    quiet = false;
+    clearTimeout(looking);
+    looking = null;
+    for (const l of lists.values()) l.done = false;
+    if (lists.size) lookSoon();
+  };
+  // `run()`: puts the list `id` once more, empty, and takes what came. (A person's devices, too: `directory.listedAs`.)
+  function lookOver(id, run) {
+    if (!ticking) {
+      ticking = true;
+      addEventListener("craftworks:node-back", away);
+      // (The computer slept: this timer stood still with it.)
+      let ticked = Date.now();
+      ctx.every(null, 30e3, () => {
+        if (Date.now() - ticked > AWAY) away();
+        ticked = Date.now();
+      });
+    }
+    lists.set(id, { run, done: false });
+    lookSoon();
+  }
+  async function newest(id, address, what) {
+    const said = () => held(address, id).map(String).sort().join("|");
+    const before = said();
+    const [, frames] = core.bag_add(bagCode, address, new Uint8Array(0));
+    const name = Core.id_name(bytes(id));
+    await ask(frames, x => (x.kind === "put" && x.key === name) || x.kind === "refused", `${what}, as the other nodes have it`, WAIT.save, null, { last: true, quiet: true });
+    wrote(id);
+    await read(address, what);
+    if (said() === before) return;
+    ctx.log("read", { what: `${what}: this node's copy was old, the newest is here now` });
+    tellFollowers(id);
   }
 
   // ANY OPEN BAG by its address (a registry: the epoch's vouches): add an item (with its work), read its items.
@@ -146,5 +205,5 @@ export async function start(ctx) {
     }
     return out;
   }
-  return { drop, read, chained, chain, refAddress, wrote: () => [...wroteTo], found: id => there.has(id), onChange: f => changed.push(f) };
+  return { drop, read, lookOver, chained, chain, refAddress, wrote: () => [...wroteTo], found: id => there.has(id), onChange: f => changed.push(f) };
 }

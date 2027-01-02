@@ -452,6 +452,15 @@ export const start = async ctx => our => {
     mending.set(sp.id, left - 1);
     setTimeout(() => bags.has(sp.id) && ctx.optional("storage: mend list", bags.get(sp.id).then(b => b.mend()), () => null), 15000 * 2 ** (4 - left));
   }
+  // A DEVICE THE LIST NAMES WITH ITS ACCOUNT that is nobody's here, neither now nor one put out: this node may hold that
+  // account's devices as they were before it was off (`directory.listedAs`).
+  async function namedByList(sp, b) {
+    if (!sp.self || !b.dids.size) return;
+    await nodeDoor.idle();
+    const [directory, { byNode, members }] = [await ctx.require("directory"), await writersOf(sp)];
+    const here = new Set(members.map(m => m.did));
+    for (const [w, did] of b.dids) if (!byNode.has(w) && here.has(did)) await directory.listedAs(did, w);
+  }
   // A FRESH read shared: one in flight, or one done in the last few seconds, answers every table that asks (each open
   // table asked on every key or device change: a dozen identical reads at once).
   const freshAt = new Map(); // space id → when its last fresh read began
@@ -469,6 +478,7 @@ export const start = async ctx => our => {
           // "read every device": a feed nobody made is a 60 s not-found, owner 10-25).
           const b = { set: new Set(items.map(i => i?.w).filter(w => typeof w === "string")), blind: (items.unread ?? 0) > 0, pub: new Set(items.filter(i => typeof i?.w === "string" && typeof i?.pub === "string").map(i => `${i.w}|${i.pub}`)), dids: new Map(items.filter(i => typeof i?.w === "string" && typeof i?.did === "string").map(i => [i.w, i.did])), named: new Set(items.filter(i => typeof i?.did === "string").map(i => `${i.w}|${i.did}`)), list: items.some(i => i?.list), full: items.length + (items.unread ?? 0) >= 1000, mend: () => ctx.background("storage: mend list", mendList(sp, b)) };
           b.mend();
+          ctx.background("storage: devices its list names", namedByList(sp, b));
           ctx.log("storage", { what: `${sp.name ?? sp.id.slice(0, 8)}: writers bag — ${b.set.size} writer(s)${b.blind ? `, ${items.unread} entr(ies) not opened here: skipped` : ""}`, ms: Math.round(performance.now() - t0) });
           // A writer listed only under an EPOCH (before the list was sealed with the space's own key): listed again as
           // every member reads it, by whoever reads it now — once per page and writer.

@@ -368,6 +368,14 @@ export async function start(ctx) {
   // through `directory.devicesRead`, the one reader.
   const devicesOf = async did => core.devices_put((await codes())[2], (await codes())[0], did, []).idBytes;
   const readDevices = async did => get(await devicesOf(did), "reading the account's devices");
+  // …AS THE OTHER NODES HAVE IT (`bags`: a node that was off holds the old one): put once more with no credential, which adds
+  // none, and read again. Only one that was read here: a set not there is its account's to make.
+  async function devicesNewest(did) {
+    if (!(await readDevices(did))) return;
+    const [idlogCode, , devicesCode] = await codes();
+    await put(core.devices_put(devicesCode, idlogCode, did, []), "an account's devices, as the other nodes have them");
+    await readDevices(did);
+  }
   const made = new Map(); // DID hex → how many times this page put its devices contract
   async function putDevices(did, p) {
     await put(p, "the account's devices");
@@ -611,6 +619,7 @@ export async function start(ctx) {
     keyLogInfo,
     changeWords,
     readDevices,
+    devicesNewest,
     devicesMade,
     // An account's KEY LOG and DEVICES, by their ids (hex), those this page found or put; every one it put.
     contractsOf: async did => [await logOf(did), await devicesOf(did)].map(id => node.hex(id)).filter(id => there.has(id) || wrote.has(id)),

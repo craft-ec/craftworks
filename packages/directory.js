@@ -375,6 +375,27 @@ export async function start(ctx) {
     if (deviceSets.get(did) === p) deviceSets.delete(did);
     if (!deviceWatch.has(did)) onDevices(did, () => {});
   }
+  // A SPACE's LIST NAMES DEVICE `w` AS THEIRS, and their devices as read here do not (1-2, 1.0.0: a friend logged in on a
+  // new node while this one was off; the space's list was brought up to date, their own devices were as before, and what
+  // the new one wrote was nobody's): their devices once more as the other nodes have them (`bags.lookOver`), the watchers told. At most
+  // `NAMED` devices a person and page (anybody in the space can write anything in its list).
+  const NAMED = 3;
+  const namedHere = new Map(); // did → Set(w)
+  async function listedAs(did, w) {
+    const seen = namedHere.get(did) ?? new Set();
+    if (seen.has(w) || seen.size >= NAMED) return;
+    namedHere.set(did, seen.add(w));
+    if ((await devices(did)).includes(w)) return;
+    (await ctx.require("bags")).lookOver(`devices ${did}`, async () => {
+      const had = (await devices(did)).length;
+      await auth.identity.devicesNewest(didBytes(did));
+      const now = await devices(did, true);
+      if (now.length === had && !now.includes(w)) return;
+      ctx.log("read", { what: `the devices of ${did.slice(-8)}: this node's copy was old, the newest is here now` });
+      if (!deviceWatch.has(did)) onDevices(did, () => {});
+      for (const f of deviceWatch.get(did)) f(did);
+    });
+  }
   // THEIR DEVICES WITH NO WAIT ON THE DEVICES CONTRACT: as read, where that is done; else those their CARD names (the
   // core's own answer where the contract holds none: signed on the key log's current key), the contract still being read
   // behind. It says another set: the watchers are told (`onDevices`), as when their card moved. 12-30, live: one member's
@@ -481,5 +502,5 @@ export async function start(ctx) {
     return cards.filter(c => c && (!handle || c.handle === handle)).map(c => c.did);
   }
 
-  return { credTable, named, onName, card: ctx.total("directory.card", () => null, card), publish, setContributions, setRiver, levelOf, vouchedOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), devicesEverSoon: ctx.total("directory.devicesEverSoon", () => [], devicesEverSoon), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesSoon: ctx.total("directory.devicesSoon", () => [], devicesSoon), devicesWhy, devicesLate, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
+  return { credTable, named, listedAs, onName, card: ctx.total("directory.card", () => null, card), publish, setContributions, setRiver, levelOf, vouchedOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), devicesEverSoon: ctx.total("directory.devicesEverSoon", () => [], devicesEverSoon), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesSoon: ctx.total("directory.devicesSoon", () => [], devicesSoon), devicesWhy, devicesLate, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
 }

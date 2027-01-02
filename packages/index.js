@@ -105,7 +105,7 @@ export async function start(ctx) {
 
   async function inbox({ show = false } = {}) {
     const sp = await space.account.strict();
-    const payloads = await read(Core.inbox_address(sp.idBytes), "the inbox", { show });
+    const payloads = await read(Core.inbox_address(sp.idBytes), "the inbox", { show, newest: true });
     if (!payloads.length) return [];
     const r = await auth.identity.inboxOpen(payloads, { later: true });
     return (r.opened ?? [])
@@ -253,7 +253,7 @@ export async function start(ctx) {
     // the same as an empty bag).
     const unread = new Map();
     let raw = 0;
-    for (const p of await read(await sealedAddress(sp, name), `the space's ${name}`, { follow: isOpen(name) })) {
+    for (const p of await read(await sealedAddress(sp, name), `the space's ${name}`, { follow: isOpen(name), newest: name === "writers" && !!sp.self })) {
       const epoch = glue.bag_item_epoch(p);
       if (epoch === undefined) continue;
       raw += 1;

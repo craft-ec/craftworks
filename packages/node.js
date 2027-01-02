@@ -626,6 +626,11 @@ export async function start(ctx) {
     const r = reads.get(hexId);
     if (r && r.s !== "ASKED") r.s = "STALE";
   };
+  // READ AGAIN by this page and found changed: its followers told, as by a push.
+  const tellFollowers = hexId => {
+    for (const f of reads.get(hexId)?.fns ?? []) f({ kind: "changed", id: hexId });
+    dataChanged();
+  };
   // A PUSH: the core holds the new state (a tail's view, or `held_state`); the contract is HELD, its followers told.
   listen(said => {
     const hexId = said.kind === "changed" ? said.id : said.kind?.startsWith("tail") ? said.id : null;
@@ -873,5 +878,5 @@ export async function start(ctx) {
   // `drop()`: close the connection as a sleep or a network change does (to see the recovery work).
   // WHAT IS IN FLIGHT now — each request's label and how long it has waited (ms): to see what a page waits on.
   const inFlight = () => waiters.map(w => ({ what: w.what, ms: Math.round(performance.now() - w.at) })).sort((a, b) => b.ms - a.ms);
-  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, whole, holding, HOLD, letGo, read, versioned, stir, versionedElement, setCopies, contract, onContract, onItsWay: f => onWay.push(f), changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits, waited: note, answers };
+  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, whole, holding, HOLD, letGo, read, versioned, stir, versionedElement, setCopies, contract, onContract, onItsWay: f => onWay.push(f), changed, tellFollowers, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits, waited: note, answers };
 }
