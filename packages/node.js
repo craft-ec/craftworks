@@ -101,7 +101,6 @@ export async function start(ctx) {
       if (s !== ws) return;
       ctx.log("node lost", { what: "the connection to the node closed: opening it again" });
       lost = true;
-      const before = stands.s;
       stand("lost");
       up = (async () => {
         for (;;) {
@@ -115,8 +114,10 @@ export async function start(ctx) {
             // What was asked on the lost socket, asked AGAIN on this one (its answer would never come on the old one —
             // each question waited out its whole deadline, audit 10-13). A get, a put of a signed state, an update:
             // each the same again.
-            // (One that was silent before it was lost is heard first: `held`.)
-            stand(before === "silent" ? "silent" : "ok");
+            // (A connection that opened IS its answer, silent before or not. Waited for another, `areYouThere` had nothing left
+            // to ask, all held here being stale by then, and the page asked nothing more for good: 01-02, a line gone 10 minutes.)
+            heardAt = performance.now();
+            stand("ok");
             const again = handOver();
             if (again) ctx.log("connected", { what: `${again} question(s) asked on the lost connection sent again` });
             dispatchEvent(new CustomEvent("craftworks:node-back"));
@@ -312,7 +313,10 @@ export async function start(ctx) {
   }
   const areYouThere = () => {
     const one = [...reads].find(([, x]) => x.s === "HELD")?.[0];
-    if (one && ws.readyState === 1) ws.send(plainGet(one)[0]);
+    // (Nothing held: the oldest small question that waits, again. Never nothing, or a silent node is never heard again.)
+    const small = w => !w.side && w.frames?.reduce((n, f) => n + (f.byteLength ?? 0), 0) <= LARGE;
+    const frames = one ? plainGet(one) : (waiters.find(small)?.frames ?? []);
+    if (ws.readyState === 1) for (const f of frames) ws.send(f);
     asks = { at: performance.now(), n: asks.n + 1, sure: !!one };
   };
   // (Looked at while something waits, or it is not known to answer: no clock on a quiet page.)
