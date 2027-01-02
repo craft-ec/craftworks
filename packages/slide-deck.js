@@ -1,8 +1,9 @@
 // SLIDE DECK, a component: a presentation as a presentation app shows it — a FILMSTRIP of slides on the left, the
 // selected SLIDE (16:9) on the canvas, its title and text edited in place, its SPEAKER NOTES under it; layouts (Title,
 // Title and content, Section header, Blank), new / duplicate / delete / move up / move down, a theme, and PRESENT (full
-// screen, arrows and Escape). Over a co-edited document's CELLS (`codoc`): each slide `s:<id>:pos` (its place — a
-// number between its neighbours: two people moving slides never fight over one list), `:layout`, `:title`, `:body`,
+// screen, or with the notes before the speaker: `slide-show`).
+// Over a co-edited document's CELLS (`codoc`): each slide `s:<id>:pos` (its place — a number between its
+// neighbours: two people moving slides never fight over one list), `:layout`, `:title`, `:body`,
 // `:notes`, `:gone`; the deck's `deck:theme` — each key the last write winning.
 //
 //   const d = (await ctx.require("slide-deck")).create({ cells, readOnly, onSet })
@@ -57,24 +58,13 @@ export async function start(ctx) {
     }
     .sd .main { padding: 20px; display: grid; gap: 12px; align-content: start; justify-items: center; overflow: auto; }
     .sd .stage { width: min(960px, 100%); aspect-ratio: 16 / 9; position: relative; box-shadow: 0 2px 8px rgba(0,0,0,.18); overflow: hidden; container-type: inline-size; }
-    /* A SLIDE, the same in the editor and in the show (which is drawn on the page itself, outside .sd). */
-    :is(.sd, .sd-show) .sl { position: relative; width: 100%; height: 100%; box-sizing: border-box; padding: 6% 8%; display: grid; align-content: center; gap: 4%; font-family: inherit; }
-    :is(.sd, .sd-show) .sl.content { align-content: start; }
-    :is(.sd, .sd-show) .sl .t { font-size: 5.2cqi; font-weight: 700; line-height: 1.15; outline: none; min-height: 1.2em; }
-    :is(.sd, .sd-show) .sl.title .t, :is(.sd, .sd-show) .sl.section .t { text-align: center; font-size: 6.4cqi; }
-    :is(.sd, .sd-show) .sl.section .t { border-bottom: .4cqi solid var(--accent); padding-bottom: 2%; }
-    :is(.sd, .sd-show) .sl .b { font-size: 2.8cqi; line-height: 1.45; outline: none; white-space: pre-wrap; min-height: 1.4em; }
-    :is(.sd, .sd-show) .sl.title .b { text-align: center; color: var(--muted); }
-    :is(.sd, .sd-show) .sl.content .b { padding-left: 1.2em; }
-    :is(.sd, .sd-show) .sl .b ul { margin: 0; padding-left: 1em; }
-    :is(.sd, .sd-show) .sl [data-empty]:empty::before { content: attr(data-empty); opacity: .45; }
     .sd .notes { width: min(960px, 100%); box-sizing: border-box; min-height: 70px; padding: 10px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); color: var(--cw-fg); font: inherit; resize: vertical; }
     .sd .none { color: var(--cw-muted); }
-    .sd-show { position: fixed; inset: 0; z-index: 1000; background: #000; display: grid; place-items: center; }
-    .sd-show .stage { width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9; container-type: inline-size; overflow: hidden; }
-    .sd-show .hint { position: fixed; bottom: 10px; right: 14px; color: #888; font-size: 12px; }
   }`;
   document.head.append(css);
+  // HOW A SLIDE IS DRAWN (`slide-look`: the same here, in the show and in the slides window), and THE SHOW (`slide-show`).
+  const { draw: drawn } = await ctx.require("slide-look");
+  const show = await ctx.require("slide-show");
 
   function create({ cells = {}, readOnly = false, onSet = () => {} } = {}) {
     let data = { ...cells };
@@ -117,14 +107,9 @@ export async function start(ctx) {
 
     // A SLIDE drawn (editable on the canvas; plain in the filmstrip and when presenting).
     function slideEl(s, editable) {
-      const t = look();
-      const box = h("div", { className: `sl ${s.layout ?? "content"}`, style: `background:${t.bg};color:${t.fg};--accent:${t.accent};--muted:${t.fg}b3` });
-      if ((s.layout ?? "content") === "blank") return box;
-      const title = h("div", { className: "t", textContent: s.title ?? "" });
-      const body = h("div", { className: "b" });
-      if ((s.layout ?? "content") === "content" && !editable) body.append(h("ul", {}, ...String(s.body ?? "").split("\n").filter(Boolean).map(l => h("li", { textContent: l }))));
-      else body.textContent = s.body ?? "";
-      if (editable && !readOnly) {
+      const box = drawn(document, s, look(), !editable);
+      const [title, body] = [".t", ".b"].map(q => box.querySelector(q));
+      if (editable && !readOnly && title) {
         for (const [e, field, empty] of [[title, "title", "Click to add title"], [body, "body", (s.layout ?? "content") === "content" ? "Click to add text (a line each point)" : "Click to add subtitle"]]) {
           e.contentEditable = "plaintext-only";
           e.dataset.empty = empty;
@@ -138,8 +123,6 @@ export async function start(ctx) {
           e.onblur = () => (clearTimeout(timer), put(`s:${s.id}:${field}`, e.innerText.replace(/\n$/, "")), drawStrip());
         }
       }
-      if ((s.layout ?? "content") === "section" && !s.body && !editable) return box.append(title), box;
-      box.append(title, body);
       return box;
     }
     function drawStrip() {
@@ -218,37 +201,10 @@ export async function start(ctx) {
       draw();
     }
 
-    // PRESENT: the slides full screen, one at a time — arrows, space, a click; Escape ends. By touch: a tap goes on, one on
-    // the left third goes back.
-    function present() {
-      const ss = ordered();
-      if (!ss.length) return;
-      let i = Math.max(0, ss.findIndex(s => s.id === curId));
-      const show = h("div", { className: "sd-show", tabIndex: 0 });
-      const st = h("div", { className: "stage" });
-      const hint = h("div", { className: "hint" });
-      show.append(st, hint);
-      const go = n => {
-        i = Math.max(0, Math.min(ss.length - 1, n));
-        st.replaceChildren(slideEl(ss[i], false));
-        hint.textContent = `${i + 1} / ${ss.length}${matchMedia("(hover: none)").matches ? "" : " · ← → · Esc"}`;
-      };
-      // (Full screen asked and left: refused or not, the show goes on in the page — said once, never fatal.)
-      const left = () => document.fullscreenElement || end(); // (Escape or a phone's Back in full screen: the browser's own, no key told)
-      const end = () => (document.removeEventListener("fullscreenchange", left), document.fullscreenElement && ctx.background("slides: leaving full screen", document.exitFullscreen()), show.remove(), removeEventListener("keydown", keys, true));
-      const keys = e => {
-        if (["ArrowRight", "ArrowDown", " ", "PageDown", "Enter"].includes(e.key)) (e.preventDefault(), go(i + 1));
-        else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(e.key)) (e.preventDefault(), go(i - 1));
-        else if (e.key === "Escape") (e.preventDefault(), end());
-      };
-      show.onclick = e => (e.pointerType === "touch" && e.clientX < innerWidth / 3 ? go(i - 1) : i === ss.length - 1 ? end() : go(i + 1));
-      document.body.append(show);
-      addEventListener("keydown", keys, true);
-      document.addEventListener("fullscreenchange", left);
-      if (show.requestFullscreen) ctx.background("slides: full screen", show.requestFullscreen());
-      show.focus();
-      go(i);
-    }
+    // PRESENT, or with the PRESENTER VIEW (notes typed a moment ago in it), from the slide open here.
+    const showWith = f => () => (noted(), f({ slides: ordered(), at: curId, look: look(), from: el }));
+    const present = showWith(show.present);
+    const presenter = showWith(show.presenter);
 
     // ITS TOOLBAR GROUPS and MENUS (the office shell draws them).
     const btn = (label, title, run) => {
@@ -264,12 +220,12 @@ export async function start(ctx) {
       [btn(h("span", { style: "white-space:nowrap" }, theme.icon("plus"), " Slide"), "New slide", () => add()), layoutSel],
       [btn(theme.icon("copy"), "Duplicate slide", () => duplicate()), btn(theme.icon("trash"), "Delete slide", () => remove()), btn(theme.icon("arrowup"), "Move slide up", () => moveBy(-1)), btn(theme.icon("arrowdown"), "Move slide down", () => moveBy(1))],
       [themeSel],
-      [btn(h("span", { style: "white-space:nowrap" }, theme.icon("play"), " Present"), "Present (full screen)", () => present())],
+      [btn(h("span", { style: "white-space:nowrap" }, theme.icon("play"), " Present"), "Present (full screen)", () => present()), btn(h("span", { style: "white-space:nowrap" }, "Presenter view"), "Open presenter view: your notes and the next slide", () => presenter())],
     ];
     const menus = {
       Insert: [{ label: "New slide", run: () => add(), keys: "Ctrl+M" }, ...LAYOUTS.map(([v, t]) => ({ label: `New slide: ${t}`, run: () => add(v) }))],
       Format: [...LAYOUTS.map(([v, t]) => ({ label: `Layout: ${t}`, run: () => curId && (put(`s:${curId}:layout`, v), draw()) })), "-", ...Object.keys(THEMES).map(t => ({ label: `Theme: ${t}`, run: () => (put("deck:theme", t), draw()) }))],
-      View: [{ label: "Present", run: () => present(), keys: "F5", edits: false }],
+      View: [{ label: "Present", run: () => present(), keys: "F5", edits: false }, { label: "Presenter view", run: () => presenter(), edits: false }],
     };
     el.addEventListener("keydown", e => {
       if (e.target.isContentEditable || e.target === notes) return;

@@ -166,6 +166,10 @@ pub(crate) fn list(app: &Path, built: &Path) -> Vec<(&'static str, &'static str,
         ("slides", "module", app.join("packages/slides.js")),
         ("sheet-grid", "service", app.join("packages/sheet-grid.js")),
         ("slide-deck", "service", app.join("packages/slide-deck.js")),
+        // …how one slide is drawn, the show with its presenter view, and the slides in a window of their own (the page's).
+        ("slide-look", "module", app.join("packages/slide-look.js")),
+        ("slide-show", "service", app.join("packages/slide-show.js")),
+        ("slides-window", "service", app.join("packages/slides-window.js")),
         ("doc-editor", "service", app.join("packages/doc-editor.js")),
         // THE ONE TOP PANEL of the office apps (Docs, Sheets, Slides): title, menus, toolbar, canvas.
         ("office-shell", "service", app.join("packages/office-shell.js")),
