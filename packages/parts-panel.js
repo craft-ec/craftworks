@@ -14,7 +14,7 @@ export async function start(ctx) {
     if (job?.state === "running" && job.at === p.id) return ["busy", [`${job.file ? "Being uploaded" : "Being repaired"} now: ${low(job.said)}`, theme.sentOf(job.sent, job.size)].filter(Boolean).join(" · ")];
     if (job?.state === "running" && job.left.includes(p.id)) return ["wait", "Waiting its turn"];
     if (p.state === "kept") return ["whole", "Available, kept in the post itself"];
-    if (p.state === "other") return ["none", "None. Add them below"];
+    if (p.state === "other") return ["none", "None yet. Add below"];
     if (p.state === "gone") return ["gone", "missing. Press Upload and choose the same file"];
     if (p.low) return ["none", p.low.lines ? `${p.state === "made" ? "Stays. " : ""}This file is only ${p.low.lines}p` : "This file's sound is not lossless"];
     if (p.state === "new") return ["none", "New: this file can have it"];
@@ -89,7 +89,7 @@ export async function start(ctx) {
     const jump = Math.abs(by.off) > 1 && left.length;
     return {
       text: `${by.same === null ? `Whether ${name} is the same file can't be told, so it counts as another.` : `${name} is another file than the one here.`} ${by.one ? "It takes the place of what is here." : "The ticked parts are made from it, and the rest stays as it is."}`,
-      warn: [jump ? `It is ${long(by.off)} ${by.off > 0 ? "longer" : "shorter"}. Where someone switches between a part that stays (${left.map(p => p.name).join(", ")}) and a new one, the picture jumps. Tick every quality to avoid that.` : null,
+      warn: [jump ? `It is ${long(by.off)} ${by.off > 0 ? "longer" : "shorter"}. Where someone switches between a part that stays (${left.map(p => p.name).join(", ")}) and a new one, it jumps to another place. Tick every quality to avoid that.` : null,
         Math.abs(by.off) > 1 && list.some(p => p.id.startsWith("caption:")) ? "Your captions keep the times of the old file." : null].filter(Boolean).join(" "),
       left,
     };
