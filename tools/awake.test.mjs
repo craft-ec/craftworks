@@ -5,6 +5,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const on = {};
+let agent = "Mozilla/5.0 (X11; Linux x86_64) Chrome/159.0.0.0 Safari/537.36";
+Object.defineProperty(globalThis, "navigator", { configurable: true, get: () => ({ userAgent: agent }) });
 globalThis.document = { visibilityState: "visible", addEventListener: (k, f) => (on[k] = f) };
 globalThis.dispatchEvent = () => (awake.words(), true); // (who is told asks at once)
 globalThis.CustomEvent ??= class {};
@@ -62,4 +64,16 @@ test("stood still for nine minutes: known, and said; a clock held to one a minut
   job.run();
   assert.equal(awake.words(), "");
   see("visible");
+});
+
+test("no channel in Edge, nor on a Mac", async () => {
+  for (const a of ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/159.0.0.0 Safari/537.36"]) {
+    agent = a;
+    const one = await (await import("../packages/awake.js")).start(ctx);
+    document.visibilityState = "hidden";
+    const was = open; // (the other one's, above, lingers)
+    const over = one.hold("an upload");
+    assert.equal(open, was);
+    over();
+  }
 });

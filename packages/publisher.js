@@ -565,7 +565,7 @@ export async function start(ctx) {
       heading.textContent = left ? (n > 1 ? `Uploading ${left} of ${n}` : "Uploading") : failed ? (n > 1 ? `${failed} of ${n} not published` : "Not published") : n > 1 ? "All published" : "Published";
       heading.hidden = n === 1 && status.isConnected; // (said beside the title)
       const paused = shown.find(j => j.paused)?.paused; // (by the browser, in the background: `awake`)
-      note.textContent = left ? `${n > 1 ? "They are" : "It is"} published automatically ${av ? `as soon as the smallest quality ${n > 1 ? "of each " : ""}is up, and the others are added after it` : "when the upload finishes"}. You can use other apps meanwhile, but keep this browser tab open.${paused ? ` ${paused}. To keep it going there, bring this tab to the front, or tell the browser never to put this site to sleep.` : ""}` : "";
+      note.textContent = left ? `${n > 1 ? "They are" : "It is"} published automatically ${av ? `as soon as the smallest quality ${n > 1 ? "of each " : ""}is up, and the others are added after it` : "when the upload finishes"}. You can use other apps meanwhile, but keep this browser tab open.${paused ? ` ${paused}.` : ""}${theme.sleeps || (paused ? " To keep it going there, bring this tab to the front, or tell the browser never to put this site to sleep." : "")}` : "";
       note.hidden = !left;
       showStatus(left ? "uploading" : failed ? "failed" : "published", !left && !failed && new Set(shown.map(j => j.who)).size === 1 ? shown[0].who : null);
       after.hidden = !!left;

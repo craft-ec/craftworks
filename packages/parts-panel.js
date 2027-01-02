@@ -144,8 +144,8 @@ export async function start(ctx) {
     return [
       ...(checking ? step(checking) : []),
       ...(busy && !job.at ? step(job) : []),
-      busy ? h("p", { className: "s", textContent: "Keep this page open until it is done." }) : null,
-      adding ? h("p", { className: "s adding", textContent: `${adding.left > 1 ? `${adding.left} versions are` : "One version is"} still being added from your file. It can be watched already. Keep this page open until ${adding.left > 1 ? "the last one" : "it"} is done.` }) : null,
+      busy ? h("p", { className: "s", textContent: `Keep this page open until it is done.${theme.sleeps}` }) : null,
+      adding ? h("p", { className: "s adding", textContent: `${adding.left > 1 ? `${adding.left} versions are` : "One version is"} still being added from your file. It can be watched already. Keep this page open until ${adding.left > 1 ? "the last one" : "it"} is done.${theme.sleeps}` }) : null,
       !busy && !checking && (fault || (job && !given)) ? h("p", { className: bad ? "bad job" : "s job", role: bad ? "alert" : "status", textContent: fault || `${job.said.replace(/\.$/, "")}.` }) : null,
     ].filter(Boolean);
   }
