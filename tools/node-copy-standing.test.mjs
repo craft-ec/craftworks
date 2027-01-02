@@ -5,6 +5,7 @@
 //   node --test tools/node-copy-standing.test.mjs
 // `NODE_JS`: another copy of the file (the control: 4dabdb5a's asks 7 times in the first minute, then 2 a minute for ever).
 import test from "node:test";
+import { part } from "./parts.mjs";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -82,7 +83,7 @@ const ctx = {
   failed: () => {},
   background: (w, p) => Promise.resolve(p).catch(() => {}),
   optional: (w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)),
-  require: async name => (name === "fault" ? fault : name === "core-glue" ? glue : new Uint8Array(0)),
+  require: async name => (name === "fault" ? fault : name === "core-glue" ? glue : (await part(name, ctx)) ?? new Uint8Array(0)),
 };
 const fault = await faultMod.start(ctx);
 fault.reportTo(() => {});
