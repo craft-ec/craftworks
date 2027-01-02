@@ -372,7 +372,8 @@ export const start = async ctx => our => {
       catalogOf: w =>
         tail(w, sp.tables.catalog, {
           space: sp,
-          // (A space this page made: a device's catalog is its own page's to make, so there is none to look for.)
+          // (A space this page made: nothing of this device's was there, so none to look for. Its node may make it first, for
+          // the key operations it writes: this page's own first write then says so (`WouldFork`), and it is read.)
           ...(w === sp.self && space.madeHere?.has(sp.id) ? { known: false } : {}),
           ...(w === sp.self ? { afterCreate: () => listWriters(sp, [w]).catch(e => ctx.failed("storage", e, `${sp.name ?? sp.id}: listing this device as a writer: ${e?.message ?? e}`)) } : {}),
         }),
